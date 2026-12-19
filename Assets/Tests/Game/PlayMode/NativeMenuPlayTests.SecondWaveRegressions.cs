@@ -39,6 +39,38 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FeedbackShushanGardenCountsGiftedSeedsAcrossSceneChanges()
+        {
+            yield return BootAndEnter();
+            var crafting = Get<GameSystems.Special.CraftingManager>();
+            var previous = crafting.Capture();
+            try
+            {
+                var state = new GameSystems.Special.SpecialGameplayState();
+                state.KnownBlueprints.UnionWith(new[] { 6301, 6311, 6320, 6321 });
+                state.CraftedBlueprints.Add(6320);
+                crafting.Restore(state);
+                foreach (string room in new[] { "q", "qty", "qy", "qt", "qs", "ql", "qh" })
+                {
+                    var scene = ObjectMovementLoad("q02", room);
+                    for (int id = 60; id <= 69; id++)
+                        Assert.That(scene.GetSceneObject(id).IsActivated, Is.EqualTo(id is 60 or 61), $"{room}/{id}");
+                }
+                crafting.Restore(null);
+                var empty = ObjectMovementLoad("q02", "q");
+                empty.RestoreObjectState(60);
+                Assert.That(empty.GetSceneObject(60).IsActivated, Is.False);
+            }
+            finally
+            {
+                crafting.Restore(previous);
+            }
+            AssertQaAudioMuted();
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator RecipeSelectionKeepsThePressedRowInPlace()
         {

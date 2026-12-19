@@ -71,6 +71,17 @@ namespace Pal3.Game.Tests
                         var center = RectTransformUtility.WorldToScreenPoint(null, menu.TransformPoint(menu.rect.center));
                         Assert.That(view.IsOverMenu(center), Is.True, "The visible menu retains its touch hit target.");
                     }
+                    Rect inset = FieldControlView.MobilePortraitArea(default, size.x, size.y);
+                    view.UpdateLayout(inset);
+                    var mobileCorners = new Vector3[4];
+                    menu.GetWorldCorners(mobileCorners);
+                    Vector2 mobileTopRight = RectTransformUtility.WorldToScreenPoint(null, mobileCorners[2]);
+                    float margin = Mathf.Min(size.x, size.y) * .03f;
+                    Assert.That(mobileTopRight.x, Is.EqualTo(size.x - margin).Within(1f));
+                    Assert.That(mobileTopRight.y, Is.EqualTo(size.y - margin).Within(1f));
+                    Assert.That(view.IsOverMenu(RectTransformUtility.WorldToScreenPoint(null, menu.TransformPoint(menu.rect.center))), Is.True);
+                    var cutout = new Rect(0, 0, size.x * .92f, size.y * .94f);
+                    Assert.That(FieldControlView.MobilePortraitArea(cutout, size.x, size.y), Is.EqualTo(cutout));
                     view.UpdateLayout(default);
                     var fallbackCorners = new Vector3[4];
                     menu.GetWorldCorners(fallbackCorners);

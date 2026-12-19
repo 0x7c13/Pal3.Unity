@@ -53,7 +53,7 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void SpaceKeepsNearestSelectionButUsesTheLastEligibleScnDistanceForTheGate()
+        public void SpaceKeepsSelectedAndLastEligibleScnDistancesSeparate()
         {
             var info = new Core.DataReader.Scn.ScnObjectInfo
             {
@@ -67,16 +67,18 @@ namespace Pal3.Game.Tests
                 new SavingPointInteractionRules.SpaceCandidate(info, true, new Vector3(3, 0, 0)),
                 new SavingPointInteractionRules.SpaceCandidate(info, true, new Vector3(20, 0, 0)),
             };
-            int selected = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
-                Vector3.right, 0, out float last);
+            var (selected, nearest, last) = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
+                Vector3.right, 0);
             Assert.That(selected, Is.Zero);
+            Assert.That(nearest, Is.EqualTo(9f));
             Assert.That(last, Is.EqualTo(400f));
             Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(last), Is.False,
-                "The later far SCN object rejects even the nearest save point; raw TriggerType=0 is not ctype.");
+                "The original last-distance gate rejects the nearer save point.");
             candidates[1] = new SavingPointInteractionRules.SpaceCandidate(info, false, new Vector3(20, 0, 0));
-            selected = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
-                Vector3.right, 0, out last);
+            (selected, nearest, last) = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
+                Vector3.right, 0);
             Assert.That(selected, Is.Zero);
+            Assert.That(nearest, Is.EqualTo(9f));
             Assert.That(last, Is.EqualTo(9f));
             Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(last), Is.True);
         }
@@ -113,9 +115,10 @@ namespace Pal3.Game.Tests
                 new SavingPointInteractionRules.SpaceCandidate(point, true, new Vector3(3, 0, 0)),
                 new SavingPointInteractionRules.SpaceCandidate(clutter, true, new Vector3(20, 0, 0)),
             };
-            int selected = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
-                Vector3.right, 0, out float last);
+            var (selected, nearest, last) = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, Vector3.zero,
+                Vector3.right, 0);
             Assert.That(selected, Is.Zero);
+            Assert.That(nearest, Is.EqualTo(9f));
             Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(last), Is.False);
             Assert.That(SavingPointInteractionRules.CanSelectFromTouch(Vector3.zero,
                 candidates[selected].Position, 0, 0, point.Times), Is.True);

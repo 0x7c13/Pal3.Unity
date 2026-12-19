@@ -94,7 +94,7 @@ namespace Pal3.Game.GamePlay
             _playerActorManager.RemoveControlLocker(_savingPointControlLocker);
         }
 
-        private bool CanSelectSavingPoint(GameScene scene, SavingPointObject point, Vector3 player, int layer)
+        internal bool CanSelectSavingPoint(GameScene scene, SavingPointObject point, Vector3 player, int layer)
         {
             if (!point.IsActivated || !SavingPointInteractionRules.CanSelect(player, point.GetGameEntity().Transform.Position,
                     layer, point.GetInteractionLayer(scene), point.ObjectInfo.Times))

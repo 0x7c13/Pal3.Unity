@@ -10,12 +10,15 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
+    using Newtonsoft.Json.Linq;
     using NUnit.Framework;
     using State;
 #if PAL3A
     using Command.Extensions;
     using Core.Command.SceCommands;
+    using Core.DataReader.Scn;
     using Core.DataReader.Txt;
+    using Core.Primitives;
     using GameSystems.Task;
     using TMPro;
     using UnityEngine;
@@ -57,6 +60,52 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [TestCase(11)]
+        [TestCase(SaveManager.CompletionSaveSlotIndex)]
+        public void LateGameSceneHistoryFitsBothOrdinaryAndCompletionSlots(int slot)
+        {
+            var store = new SaveSlotStore(_root);
+            var history = new NativeArchiveQuerySnapshot();
+            var snapshot = new GameSaveSnapshot
+            {
+                City = "m19",
+                Scene = "4",
+                CompletionSave = slot == SaveManager.CompletionSaveSlotIndex,
+                NativeArchiveQueries = history,
+            };
+
+            // Live play retains the full object info for each visited room, including unused waypoints.
+            for (int room = 0; room < 300; room++)
+            {
+                var scene = new NativeArchiveQueryScene { City = "m19", Room = room.ToString() };
+                history.Scenes.Add(scene);
+                for (byte id = 0; id < 12; id++)
+                {
+                    var info = new ScnObjectInfo
+                    {
+                        Id = id,
+                        Name = "object.pol",
+                        FailedMessage = string.Empty,
+                        DependentSceneName = string.Empty,
+                        SfxName = string.Empty,
+                        Parameters = new int[6],
+                        RawParameters = new float[6],
+                        Reserved = new uint[44],
+                        Path = new ScnPath { GameBoxWaypoints = new GameBoxVector3[16] },
+                    };
+                    scene.Records.Add(new NativeArchiveQueryRecord { Id = id, ObjectInfo = info });
+                }
+            }
+
+            bool Valid(GameSaveSnapshot save) => IsCurrentVariant(save) && save.NativeArchiveQueries.IsValid();
+            Assert.That(store.Write(slot, snapshot, Valid), Is.True);
+            var restored = new SaveSlotStore(_root).Read(slot, Valid).Snapshot;
+            Assert.That(restored.CompletionSave, Is.EqualTo(snapshot.CompletionSave));
+            Assert.That(restored.NativeArchiveQueries.Scenes.Count, Is.EqualTo(300));
+            Assert.That(restored.NativeArchiveQueries.Scenes.Sum(scene => scene.Records.Count), Is.EqualTo(3600));
+            Assert.That(restored.NativeArchiveQueries.Scenes.Last().Records.Last().ObjectInfo.Value.Id, Is.EqualTo(11));
+        }
+
         [Test]
         public void SharedCompletionSaveUsesProtectedSlot98ForBothSnapshotAndOriginalRecord()
         {
@@ -167,9 +216,9 @@ namespace Pal3.Game.Tests
             store.Write(1, snapshot, IsCurrentVariant);
 
             string path = store.GetSlotPath(1);
-            string primary = File.ReadAllText(path).Split('\n', 2)[1];
-            string damaged = primary.Replace("\"Money\": 25", "\"Money\": 9999999999999999999999999");
-            Assert.That(damaged, Is.Not.EqualTo(primary));
+            var primary = JObject.Parse(File.ReadAllText(path).Split('\n', 2)[1]);
+            primary["Money"] = new JRaw("9999999999999999999999999");
+            string damaged = primary.ToString();
             using var sha256 = SHA256.Create();
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(damaged))).Replace("-", string.Empty);
             File.WriteAllText(path, $"PAL3SAVE {digest}\n{damaged}");

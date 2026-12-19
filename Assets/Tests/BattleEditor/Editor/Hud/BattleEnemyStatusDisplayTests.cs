@@ -56,6 +56,24 @@ namespace Pal3.BattleEditor.Tests
             return actor;
         }
 
+        [TestCase(BattleState.PoisonThunder)]
+        [TestCase(BattleState.PoisonWater)]
+        [TestCase(BattleState.PoisonFire)]
+        [TestCase(BattleState.PoisonEarth)]
+        [TestCase(BattleState.PoisonWind)]
+        public void PartyPortraitShowsPoisonBeforeFirstDamageAndClearsOnRecovery(BattleState poison)
+        {
+            Color Tint(params BattleStatusSnapshot[] states) =>
+                BattleHudLayout.FaceTint(SnapshotActor("A", BattleSide.Ally, true, false, states));
+            Color active = Tint(SnapshotStatus(poison));
+            Assert.That(active, Is.Not.EqualTo(Color.white));
+            Assert.That(Tint(SnapshotStatus(poison, latentRounds: 2)), Is.EqualTo(active));
+            Assert.That(Tint(SnapshotStatus(poison, remainingRounds: 0)), Is.EqualTo(Color.white));
+            Assert.That(Tint(), Is.EqualTo(Color.white));
+            var dead = SnapshotActor("A", BattleSide.Ally, false, false, SnapshotStatus(poison));
+            Assert.That(BattleHudLayout.FaceTint(dead), Is.EqualTo((Color)new Color32(80, 80, 80, 255)));
+        }
+
         [Test]
         public void SelectedEnemyStatusLayoutMatchesOriginalOrderSpacingAndFiltering()
         {

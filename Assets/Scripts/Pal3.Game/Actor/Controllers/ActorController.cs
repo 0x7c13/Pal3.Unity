@@ -123,6 +123,18 @@ namespace Pal3.Game.Actor.Controllers
         }
         #endif
 
+        internal Vector3 GetInteractionCenter()
+        {
+            Vector3 center = _actionController.GetRendererBounds().center;
+#if PAL3
+            // Q10's spear guard includes the upright spear in his bounds.
+            // The mesh center alone is higher than the entire talk range.
+            if (_actor.Name == "285" && _actor.Info.Type == ActorType.StoryNpc)
+                center.y = Transform.Position.y + 2f;
+#endif
+            return center;
+        }
+
         public bool IsDirectlyInteractable(float distance)
         {
             if (distance > _actor.GetInteractionMaxDistance()) return false;

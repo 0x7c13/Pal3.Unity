@@ -625,6 +625,8 @@ namespace Pal3.Game.Actor.Controllers
             _shadowSpriteRenderer.color = new Color(0f, 0f, 0f, 0.6f * _opacity);
         }
 
+        protected virtual Vector3 GetEmojiAnchor() => new(0f, GetActorHeight(), 0f);
+
         private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
             if (!_actor.IsActive)
@@ -640,10 +642,10 @@ namespace Pal3.Game.Actor.Controllers
             IGameEntity emojiGameEntity = GameEntityFactory.Create($"Emoji_{emojiType.ToString()}",
                 GameEntity, worldPositionStays: false);
             emojiGameEntity.Transform.LocalScale = new Vector3(1.5f, 1.5f, 1.5f);
-            emojiGameEntity.Transform.LocalPosition = new Vector3(0f, GetActorHeight(), 0f);
+            emojiGameEntity.Transform.LocalPosition = GetEmojiAnchor();
 
             AnimatedBillboardRenderer billboardRenderer = emojiGameEntity.AddComponent<AnimatedBillboardRenderer>();
-            billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS);
+            billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS, followCameraPitch: true);
 
             WaitUntilCanceled waiter = null;
             if (waitForAnimation)

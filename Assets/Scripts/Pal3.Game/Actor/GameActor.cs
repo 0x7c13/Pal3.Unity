@@ -35,7 +35,13 @@ namespace Pal3.Game.Actor
 
         private readonly PlayerProgressManager _progress;
 
-        public GameActor(GameResourceProvider resourceProvider, ScnNpcInfo npcInfo, PlayerProgressManager progress = null) :
+        internal int WeaponActorId
+        {
+            get;
+        }
+
+        public GameActor(GameResourceProvider resourceProvider, ScnNpcInfo npcInfo, PlayerProgressManager progress = null,
+            PlayerActorId? weaponOwner = null) :
             base(resourceProvider, npcInfo.Id, npcInfo.Name)
         {
             Info = npcInfo;
@@ -50,6 +56,7 @@ namespace Pal3.Game.Actor
                 }
             }
             _progress = progress;
+            WeaponActorId = weaponOwner.HasValue ? (int)weaponOwner.Value : npcInfo.Id;
         }
 
         public override (string Model, string Texture) GetWeaponPresentation()
@@ -59,10 +66,10 @@ namespace Pal3.Game.Actor
                 return base.GetWeaponPresentation();
 #endif
 
-            if (_progress == null || !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)Id))
+            if (_progress == null || !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)WeaponActorId))
                 return base.GetWeaponPresentation();
 
-            return _progress.GetWeaponPresentation(Id);
+            return _progress.GetWeaponPresentation(WeaponActorId);
         }
 
         internal (bool Left, bool Right) GetSceneWeaponSockets(ActorActionType action)
@@ -71,11 +78,11 @@ namespace Pal3.Game.Actor
             // Scripted Z actions share the native combat indices from Attack1 to Win.
             // The two tags on a model are possible attachment points, not a count.
             if (action is >= ActorActionType.Attack1 and <= ActorActionType.Win &&
-                _progress != null && ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)Id) &&
-                _progress.TryGetWeapon(Id, out var item))
+                _progress != null && ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)WeaponActorId) &&
+                _progress.TryGetWeapon(WeaponActorId, out var item))
             {
                 var sockets = Battle.BattleWeaponPresentationRules.Visible(Constants.GameConstants.AppName,
-                    Id, (int)action, (int)item.WeaponType);
+                    WeaponActorId, (int)action, (int)item.WeaponType);
                 return (sockets.Left, sockets.Right);
             }
 #endif

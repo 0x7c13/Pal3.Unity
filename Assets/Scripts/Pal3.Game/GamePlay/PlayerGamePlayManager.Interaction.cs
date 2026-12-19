@@ -320,7 +320,7 @@ namespace Pal3.Game.GamePlay
                     sceneObject.ObjectInfo.Parameters[1] == 1))
                     continue;
 #endif
-                var bounds = sceneObject.GetRendererBounds();
+                var bounds = sceneObject is CollectableObject pickup ? pickup.GetInteractionBounds() : sceneObject.GetRendererBounds();
                 Vector3 closestPoint = bounds.ClosestPoint(actorCenterPosition);
                 float distanceToActor = Vector3.Distance(actorCenterPosition, closestPoint);
                 // A pickup's mesh can be off-center (M20/3). Use the ground
@@ -342,6 +342,8 @@ namespace Pal3.Game.GamePlay
                 if (!CanReachFieldObject(sceneObject, currentLayerIndex))
                     continue;
 #elif PAL3A
+                if (sceneObject is ElementSwitchObject wall && !wall.CanReachFrom(_playerActorGameEntity.Transform.Position))
+                    continue;
                 if (sceneObject is ClimbableObject ladder &&
                     !ladder.IsInInteractionRange(_playerActorGameEntity.Transform.Position, actorFacingDirection))
                     continue;
@@ -405,7 +407,6 @@ namespace Pal3.Game.GamePlay
                      _sceneManager.GetCurrentScene().GetAllActorGameEntities())
             {
                 ActorController actorController = actorInfo.Value.GetComponent<ActorController>();
-                ActorActionController actorActionController = actorInfo.Value.GetComponent<ActorActionController>();
                 ActorMovementController actorMovementController = actorInfo.Value.GetComponent<ActorMovementController>();
 
                 if (actorMovementController.GetCurrentLayerIndex() != currentLayerIndex ||
@@ -413,7 +414,7 @@ namespace Pal3.Game.GamePlay
                     !actorController.IsActive)
                     continue;
 
-                Vector3 targetActorCenterPosition = actorActionController.GetRendererBounds().center;
+                Vector3 targetActorCenterPosition = actorController.GetInteractionCenter();
                 float distance = Vector3.Distance(actorCenterPosition, targetActorCenterPosition);
                 Vector3 actorToActorFacing = targetActorCenterPosition - actorCenterPosition;
                 float facingAngle = Vector2.Angle(
@@ -427,9 +428,8 @@ namespace Pal3.Game.GamePlay
                 // a counter, with the player actually facing the keeper.
                 if (actorController.IsDirectlyInteractable(distance) ||
                     facingAngle < 30f && actorController.GetActor().GetScriptId() != ScriptConstants.InvalidScriptId &&
-                    TryGetCounterApproach(_sceneManager.GetCurrentScene(), currentLayerIndex, actorInfo.Value, out var approach,
-                        _playerActorGameEntity.Transform.Position) &&
-                    AtCounter(_sceneManager.GetCurrentScene(), currentLayerIndex, _playerActorGameEntity.Transform.Position, approach))
+                    CanTalkAcrossCounter(_sceneManager.GetCurrentScene(), currentLayerIndex, actorInfo.Value,
+                        _playerActorGameEntity.Transform.Position))
                 {
                     //Debug.DrawLine(actorCenterPosition, targetActorCenterPosition, Color.white, 1000);
                     nearestInteractableFacingAngle = facingAngle;
@@ -457,13 +457,16 @@ namespace Pal3.Game.GamePlay
         }
 
 #if PAL3
-        private bool CanReachFieldObject(SceneObject target, int layer)
+        internal bool CanReachFieldObject(SceneObject target, int layer)
         {
             Vector3 player = _playerActorGameEntity.Transform.Position;
             // Both banks share NAV layer zero. The sluice model reaches
             // down the cliff, but its handle is on the upper bank.
             if (target is SwitchObject && target.SceneInfo.Is("m01", "1") && target.ObjectInfo.Id == 9)
                 return player.y >= target.GetGameEntity().Transform.Position.y - 1.8f;
+
+            if (target is CollectableObject { IsYuzhouJadeCup: true })
+                return target.ObjectInfo.LayerIndex == layer;
 
             if (target is not CollectableObject || target.ObjectInfo.Parameters[1] == 1)
                 return true;
@@ -541,34 +544,43 @@ namespace Pal3.Game.GamePlay
                 _nativeSpaceCandidates.Add(new SavingPointInteractionRules.SpaceCandidate(candidate,
                     active, active ? entity.Transform.Position : Vector3.zero));
             }
-            int index = SavingPointInteractionRules.FindNativeSpaceCandidate(_nativeSpaceCandidates,
+            var selection = SavingPointInteractionRules.FindNativeSpaceCandidate(_nativeSpaceCandidates,
                 _playerActorGameEntity.Transform.Position, _playerActorGameEntity.Transform.Forward,
-                _playerActorMovementController.GetCurrentLayerIndex(), out float lastDistance);
-            if (index < 0)
+                _playerActorMovementController.GetCurrentLayerIndex());
+            if (selection.Index < 0)
                 return false;
+            var selectedInfo = _nativeSpaceCandidates[selection.Index].Info;
+            var target = scene.GetSceneObject(selectedInfo.Id);
 #if PAL3A
-            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is { UsesNativeChest: true } nativeChest)
+            // M04/2 and M05/1 have distant objects after nearby chests and
+            // save points. Only three-phase switches keep the original gate.
+            if (target is { UsesNativeChest: true })
             {
-                if (nativeChest.PassesNativeChestSpaceRange(lastDistance))
-                    selected = nativeChest;
+                if (target is ChestObject
+                    ? target.CanInteractNativeChest41FromSpace(scene, _playerActorGameEntity, selection.NearestSquared)
+                    : target.PassesNativeChestSpaceRange(selection.NearestSquared))
+                    selected = target;
                 return true;
             }
-            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is ThreePhaseSwitchObject { IsNativeThreePhase: true } nativeSwitch)
+            if (target is ThreePhaseSwitchObject { IsNativeThreePhase: true } nativeSwitch)
             {
-                if (nativeSwitch.PassesNativeSpaceRange(lastDistance))
+                if (nativeSwitch.PassesNativeSpaceRange(selection.LastSquared))
                     selected = nativeSwitch;
                 return true;
             }
 #endif
-            if (_nativeSpaceCandidates[index].Info.Type != SceneObjectType.SavingPoint)
+            if (selectedInfo.Type != SceneObjectType.SavingPoint)
                 return false;
 #if PAL3
-            if (scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) is SavingPointObject point &&
+            if (target is SavingPointObject point &&
                 !HasFieldInteractionFloor(scene, _playerActorGameEntity.Transform.Position, point, point.GetInteractionLayer(scene)))
                 return false;
+            float distanceSquared = selection.LastSquared;
+#elif PAL3A
+            float distanceSquared = selection.NearestSquared;
 #endif
-            if (SavingPointInteractionRules.PassesSavingPointSpaceRange(lastDistance))
-                selected = scene.GetSceneObject(_nativeSpaceCandidates[index].Info.Id) as SavingPointObject;
+            if (SavingPointInteractionRules.PassesSavingPointSpaceRange(distanceSquared))
+                selected = target as SavingPointObject;
             return true;
         }
 

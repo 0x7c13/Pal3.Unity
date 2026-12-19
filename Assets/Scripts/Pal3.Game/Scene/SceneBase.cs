@@ -359,6 +359,16 @@ namespace Pal3.Game.Scene
                 if (npcInfo.Type == ActorType.CombatNpc && npcInfo.MonsterCanRespawn == 0 &&
                     _sceneStateManager.TryGetMonsterActivation(ScnFile.SceneInfo, npcInfo.Id, out bool active))
                     npcInfo.InitActive = active ? 1 : 0;
+#if PAL3A
+                // M19 script 2002 swaps Xing Xuan for NPC 23 during Si Tang's
+                // death. Keep the NPC's own script identity and animation.
+                if (npcInfo.Id == 23 && ScnFile.SceneInfo.Is("m19", "4") &&
+                    npcInfo.Name == ActorConstants.MainActorNameMap[PlayerActorId.XingXuan])
+                {
+                    Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo, PlayerProgress, PlayerActorId.XingXuan);
+                    continue;
+                }
+#endif
                 Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo,
                     npcInfo.Type == ActorType.MainActor ? PlayerProgress : null);
             }

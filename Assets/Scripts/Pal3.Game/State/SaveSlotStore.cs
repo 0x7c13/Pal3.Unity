@@ -421,7 +421,8 @@ namespace Pal3.Game.State
 
         private static (byte[] Header, byte[] Payload, string Checksum) EncodeRecord(object record)
         {
-            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(record, Formatting.Indented, JsonSettings));
+            // Indentation alone can push late PAL3A saves with thousands of scene objects past 16 MiB.
+            byte[] payload = Utf8.GetBytes(JsonConvert.SerializeObject(record, Formatting.None, JsonSettings));
             if (payload.Length + HeaderPrefix.Length + HashLength + 1 > MaximumFileBytes)
                 throw new InvalidDataException("Save exceeds the file size limit.");
             string checksum = GetHash(payload);

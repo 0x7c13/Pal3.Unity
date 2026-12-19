@@ -34,6 +34,46 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SleepingNangongEmojiUsesTheHeadTagAndFacesTheSteepCamera()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q04", "wnn09y");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 29, 13));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 4));
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorRotateFacingCommand(0, 327));
+            var player = scene.GetActorGameEntity(0);
+            player.GetComponent<ActorActionController>().PerformAction("j04", overwrite: true);
+            Pal3.Instance.Execute(new CameraSetTransformCommand(15.51f, -59.38f, 688, -118.86f, 587.43f, 198.79f));
+            Pal3.Instance.Execute(new ActorShowEmoji2Command(0, 8));
+            yield return null;
+            yield return null;
+            var sprite = player.GetComponentsInChildren<SpriteRenderer>().Single(item => item.name == "Emoji_Bother");
+            Assert.That(Vector3.Distance(sprite.transform.localPosition, new Vector3(0f, 1.5f, -1.502f)), Is.LessThan(.01f));
+            Assert.That(Vector3.Dot(sprite.transform.forward, UnityEngine.Camera.main.transform.forward), Is.GreaterThan(.99f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyinShellRevealsWenHuiOnlyWhenTheSnakeDisappears()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m14", "4");
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(15, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 86, 23));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(1, 7));
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            Assert.That(scene.GetActor(1).IsActive, Is.False);
+            Assert.That(scene.GetActor(15).IsActive, Is.True);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(15, 85, 23));
+            Pal3.Instance.Execute(new ActorActivateCommand(15, 0));
+            Assert.That(scene.GetActor(1).IsActive, Is.True);
+            Assert.That(scene.GetActor(15).IsActive, Is.False);
+            Assert.That(scene.GetActorGameEntity(1).GetComponent<ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(86, 23)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator TangFortYuanJinchunOnlyKeepsHerSeatedPoseUntilRoleEndAction()
         {
             yield return BootAndEnter();

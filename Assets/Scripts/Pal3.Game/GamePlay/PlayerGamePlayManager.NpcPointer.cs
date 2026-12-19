@@ -93,6 +93,10 @@ namespace Pal3.Game.GamePlay
             return false;
         }
 
+        internal static bool CanTalkAcrossCounter(GameScene scene, int layer, IGameEntity keeper, Vector3 customer) =>
+            TryGetCounterApproach(scene, layer, keeper, out var approach, customer) &&
+            AtCounter(scene, layer, customer, approach);
+
         private static bool AtCounter(GameScene scene, int layer, Vector3 player, Vector3 approach) =>
             (player - approach).sqrMagnitude <= CounterReach * CounterReach &&
             scene.GetTilemap().HasDirectWalkingRoute(layer, player, approach);
@@ -123,11 +127,10 @@ namespace Pal3.Game.GamePlay
                 if (!IsCurrent())
                     yield break;
                 var controller = selected.Entity.GetComponent<ActorController>();
-                var action = selected.Entity.GetComponent<ActorActionController>();
                 Vector3 origin = selected.Entity.Transform.Position;
                 bool counter = TryGetCounterApproach(scene, layer, selected.Entity, out var approach);
                 bool CanTalk() => IsCurrent() && (controller.IsDirectlyInteractable(
-                    Vector3.Distance(_playerActorActionController.GetRendererBounds().center, action.GetRendererBounds().center)) ||
+                    Vector3.Distance(_playerActorActionController.GetRendererBounds().center, controller.GetInteractionCenter())) ||
                     counter && selected.Entity.Transform.Position == origin &&
                     AtCounter(scene, layer, player.Transform.Position, approach));
 
@@ -137,7 +140,7 @@ namespace Pal3.Game.GamePlay
                     if (patrol.WaitForPointerTalk(player.Transform.Position))
                         _waitingPatrol = patrol;
                     bool reached = false;
-                    Vector3 target = counter ? approach : action.GetRendererBounds().center;
+                    Vector3 target = counter ? approach : controller.GetInteractionCenter();
                     float reach = counter ? CounterReach : controller.GetActor().GetInteractionMaxDistance();
                     yield return movement.ApproachFromPointerAsync(target, selected.Id, reach, owner,
                         IsCurrent, CanTalk, value => reached = value, groundTarget: counter);

@@ -437,7 +437,25 @@ namespace Pal3.Game.UI
             InteractionArea.enabled = touch;
         }
 
-        internal void UpdateLayout() => UpdateLayout(Screen.safeArea);
+        internal void UpdateLayout()
+        {
+            Rect safe = Screen.safeArea;
+            if (Application.isMobilePlatform)
+                safe = MobilePortraitArea(safe, Screen.width, Screen.height);
+            UpdateLayout(safe);
+        }
+
+        internal static Rect MobilePortraitArea(Rect safe, int width, int height)
+        {
+            // Some phones report the full display even at rounded corners.
+            // Keep larger OS insets, and move the hit target and badges together.
+            if (safe.width <= 0f || safe.height <= 0f)
+                safe = new Rect(0, 0, width, height);
+            float margin = Mathf.Min(width, height) * .03f;
+            safe.xMax = Mathf.Clamp(width - margin, safe.xMin, safe.xMax);
+            safe.yMax = Mathf.Clamp(height - margin, safe.yMin, safe.yMax);
+            return safe;
+        }
 
         internal void UpdateLayout(Rect safe)
         {

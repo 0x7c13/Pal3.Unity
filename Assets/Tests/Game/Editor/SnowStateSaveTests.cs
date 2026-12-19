@@ -38,8 +38,9 @@ namespace Pal3.Game.Tests
             }
 
             string original = File.ReadAllText(files.Store.GetSlotPath(1));
-            string altered = original.Replace("\"Money\": 731", "\"Money\": 732");
-            Assert.That(altered, Is.Not.EqualTo(original));
+            var alteredPayload = ReadEnvelope(files.Store.GetSlotPath(1));
+            alteredPayload["Money"] = 732;
+            string altered = original[..(original.IndexOf('\n') + 1)] + alteredPayload.ToString(Formatting.None);
             File.WriteAllText(files.Store.GetSlotPath(3), altered, new UTF8Encoding(false));
             Assert.That(new SaveSlotStore(files.Root).Read(3, IsVariant).Snapshot, Is.Null,
                 "A valid snow property cannot bypass a mismatched raw payload checksum.");

@@ -466,7 +466,7 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SavePointApproachActualScnOrderCanRejectSpaceDespiteANearbyPoint()
+        public IEnumerator SavePointApproachLaterDistantObjectUsesTheVariantRangeRule()
         {
             yield return BootAndEnter();
 #if PAL3
@@ -495,14 +495,29 @@ namespace Pal3.Game.Tests
             Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "IsPlayerActorInsideJumpableArea"), Is.False);
             // Keep every real SCN object/NPC in place. A later eligible authored
             // object makes native lastD exceed the range despite this near point.
+            var gameplay = Get<PlayerGamePlayManager>();
+            object[] selection = { null };
+            Assert.That(Call(gameplay, "TrySelectNativeSpaceSavingPoint", selection), Is.True);
+            var candidates = (System.Collections.Generic.List<SavingPointInteractionRules.SpaceCandidate>)Field(gameplay, "_nativeSpaceCandidates");
+            var (nearest, selectedDistance, lastDistance) = SavingPointInteractionRules.FindNativeSpaceCandidate(
+                candidates, player.Transform.Position, player.Transform.Forward, 0);
+            Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(selectedDistance), Is.True);
+            Assert.That(candidates[nearest].Info.Id, Is.EqualTo(pointId));
+            Assert.That(SavingPointInteractionRules.PassesSavingPointSpaceRange(lastDistance), Is.False);
             Keyboard keyboard = Keyboard.current ?? CreateTestDevice<Keyboard>();
             InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
             yield return null;
             InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+#if PAL3
+            Assert.That(selection[0], Is.Null);
             yield return null;
             Assert.That(Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.False);
             Assert.That(Get<MainMenu>().IsOpen, Is.False);
             Assert.That(point.IsInteracting, Is.False);
+#elif PAL3A
+            Assert.That(selection[0], Is.SameAs(point));
+            yield return Wait(() => Get<MainMenu>().IsOpen, "M05/1 must use the selected nearby point's own distance.");
+#endif
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -722,8 +737,8 @@ namespace Pal3.Game.Tests
             object[] selection = { null };
             bool spaceContext = (bool)Call(gameplay, "TrySelectNativeSpaceSavingPoint", selection);
             var candidates = (System.Collections.Generic.List<SavingPointInteractionRules.SpaceCandidate>)Field(gameplay, "_nativeSpaceCandidates");
-            int nearest = SavingPointInteractionRules.FindNativeSpaceCandidate(candidates, player.Transform.Position,
-                player.Transform.Forward, layer, out float lastSquared);
+            var (nearest, _, lastSquared) = SavingPointInteractionRules.FindNativeSpaceCandidate(
+                candidates, player.Transform.Position, player.Transform.Forward, layer);
             int nearestId = nearest < 0 ? -1 : candidates[nearest].Info.Id;
             bool lastGate = SavingPointInteractionRules.PassesSavingPointSpaceRange(lastSquared);
             object actor = Call(gameplay, "SelectNativeInteractionActor", new object[] { ray });

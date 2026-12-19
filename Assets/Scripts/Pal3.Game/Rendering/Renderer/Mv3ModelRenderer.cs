@@ -126,6 +126,18 @@ namespace Pal3.Game.Rendering.Renderer
 
         public float AnimationTimeScale => _animationTimeScale;
 
+        internal Vector3? GetInitialTagPosition(string name)
+        {
+            if (!IsInitialized || _tagNodesInfo == null)
+                return null;
+            foreach (var tag in _tagNodesInfo)
+            {
+                if (tag.TagFrames is { Length: > 0 } && string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase))
+                    return tag.TagFrames[0].GameBoxPosition.ToUnityPosition();
+            }
+            return null;
+        }
+
         public void SetAnimationTimeScale(float timeScale)
         {
             _animationTimeScale = float.IsFinite(timeScale) && timeScale >= 0f ? timeScale : 1f;

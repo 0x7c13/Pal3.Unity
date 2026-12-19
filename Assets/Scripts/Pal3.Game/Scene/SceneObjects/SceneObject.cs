@@ -201,14 +201,13 @@ namespace Pal3.Game.Scene.SceneObjects
                 const float roll = 0f;
 #elif PAL3A
                 float roll = _objectInfo.GameBoxZRotation;
-                // The two fixed Q04 crossings slope along local X. Reflecting X
-                // reverses the deck roll. The separately scripted floating bridge
-                // in WN shares the mesh but has a different placement and motion.
+                // The Q04 bridge decks slope along local X. Reflecting X reverses
+                // their roll, including both ends of the inner city crossing.
                 if (roll != 0f && _objectInfo.Type == SceneObjectType.General &&
-                    string.Equals(SceneInfo.CityName, "q04", StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase) &&
-                    ((_objectInfo.Id == 7 && string.Equals(SceneInfo.SceneName, "wb", StringComparison.OrdinalIgnoreCase)) ||
-                     (_objectInfo.Id == 25 && string.Equals(SceneInfo.SceneName, "wn", StringComparison.OrdinalIgnoreCase))))
+                    ((_objectInfo.Id == 7 && SceneInfo.Is("q04", "wb")) ||
+                     (_objectInfo.Id is 18 or 25 && SceneInfo.Is("q04", "wn")) ||
+                     (_objectInfo.Id == 10 && SceneInfo.Is("q04", "n"))))
                     roll = -roll;
 #endif
                 return new GameBoxVector3(_objectInfo.GameBoxXRotation, _objectInfo.GameBoxYRotation, roll).ToUnityQuaternion();

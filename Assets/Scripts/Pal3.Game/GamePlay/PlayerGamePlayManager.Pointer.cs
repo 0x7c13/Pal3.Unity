@@ -167,6 +167,10 @@ namespace Pal3.Game.GamePlay
                 return scene.GetTilemap().GetStaticObjectLayer(target.GetGameEntity().Transform.Position, info.LayerIndex) == layer &&
                     target.IsDirectlyInteractable(0);
 #elif PAL3A
+            // Filter both the initial pick and every approach update. A lever
+            // behind the wall is within the generic pointer search radius.
+            if (target is ElementSwitchObject wall && !wall.CanReachFrom(_playerActorGameEntity.Transform.Position))
+                return false;
             if (target is RareChestObject { UsesNativeChest: true })
                 return target.TryFindNativeChestApproach(scene, _playerActorGameEntity, out _);
             if (target is ChestObject { UsesNativeChest: true })
@@ -225,8 +229,10 @@ namespace Pal3.Game.GamePlay
             return entrances is { Count: > 0 };
         }
 
-        private static Bounds PointerInteractionBounds(SceneObject target)
+        internal static Bounds PointerInteractionBounds(SceneObject target)
         {
+            if (target is CollectableObject pickup)
+                return pickup.GetInteractionBounds();
             var info = target.ObjectInfo;
             if (info.Type != SceneObjectType.VirtualInvestigationTrigger
 #if PAL3
@@ -241,9 +247,9 @@ namespace Pal3.Game.GamePlay
             return bounds;
         }
 
-        // Cap the path search at the longest direct reach (climbables and the wish pool).
+        // Default search radius for climbables and the wish pool.
         // Each object still enforces its own, often smaller, range before interaction.
-        private const float MaximumObjectReach = 5f;
+        private const float DefaultObjectReach = 5f;
 
         private IEnumerator ApproachObjectFromPointerAsync(SceneObject target, List<Vector2Int> entrances = null)
         {
@@ -300,8 +306,11 @@ namespace Pal3.Game.GamePlay
                 {
                     bool reached = false;
                     Vector3 center = _playerActorActionController.GetRendererBounds().center;
+                    float reach = target is CollectableObject pickup
+                        ? Mathf.Max(DefaultObjectReach, pickup.InteractionReach)
+                        : DefaultObjectReach;
                     yield return movement.ApproachFromPointerAsync(PointerInteractionBounds(target).ClosestPoint(center), null,
-                        MaximumObjectReach, owner, IsCurrent, CanInteract, value => reached = value, target.ObjectInfo.Id);
+                        reach, owner, IsCurrent, CanInteract, value => reached = value, target.ObjectInfo.Id);
                     if (!reached || !CanInteract())
                         yield break;
                 }
