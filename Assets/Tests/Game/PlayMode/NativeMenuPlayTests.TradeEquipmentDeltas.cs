@@ -87,6 +87,12 @@ namespace Pal3.Game.Tests
                         var labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>();
                         if (selected == stronger)
                         {
+                            var armor = clothes.Last();
+                            string defense = $"防+{armor.AttributeImpacts[ActorAttributeType.Defense].Value}";
+                            Assert.That(labels.Single(label => label.name == "Item desc").text, Does.Contain(defense));
+                            string stats = labels.SingleOrDefault(label => label.name == "Item stats")?.text ?? string.Empty;
+                            Assert.That(stats, Is.EqualTo(armor.AncientValue > 0 ? $"古值{armor.AncientValue}" : string.Empty));
+
                             int expected = progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, selected)[(int)ActorAttributeType.Defense]
                                 - beforeAttributes[(int)ActorAttributeType.Defense];
                             Assert.That(expected, Is.GreaterThan(0));

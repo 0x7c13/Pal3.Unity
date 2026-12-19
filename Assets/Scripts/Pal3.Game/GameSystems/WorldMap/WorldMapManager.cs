@@ -14,6 +14,7 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Scn;
     using Core.Utilities;
     using Data;
     using Engine.Services;
@@ -121,6 +122,73 @@ namespace Pal3.Game.GameSystems.WorldMap
             return player == null || (player.IsPlayerInputEnabled() && player.IsPlayerActorControlEnabled());
         }
 
+        private static string ManualFlightRestriction(ScnSceneInfo info)
+        {
+#if PAL3
+            return info.IsCity("Q14") ? "鬼界外围不能御剑飞行" : null;
+#elif PAL3A
+            // BigMap 106 and 109 have no return route. Q11 is only entered from Q06 script 2011.
+            if (info.IsCity("Q04"))
+                return "里蜀山不能御剑飞行";
+            if (info.IsCity("Q06"))
+                return "京城不能御剑飞行";
+            if (info.IsCity("Q11"))
+                return "此处不能御剑飞行";
+
+            // Q02/1123, Q07/1033 and Q10/1050 prohibit leaving at night.
+            // Q02/Y is the daytime terrace. Its night variant is YY.
+            if ((info.IsCity("Q02") || info.IsCity("Q07") || info.IsCity("Q10")) &&
+                info.SceneName.Length > 1 && info.SceneName.EndsWith("y", StringComparison.OrdinalIgnoreCase))
+                return "夜间不能御剑离开此地";
+
+            // Q02/1008 shares the temple interior between day and night.
+            if (info.Is("Q02", "QN03") && StoryStage is >= 20900 and < 21200 or >= 60400 and < 61100
+                or >= 71500 and < 71600 or >= 100400 and < 100700)
+                return "夜间不能御剑离开此地";
+
+            // Q03/6002 leaves the exit inactive until the meeting in Q03/2001.
+            if (info.IsCity("Q03") && StoryStage is >= 30700 and < 30900)
+                return "暂时不能离开绿萝山";
+
+            // Match the temporary exit locks in Q05/1501 and Q08/1401–1402.
+            if (info.IsCity("Q05") && StoryStage is >= 50600 and < 60100)
+                return "胜州诸事未了，暂时不能离开";
+            if (info.IsCity("Q08") && StoryStage is >= 90700 and < 91000)
+                return "救温慧要紧，暂时不能离开军营";
+
+            return null;
+#endif
+        }
+
+#if PAL3A
+        private static int StoryStage =>
+            ServiceLocator.Instance.Get<IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId);
+
+        // A shortcut bypasses the route to the exit as well as script 1501.
+        // Apply the same region changes only on entry, never in a capability query.
+        private void ApplyManualDepartureRegions(ScnSceneInfo info)
+        {
+            if (info.IsCity("Q10"))
+            {
+                Execute(new WorldMapEnableRegionCommand(14, 2));
+            }
+            else if ((info.IsCity("Q05") && StoryStage == 60100) ||
+                (info.IsCity("Q02") && StoryStage == 180500))
+            {
+                // Q02/6027 normally hides both destinations on entering the rear mountain.
+                Execute(new WorldMapEnableRegionCommand(0, 0));
+                Execute(new WorldMapEnableRegionCommand(1, 0));
+            }
+            else if (info.IsCity("Q02") && StoryStage >= 21200)
+            {
+                Execute(new WorldMapEnableRegionCommand(0, 2));
+                Execute(new WorldMapEnableRegionCommand(1, 2));
+                Execute(new WorldMapEnableRegionCommand(2, 2));
+                Execute(new WorldMapEnableRegionCommand(4, 2));
+            }
+        }
+#endif
+
         internal bool CanTravelFromCurrentScene(bool notify = true) => CanTravelFromCurrentScene(out _, notify);
 
         internal bool CanTravelFromCurrentScene(out bool restrictedByScene, bool notify)
@@ -131,39 +199,39 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return false;
 
             var info = scene.GetSceneInfo();
-            restrictedByScene = info.SceneType == SceneType.Maze;
-#if PAL3
-            bool inGhostCity = info.IsCity("Q14");
-            restrictedByScene |= inGhostCity;
-#endif
+            string blockedMessage = ManualFlightRestriction(info);
+            restrictedByScene = info.SceneType == SceneType.Maze || blockedMessage != null;
             if (!HasPlayerMapControl() || _gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
                 return false;
 #if PAL3
             if (!ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().SwordSkillEnabled)
                 return false;
-            if (inGhostCity)
-            {
-                if (notify)
-                    Pal3.Instance.Execute(new UIDisplayNoteCommand("鬼界外围不能御剑飞行"));
-                return false;
-            }
 #endif
-            return true;
+            if (blockedMessage != null && notify)
+                Pal3.Instance.Execute(new UIDisplayNoteCommand(blockedMessage));
+            return blockedMessage == null;
         }
 
         internal bool TryOpenForPlayer()
         {
             if (_gameStateManager.GetCurrentState() != GameState.Gameplay || !CanTravelFromCurrentScene())
                 return false;
-            Show();
+            Show(_sceneManager.GetCurrentScene().GetSceneInfo());
             return _isVisible;
         }
 
-        private void Show()
+        private void Show(ScnSceneInfo? manualDeparture = null)
         {
             if (_isVisible)
                 return;
-            if (_regionEnablementInfo.Count == 0)
+            bool unlocked = _regionEnablementInfo.Count > 0;
+#if PAL3A
+            // Q02/2022 unlocks the exit after Wen Hui's dialogue. The first
+            // regions are populated by 1501 only when the player actually departs.
+            if (!unlocked && manualDeparture is { } departure && departure.IsCity("Q02"))
+                unlocked = StoryStage == 30101;
+#endif
+            if (!unlocked)
             {
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("大地图尚未开启"));
                 return;
@@ -180,6 +248,9 @@ namespace Pal3.Game.GameSystems.WorldMap
 #if PAL3
                 _restoreMapNavigation = _inputManager.ReserveUiRightStick(_eventSystem);
 #elif PAL3A
+                if (manualDeparture.HasValue)
+                    ApplyManualDepartureRegions(manualDeparture.Value);
+
                 // 0x44F2E4 resets the blink on open. 0x44F2A1 tests each enabled region,
                 // independently of whether it was marked new by a script.
                 _newRegions.Clear();

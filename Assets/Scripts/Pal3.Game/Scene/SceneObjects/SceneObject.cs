@@ -613,6 +613,24 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal bool CanCollectReward => IsActivated && !RewardCollected && ObjectInfo.Times != 0;
 
+#if PAL3
+        // Ground items and small chests both grant one item from parameter zero.
+        protected bool CheckPickupCapacity()
+        {
+            int itemId = ObjectInfo.Parameters[0];
+            if (itemId == 0)
+                return true;
+
+            var inventory = ServiceLocator.Instance.Get<GameSystems.Inventory.InventoryManager>();
+            if (inventory.GetGrantCapacity(itemId) > 0)
+                return true;
+
+            if (inventory.TryGetItemInfo(itemId, out var item))
+                Pal3.Instance.Execute(new UIDisplayHeadMessageCommand($"{item.Name}已达持有上限"));
+            return false;
+        }
+#endif
+
         // Type 24 and PAL3 type 41 clear Info.active directly, not via
         // script command 85. Preserve both the script flag and native Times.
         protected bool TryCollectReward()

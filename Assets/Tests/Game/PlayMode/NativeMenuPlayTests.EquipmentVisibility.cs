@@ -137,6 +137,207 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentDescriptionSeparatesWornBonusesFromReplacementChanges()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            var items = Get<GameResourceProvider>().GetGameItemInfos();
+#if PAL3
+            const int charm = 8127;
+            const int pendant = 8123;
+#elif PAL3A
+            const int charm = 8125;
+            const int pendant = 8121;
+#endif
+            Assert.That(inventory.TryAdd(charm, 1), Is.True);
+            Assert.That(inventory.TryAdd(pendant, 1), Is.True);
+            Assert.That(progress.TryEquip(0, EquipmentSlot.Accessory2, charm), Is.True);
+            menu.ShowMenu();
+            menu.ShowNativeEquipment((PlayerActorId)0, EquipmentSlot.Accessory2, selected: pendant);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Is.EqualTo(items[pendant].Description.Trim().Replace('$', '\n')));
+            Assert.That(NativeLabel("TopWu"), Does.Contain("(-10)"));
+            Assert.That(NativeLabel("TopSu"), Does.Contain("(-1)"));
+
+            yield return Activate(NamedRow("EquipSlot 饰品二"), "mouse");
+            Assert.That(NativeLabel("EquipDetailName"), Is.EqualTo(items[charm].Name));
+            Assert.That(NativeLabel("EquipDetailDesc"), Is.EqualTo(items[charm].Description.Trim().Replace('$', '\n')));
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentDescriptionShowsMissingEffectsAndActualWeaponStats()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            var items = Get<GameResourceProvider>().GetGameItemInfos();
+#if PAL3
+            const int pearl = 8152;
+            const int weapon = 82206;
+            const string weaponStats = "火 武+60";
+#elif PAL3A
+            const int pearl = 8158;
+            const int weapon = 82312;
+            const string weaponStats = "火 武+125";
+#endif
+            var actor = items[weapon].ApplicableActors.Single();
+            var team = Get<TeamManager>();
+            if (!team.IsActorInTeam(actor))
+            {
+                team.AddActor(actor);
+            }
+
+            Assert.That(inventory.TryAdd(pearl, 1), Is.True);
+            Assert.That(inventory.TryAdd(weapon, 1), Is.True);
+            menu.ShowMenu();
+            menu.ShowNativeEquipment(actor, EquipmentSlot.Accessory2, selected: pearl);
+            yield return null;
+            string pearlText = NativeLabel("EquipDetailDesc");
+            Assert.That(pearlText, Does.Contain("暴击伤害+10%").And.Contain("特技成功率+10%"));
+            Assert.That(pearlText.IndexOf("避毒", StringComparison.Ordinal), Is.GreaterThanOrEqualTo(0));
+            Assert.That(pearlText.LastIndexOf("避毒", StringComparison.Ordinal), Is.EqualTo(pearlText.IndexOf("避毒", StringComparison.Ordinal)));
+            Assert.That(progress.TryEquip((int)actor, EquipmentSlot.Accessory2, pearl), Is.True);
+            menu.ShowNativeEquipment(actor, EquipmentSlot.Accessory2, inspectEquipped: true);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain("暴击伤害+10%"));
+
+            menu.ShowNativeEquipment(actor, EquipmentSlot.Weapon, selected: weapon);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain(weaponStats).And.Contain("连击×2"));
+
+#if PAL3
+            const int crossbow = 82104;
+            team.AddActor(PlayerActorId.LongKui);
+            Assert.That(inventory.TryAdd(crossbow, 1), Is.True);
+            menu.ShowNativeEquipment(PlayerActorId.LongKui, EquipmentSlot.Weapon, selected: crossbow);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Is.EqualTo(items[crossbow].Description.Trim().Replace('$', '\n')));
+
+            const int sword = 6603;
+            progress.SetMagicSwordCultivation(new global::Pal3.Battle.BattleMagicSword { AttackBonus = 73 }.Capture());
+            Assert.That(inventory.TryAdd(sword, 1), Is.True);
+            menu.ShowNativeEquipment(PlayerActorId.JingTian, EquipmentSlot.Weapon, selected: sword);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain("武+73"));
+#elif PAL3A
+            Assert.That(inventory.TryAdd(8159, 1), Is.True);
+            menu.ShowNativeEquipment(actor, EquipmentSlot.Accessory2, selected: 8159);
+            yield return null;
+            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain("暴击伤害+20%").And.Contain("每回合气、神恢复5%").And.Contain("经验+5%"));
+#endif
+
+            menu.HideMenu();
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentDescriptionShowsBothSpCapacityAndRecovery()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            var items = Get<GameResourceProvider>().GetGameItemInfos();
+            var team = Get<TeamManager>();
+            menu.ShowMenu();
+            foreach (var (id, slot, bonus) in new[]
+            {
+                (80005, EquipmentSlot.Hat, 2),
+                (83009, EquipmentSlot.Shoes, 4),
+                (84024, EquipmentSlot.Clothing, 4),
+                (84122, EquipmentSlot.Clothing, 4)
+            })
+            {
+                var wearer = items[id].ApplicableActors.First();
+                if (!team.IsActorInTeam(wearer))
+                {
+                    team.AddActor(wearer);
+                }
+
+                int actor = (int)wearer;
+                Assert.That(progress.TryEquip(actor, slot, 0), Is.True);
+                int before = progress.GetMaximumAttributes(actor)[1];
+                Assert.That(inventory.TryAdd(id, 1), Is.True);
+                Assert.That(progress.TryEquip(actor, slot, id), Is.True);
+                Assert.That(progress.GetMaximumAttributes(actor)[1], Is.EqualTo(before + bonus));
+                menu.ShowNativeEquipment(wearer, slot, inspectEquipped: true);
+                yield return null;
+                string description = NativeLabel("EquipDetailDesc");
+                Assert.That(description, Does.Contain($"气上限+{bonus}").And.Contain($"气恢复{bonus}%"), items[id].Name);
+
+                PreviewEntry(EquipmentActionButton("卸下"), pointer: true);
+                Assert.That(NativeLabel("EquipDetailDesc"), Does.EndWith($"卸下上限变化：气-{bonus}"), items[id].Name);
+                Assert.That(progress.GetMaximumAttributes(actor)[1], Is.EqualTo(before + bonus));
+
+                Assert.That(progress.TryEquip(actor, slot, 0), Is.True);
+                menu.ShowNativeEquipment(wearer, slot, selected: id);
+                yield return null;
+                Assert.That(NativeLabel("EquipDetailDesc"), Is.EqualTo(description), items[id].Name);
+            }
+
+            menu.HideMenu();
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentDescriptionOnlyListsActiveBattleEffects()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            var items = Get<GameResourceProvider>().GetGameItemInfos();
+            var team = Get<TeamManager>();
+            menu.ShowMenu();
+            foreach (var (id, stats) in new[]
+            {
+#if PAL3
+                (8110, "4%概率反弹"),
+                (8114, "10%概率隐身"),
+                (8130, "5%概率尝试偷窃"),
+                (8133, "使用药品恢复量+10%"),
+                (8134, "经验+15%\n战后金钱+5% 战斗中使用药品恢复量+10%"),
+                (82001, "水 武+10"),
+                (82007, "风 武+80 风毒"),
+                (82213, "土 武+120\n连击×2"),
+#elif PAL3A
+                (8108, "4%概率反弹"),
+                (8114, "爆击+10%"),
+                (8128, "5%概率尝试偷窃"),
+                (8131, "使用药品恢复量+10%"),
+                (8132, "经验+15%\n战后金钱+5% 战斗中使用药品恢复量+10%"),
+                (8146, "雷 防+5"),
+                (8148, "水 武+5 防+15"),
+                (82102, "水 武+10\n连击×2"),
+                (82104, "火 武+60\n连击×2"),
+                (82211, "风 武+105 风毒"),
+                (82213, "土 武+160"),
+                (82311, "土 武+95\n连击×2"),
+                (82510, "雷 武+105"),
+#endif
+            })
+            {
+                var item = items[id];
+                var wearer = item.ApplicableActors.First();
+                if (!team.IsActorInTeam(wearer))
+                {
+                    team.AddActor(wearer);
+                }
+
+                Assert.That(inventory.TryAdd(id, 1), Is.True);
+                var slot = item.Type == ItemType.Weapon ? EquipmentSlot.Weapon : EquipmentSlot.Accessory2;
+                menu.ShowNativeEquipment(wearer, slot, selected: id);
+                yield return null;
+                Assert.That(NativeLabel("EquipDetailDesc"), Does.EndWith(stats), item.Name);
+            }
+
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator EquippedSlotInspectionShowsWornItemWithoutSelectingOrConsumingCandidates()
         {
             yield return BootAndEnter();
