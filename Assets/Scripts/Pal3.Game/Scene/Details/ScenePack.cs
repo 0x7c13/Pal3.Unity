@@ -107,9 +107,13 @@ namespace Pal3.Game.Scene.Details
             return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
+        // Keep a stable snapshot while an installer atomically replaces or removes the path.
+        private static FileStream OpenSnapshot(string path) =>
+            new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
         internal static string FileDigest(string path)
         {
-            using var stream = File.OpenRead(path);
+            using var stream = OpenSnapshot(path);
             return FileDigest(stream);
         }
 
@@ -125,7 +129,7 @@ namespace Pal3.Game.Scene.Details
 
         internal static byte[] ReadFile(string path, int limit = MaximumBytes)
         {
-            using var stream = File.OpenRead(path);
+            using var stream = OpenSnapshot(path);
             if (stream.Length <= 0 || stream.Length > limit)
             {
                 throw new InvalidDataException("文件大小超出限制");

@@ -141,7 +141,7 @@ namespace Pal3.Game.Scene.Details
         // Hash and decode on the same handle. Large baked tables stay on disk until a scene requests them.
         internal static ScenePack ReadRevision(string path, string hash, SceneCatalog catalog, ScenePack verified = null)
         {
-            using var stream = File.OpenRead(path);
+            using var stream = OpenSnapshot(path);
             if (FileDigest(stream) != hash)
             {
                 throw new InvalidDataException("已安装的增强包校验失败");
@@ -156,7 +156,7 @@ namespace Pal3.Game.Scene.Details
 
         internal static Info Inspect(string path, string id, SceneCatalog catalog)
         {
-            using var stream = File.OpenRead(path);
+            using var stream = OpenSnapshot(path);
             if (stream.Length <= 0 || stream.Length > MaximumBytes)
             {
                 throw new InvalidDataException("文件大小超出限制");
@@ -288,7 +288,7 @@ namespace Pal3.Game.Scene.Details
             {
                 foreach (var item in entries)
                 {
-                    pack._supported &= catalog.Contains(Text(item["target"]));
+                    pack._supported &= catalog.Supports(Text(item["target"]), Text(item["mode"], "replace"));
                 }
                 return pack;
             }

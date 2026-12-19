@@ -32,9 +32,13 @@ namespace Pal3.Game.Tests
             Assert.IsFalse(Probe.Supports("merge"));
         }
 
-        private static byte[] ProbePackage(string id, int version = 1, string requires = null, JObject scope = null)
+        private static byte[] ProbePackage(string id, int version = 1, string requires = null, JObject scope = null, string mode = null)
         {
             var entry = new JObject { ["target"] = Probe.Target, ["value"] = new JObject() };
+            if (mode != null)
+            {
+                entry["mode"] = mode;
+            }
             if (scope != null)
             {
                 entry["scope"] = scope;
@@ -151,8 +155,11 @@ namespace Pal3.Game.Tests
                 Assert.Throws<InvalidOperationException>(() => beta.PrepareImport(betaBytes, ScenePackTarget.Suffix));
                 Assert.Throws<InvalidOperationException>(() => beta.Install(ProbePackage("official", 100)));
                 Assert.Throws<InvalidOperationException>(() => beta.Uninstall(target));
+                var preview = ScenePack.Parse(betaBytes, catalog: TestCatalog);
+                Assert.Throws<InvalidOperationException>(() => beta.Active(preview).ToArray());
                 beta.MoveBefore(other, target);
                 beta.SetEnabled(target, true);
+                Assert.Throws<InvalidOperationException>(() => beta.Active(preview).ToArray());
                 beta.PreloadAsync(default).GetAwaiter().GetResult();
                 Assert.Zero(reads);
                 Assert.AreEqual(3, beta.Active().Last().Version.Build);
@@ -341,6 +348,63 @@ namespace Pal3.Game.Tests
                 Assert.AreEqual(2, store.Read(target).Version.Build);
                 Assert.AreEqual(1, Directory.GetFiles(root, "*.pal3pack", SearchOption.AllDirectories).Length);
                 Assert.IsEmpty(Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [TestCase("add")]
+        [TestCase("merge")]
+        public void ScenePackInspectionChecksModeWithoutDecoding(string mode)
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var handler = new SceneCapability(Probe.Target, true, Probe.Decode, merge: true, append: true);
+                var previous = new ScenePackStore(root, new SceneCatalog(new[] { handler }));
+                var target = previous.Install(ProbePackage("feature", mode: mode)).Target;
+                var current = new ScenePackStore(root, TestCatalog);
+                Assert.IsFalse(current.Inspect(target).Supported);
+                Assert.Throws<InvalidDataException>(() => current.Read(target));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void ScenePackUninstallWhilePreloadHasAnOpenRevision()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var pack = new ScenePackStore(root, TestCatalog).Install(ProbePackage("loading"));
+                using var reading = new System.Threading.ManualResetEventSlim();
+                using var resume = new System.Threading.ManualResetEventSlim();
+                var handler = new SceneCapability(Probe.Target, true, (p, rule, path, data, read) =>
+                {
+                    reading.Set();
+                    resume.Wait(TimeSpan.FromSeconds(10));
+                });
+                var store = new ScenePackStore(root, new SceneCatalog(new[] { handler }));
+                var task = store.PreloadAsync(default);
+                try
+                {
+                    Assert.IsTrue(reading.Wait(TimeSpan.FromSeconds(5)));
+                    store.Uninstall(pack.Target);
+                }
+                finally
+                {
+                    resume.Set();
+                    task.GetAwaiter().GetResult();
+                }
+                Assert.IsFalse(File.Exists(pack.InstalledPath));
+                Assert.IsNull(store.Read(pack.Target));
             }
             finally
             {

@@ -408,6 +408,10 @@ namespace Pal3.Game.Scene.Details
 
         internal IEnumerable<ScenePack> Active(ScenePack preview = null)
         {
+            if (preview != null)
+            {
+                RequireUserPack(preview.Target);
+            }
             List<(string Id, bool Enabled)> rows;
             try
             {

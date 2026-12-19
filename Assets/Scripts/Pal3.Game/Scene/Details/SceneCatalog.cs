@@ -63,6 +63,9 @@ namespace Pal3.Game.Scene.Details
 
         internal bool Contains(string target) => _handlers.ContainsKey(target);
 
+        internal bool Supports(string target, string mode) =>
+            _handlers.TryGetValue(target, out var handler) && handler.Supports(mode);
+
         internal SceneCapability Resolve(string target) => _handlers.TryGetValue(target, out var handler)
             ? handler : throw new NotSupportedException("当前构建不支持场景目标 " + target);
     }
