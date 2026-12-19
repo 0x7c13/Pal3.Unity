@@ -5,6 +5,7 @@
 
 namespace Pal3.Game.Tests
 {
+    using System;
     using System.Collections;
     using System.Linq;
     using BattleEditor;
@@ -671,17 +672,29 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
                 yield return Activate(ButtonFor("画面"), "touch");
-                yield return Activate(ButtonFor("光影与特效"), "pad");
+                yield return Activate(ButtonFor("视觉效果"), "pad");
                 settings.ToonRendering = true;
                 Call(menu, "ShowNativeSettings");
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "关闭" : "开启")), "mouse");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
-                yield return Activate(ButtonFor("卡通与实时光影：开启"), "pad");
+                AssertVisibleControlsFit(View(), "视觉效果");
+                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
+                string[] effects = { "环境光遮蔽", "火光投影", "泛光" };
+                bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
+                    .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
+                Assert.That(effects.All(HasEffect), Is.True);
+                Assert.That(HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
+                yield return Activate(ButtonFor("画面效果：增强版"), "pad");
                 Assert.That(settings.ToonRendering, Is.False);
-                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "环境光遮蔽：" + (settings.ToonContactShadows ? "开启" : "关闭")).interactable, Is.False);
+                Assert.That(effects.Any(HasEffect), Is.False);
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
+                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Original");
+                yield return Activate(ButtonFor("画面效果：原版"), "touch");
+                Assert.That(settings.ToonRendering, Is.True);
+                Assert.That(effects.All(HasEffect), Is.True);
+                Assert.That(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")).interactable, Is.True);
                 yield return Activate(ButtonFor("显示与清晰度"), "pad");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");
                 yield return Activate(ButtonFor("声音"), "touch");

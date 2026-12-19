@@ -88,9 +88,11 @@ namespace Pal3.Game.Settings
         private void ApplyShadowAtlasBudget()
         {
             // Each point light needs six tiles at the tier selected by ToonLighting.CreateFireFill.
-            int tilesPerAxis = Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Sqrt(_gameSettings.ToonFireShadowBudget * 6)));
+            int tilesPerAxis = Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Sqrt(_gameSettings.ActiveFireShadowBudget * 6)));
             int requiredResolution = tilesPerAxis * _pipeline.additionalLightsShadowResolutionTierMedium;
-            _pipeline.additionalLightsShadowmapResolution = Math.Max(_originalAdditionalShadowAtlasResolution, requiredResolution);
+            int resolution = Math.Max(_originalAdditionalShadowAtlasResolution, requiredResolution);
+            if (_pipeline.additionalLightsShadowmapResolution != resolution)
+                _pipeline.additionalLightsShadowmapResolution = resolution;
         }
 
         public void Dispose()
@@ -171,7 +173,10 @@ namespace Pal3.Game.Settings
             {
                 Upscaling.Invalidate();
             }
-            else if (command.SettingName == nameof(_gameSettings.ToonFireShadowBudget))
+            else if (command.SettingName is nameof(GameSettings.ToonFireShadowBudget) or nameof(GameSettings.ToonFireShadows)
+                or nameof(GameSettings.ToonRealtimeShadows) or nameof(GameSettings.ToonFireLighting)
+                or nameof(GameSettings.ToonShadowStrength) or nameof(GameSettings.ToonFireIntensityScale)
+                or nameof(GameSettings.ToonFireRangeScale))
             {
                 ApplyShadowAtlasBudget();
             }

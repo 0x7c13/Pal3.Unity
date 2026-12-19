@@ -1808,7 +1808,7 @@ namespace Pal3.Game.Tests
                     float preview = slider.value;
                     SendContact(touch, 11, new Vector2(12, 12), UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
-                    Vector2 other = MenuButtonCenter(ButtonFor("光影与特效"));
+                    Vector2 other = MenuButtonCenter(ButtonFor("视觉效果"));
                     SendContact(touch, 12, point, UnityEngine.InputSystem.TouchPhase.Ended);
                     SendContact(touch, 13, other, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;

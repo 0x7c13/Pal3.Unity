@@ -43,7 +43,7 @@ namespace Pal3.Game.Tests
                 settings.ToonRealtimeShadows = false;
                 settings.ToonContactShadows = false;
                 settings.ToonBakedShadows = false;
-                settings.ToonCharacterLighting = false;
+                settings.ToonCharacterLightingStrength = 0f;
                 settings.AntiAliasing = 0;
                 preview.ApplyRuntimeSettings(settings);
                 Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(1));
@@ -54,7 +54,7 @@ namespace Pal3.Game.Tests
                 settings.ToonRealtimeShadows = true;
                 settings.ToonContactShadows = true;
                 settings.ToonBakedShadows = true;
-                settings.ToonCharacterLighting = true;
+                settings.ToonCharacterLightingStrength = .9f;
                 settings.AntiAliasing = 4;
                 preview.ApplyRuntimeSettings(settings);
                 Assert.That(preview.Render(PreviewSize, PreviewSize).antiAliasing, Is.EqualTo(1), "Legacy MSAA preferences must not enable multisampling.");

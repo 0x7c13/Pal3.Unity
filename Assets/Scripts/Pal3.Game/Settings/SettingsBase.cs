@@ -195,22 +195,6 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonContactShadows, value);
         }
 
-        private bool _toonCharacterLighting;
-        public bool ToonCharacterLighting
-        {
-            get => _toonCharacterLighting;
-            internal set => SetBooleanOption(ref _toonCharacterLighting, value);
-        }
-
-        internal const string NightFireBoostSettingsKey = "ToonNightFireLighting";
-
-        private bool _toonNightFireBoost;
-        public bool ToonNightFireBoost
-        {
-            get => _toonNightFireBoost;
-            internal set => SetBooleanOption(ref _toonNightFireBoost, value, settingsKey: NightFireBoostSettingsKey);
-        }
-
         internal const string FireShadowsSettingsKey = "ToonNightFireShadows";
 
         private bool _toonFireShadows;

@@ -41,7 +41,6 @@ namespace Pal3.Game.Dev
         private TextMeshProUGUI _settingsRuntimeLabel;
         private Button _settingsUpscalingButton;
         private float _settingsRow;
-        private readonly bool _settingsInitialToon;
         private readonly Language _settingsInitialLanguage;
         private bool _settingsSaveBrowser;
         private Action _settingsReadReturn;
@@ -52,7 +51,7 @@ namespace Pal3.Game.Dev
         {
             BeginSettingsFrame();
             DrawSettingsCategories();
-            string pending = _settingsInitialToon != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
+            string pending = _gameSettings.EnhancedGraphicsActive != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
                 _gameSettings.HasPendingGameDataFolderChange() ? "部分选项将在重新启动后生效" : "即时生效 · 关闭时保存";
             SettingsText("Settings save status", pending, new Rect(190, 69, 470, 20), 11, SettingsMuted);
             string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
@@ -269,22 +268,26 @@ namespace Pal3.Game.Dev
                 _settingsFocus = "显示与清晰度";
                 ShowNativeSettingsPage();
             }, selected: !_settingsEffects);
-            SettingsButton("光影与特效", new Rect(498, 174, 250, 32), () =>
+            SettingsButton("视觉效果", new Rect(498, 174, 250, 32), () =>
             {
                 _settingsEffects = true;
-                _settingsFocus = "光影与特效";
+                _settingsFocus = "视觉效果";
                 ShowNativeSettingsPage();
             }, selected: _settingsEffects);
             _settingsRow = 214;
             if (_settingsEffects)
             {
-                SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
-                bool enabled = _gameSettings.ToonRendering;
-                SettingsToggle("环境光遮蔽", enabled ? "使用 GTAO 加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
-                SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
-                SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
-                SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);
-                SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
+                float y = SettingsRow("画面效果", "切换原版与增强版后，重启游戏生效");
+                SettingsCycleButton("画面效果", new Rect(574, y + 8, 174, 34),
+                    () => _gameSettings.ToonRendering ? "增强版" : "原版",
+                    () => _gameSettings.ToonRendering = !_gameSettings.ToonRendering, rebuild: true);
+                if (_gameSettings.ToonRendering)
+                {
+                    SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
+                    SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
+                    SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
+                }
+
                 return;
             }
             var upscaling = SettingsUpscaling;

@@ -80,7 +80,6 @@ namespace Pal3.Game.Dev
             EventSystem eventSystem)
         {
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
-            _settingsInitialToon = gameSettings.ToonRendering;
             _settingsInitialLanguage = gameSettings.Language;
             _displaySettings = Requires.IsNotNull(displaySettings, nameof(displaySettings));
             _displaySettings.Changed += RefreshNativeDisplaySettings;

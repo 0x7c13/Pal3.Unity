@@ -355,7 +355,7 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register<IMaterialFactory>(materialFactory);
 
             // Select the material family for the lifetime of this session.
-            IMaterialManager materialManager = new GameMaterialManager(materialFactory, gameSettings.ToonRendering);
+            IMaterialManager materialManager = new GameMaterialManager(materialFactory, gameSettings.EnhancedGraphicsActive);
 
             // Init command related services
             SceCommandTypeResolver sceCommandTypeResolver = new SceCommandTypeResolver();
