@@ -107,12 +107,17 @@ namespace Pal3.Game.Scene.SceneObjects
             Bounds bounds = meshBounds;
             bounds.size += new Vector3(0.6f, 0.2f, 0.6f);
 #if PAL3
-            // Bridge ends fall between the last walkable tile and the mesh.
-            // Extend each end by half a tile along the local span only.
-            if (SceneInfo.Is("m19", "2"))
-                bounds.size += new Vector3(0.6f, 0f, 0f);
-            if (SceneInfo.Is("m24", "3") && ObjectInfo.Id == 18)
-                bounds.size += new Vector3(0f, 0f, 0.6f);
+            // Cover the bank margin along the span only. On the diagonal
+            // Penglai bridge two margin cells meet at the negative X end.
+            if (SceneInfo.Is("m06", "3") && ObjectInfo.Id == 10)
+            {
+                bounds.center += Vector3.left * .6f;
+                bounds.size += Vector3.right * 1.2f;
+            }
+            else if (SceneInfo.Is("m19", "2"))
+                bounds.size += Vector3.right * .6f;
+            else if (SceneInfo.Is("m24", "3") && ObjectInfo.Id == 18)
+                bounds.size += Vector3.forward * 1.2f;
 #endif
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();

@@ -497,6 +497,11 @@ namespace Pal3.Game.GameSystems.Minimap
             int owner = _owners[layer][x + y * _layers[layer].Width];
             if (owner == EmptyOwner || !_snapshots[owner].Active)
                 return staticPassable;
+            // Reserve the landing as soon as a drop starts moving. The
+            // native cango flag only flips at the end of its descent.
+            if (_snapshots[owner].InteractionCount > 0 &&
+                _observedObjects?[owner] is RoadElevatorOrBlockerObject { IsPanguDrop: true, HasNativeRoadActions: true })
+                return false;
             return EvaluateMovementPassability(staticPassable, _snapshots[owner]);
         }
 
@@ -629,6 +634,8 @@ namespace Pal3.Game.GameSystems.Minimap
                         height = Math.Max(height, wrongTile.GameBoxYPosition);
                     break;
                 case 49:
+                    if (_observedObjects?[owner] is RoadElevatorOrBlockerObject { IsPanguDrop: true })
+                        break;
                     if (!state.NonBlocking)
                         return 0;
                     height = state.InteractionCount > 0 && (state.InteractionCount & 1) != 0

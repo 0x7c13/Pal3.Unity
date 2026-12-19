@@ -57,6 +57,18 @@ namespace Pal3.Game.Scene.SceneObjects
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
 #if PAL3A
+            // The four ice clusters share a broad base. Fit the lower
+            // vertices of _c.cvd, not the overhanging tips or the narrow
+            // NAV rows that would shrink the collider to a sliver.
+            if (SceneInfo.Is("m15", "2") && ObjectInfo.Name.Equals("_c.cvd", StringComparison.OrdinalIgnoreCase))
+            {
+                var ice = GetMeshBounds();
+                ice.center = new Vector3(.65f, ice.center.y, -.265f);
+                ice.size = new Vector3(4.5f, ice.size.y, 4.35f);
+                _meshCollider.ClipToBounds(ice);
+                return sceneObjectGameEntity;
+            }
+
             // The tower's broad Bagua panels are solid across the whole
             // base. Fitting them to nearby NAV rows leaves only a thin post.
             if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "5") || SceneInfo.Is("m11", "7"))

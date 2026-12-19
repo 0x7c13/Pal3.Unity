@@ -1317,10 +1317,11 @@ namespace Pal3.Game.Scene
             return reachable;
         }
 
-        // Used only by the explicit recovery action. Normal movement must never
-        // relocate a player just because a nearby tile would have more room.
+        // Manual recovery may search the entire layer. A falling obstacle
+        // must only displace an occupant to a nearby safe cell.
         internal bool TryFindRecovery(Vector3 position, int layer, float stepHeight, HashSet<Vector2Int> occupied,
-            Func<Vector3, bool> blocked, Func<Vector2Int, bool> unsafeLanding, out Vector2Int destination, out bool stuck)
+            Func<Vector3, bool> blocked, Func<Vector2Int, bool> unsafeLanding, out Vector2Int destination, out bool stuck,
+            float maxDistance = float.PositiveInfinity)
         {
             destination = default;
             stuck = true;
@@ -1427,6 +1428,7 @@ namespace Pal3.Game.Scene
             }
 
             Vector2Int closest = origin;
+            float limitSquared = maxDistance * maxDistance;
             float best = float.PositiveInfinity;
             // Start at the nearest edge for an off-map save. A solid can
             // also overlap the player's feet but leave this tile's centre free.
@@ -1446,7 +1448,7 @@ namespace Pal3.Game.Scene
                 // Even at the edge of the origin tile the next ring's nearest
                 // centre is at least this far away.
                 float minimum = (radius + .5f) * size;
-                if (best <= minimum * minimum)
+                if (minimum > maxDistance || best <= minimum * minimum)
                     break;
             }
             if (!float.IsFinite(best))
@@ -1455,6 +1457,21 @@ namespace Pal3.Game.Scene
             destination = closest;
             return true;
 
+            // Automatic displacement can cross the new object's footprint,
+            // but must stay on the underlying walkway, even at a bend.
+            bool HasFloorTo(Vector3 world)
+            {
+                var trace = TraceTiles(layer, position, world);
+                while (trace.Cell != trace.Target)
+                {
+                    trace.Advance(out var corner);
+                    if (!Passable(trace.Cell, position.y, size) ||
+                        corner is { } sides && (!Passable(sides.A, position.y, size) || !Passable(sides.B, position.y, size)))
+                        return false;
+                }
+                return true;
+            }
+
             void Consider(Vector2Int cell)
             {
                 if (!Passable(cell, position.y, size) || occupied.Contains(cell))
@@ -1462,8 +1479,8 @@ namespace Pal3.Game.Scene
 
                 var world = GetWorldPosition(cell, layer);
                 float distance = (world - position).sqrMagnitude;
-                if (distance >= best || IsPositionInsidePortalArea(world, layer) ||
-                    blocked(world) || !HasExit(cell, world.y, true) || unsafeLanding(cell))
+                if (distance > limitSquared || distance >= best || IsPositionInsidePortalArea(world, layer) ||
+                    float.IsFinite(maxDistance) && !HasFloorTo(world) || blocked(world) || !HasExit(cell, world.y, true) || unsafeLanding(cell))
                     return;
                 best = distance;
                 closest = cell;

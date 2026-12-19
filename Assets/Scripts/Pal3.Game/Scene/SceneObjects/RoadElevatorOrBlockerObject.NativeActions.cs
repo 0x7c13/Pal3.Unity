@@ -21,6 +21,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private readonly NativeRoadActionTimeline _nativeActions = new();
         private bool _nativeStateKnown = true;
         private bool _nativeCompleted;
+        private bool _deferredClearance;
         private bool _nativeModelCreated;
         private bool _motionInitialized;
         private bool _animationInitialized;
@@ -120,6 +121,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             CancelNativeRoadActions();
             RestoreNativeRoadState(saved);
+            bool settled = FinishInterruptedPanguDrop();
             SetRuntimeMovementPosition(ObjectInfo.GameBoxPosition.ToUnityPosition());
             ownership?.BeginNativeObjectPoseUpdate(scene, ObjectInfo.Id);
             try
@@ -137,11 +139,46 @@ namespace Pal3.Game.Scene.SceneObjects
                     ObjectInfo = updatedInfo2;
                 }
                 UpdateNativeRoadCollisions();
+                if (settled)
+                    PersistNativeRoadState();
             }
             finally
             {
                 ownership?.EndNativeObjectPoseUpdate(scene, ObjectInfo.Id);
             }
+        }
+
+        private bool FinishInterruptedPanguDrop()
+        {
+            // Script 1304 can return control before a slow frame sequence
+            // finishes the fall. The spent trigger cannot restart the queue.
+            if (!IsPanguDrop || !_nativeStateKnown || _nativeCompleted || InteractionCount <= 0)
+                return false;
+
+            // Landing consumes the last use before the splash finishes.
+            // No queued animation survives loading to set the completion flag.
+            if (ObjectInfo.Times == 0)
+            {
+                InteractionState = 0;
+                _nativeCompleted = true;
+                return true;
+            }
+            if (InteractionCount != 1 || ObjectInfo.Times != 1 || !RuntimeNonBlocking || ObjectInfo.ScriptMoved != 0)
+                return false;
+
+            var origin = ScriptMovementRestore.AuthoredPosition;
+            float landingY = origin.Y - MathF.Abs(ObjectInfo.GetParameterValue(2));
+            var info = ObjectInfo;
+            var position = info.GameBoxPosition;
+            if (position.Y < landingY - .001f || position.Y > origin.Y + .001f)
+                return false;
+
+            info.GameBoxPosition = new GameBoxVector3(position.X, landingY, position.Z);
+            ObjectInfo = info;
+            InteractionState = 0;
+            IsInteractableBasedOnTimesCount();
+            _nativeCompleted = true;
+            return true;
         }
 
         internal void EnqueueNativeRoadInteraction(InteractionContext context)
@@ -182,6 +219,42 @@ namespace Pal3.Game.Scene.SceneObjects
                     ? PollNativeLinked : null);
             UpdateNativeRoadCollisions();
             PersistNativeRoadState();
+            if (IsPanguDrop)
+                ClearDropLanding(_actionScene);
+        }
+
+        internal void ClearDropLanding(GameScene scene)
+        {
+            _deferredClearance = false;
+            if (!IsActivated || !IsPanguDrop || !_nativeStateKnown || InteractionCount <= 0)
+                return;
+            int playerId = ServiceLocator.Instance.Get<GamePlay.PlayerActorManager>().GetPlayerActorId();
+            var player = scene.GetActorGameEntity(playerId);
+            if (player.IsNullOrDisposed() || player.GetComponent<Actor.Controllers.ActorMovementController>() is not { } movement ||
+                movement.GetCurrentLayerIndex() != NativeMapLayer)
+                return;
+            // A linked drop can start with the player already underneath.
+            // Only move an actual occupant, and never across the ravine.
+            var position = player.Transform.Position;
+            if (QueryNativeRoadStanding(position) != (true, false))
+                return;
+
+            // A queued script owns its actor until the movement waiter
+            // finishes. Recheck the current leader and cell after it releases.
+            if (!movement.CanRecoverOnFoot)
+            {
+                _deferredClearance = true;
+                return;
+            }
+
+            // Older checkpoints can retain the height of the moving drop.
+            // Recover relative to the walkway under the saved XZ, on this layer.
+            if (scene.GetTilemap().TryGetTile(position, NativeMapLayer, out var tile) && tile.IsWalkable())
+            {
+                position.y = tile.GameBoxYPosition.ToUnityYPosition();
+                player.Transform.Position = position;
+            }
+            movement.RecoverStuckPlayer(scene, maxDistance: 3f);
         }
 
         internal void TickNativeRoadActions(GameScene scene, float deltaTime)
@@ -190,6 +263,8 @@ namespace Pal3.Game.Scene.SceneObjects
             if (_actionScene != null && !ReferenceEquals(scene, _actionScene))
                 return;
             _nativeActions.Tick(_objectDelta);
+            if (_deferredClearance)
+                ClearDropLanding(scene);
         }
 
         private bool PollNativeMotion()
@@ -230,6 +305,8 @@ namespace Pal3.Game.Scene.SceneObjects
             EndPoseObservation();
             UpdateNativeRoadCollisions();
             PersistNativeRoadState();
+            if (IsPanguDrop)
+                ClearDropLanding(_actionScene);
             _nativeActions.AppendRunning(PollNativeAnimation);
             return true;
         }
@@ -295,6 +372,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void CancelNativeRoadActions()
         {
+            _deferredClearance = false;
             _nativeActions.Clear();
             EndPoseObservation();
             _actionScene = null;

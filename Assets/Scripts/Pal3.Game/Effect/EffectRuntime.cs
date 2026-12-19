@@ -33,9 +33,9 @@ namespace Pal3.Game.Effect
 
         internal EffectResources Resources => _resources;
 
-        internal EffectRuntime(ICpkFileSystem fileSystem, int codepage)
+        internal EffectRuntime(ICpkFileSystem fileSystem, int codepage, bool toon = false)
         {
-            _resources = new EffectResources(fileSystem, codepage);
+            _resources = new EffectResources(fileSystem, codepage, toon: toon);
         }
 
         internal IEnumerator PreloadAsync(int groupId)

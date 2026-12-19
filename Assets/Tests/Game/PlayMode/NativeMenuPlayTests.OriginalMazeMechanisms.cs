@@ -382,6 +382,90 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator UpperTombSingleBoxNeedsBothPushes()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var bank = new Vector2Int(149, 153);
+            var landing = new Vector2Int(149, 168);
+            yield return CheckPlatformCrossing(scene, bank, landing, false);
+            yield return PushTombBox(scene, 13, Vector3.left);
+            // After one push the corner of the box is close to the outermost
+            // walkable strip. Extending every box unconditionally opens it.
+            yield return CheckPlatformCrossing(scene, new Vector2Int(146, 153), new Vector2Int(146, 168),
+                false, offset: Vector3.right * .24f);
+            yield return CheckPlatformCrossing(scene, new Vector2Int(146, 153), new Vector2Int(146, 168),
+                false, offset: Vector3.right * .24f, stride: ActorMovementController.MaxGroundStep);
+            yield return CheckPlatformCrossing(scene, landing, bank, false, tap: true);
+
+            // Restoring a partially solved puzzle must not grant the bank extension.
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            yield return CheckPlatformCrossing(scene, new Vector2Int(146, 153), new Vector2Int(146, 168),
+                false, offset: Vector3.right * .24f, stride: ActorMovementController.MaxGroundStep);
+            yield return PushTombBox(scene, 13, Vector3.left);
+            yield return CheckCompletedTombCrossing(scene, bank, landing);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator UpperTombDoubleBoxNeedsBothSpans()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            var bank = new Vector2Int(115, 178);
+            var landing = new Vector2Int(132, 178);
+            yield return CheckPlatformCrossing(scene, bank, landing, false, tap: true);
+            yield return PushTombBox(scene, 29, Vector3.right);
+            yield return PushTombBox(scene, 16, Vector3.forward);
+            yield return CheckPlatformCrossing(scene, bank, landing, false);
+            yield return CheckPlatformCrossing(scene, new Vector2Int(132, 179), new Vector2Int(115, 179),
+                false, stride: ActorMovementController.MaxGroundStep);
+            yield return PushTombBox(scene, 15, Vector3.forward);
+            yield return CheckCompletedTombCrossing(scene, bank, landing);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator UpperTombFarBoxAloneCannotBridgeTheGap()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m24", "3");
+            yield return PushTombBox(scene, 15, Vector3.forward);
+            yield return CheckPlatformCrossing(scene, new Vector2Int(115, 179), new Vector2Int(132, 179), false);
+            yield return CheckPlatformCrossing(scene, new Vector2Int(132, 178), new Vector2Int(115, 178), false, tap: true);
+
+            // The two fixed boxes at the other end need no push.
+            yield return CheckPlatformCrossing(scene, new Vector2Int(47, 6), new Vector2Int(61, 6), true);
+            yield return CheckPlatformCrossing(scene, new Vector2Int(61, 6), new Vector2Int(47, 6), true, tap: true);
+        }
+
+        private static IEnumerator PushTombBox(GameScene scene, int id, Vector3 direction)
+        {
+            var box = scene.GetSceneObject(id);
+            var start = box.GetGameEntity().Transform.Position;
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = start - direction * 2f;
+            Physics.SyncTransforms();
+            Call(box, "OnPlayerActorEntered", null, player);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, $"Push #{id}");
+            Assert.That(Vector3.Distance(box.GetGameEntity().Transform.Position, start + direction * 2.5f),
+                Is.LessThan(.01f), $"Push #{id}");
+        }
+
+        private static IEnumerator CheckCompletedTombCrossing(GameScene scene, Vector2Int bank, Vector2Int landing)
+        {
+            yield return CheckPlatformCrossing(scene, bank, landing, true);
+            yield return CheckPlatformCrossing(scene, landing, bank, true, tap: true);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            yield return CheckPlatformCrossing(scene, bank, landing, true, tap: true);
+            yield return CheckPlatformCrossing(scene, landing, bank, true);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator OriginalMazeMechanismsOldCheckpointInsideAResetBoxDoesNotPushOnLoad()
         {
             yield return BootAndEnter();

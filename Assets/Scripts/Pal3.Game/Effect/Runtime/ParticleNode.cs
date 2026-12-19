@@ -48,6 +48,7 @@ namespace Pal3.Game.Effect.Runtime
         private bool _loopEmission;
         private readonly bool _continuous;
         private readonly bool _sceneEffect;
+        private readonly bool _transformation;
 
         internal bool OnlyResidualParticles
         {
@@ -66,12 +67,14 @@ namespace Pal3.Game.Effect.Runtime
         }
 
         public ParticleNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth,
-            EffectResources resources, uint seed, EffectOverrides edits, bool continuous = false, bool sceneEffect = false)
+            EffectResources resources, uint seed, EffectOverrides edits, bool continuous = false, bool sceneEffect = false,
+            bool transformation = false, bool battleContext = false)
             : base(root, d, tasks, origin, birth)
         {
             _random = new System.Random(unchecked((int)seed));
             _continuous = continuous;
             _sceneEffect = sceneEffect;
+            _transformation = transformation;
             _loopEmission = continuous;
             _file = resources.Particle(d.ParticleFileName, edits);
             _spaceScale = d.InitSize;
@@ -102,8 +105,10 @@ namespace Pal3.Game.Effect.Runtime
                 var shape = c.System.shape;
                 shape.enabled = false;
                 var renderer = c.System.GetComponent<ParticleSystemRenderer>();
-                renderer.sharedMaterial = resources.Material(EffectResources.RelativeTo(d.ParticleFileName, c.Particle.Texture),
-                    !sceneEffect || c.Particle.BlendMode == 0, false, sceneEffect ? 0 : 1);
+                string texture = EffectResources.RelativeTo(d.ParticleFileName, c.Particle.Texture);
+                renderer.sharedMaterial = resources.SoftenAdditive && !battleContext && !sceneEffect
+                    ? resources.ScreenMaterial(texture, false, 1, transformation ? .35f : 1f)
+                    : resources.Material(texture, !sceneEffect || c.Particle.BlendMode == 0, false, sceneEffect ? 0 : 1);
                 renderer.renderMode = ParticleSystemRenderMode.Billboard;
                 renderer.alignment = ParticleSystemRenderSpace.View;
                 renderer.minParticleSize = 0;
@@ -143,7 +148,11 @@ namespace Pal3.Game.Effect.Runtime
             Position += new Vector3(t.SpeedX, t.SpeedY, t.SpeedZ) * dt;
             _spaceScale = Mathf.Max(0.001f, _spaceScale + t.XStretchSpeed * dt);
             Vector3 axis = new(t.CircleAxisX, t.CircleAxisY, t.CircleAxisZ);
-            Orbit = OrbitPosition(axis, (LocalTime - clock.StartedAt) * t.CircleSpeed, t.CircleRadius);
+            // The transformation tasks specify a 30-unit radius with no axis.
+            // Its identity rotation would place every emitter 1.5 units off the disc.
+            Orbit = _transformation && axis.sqrMagnitude == 0f
+                ? Vector3.zero
+                : OrbitPosition(axis, (LocalTime - clock.StartedAt) * t.CircleSpeed, t.CircleRadius);
         }
 
         public override void Step(float time, float dt)

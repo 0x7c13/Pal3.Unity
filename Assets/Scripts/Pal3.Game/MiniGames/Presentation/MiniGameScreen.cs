@@ -58,6 +58,8 @@ namespace Pal3.Game.MiniGames
         internal Func<bool> IgnorePointerPress;
         internal int ConsumedInformationPointerFrame = int.MinValue;
 
+        internal TextMeshProUGUI Title => _title;
+
         internal bool IsOpen => !_closed;
         internal bool IsManual => _host.Manual;
         internal bool IsInputBlocked => _host.IsInputBlocked?.Invoke() == true;

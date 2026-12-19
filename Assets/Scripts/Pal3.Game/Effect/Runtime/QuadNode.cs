@@ -28,10 +28,10 @@ namespace Pal3.Game.Effect.Runtime
 
         public override int QuadCount => _mesh.QuadCount;
 
-        public QuadNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth, EffectResources resources, bool battleContext = false)
+        public QuadNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth, EffectResources resources, bool battleContext = false, float weight = 1f)
             : base(root, d, tasks, origin, birth)
         {
-            _mesh = new EffectMeshBuffer(root, resources.EffectTextureMaterial(d.TextureName, d.IsAdditiveBlend, d.IsZTestIgnored, battleContext));
+            _mesh = new EffectMeshBuffer(root, resources.EffectTextureMaterial(d.TextureName, d.IsAdditiveBlend, d.IsZTestIgnored, battleContext, weight));
             _spawnAt = new float[Tasks.Length];
             _lastSpawn = new float[Tasks.Length];
             for (int i = 0; i < Tasks.Length; i++)

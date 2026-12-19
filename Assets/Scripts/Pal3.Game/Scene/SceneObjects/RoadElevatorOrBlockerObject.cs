@@ -37,6 +37,8 @@ namespace Pal3.Game.Scene.SceneObjects
         public RoadElevatorOrBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
+            IsPanguDrop = sceneInfo.IsCity("m18") &&
+                string.Equals(objectInfo.Name, "_c.cvd", System.StringComparison.OrdinalIgnoreCase);
             var updatedInfo = ObjectInfo;
             updatedInfo.IsNonBlocking = objectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
             ObjectInfo = updatedInfo;
@@ -77,11 +79,18 @@ namespace Pal3.Game.Scene.SceneObjects
             }
         }
 
+        // On both floors of M18 the falling drops close the path and
+        // never supply a floor above or below the narrow walkway.
+        internal bool IsPanguDrop
+        {
+            get;
+        }
+
         private void UpdateNativeRoadCollisions()
         {
             if (!_nativeStateKnown || !IsActivated || GetGameEntity().IsNullOrDisposed())
                 return;
-            bool standing = RuntimeNonBlocking && InteractionCount > 0 && (InteractionCount & 1) != 0;
+            bool standing = !IsPanguDrop && RuntimeNonBlocking && InteractionCount > 0 && (InteractionCount & 1) != 0;
             if (!standing && _platformController != null)
             {
                 _platformController.Destroy();

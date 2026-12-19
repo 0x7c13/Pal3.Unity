@@ -803,11 +803,12 @@ namespace Pal3.Game.Actor.Controllers
             return true;
         }
 
-        internal string RecoverStuckPlayer(GameScene scene)
+        internal bool CanRecoverOnFoot => !HasScriptedMovement && !_spaceMovement && !_teamMovement && !IsNearOrOnTopOfPlatform();
+
+        internal string RecoverStuckPlayer(GameScene scene, float maxDistance = float.PositiveInfinity)
         {
             int layer = _currentLayerIndex;
-            if (HasScriptedMovement || _spaceMovement || _teamMovement || IsNearOrOnTopOfPlatform() ||
-                !ReferenceEquals(scene.GetTilemap(), _tilemap))
+            if (!CanRecoverOnFoot || !ReferenceEquals(scene.GetTilemap(), _tilemap))
                 return "当前正在移动或乘坐机关，暂时无法脱困。";
 #if PAL3A
             if (TryGetNativeRoadDestination(Transform.Position, layer, out bool open, out _) && open)
@@ -883,7 +884,7 @@ namespace Pal3.Game.Actor.Controllers
                 return false;
             }
             if (!_tilemap.TryFindRecovery(Transform.Position, layer, _movementMaxYDifferential, occupied, Blocked, UnsafeLanding,
-                    out Vector2Int target, out bool stuck))
+                    out Vector2Int target, out bool stuck, maxDistance))
                 return stuck ? "附近没有安全的落脚点。" : "当前位置可以通行，无需脱困。";
 
             // Use the normal teleport notification so a recovery does not

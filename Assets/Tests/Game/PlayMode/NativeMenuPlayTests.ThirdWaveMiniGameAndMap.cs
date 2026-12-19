@@ -366,6 +366,117 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [UnityTest, Category("LocalGameData"), Timeout(240000)]
+        public IEnumerator WorldMapMazeArrivalsAllowReturnOnlyAtUnlockedLandings()
+        {
+            yield return BootAndEnter();
+            var map = Get<WorldMapManager>();
+            var scripts = Get<Script.ScriptManager>();
+            var globals = Get<Script.IUserVariableStore<ushort, int>>();
+#if PAL3
+            // First arrival at 150900 starts the mandatory reunion in M25.
+            globals.Set(ScriptConstants.MainStoryVariableId, 151100);
+            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+            int[] destinations = { 23, 30, 3, 4, 5, 8, 12, 14, 16, 17, 18, 24, 29, 32, 33 };
+#elif PAL3A
+            globals.Set(ScriptConstants.MainStoryVariableId, 61100);
+            int[] destinations = { 1, 4, 8 };
+#endif
+            foreach (int region in destinations)
+            {
+                string city = WorldMapDefinition.Regions[region].City;
+                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(region, 2));
+                Assert.That(scripts.AddScript((uint)(100 + region), true), Is.True);
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, city);
+                var scene = Get<SceneManager>().GetCurrentScene();
+                Assert.That(scene.GetSceneInfo().IsCity(city), Is.True, city);
+                var movement = scene.GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId())
+                    .GetComponent<Actor.Controllers.ActorMovementController>();
+                Vector2Int tile = movement.GetTilePosition();
+                string landing = $"{city}/{scene.GetSceneInfo().SceneName} layer {movement.GetCurrentLayerIndex()} {tile}";
+                TestContext.WriteLine(landing);
+                var info = scene.GetSceneInfo();
+                int floor = movement.GetCurrentLayerIndex();
+                Assert.That(WorldMapDefinition.IsMazeLanding(region, info, floor, tile + Vector2Int.right * 3), Is.True, landing);
+                Assert.That(WorldMapDefinition.IsMazeLanding(region, info, floor, tile + Vector2Int.right * 4), Is.False, landing);
+                Assert.That(WorldMapDefinition.IsMazeLanding(region, info, 1 - floor, tile), Is.False, landing);
+                info.SceneName = "2";
+                Assert.That(WorldMapDefinition.IsMazeLanding(region, info, floor, tile), Is.False, landing);
+                Assert.That(map.CanTravelFromCurrentScene(out bool restricted, notify: false), Is.True, landing);
+                Assert.That(restricted, Is.False, landing);
+                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(region, 1));
+                Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False, landing);
+                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(region, 2));
+#if PAL3
+                if (region is 4 or 14 or 33)
+                {
+                    globals.Set(ScriptConstants.MainStoryVariableId, region == 33 ? 150900 : 110899);
+                    Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False, landing);
+                    globals.Set(ScriptConstants.MainStoryVariableId, 151100);
+                }
+#elif PAL3A
+                if (region == 8)
+                {
+                    globals.Set(ScriptConstants.MainStoryVariableId, 60099);
+                    Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False);
+                    globals.Set(ScriptConstants.MainStoryVariableId, 60100);
+                    Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.True);
+                }
+#endif
+                var layer = scene.GetTilemap().GetLayer(movement.GetCurrentLayerIndex());
+                int other = Array.FindIndex(layer.Tiles, t => t.DistanceToNearestObstacle > 1);
+                Assert.That(other, Is.GreaterThanOrEqualTo(0));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(Get<PlayerActorManager>().GetPlayerActorId(),
+                    other % layer.Width, other / layer.Width));
+                Assert.That(Vector2Int.Distance(tile, movement.GetTilePosition()), Is.GreaterThan(3f), landing);
+                Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False, landing);
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator SwordFlightReturnsToShushanAfterChangqingJoinsIncludingRestoredMazeSave()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var globals = Get<Script.IUserVariableStore<ushort, int>>();
+            globals.Set(ScriptConstants.MainStoryVariableId, 150200);
+            Get<TeamManager>().AddActor(PlayerActorId.ChangQing);
+            var scripts = Get<Script.ScriptManager>();
+            var map = Get<WorldMapManager>();
+            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(28, 2));
+            foreach (int region in new[] { 23, 30 })
+            {
+                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(region, 2));
+                Assert.That(scripts.AddScript((uint)(100 + region), true), Is.True);
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "maze arrival");
+                if (region == 30)
+                {
+                    Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                    yield return ObjectMovementRestore99();
+                }
+                Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(0));
+                Assert.That(map.TryOpenForPlayer(), Is.False);
+                Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
+                var menu = Get<Dev.MainMenu>();
+                menu.ShowMenu();
+                Call(menu, "ShowNativeSpecial", UI.NativeMenus.NativeMenuPage.Sword);
+                yield return null;
+                var flight = View().Content.GetComponentsInChildren<UnityEngine.UI.Button>()
+                    .Single(button => button.name == "御剑飞行");
+                Assert.That(flight.interactable, Is.True, WorldMapDefinition.Regions[region].City);
+                yield return Activate(flight, "touch");
+                Assert.That(map.IsVisible(), Is.True);
+                Call(map, "Arrive", 28);
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "return to Shushan");
+                Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("Q08", "Q08p"), Is.True);
+                Assert.That(globals.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(150200));
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator WorldMapManualEntryHonorsControlAndInputLocksWhileScriptViewKeepsContract()
         {

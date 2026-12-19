@@ -80,6 +80,73 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator AnningInnTransformationLightsTheFloorWithoutBlowingOutTheImage()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("q07", "n07a");
+            var resources = Get<Data.GameResourceProvider>();
+            if (!resources.GetMaterialManager().UsesToonRendering)
+                Assert.Ignore("Requires toon lighting.");
+            var restore = Get<CameraManager>().BeginManualView(38f);
+            Effect.Runtime.EffectPlayer player = null;
+            try
+            {
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 11, 8));
+                Pal3.Instance.Execute(new ActorActivateCommand(2, 1));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(2, 10, 10));
+                Pal3.Instance.Execute(new LongKuiSwitchModeCommand(1));
+                Pal3.Instance.Execute(new ActorLookAtActorCommand(2, 11));
+                yield return null;
+                yield return null;
+
+                var camera = UnityEngine.Camera.main;
+                var target = scene.GetActorGameEntity(2).Transform.Position + Vector3.up * 1.35f;
+                camera.transform.position = target + new Vector3(-6f, 4f, 9f);
+                camera.transform.LookAt(target);
+                Pal3.Instance.Execute(new EffectAttachToActorCommand(2));
+                Pal3.Instance.Execute(new EffectPlayCommand(255));
+                player = GameObject.Find("Effect 255").GetComponent<Effect.Runtime.EffectPlayer>();
+                player.AutoAdvance = false;
+                for (int frame = 1; frame <= 100; frame++)
+                {
+                    player.AdvanceFrame(1f / 60);
+                    if (frame == 30)
+                        Pal3.Instance.Execute(new LongKuiSwitchModeCommand(0));
+                }
+                player.Render(camera);
+                yield return null;
+                var pixels = ScreenEffectsPlayTests.CaptureCamera(camera, "inn-transformation");
+                // Keep the same blue costume and pose in both captures. The
+                // costume change alone would otherwise count as blue light.
+                player.gameObject.SetActive(false);
+                var baseline = ScreenEffectsPlayTests.CaptureCamera(camera, "inn-baseline");
+                static bool White(Color32 p) => p.r >= 250 && p.g >= 250 && p.b >= 250;
+                int clipped = 0, glow = 0;
+                for (int i = 0; i < pixels.Length; i++)
+                {
+                    Color32 p = pixels[i];
+                    if (White(p) && !White(baseline[i]))
+                        clipped++;
+                    if (p.b > baseline[i].b + 40 && p.b > p.r + 15)
+                        glow++;
+                }
+                Assert.That(clipped, Is.LessThan(pixels.Length / 200));
+                Assert.That(glow, Is.GreaterThan(1000));
+            }
+            finally
+            {
+                if (player != null)
+                {
+                    player.gameObject.SetActive(true);
+                    player.AutoAdvance = true;
+                }
+                restore();
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MechanismSpecialClearPersistsNativeUseAndIgnoresReplacedModels()
         {
             yield return BootAndEnter();
@@ -544,10 +611,12 @@ namespace Pal3.Game.Tests
             CheckBank("wn", 25, new Vector2Int(234, 128));
             CheckBank("wn", 18, new Vector2Int(309, 258));
             CheckBank("n", 10, new Vector2Int(152, 129));
+            CheckBank("ny", 10, new Vector2Int(152, 129));
+            CheckBank("1", 1, new Vector2Int(153, 129), "m19");
 
-            static void CheckBank(string room, int id, Vector2Int tile)
+            static void CheckBank(string room, int id, Vector2Int tile, string city = "q04")
             {
-                var scene = SceneStorageLoad("q04", room);
+                var scene = SceneStorageLoad(city, room);
                 var bridge = scene.GetSceneObject(id);
                 Vector3 bank = scene.GetTilemap().GetWorldPosition(tile, 0);
                 var ray = new Ray(bank + Vector3.up * 3f, Vector3.down);
@@ -568,7 +637,70 @@ namespace Pal3.Game.Tests
                         UnityEngine.Object.DestroyImmediate(surface);
                     }
                 }
-                Assert.That(top, Is.EqualTo(bank.y).Within(0.1f), $"Q04/{room} bridge {id} at {tile}");
+                Assert.That(top, Is.EqualTo(bank.y).Within(0.1f), $"{city}/{room} bridge {id} at {tile}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LishushanCrossingKeepsTheMarkerOnTheApproachWhenTheDeckChanges()
+        {
+            yield return BootAndEnter();
+            var globals = Get<IUserVariableStore<ushort, int>>();
+            var scripts = Get<ScriptManager>();
+            globals.Set(32768, 80700);
+            var scene = SceneStorageLoad("q04", "wn");
+            Assert.That(scripts.AddScript(6002), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "closed crossing");
+            Assert.That(scene.GetSceneObject(19).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(18).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(68).IsActivated, Is.False);
+
+            globals.Set(32768, 161100);
+            Assert.That(scripts.AddScript(6002), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "open crossing");
+            Assert.That(scene.GetSceneObject(19).IsActivated, Is.False);
+            var deck = scene.GetSceneObject(18);
+            var marker = scene.GetSceneObject(68);
+            Assert.That(deck.IsActivated && marker.IsActivated, Is.True);
+            var bank = scene.GetTilemap().GetWorldPosition(new Vector2Int(309, 258), 0);
+            var approach = (bank - deck.GetGameEntity().Transform.Position).normalized;
+            Vector3 anchor = marker.GetGameEntity().Transform.Position;
+            Assert.That(Vector3.Dot(anchor - bank, approach), Is.InRange(5f, 7f));
+            var tile = scene.GetTilemap().GetTilePosition(anchor, 0);
+            Assert.That(scene.GetTilemap().TryGetTile(tile, 0, out var ground) && ground.IsWalkable(), Is.True);
+            Assert.That(scene.GetSceneObject(20).ObjectInfo.ScriptId, Is.EqualTo(1046));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(68, 0));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(68, 1));
+            Assert.That(marker.GetGameEntity().Transform.Position, Is.EqualTo(anchor));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MoonCityIceSwitchesBlockTheirBasesAndStayReachable()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m15", "2");
+            var tiles = scene.GetTilemap();
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            foreach (var (id, x, y) in new[] { (13, 40, 206), (22, 215, 80), (23, 82, 94), (24, 27, 82) })
+            {
+                var ice = scene.GetSceneObject(id);
+                var box = ice.GetGameEntity().GetComponent<BoxCollider>();
+                Vector3 target = ice.GetGameEntity().Transform.Position;
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                var foot = target + Vector3.up;
+                Assert.That(box.ClosestPoint(foot), Is.EqualTo(foot), id.ToString());
+                Assert.That(tiles.TryGetTile(new Vector2Int(x, y), 0, out var start) && start.IsWalkable(), Is.True, id.ToString());
+                for (int i = 0; i < 32; i++)
+                {
+                    movement.MoveTowards(target, MovementMode.Walk, false, .2f, 1f);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                }
+                var player = movement.GetWorldPosition() + Vector3.up;
+                Assert.That(Vector3.Distance(player, foot), Is.GreaterThan(1.3f), id.ToString());
+                Assert.That(ice.IsDirectlyInteractable(Vector3.Distance(player, ice.GetRendererBounds().ClosestPoint(player))), Is.True, id.ToString());
             }
         }
 

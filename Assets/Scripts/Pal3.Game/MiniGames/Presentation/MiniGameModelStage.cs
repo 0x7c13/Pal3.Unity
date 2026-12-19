@@ -46,6 +46,8 @@ namespace Pal3.Game.MiniGames
 
         internal void MountScene(string archive) => _resources.MountScene(archive);
 
+        internal void ResizeView(Vector2 size) => _image.rectTransform.sizeDelta = size;
+
         internal bool GroundPoint(Vector2 point, out Vector3 world, float height = 0)
         {
             return _preview.GroundPoint(point / _image.rectTransform.sizeDelta + Vector2.one * .5f, out world, height);

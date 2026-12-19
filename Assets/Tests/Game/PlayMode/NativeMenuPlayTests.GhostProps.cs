@@ -20,6 +20,7 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using Scene;
     using UnityEngine;
+    using UnityEngine.EventSystems;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
@@ -280,6 +281,162 @@ namespace Pal3.Game.Tests
             Assert.That((int)Field(round, "_pendingProp"), Is.EqualTo(1));
             Assert.That((GameBoxVector3)Field(round, "_pendingNativeThrowPoint"), Is.EqualTo(cursor.Target));
             Assert.That((bool)Field(round, "_virtualPropPointer"), Is.True);
+            Assert.That(GhostPropsStock(1), Is.EqualTo(1));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GhostPropsTouchShopCannotEditTheHiddenTrapUnderTheCursor()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleGhostScope();
+            var round = OpenTitleGhost(0);
+            yield return ReadyTitleGhost(round);
+            round.ApplyTouchLayout(new Vector2(1920, 1080));
+            var anchor = GhostMechanicsFreePoint(round);
+            yield return GhostMechanicsBuy(round, 1, anchor);
+            GhostMechanicsSet(round, "_position", anchor);
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Toggle = true });
+            var aim = (Vector3)Field(round, "_aim");
+            int money = Get<InventoryManager>().GetTotalMoney();
+            Assert.That(((Button)Field(round, "_up")).gameObject.activeSelf, Is.False);
+            yield return TitleGhostFrame(round, .05f, new MiniGameInput
+            {
+                Delete = true,
+                Rotate = true,
+                Aim = new Vector2(.7f, .7f),
+                Direction = Vector2.right
+            });
+            GhostScreen(round).Point(Vector2.zero);
+            Assert.That((Vector3)Field(round, "_position"), Is.EqualTo(anchor));
+            Assert.That(GhostMechanicsList(round, "_traps").Count, Is.EqualTo(1));
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
+            Assert.That((Vector3)Field(round, "_aim"), Is.EqualTo(aim));
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Toggle = true });
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Delete = true });
+            Assert.That(GhostMechanicsList(round, "_traps").Count, Is.Zero);
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.GreaterThan(money));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GhostPropsTouchButtonHoverPreservesTheLastBoardTarget()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleGhostScope();
+            var round = OpenTitleGhost(0);
+            yield return ReadyTitleGhost(round);
+            round.ApplyTouchLayout(new Vector2(1024, 768));
+            yield return GhostPropsStart(round);
+            GhostPropsSetStock(1, 2);
+            yield return GhostPropsSelect(round, 1);
+            var use = (Button)Field(round, "_use");
+            var aim = new Vector2(.24f, -.17f);
+            var expected = (GameBoxVector3)Call(round, "ProjectNativePropTarget", aim);
+            yield return TitleGhostFrame(round, input: new MiniGameInput { PointerPosition = GhostPropsPointer(round, aim) });
+            yield return TitleGhostFrame(round, input: new MiniGameInput { PointerPosition = GhostPropsButtonPointer(use) });
+            use.onClick.Invoke();
+            var actual = (GameBoxVector3)Field(round, "_pendingNativeThrowPoint");
+            Assert.That(Vector3.Distance(actual.ToUnityPosition(), expected.ToUnityPosition()), Is.LessThan(.01f));
+            Assert.That(GhostPropsStock(1), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GhostPropsTouchLayoutUsesTheSafeWidthAndPreservesPicking()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleGhostScope();
+            GhostHuntRound round = OpenTitleGhost(0);
+            yield return ReadyTitleGhost(round);
+            var screen = GhostScreen(round);
+            var stage = GhostMechanicsStage(round);
+            var image = ((RawImage)Field(stage, "_image")).rectTransform;
+            foreach (var safe in new[] { new Vector2(2640, 1216), new Vector2(1920, 1080), new Vector2(1024, 768) })
+            {
+                round.ApplyTouchLayout(safe);
+                Canvas.ForceUpdateCanvases();
+                var size = screen.Board.rect.size;
+                Assert.That(size.y, Is.GreaterThan(430));
+                Assert.That(size.x / size.y, Is.EqualTo(16f / 9).Within(.001f));
+                Assert.That(image.rect.size, Is.EqualTo(size));
+                var point = new Vector2(.24f, -.17f);
+                Assert.That(Vector2.Distance(stage.ProjectionNdc(point * size), point * 2), Is.LessThan(.001f));
+
+                float half = 300f * safe.x / safe.y;
+                var areas = new List<Rect>();
+                foreach (var button in screen.Root.GetComponentsInChildren<Button>())
+                {
+                    var rect = (RectTransform)button.transform;
+                    var area = new Rect(rect.anchoredPosition - rect.rect.size * .5f, rect.rect.size);
+                    Assert.That(area.height, Is.GreaterThanOrEqualTo(70), button.name);
+                    Assert.That(area.xMin >= -half && area.xMax <= half && area.yMin >= -300 && area.yMax <= 300, Is.True, button.name);
+                    Assert.That(areas.Any(other => area.Overlaps(other)), Is.False, button.name);
+                    areas.Add(area);
+                }
+                Assert.That(areas.Count, Is.EqualTo(12));
+            }
+            var buy = (Button)Field(round, "_buy");
+            var mode = (Button)Field(round, "_mode");
+            var use = (Button)Field(round, "_use");
+            var label = use.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            void Tap(Button button, bool direction = false) =>
+                Press(button.gameObject, GhostPropsButtonPointer(button), direction);
+
+            void Press(GameObject expected, Vector2 position, bool direction = false)
+            {
+                Canvas.ForceUpdateCanvases();
+                var pointer = new PointerEventData(EventSystem.current)
+                {
+                    pointerId = 9,
+                    position = position,
+                };
+                pointer.pressPosition = pointer.position;
+                var hits = new List<RaycastResult>();
+                screen.Canvas.GetComponent<GraphicRaycaster>().Raycast(pointer, hits);
+                Assert.That(hits, Is.Not.Empty, expected.name);
+                pointer.pointerPressRaycast = pointer.pointerCurrentRaycast = hits[0];
+                var target = ExecuteEvents.GetEventHandler<IPointerDownHandler>(hits[0].gameObject);
+                Assert.That(target, Is.EqualTo(expected), expected.name);
+                ExecuteEvents.Execute(target, pointer, ExecuteEvents.pointerDownHandler);
+                if (direction)
+                    Assert.That(screen.Direction, Is.EqualTo(Vector2.up));
+                ExecuteEvents.Execute(target, pointer, ExecuteEvents.pointerUpHandler);
+                ExecuteEvents.Execute(target, pointer, ExecuteEvents.pointerClickHandler);
+                Assert.That(screen.Direction, Is.EqualTo(Vector2.zero));
+            }
+
+            Tap((Button)Field(round, "_up"), direction: true);
+            Tap(mode);
+            yield return TitleGhostFrame(round);
+            Assert.That((bool)Field(round, "_propsMode"), Is.True);
+            Assert.That(buy.gameObject.activeSelf, Is.False);
+            Assert.That(use.gameObject.activeSelf, Is.False, "Blood curse costs HP and cannot be bought.");
+            Tap((Button)Field(round, "_next"));
+            yield return TitleGhostFrame(round);
+            Assert.That(use.gameObject.activeSelf, Is.True);
+            Assert.That(label.text, Is.EqualTo("购买"));
+            GhostPropsSetStock(1, 0);
+            int money = Get<InventoryManager>().GetTotalMoney();
+            Tap(use);
+            Assert.That(GhostPropsStock(1), Is.EqualTo(1));
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 200));
+            Tap(mode);
+            yield return TitleGhostFrame(round);
+            Assert.That(buy.gameObject.activeSelf, Is.False);
+            Assert.That(label.text, Is.EqualTo("布置"));
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Buy = true });
+            Assert.That(GhostPropsStock(1), Is.EqualTo(1), "A gamepad shortcut must not buy a hidden item.");
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 200));
+            yield return GhostPropsStart(round);
+            GhostPropsSetStock(1, 2);
+            yield return GhostPropsSelect(round, 1);
+            Tap((Button)Field(round, "_turn"));
+            var aim = new Vector2(.24f, -.17f);
+            var expectedTarget = (GameBoxVector3)Call(round, "ProjectNativePropTarget", aim);
+            Press(screen.Board.gameObject, GhostPropsPointer(round, aim));
+            Tap(use);
+            var actual = (GameBoxVector3)Field(round, "_pendingNativeThrowPoint");
+            Assert.That(Vector3.Distance(actual.ToUnityPosition(), expectedTarget.ToUnityPosition()), Is.LessThan(.01f));
             Assert.That(GhostPropsStock(1), Is.EqualTo(1));
             AssertQaAudioMuted();
         }

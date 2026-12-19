@@ -1868,8 +1868,12 @@ namespace Pal3.Game.State
                 Scene.SceneObjects.PushableObject.RestoreRoomPositions(scene, snapshot.Player, snapshot.RoomBoxPositions);
 #elif PAL3A
                 foreach (var obj in scene.GetAllSceneObjects().Values)
+                {
                     if (obj is Scene.SceneObjects.LiftingPlatformObject lift)
                         lift.RestoreLegacyRiderLayer(scene, snapshot.Player);
+                    else if (obj is Scene.SceneObjects.RoadElevatorOrBlockerObject { IsPanguDrop: true } drop)
+                        drop.ClearDropLanding(scene);
+                }
 #endif
                 if (snapshot.PetFollowing is { } following)
                     scene.GetActorGameEntity(PetActorId).GetComponent<HuaYingController>().RestoreFollowing(following);

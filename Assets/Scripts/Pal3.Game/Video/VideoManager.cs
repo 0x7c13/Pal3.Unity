@@ -33,6 +33,7 @@ namespace Pal3.Game.Video
             internal readonly GameState ReturnState;
             internal readonly WaitUntilCanceled Waiter = new();
             internal VideoPlayer Player;
+            internal VideoFrameLayout Layout;
             internal BinkVideoPlayer BinkPlayer;
             internal RenderTexture BinkTargetTexture;
             internal RawImage Image;
@@ -209,6 +210,10 @@ namespace Pal3.Game.Video
                         if (failure == null && player != null && player.texture != null && player.frame >= 0)
                         {
                             BindVideoTexture(playback, player.texture);
+                            string extension = Path.GetExtension(path);
+                            if (playback.Fitter != null && (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)))
+                                playback.Layout = VideoFrameLayout.Create(player, playback.Image);
                             playback.Started = true;
                             yield break;
                         }
@@ -353,6 +358,8 @@ namespace Pal3.Game.Video
 
         private static void ReleasePlayer(Playback playback)
         {
+            playback.Layout?.Dispose();
+            playback.Layout = null;
             VideoPlayer player = playback.Player;
             playback.Player = null;
             if (player != null)

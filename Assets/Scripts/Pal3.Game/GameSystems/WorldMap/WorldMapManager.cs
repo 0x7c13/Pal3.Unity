@@ -7,6 +7,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 {
     using System;
     using System.Collections.Generic;
+    using Actor.Controllers;
     using Audio;
     using Command;
     using Command.Extensions;
@@ -160,10 +161,10 @@ namespace Pal3.Game.GameSystems.WorldMap
 #endif
         }
 
-#if PAL3A
         private static int StoryStage =>
             ServiceLocator.Instance.Get<IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId);
 
+#if PAL3A
         // A shortcut bypasses the route to the exit as well as script 1501.
         // Apply the same region changes only on entry, never in a capability query.
         private void ApplyManualDepartureRegions(ScnSceneInfo info)
@@ -189,6 +190,28 @@ namespace Pal3.Game.GameSystems.WorldMap
         }
 #endif
 
+        private bool CanReturnFromMaze(GameScene scene, ScnSceneInfo info)
+        {
+            int region = WorldMapDefinition.FindCity(info.CityName);
+            if (region < 0 || _regionEnablementInfo.GetValueOrDefault(region) != 2)
+                return false;
+#if PAL3
+            // Respect M22/107 and M23/108, and the mandatory scene on
+            // first arrival in M25/1001 before either reunion completes.
+            if ((region is 4 or 14 && StoryStage < 110900) || (region == 33 && StoryStage < 151100))
+                return false;
+#elif PAL3A
+            // M06/1401 and 1601 lead back to Shengzhou before the story
+            // permits world map travel, even when region 8 is selectable.
+            if (region == 8 && StoryStage < 60100)
+                return false;
+#endif
+            int player = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
+            var movement = scene.GetActorGameEntity(player)?.GetComponent<ActorMovementController>();
+            return movement != null && WorldMapDefinition.IsMazeLanding(region, info,
+                movement.GetCurrentLayerIndex(), movement.GetTilePosition());
+        }
+
         internal bool CanTravelFromCurrentScene(bool notify = true) => CanTravelFromCurrentScene(out _, notify);
 
         internal bool CanTravelFromCurrentScene(out bool restrictedByScene, bool notify)
@@ -200,8 +223,9 @@ namespace Pal3.Game.GameSystems.WorldMap
 
             var info = scene.GetSceneInfo();
             string blockedMessage = ManualFlightRestriction(info);
-            restrictedByScene = info.SceneType == SceneType.Maze || blockedMessage != null;
-            if (!HasPlayerMapControl() || _gameStateManager.GetCurrentState() == GameState.Combat || info.SceneType == SceneType.Maze)
+            bool blockedByMaze = info.SceneType == SceneType.Maze && !CanReturnFromMaze(scene, info);
+            restrictedByScene = blockedByMaze || blockedMessage != null;
+            if (!HasPlayerMapControl() || _gameStateManager.GetCurrentState() == GameState.Combat || blockedByMaze)
                 return false;
 #if PAL3
             if (!ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().SwordSkillEnabled)

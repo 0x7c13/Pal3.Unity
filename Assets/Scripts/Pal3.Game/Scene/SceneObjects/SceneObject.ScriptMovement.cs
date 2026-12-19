@@ -134,7 +134,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 (ObjectInfo.ScriptMoved != 0 || (int)ObjectInfo.Type is 25 or 49 or 54);
 #endif
             if (!restore.IgnoreSavedRecord && changesRender)
-                SetRuntimeMovementPosition(restore.RenderPosition.ToUnityPosition());
+                SetRuntimeMovementPosition(AlignBridgeDisplay(restore.RenderPosition.ToUnityPosition()));
 #if PAL3A
             ScriptMovementSpecialState = restore.SpecialState;
             if (this is LiftingPlatformObject platform && !restore.IgnoreSavedRecord)
