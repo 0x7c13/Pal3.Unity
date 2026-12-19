@@ -191,7 +191,7 @@ namespace Pal3.Game.Scene.Details
                         }
                         continue;
                     }
-                    if (!rule.append)
+                    if (!rule.append || (chain.Count > 0 && !chain[^1].Enabled))
                     {
                         chain.Clear();
                     }

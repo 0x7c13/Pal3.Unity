@@ -39,6 +39,10 @@ namespace Pal3.Game.Tests
             {
                 entry["mode"] = mode;
             }
+            if (mode == "disable")
+            {
+                entry.Remove("value");
+            }
             if (scope != null)
             {
                 entry["scope"] = scope;
@@ -353,6 +357,19 @@ namespace Pal3.Game.Tests
             {
                 Directory.Delete(root, true);
             }
+        }
+
+        [Test]
+        public void ScenePackAddAfterDisableStartsANewChain()
+        {
+            var handler = new SceneCapability(Probe.Target, true, Probe.Decode, append: true);
+            var catalog = new SceneCatalog(new[] { handler });
+            ScenePack Pack(string id, string mode) => ScenePack.Parse(ProbePackage(id, mode: mode), catalog: catalog);
+            var packs = new[] { Pack("first", "replace"), Pack("stop", "disable"), Pack("second", "add"), Pack("third", "add") };
+            var map = new Core.DataReader.Scn.ScnSceneInfo();
+            Assert.IsFalse(new ScenePackPlan(map, 1, packs.Take(2)).HasEffects);
+            var plan = new ScenePackPlan(map, 1, packs);
+            CollectionAssert.AreEqual(new[] { "second", "third" }, plan.Chain(Probe.Target, 0).Select(w => w.Pack.Target.Id));
         }
 
         [TestCase("add")]

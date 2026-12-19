@@ -632,6 +632,7 @@ namespace Pal3.Game.Scene.Details
         // Display only. Never use an unverified summary for activation or cache it as a loaded pack.
         internal ScenePack.Info Inspect(ScenePackTarget target)
         {
+            CollectPreload();
             string hash = CurrentHash(target) ?? throw new FileNotFoundException("增强包未安装");
             if (_loaded.TryGetValue(target.Id, out var cached) && cached.Hash == hash)
             {
