@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "id": "demo.sale",
+  "version": "1.0.0",
+  "games": [
+    "PAL3"
+  ],
+  "entries": [
+    {
+      "target": "data:/items/42",
+      "mode": "merge",
+      "value": {
+        "price": 50
+      }
+    }
+  ]
+}

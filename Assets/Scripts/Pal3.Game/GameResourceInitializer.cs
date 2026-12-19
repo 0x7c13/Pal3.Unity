@@ -95,6 +95,12 @@ namespace Pal3.Game
             GameSettings gameSettings = new (settingsStore);
             gameSettings.InitOrLoadSettings();
             ServiceLocator.Instance.Register<GameSettings>(gameSettings);
+#if !UNITY_WEBGL || UNITY_EDITOR
+            if (gameSettings.EnhancedGraphicsActive && gameSettings.ToonSceneDetails && Scene.Details.ScenePackStore.Current.HasCapabilities)
+            {
+                _ = Scene.Details.ScenePackStore.Current.PreloadAsync(_resourceImportCancellation.Token);
+            }
+#endif
 
             // Init codepage
             int codepage = gameSettings.Language == Language.SimplifiedChinese ? 936 : 950;

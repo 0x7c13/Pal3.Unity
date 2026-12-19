@@ -55,6 +55,28 @@ namespace Pal3.Game.Tests
             Assert.That(original.EnhancedGraphicsActive, Is.False);
         }
 
+        [TestCase(false, "选择增强版", "当前为原版。重启后将切换到增强版")]
+        [TestCase(true, "同范围下靠后的插件优先", "当前为增强版。重启后将切换到原版")]
+        public void ScenePackHintTracksActiveModeAndPendingRestart(bool enhanced, string current, string pending)
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set(nameof(GameSettings.ToonRendering), enhanced);
+            using var settings = new GameSettings(store);
+            settings.InitOrLoadSettings();
+            settings.ToonSceneDetails = true;
+            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
+
+            settings.ToonRendering = !enhanced;
+            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(pending));
+            Assert.That(Dev.MainMenu.ScenePackHint(settings, false), Does.Contain("配置读取失败"));
+            settings.ToonSceneDetails = false;
+            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain("已全局禁用插件"));
+
+            settings.ToonSceneDetails = true;
+            settings.ToonRendering = enhanced;
+            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
+        }
+
         [Test]
         public void FireShadowsUseTheSavedBudgetOnlyWhileActive()
         {

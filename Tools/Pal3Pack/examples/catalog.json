@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "id": "demo.shop",
+      "title": "药铺调价",
+      "description": "调整药铺的道具售价。",
+      "version": "1.0.0",
+      "games": [
+        "PAL3"
+      ],
+      "url": "shop.pal3pack"
+    },
+    {
+      "id": "demo.sale",
+      "name": "全城特价",
+      "version": "1.0.0",
+      "games": [
+        "PAL3"
+      ],
+      "url": "sale.pal3pack"
+    }
+  ]
+}

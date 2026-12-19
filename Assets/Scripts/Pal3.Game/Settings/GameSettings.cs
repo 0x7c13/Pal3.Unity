@@ -144,6 +144,10 @@ namespace Pal3.Game.Settings
             RegisterVisualOption(nameof(ToonFireShadows), "火光投影", enabled => ToonFireShadows = enabled);
 
             RegisterVisualOption(nameof(ToonEnvironmentContrast), "环境明暗对比", enabled => ToonEnvironmentContrast = enabled);
+            if (Scene.Details.ScenePack.Catalog.HasCapabilities)
+            {
+                RegisterVisualOption(nameof(ToonSceneDetails), "插件全局开关", enabled => ToonSceneDetails = enabled);
+            }
             RegisterVisualOption(nameof(ToonFireLighting), "火光照明", enabled => ToonFireLighting = enabled);
             RegisterVisualOption(nameof(ToonBakedShadows), "原版烘焙阴影", enabled => ToonBakedShadows = enabled);
             RegisterVisualOption(nameof(ToonRealtimeShadows), "实时投影", enabled => ToonRealtimeShadows = enabled);
@@ -295,6 +299,8 @@ namespace Pal3.Game.Settings
                 ? fireShadows : true;
 
             ToonEnvironmentContrast = !SettingsStore.TryGet(nameof(ToonEnvironmentContrast), out bool toonEnvironmentContrast) || toonEnvironmentContrast;
+            ToonSceneDetails = SettingsStore.TryGet(nameof(ToonSceneDetails), out bool sceneDetails)
+                ? sceneDetails : Scene.Details.ScenePack.Catalog.HasCapabilities && Scene.Details.ScenePackStore.Current.HasBuiltIns;
             ToonFireLighting = !SettingsStore.TryGet(nameof(ToonFireLighting), out bool toonFireLighting) || toonFireLighting;
             ToonBakedShadows = !SettingsStore.TryGet(nameof(ToonBakedShadows), out bool toonBakedShadows) || toonBakedShadows;
             ToonRealtimeShadows = !SettingsStore.TryGet(nameof(ToonRealtimeShadows), out bool toonRealtimeShadows) || toonRealtimeShadows;

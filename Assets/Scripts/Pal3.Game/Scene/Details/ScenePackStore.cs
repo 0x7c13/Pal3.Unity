@@ -1,0 +1,747 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Scene.Details
+{
+    using System;
+    using System.IO;
+    using System.Collections.Generic;
+    using System.Text;
+    using System.Threading;
+    using System.Threading.Tasks;
+    using System.Linq;
+    using Newtonsoft.Json.Linq;
+    using Constants;
+    using UnityEngine;
+
+    // Only a small index changes on activation. A revision stays immutable while it is referenced.
+    internal sealed class ScenePackStore
+    {
+        private static ScenePackStore _current;
+
+        internal static ScenePackStore Current
+        {
+            get => _current ??= new ScenePackStore(Application.persistentDataPath, bundle: ScenePackBundle.FromResources());
+#if UNITY_EDITOR
+            set => _current = value;
+#endif
+        }
+
+        internal bool HasCapabilities => _catalog.HasCapabilities;
+
+        private readonly string _directory;
+        private readonly string _root;
+        private readonly SceneCatalog _catalog;
+        private readonly ScenePackBundle _bundle;
+        private readonly bool _preloading;
+
+        internal bool HasBuiltIns => _bundle != null && _bundle.Ids.Any();
+
+        internal bool IsBuiltIn(ScenePackTarget target) => _bundle?.Hash(target.Id) != null;
+
+        private void RequireUserPack(ScenePackTarget target)
+        {
+            if (IsBuiltIn(target))
+            {
+                throw new InvalidOperationException("内置插件随游戏更新，只能启用或禁用。");
+            }
+        }
+
+        private Task<ScenePackStore> _preload;
+
+        // Work in an isolated, read-only store. Do not publish selection, fire events,
+        // recover a broken index or allocate scene objects on the worker.
+        internal Task PreloadAsync(CancellationToken cancellation)
+        {
+            if (_preload != null || _loaded.Count != 0 || (_bundle == null && !Directory.Exists(_directory)))
+            {
+                return _preload ?? Task.CompletedTask;
+            }
+            var worker = new ScenePackStore(_root, _catalog, _bundle, preloading: true);
+            _preload = Task.Run(() =>
+            {
+                try
+                {
+                    foreach (var row in worker.Profile(worker.ReadProfile())["packs"])
+                    {
+                        if (cancellation.IsCancellationRequested)
+                        {
+                            return null;
+                        }
+                        if ((bool)row["enabled"])
+                        {
+                            try
+                            {
+                                worker.Read(ScenePackTarget.FromDirectory((string)row["id"]));
+                            }
+                            catch (Exception)
+                            {
+                                // Isolate a failed revision. Active reports it on the main thread.
+                            }
+                        }
+                    }
+                    return worker;
+                }
+                catch (Exception)
+                {
+                    // The main thread reports malformed profiles.
+                    return null;
+                }
+            });
+            return _preload;
+        }
+
+        private void CollectPreload()
+        {
+            if (_preload == null || !_preload.IsCompleted)
+            {
+                return;
+            }
+            var worker = _preload.Result;
+            _preload = null;
+            if (worker == null)
+            {
+                return;
+            }
+            foreach (string id in worker._recency)
+            {
+                var entry = worker._loaded[id];
+                var file = new FileInfo(entry.Pack.InstalledPath);
+                // The game or installer can have already touched a revision.
+                if (!_loaded.ContainsKey(id) && file.Exists && file.Length == entry.Length &&
+                    file.LastWriteTimeUtc == entry.Stamp)
+                {
+                    Remember(id, entry.Hash, file, entry.Pack);
+                }
+            }
+        }
+
+        // A listener must either apply the new selection or leave its scene intact on failure.
+        internal event Action Changed;
+
+        private bool _notifying;
+
+        internal ScenePackStore(string userDirectory, SceneCatalog catalog = null, ScenePackBundle bundle = null, bool preloading = false)
+        {
+            if (string.IsNullOrEmpty(userDirectory))
+            {
+                throw new ArgumentException("缺少用户目录");
+            }
+            _root = userDirectory;
+            _catalog = catalog ?? ScenePack.Catalog;
+            _bundle = bundle;
+            _preloading = preloading;
+            _directory = Path.Combine(userDirectory, "ScenePacks", GameConstants.AppName);
+        }
+
+        private string Index(ScenePackTarget target) => Path.Combine(_directory, target.Id, "active");
+
+        private string PackagePath(ScenePackTarget target, string hash) =>
+            Path.Combine(_directory, target.Id, hash + ScenePackTarget.Suffix);
+
+        internal string ProfilePath => Path.Combine(_directory, "profile.json");
+
+        private const int MaxProfileBytes = 1024 * 1024;
+
+        private static JObject NewRow(string id) => new JObject { ["id"] = id, ["enabled"] = true };
+
+        private JObject Profile(byte[] data)
+        {
+            if (data == null)
+            {
+                // Pre-profile installs were enabled by default.
+                return new JObject
+                {
+                    ["game"] = GameConstants.AppName,
+                    ["packs"] = new JArray(Targets().Select(target => NewRow(target.Id)))
+                };
+            }
+            var doc = ScenePack.Document(data);
+            if (ScenePack.Text(doc["game"]) != GameConstants.AppName || doc["packs"] is not JArray rows)
+            {
+                throw new InvalidDataException("当前作品的插件配置无效");
+            }
+            var seen = new HashSet<string>();
+            foreach (var row in rows)
+            {
+                if (row is not JObject item || item["enabled"]?.Type != JTokenType.Boolean)
+                {
+                    throw new InvalidDataException("插件配置缺少开关");
+                }
+                var id = ScenePack.Text(item["id"]);
+                if (!ScenePackTarget.ValidId(id) || !seen.Add(id))
+                {
+                    throw new InvalidDataException("插件 ID 无效或重复 " + id);
+                }
+            }
+            // A client update can introduce new built-ins. Keep existing choices and relative order.
+            if (_bundle != null)
+            {
+                foreach (string id in _bundle.Ids.Where(id => !seen.Contains(id)))
+                {
+                    rows.Add(NewRow(id));
+                }
+            }
+            return doc;
+        }
+
+        private byte[] ReadProfile() => File.Exists(ProfilePath) ? ScenePack.ReadFile(ProfilePath, MaxProfileBytes) : null;
+
+        private byte[] EditProfile(ScenePackTarget target, bool uninstall)
+        {
+            // Replacing the current file never edits user preferences.
+            if (!uninstall && Exists(target))
+            {
+                return null;
+            }
+            var bytes = ReadProfile();
+            var doc = Profile(bytes);
+            var rows = (JArray)doc["packs"];
+            var row = rows.FirstOrDefault(item => (string)item["id"] == target.Id);
+            if (uninstall && row != null)
+            {
+                row.Remove();
+            }
+            else if (row == null && !uninstall)
+            {
+                rows.Add(NewRow(target.Id));
+            }
+            else if (bytes != null)
+            {
+                return null;
+            }
+            return ProfileBytes(doc);
+        }
+
+        private static byte[] ProfileBytes(JObject doc)
+        {
+            var result = Encoding.UTF8.GetBytes(doc.ToString());
+            if (result.Length > MaxProfileBytes)
+            {
+                throw new InvalidDataException("插件配置超过 1 MiB");
+            }
+            return result;
+        }
+
+        internal List<(ScenePackTarget Target, bool Enabled)> Installed()
+        {
+            var targets = Targets();
+            var remaining = targets.ToDictionary(target => target.Id);
+            var result = new List<(ScenePackTarget, bool)>();
+            foreach (var row in Profile(ReadProfile())["packs"])
+            {
+                if (remaining.Remove((string)row["id"], out var target))
+                {
+                    result.Add((target, (bool)row["enabled"]));
+                }
+            }
+            foreach (var target in targets)
+            {
+                if (remaining.ContainsKey(target.Id))
+                {
+                    result.Add((target, false));
+                }
+            }
+            return result;
+        }
+
+        internal void SetEnabled(ScenePackTarget target, bool enabled)
+        {
+            if (!Exists(target))
+            {
+                throw new InvalidOperationException("尚未安装 " + target.Id);
+            }
+            var bytes = ReadProfile();
+            var doc = Profile(bytes);
+            var rows = (JArray)doc["packs"];
+            var row = rows.FirstOrDefault(item => (string)item["id"] == target.Id);
+            if ((row != null && (bool)row["enabled"]) == enabled)
+            {
+                return;
+            }
+            if (row == null)
+            {
+                rows.Add(NewRow(target.Id));
+            }
+            else
+            {
+                row["enabled"] = enabled;
+            }
+            Commit(write => write(ProfilePath, ProfileBytes(doc)));
+        }
+
+        // Raw profile order, including disabled entries. Null means highest precedence.
+        internal void MoveBefore(ScenePackTarget target, ScenePackTarget before)
+        {
+            var bytes = ReadProfile();
+            var doc = Profile(bytes);
+            var rows = (JArray)doc["packs"];
+            JToken Find(ScenePackTarget key) => rows.FirstOrDefault(item => (string)item["id"] == key.Id)
+                ?? throw new InvalidOperationException("插件未列入配置 " + key.Id);
+            var row = Find(target);
+            var anchor = before == null ? null : Find(before);
+            if (row == anchor || row.Next == anchor)
+            {
+                return;
+            }
+            row.Remove();
+            if (anchor == null)
+            {
+                rows.Add(row);
+            }
+            else
+            {
+                anchor.AddBeforeSelf(row);
+            }
+            Commit(write => write(ProfilePath, ProfileBytes(doc)));
+        }
+
+        private delegate void WriteFile(string path, byte[] bytes);
+
+        // A single host operation. Temporary files exist only until the live scene accepts the change.
+        private void Commit(Action<WriteFile> change, ScenePackTarget changed = null)
+        {
+            if (_notifying)
+            {
+                throw new InvalidOperationException("不能在应用插件时再次修改配置");
+            }
+            var writes = new Stack<(string Path, string Original)>();
+            void Write(string path, byte[] bytes)
+            {
+                string original = File.Exists(path) ? path + "." + Guid.NewGuid().ToString("N") + ".tmp" : null;
+                if (bytes != null)
+                {
+                    WriteAtomic(path, bytes, original);
+                }
+                else if (original != null)
+                {
+                    File.Move(path, original);
+                }
+                else
+                {
+                    return;
+                }
+                writes.Push((path, original));
+            }
+
+            var listeners = Changed?.GetInvocationList() ?? Array.Empty<Delegate>();
+            int applied = 0;
+            _notifying = true;
+            try
+            {
+                change(Write);
+                for (; applied < listeners.Length; applied++)
+                {
+                    ((Action)listeners[applied])();
+                }
+            }
+            catch
+            {
+                if (changed != null)
+                {
+                    Forget(changed.Id);
+                }
+                foreach (var (path, original) in writes)
+                {
+                    if (original == null)
+                    {
+                        File.Delete(path);
+                    }
+                    else if (File.Exists(path))
+                    {
+                        File.Replace(original, path, null);
+                    }
+                    else
+                    {
+                        File.Move(original, path);
+                    }
+                }
+                while (applied > 0)
+                {
+                    try
+                    {
+                        ((Action)listeners[--applied])();
+                    }
+                    catch (Exception error)
+                    {
+                        Debug.LogWarning("重新应用原插件配置失败 " + error.Message);
+                    }
+                }
+                throw;
+            }
+            finally
+            {
+                _notifying = false;
+            }
+            foreach (var (_, original) in writes)
+            {
+                if (original != null)
+                {
+                    DeleteUnused(original);
+                }
+            }
+        }
+
+        internal List<ScenePackTarget> Targets()
+        {
+            var result = new List<ScenePackTarget>();
+            if (_bundle != null)
+            {
+                result.AddRange(_bundle.Ids.Select(ScenePackTarget.FromDirectory));
+            }
+            if (Directory.Exists(_directory))
+            {
+                foreach (string path in Directory.EnumerateDirectories(_directory))
+                {
+                    var target = ScenePackTarget.FromDirectory(Path.GetFileName(path));
+                    if (target != null && !IsBuiltIn(target) && Exists(target))
+                    {
+                        result.Add(target);
+                    }
+                }
+            }
+            result.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+            return result;
+        }
+
+        internal IEnumerable<ScenePack> Active(ScenePack preview = null)
+        {
+            List<(string Id, bool Enabled)> rows;
+            try
+            {
+                rows = Profile(ReadProfile())["packs"].Select(row => ((string)row["id"], (bool)row["enabled"])).ToList();
+            }
+            catch (Exception error) when (preview == null && error is InvalidDataException or Newtonsoft.Json.JsonException or DecoderFallbackException)
+            {
+                Debug.LogWarning("插件配置无法读取，跳过所有增强包 " + error.Message);
+                yield break;
+            }
+            if (preview != null && !rows.Any(row => row.Id == preview.Target.Id))
+            {
+                rows.Add((preview.Target.Id, true));
+            }
+            var loaded = new Dictionary<string, ScenePack>();
+            foreach (var (id, enabled) in rows)
+            {
+                if (!enabled && id != preview?.Target.Id)
+                {
+                    continue;
+                }
+                var target = ScenePackTarget.FromDirectory(id);
+                ScenePack pack;
+                try
+                {
+                    pack = id == preview?.Target.Id ? preview : Read(target);
+                    if (pack == null)
+                    {
+                        continue;
+                    }
+                }
+                catch (Exception error)
+                {
+                    Debug.LogWarning($"跳过增强包 {target.Id} {error.Message}");
+                    continue;
+                }
+                loaded.Add(id, pack);
+            }
+
+            // Resolve dependencies separately from the player's precedence order.
+            var queue = new Queue<string>();
+            var ready = new HashSet<string>();
+            var pending = new Dictionary<string, int>();
+            var dependents = new Dictionary<string, List<string>>();
+            foreach (var pack in loaded.Values)
+            {
+                string id = pack.Target.Id;
+                if (pack.Requires.Length == 0)
+                {
+                    queue.Enqueue(id);
+                }
+                pending[id] = pack.Requires.Length;
+                foreach (var dependency in pack.Requires)
+                {
+                    if (!dependents.TryGetValue(dependency, out var list))
+                    {
+                        dependents[dependency] = list = new List<string>();
+                    }
+                    list.Add(id);
+                }
+            }
+            while (queue.Count > 0)
+            {
+                string id = queue.Dequeue();
+                ready.Add(id);
+                if (!dependents.TryGetValue(id, out var list))
+                {
+                    continue;
+                }
+                foreach (string dependent in list)
+                {
+                    if (--pending[dependent] == 0)
+                    {
+                        queue.Enqueue(dependent);
+                    }
+                }
+            }
+            if (preview != null && !ready.Contains(preview.Target.Id))
+            {
+                throw new InvalidDataException("预览包依赖缺失、禁用或循环 " + preview.Target.Id);
+            }
+            foreach (var (id, _) in rows)
+            {
+                if (ready.Contains(id))
+                {
+                    yield return loaded[id];
+                }
+                else if (loaded.ContainsKey(id))
+                {
+                    Debug.LogWarning("插件依赖缺失、禁用或循环 " + id);
+                }
+            }
+        }
+
+        internal bool Exists(ScenePackTarget target) => IsBuiltIn(target) || File.Exists(Index(target));
+
+        internal static void WriteAtomic(string path, byte[] data, string backup = null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    file.Write(data, 0, data.Length);
+                    file.Flush(true);
+                }
+                if (File.Exists(path))
+                {
+                    File.Replace(temp, path, backup);
+                }
+                else
+                {
+                    File.Move(temp, path);
+                }
+            }
+            finally
+            {
+                File.Delete(temp);
+            }
+        }
+
+        private string CurrentHash(ScenePackTarget target)
+        {
+            if (IsBuiltIn(target))
+            {
+                return _bundle.Hash(target.Id);
+            }
+            if (!Exists(target))
+            {
+                return null;
+            }
+            // Only the current digest is meaningful. A second line from an older build is ignored.
+            string hash = Encoding.ASCII.GetString(ScenePack.ReadFile(Index(target), 129)).Split('\n')[0];
+            if (hash.Length != 64 || !hash.All(Uri.IsHexDigit))
+            {
+                throw new InvalidDataException("增强包索引损坏");
+            }
+            return hash;
+        }
+
+        // The ZIP size is a poor predictor of resident cost. Placement bodies are
+        // streamed separately. Charge other uncompressed entries, plus a minimum
+        // per pack to bound small descriptors. Unity resources belong to the scene.
+        private const int CacheBudget = 24 * 1024 * 1024;
+        private readonly Dictionary<string, (string Hash, DateTime Stamp, long Length, ScenePack Pack, LinkedListNode<string> Node)> _loaded = new();
+        private readonly LinkedList<string> _recency = new();
+        private int _cacheBytes;
+
+        private static int Charge(ScenePack pack) => Math.Max(pack.ContentBytes, 256 * 1024);
+
+        private void Forget(string id)
+        {
+            if (_loaded.Remove(id, out var entry))
+            {
+                _cacheBytes -= Charge(entry.Pack);
+                _recency.Remove(entry.Node);
+            }
+        }
+
+        private void Remember(string id, string hash, FileInfo file, ScenePack pack)
+        {
+            Forget(id);
+            int bytes = Charge(pack);
+            if (bytes > CacheBudget)
+            {
+                return;
+            }
+            while (_cacheBytes + bytes > CacheBudget)
+            {
+                Forget(_recency.First.Value);
+            }
+            _loaded.Add(id, (hash, file.LastWriteTimeUtc, file.Length, pack, _recency.AddLast(id)));
+            _cacheBytes += bytes;
+        }
+
+        private ScenePack Load(ScenePackTarget target, string hash, ScenePack verified = null)
+        {
+            bool builtIn = IsBuiltIn(target);
+            var path = builtIn ? _bundle.PathFor(target.Id) : PackagePath(target, hash);
+            var file = new FileInfo(path);
+            CollectPreload();
+            if (verified == null && _loaded.TryGetValue(target.Id, out var cached) &&
+                cached.Hash == hash && file.Exists && file.LastWriteTimeUtc == cached.Stamp && file.Length == cached.Length)
+            {
+                _recency.Remove(cached.Node);
+                _recency.AddLast(cached.Node);
+                return cached.Pack;
+            }
+            ScenePack pack;
+            try
+            {
+                pack = ScenePack.ReadRevision(path, hash, _catalog, verified);
+            }
+            catch (Exception error) when (builtIn && !_preloading && error is IOException or InvalidDataException)
+            {
+                // A missing or damaged cache is repaired only from the exact resource in this build.
+                _bundle.Restore(target.Id);
+                file.Refresh();
+                pack = ScenePack.ReadRevision(path, hash, _catalog);
+                CleanDirectory(Path.GetDirectoryName(path), hash);
+            }
+            if (pack.Target.Id != target.Id)
+            {
+                throw new InvalidDataException("安装位置与场景不匹配");
+            }
+            pack.InstalledPath = path;
+            Remember(target.Id, hash, file, pack);
+            return pack;
+        }
+
+        internal ScenePack Read(ScenePackTarget target)
+        {
+            var hash = CurrentHash(target);
+            return hash == null ? null : Load(target, hash);
+        }
+
+        // Display only. Never use an unverified summary for activation or cache it as a loaded pack.
+        internal ScenePack.Info Inspect(ScenePackTarget target)
+        {
+            string hash = CurrentHash(target) ?? throw new FileNotFoundException("增强包未安装");
+            if (_loaded.TryGetValue(target.Id, out var cached) && cached.Hash == hash)
+            {
+                var file = new FileInfo(cached.Pack.InstalledPath);
+                if (file.Exists && cached.Stamp == file.LastWriteTimeUtc && cached.Length == file.Length)
+                {
+                    return new ScenePack.Info(cached.Pack);
+                }
+            }
+            if (IsBuiltIn(target))
+            {
+                return _bundle.Inspect(target.Id);
+            }
+            return ScenePack.Inspect(PackagePath(target, hash), target.Id, _catalog);
+        }
+
+        internal (ScenePackTarget Target, string Title, Version Version, Action Apply) PrepareImport(byte[] bytes, string extension)
+        {
+            var pack = ParseUserPack(bytes, extension);
+            string hash = ScenePack.Digest(bytes);
+            return (pack.Target, pack.Rules.title, pack.Version, () =>
+            {
+                if (ScenePack.Digest(bytes) != hash)
+                {
+                    throw new InvalidDataException("待安装的增强包已改变");
+                }
+                InstallParsed(bytes, pack, hash);
+            }
+            );
+        }
+
+        internal ScenePack Install(byte[] bytes, string extension = ScenePackTarget.Suffix) =>
+            InstallParsed(bytes, ParseUserPack(bytes, extension), ScenePack.Digest(bytes));
+
+        private ScenePack ParseUserPack(byte[] bytes, string extension) =>
+            ScenePack.Parse(bytes, extension, _catalog, RequireUserPack);
+
+        private ScenePack InstallParsed(byte[] bytes, ScenePack pack, string hash)
+        {
+            var target = pack.Target;
+            RequireUserPack(target);
+            string path = PackagePath(target, hash);
+            var update = EditProfile(target, false);
+            Commit(write =>
+            {
+                write(path, bytes);
+                Load(target, hash, pack);
+                write(Index(target), Encoding.ASCII.GetBytes(hash));
+                if (update != null)
+                {
+                    write(ProfilePath, update);
+                }
+            }, target);
+            CleanDirectory(Path.GetDirectoryName(path), hash);
+            return pack;
+        }
+
+        internal void Uninstall(ScenePackTarget target)
+        {
+            RequireUserPack(target);
+            byte[] update = null;
+            try
+            {
+                update = EditProfile(target, true);
+            }
+            catch (Exception error) when (error is InvalidDataException or Newtonsoft.Json.JsonException or DecoderFallbackException)
+            {
+                Debug.LogWarning("保留无效的插件配置，请手动修正 " + error.Message);
+            }
+            Commit(write =>
+            {
+                write(Index(target), null);
+                if (update != null)
+                {
+                    write(ProfilePath, update);
+                }
+            });
+            Forget(target.Id);
+            CleanDirectory(Path.GetDirectoryName(Index(target)), null);
+        }
+
+        private static void CleanDirectory(string directory, string keep)
+        {
+            try
+            {
+                if (!Directory.Exists(directory))
+                {
+                    return;
+                }
+                foreach (string path in Directory.EnumerateFiles(directory, "*" + ScenePackTarget.Suffix))
+                {
+                    string hash = Path.GetFileNameWithoutExtension(path);
+                    if (hash.Length == 64 && hash.All(Uri.IsHexDigit) && hash != keep)
+                    {
+                        DeleteUnused(path);
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Debug.LogWarning("无法清理未使用的包文件 " + error.Message);
+            }
+        }
+
+        private static void DeleteUnused(string path)
+        {
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Debug.LogWarning("无法清理临时文件 " + error.Message);
+            }
+        }
+    }
+}

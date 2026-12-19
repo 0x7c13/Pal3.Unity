@@ -1,0 +1,372 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2021-2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Scene.Details
+{
+    using System;
+    using System.Collections.Generic;
+    using System.IO;
+    using System.IO.Compression;
+    using System.Linq;
+    using Constants;
+    using Newtonsoft.Json;
+    using Newtonsoft.Json.Linq;
+    using UnityEngine;
+
+    internal sealed partial class ScenePack
+    {
+        internal static JObject Document(byte[] bytes)
+        {
+            using var json = new JsonTextReader(new StringReader(Utf8.GetString(bytes).TrimStart('\uFEFF')))
+            {
+                MaxDepth = 32,
+                DateParseHandling = DateParseHandling.None
+            };
+            var result = JObject.Load(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
+            if (json.Read())
+            {
+                throw new InvalidDataException("JSON 文档尾部有多余内容");
+            }
+            return result;
+        }
+
+        internal static string Text(JToken token, string fallback = null)
+        {
+            if (token == null && fallback != null)
+            {
+                return fallback;
+            }
+            if (token?.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)token))
+            {
+                throw new InvalidDataException("需要非空文本字段 " + token?.Path);
+            }
+            return (string)token;
+        }
+
+        private static string DisplayText(JToken token, string fallback, int limit)
+        {
+            string value = Text(token, fallback).Trim();
+            if (value.Length > limit || value.Any(char.IsControl) || value.IndexOfAny(new[] { '<', '>', '\u2028', '\u2029' }) >= 0)
+            {
+                throw new InvalidDataException("插件标题和简介须为限定长度的单行纯文本");
+            }
+            return value;
+        }
+
+        private static void Fields(JObject item, params string[] allowed)
+        {
+            foreach (var property in item.Properties())
+            {
+                if (!allowed.Contains(property.Name))
+                {
+                    throw new InvalidDataException("不支持的字段 " + property.Path);
+                }
+            }
+        }
+
+        private static string[] Strings(JToken token, int limit)
+        {
+            if (token is not JArray array || array.Count > limit)
+            {
+                throw new InvalidDataException("列表缺失或过长 " + token?.Path);
+            }
+            return array.Select(t => Text(t)).ToArray();
+        }
+
+        private static ScenePackScope[] Filters(JToken token, bool include)
+        {
+            if (token == null)
+            {
+                return include ? new[] { new ScenePackScope() } : Array.Empty<ScenePackScope>();
+            }
+            if (token is not JArray filters || filters.Count is 0 or > 256)
+            {
+                throw new InvalidDataException("作用域列表无效");
+            }
+            return filters.Select(item =>
+            {
+                if (item is not JObject obj || obj.Count == 0)
+                {
+                    throw new InvalidDataException("空的作用域条件");
+                }
+                Fields(obj, "game", "city", "scene", "model", "sceneType", "layer");
+                if (obj["layer"] != null && obj["layer"].Type != JTokenType.Integer)
+                {
+                    throw new InvalidDataException("NAV 层必须为整数");
+                }
+                string Field(string key)
+                {
+                    if (obj[key] == null)
+                    {
+                        return "*";
+                    }
+                    string value = Text(obj[key]);
+                    return value != "*" ? value : throw new InvalidDataException("通配字段请直接省略");
+                }
+                return new ScenePackScope
+                {
+                    game = Field("game"),
+                    city = Field("city"),
+                    scene = Field("scene"),
+                    model = Field("model"),
+                    type = Field("sceneType").ToLowerInvariant() switch
+                    {
+                        "indoor" => "InDoor",
+                        "outdoor" => "OutDoor",
+                        "maze" => "Maze",
+                        "*" => "*",
+                        _ => throw new InvalidDataException("未知场景类型")
+                    },
+                    layer = obj["layer"]?.ToString() ?? "*"
+                };
+            }).ToArray();
+        }
+
+        internal static ScenePack Parse(byte[] bytes, string extension = ScenePackTarget.Suffix, SceneCatalog catalog = null, Action<ScenePackTarget> checkTarget = null)
+        {
+            if (!string.Equals(extension, ScenePackTarget.Suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("请选择 .pal3pack 文件");
+            }
+            if (bytes.Length > MaximumBytes)
+            {
+                throw new InvalidDataException("场景包超过 64 MiB");
+            }
+            using var stream = new MemoryStream(bytes, false);
+            return ParseArchive(stream, catalog ?? Catalog, checkTarget);
+        }
+
+        // Hash and decode on the same handle. Large baked tables stay on disk until a scene requests them.
+        internal static ScenePack ReadRevision(string path, string hash, SceneCatalog catalog, ScenePack verified = null)
+        {
+            using var stream = File.OpenRead(path);
+            if (FileDigest(stream) != hash)
+            {
+                throw new InvalidDataException("已安装的增强包校验失败");
+            }
+            if (verified != null)
+            {
+                return verified;
+            }
+            stream.Position = 0;
+            return ParseArchive(stream, catalog);
+        }
+
+        internal static Info Inspect(string path, string id, SceneCatalog catalog)
+        {
+            using var stream = File.OpenRead(path);
+            if (stream.Length <= 0 || stream.Length > MaximumBytes)
+            {
+                throw new InvalidDataException("文件大小超出限制");
+            }
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            var summary = ReadArchive(archive, catalog, inspect: true);
+            if (summary.Target.Id != id)
+            {
+                throw new InvalidDataException("插件 ID 与安装目录不匹配");
+            }
+            return new Info(summary);
+        }
+
+        private static ScenePack ParseArchive(Stream stream, SceneCatalog catalog, Action<ScenePackTarget> checkTarget = null)
+        {
+            try
+            {
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+                return ReadArchive(archive, catalog, checkTarget: checkTarget);
+            }
+            catch (Exception error) when (error is JsonException or ArgumentException or FormatException or OverflowException)
+            {
+                throw new InvalidDataException("无法解析 PAL3Pack " + error.Message);
+            }
+        }
+
+        private const int ContentLimit = 16 * 1024 * 1024;
+
+        internal int ContentBytes
+        {
+            get; private set;
+        }
+
+        private static ScenePack ReadArchive(ZipArchive archive, SceneCatalog catalog, bool inspect = false, Action<ScenePackTarget> checkTarget = null)
+        {
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            long remaining = ContentLimit;
+            long placementBudget = 96 * 1024 * 1024;
+            if (archive.Entries.Count > 256)
+            {
+                throw new InvalidDataException("场景包文件过多");
+            }
+            foreach (var entry in archive.Entries)
+            {
+                string path = entry.FullName;
+                bool placement = path.StartsWith("placements/", StringComparison.Ordinal);
+                string name = path.EndsWith("/", StringComparison.Ordinal) ? path[..^1] : path;
+                if (path.Length > 256 || name.Contains(':') || name.Contains('\\') || name.Any(char.IsControl)
+                    || name.Split('/').Any(part => part is "" or "." or "..") || !paths.Add(name.Normalize())
+                    || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000 || entry.Length > (placement ? Math.Min(placementBudget, 2 * 1024 * 1024) : remaining))
+                {
+                    throw new InvalidDataException("非法、重复或过大的场景包条目 " + path);
+                }
+                if (placement)
+                {
+                    placementBudget -= entry.Length;
+                }
+                else
+                {
+                    remaining -= entry.Length;
+                }
+            }
+
+            JObject hashes = null;
+            var files = new Dictionary<string, byte[]>();
+            byte[] Read(string name, int limit)
+            {
+                var entry = archive.GetEntry(name);
+                if (entry == null || entry.Length < 1 || entry.Length > limit || name == "manifest.json" && hashes != null)
+                {
+                    throw new InvalidDataException("包内资源不存在或大小无效 " + name);
+                }
+                if (!files.TryGetValue(name, out var data))
+                {
+                    using var stream = entry.Open();
+                    data = ReadExact(stream, (int)entry.Length);
+                    if (hashes != null && Text(hashes[name]) != Digest(data))
+                    {
+                        throw new InvalidDataException("包内文件摘要不符 " + name);
+                    }
+                    files.Add(name, data);
+                }
+                return data;
+            }
+
+            var manifest = Document(Read("manifest.json", 1024 * 1024));
+            if (manifest["formatVersion"]?.Type != JTokenType.Integer || (int)manifest["formatVersion"] != 1 ||
+                manifest["entries"] is not JArray entries || entries.Count is 0 or > 128)
+            {
+                throw new InvalidDataException("需要 PAL3Pack v1 清单和 entries");
+            }
+            string id = Text(manifest["id"]);
+            var target = ScenePackTarget.FromDirectory(id) ?? throw new InvalidDataException("无效的插件 ID " + id);
+            checkTarget?.Invoke(target);
+            string version = Text(manifest["version"]);
+            if (!System.Version.TryParse(version, out var parsed) || parsed.Build < 0 || parsed.Revision != -1 || parsed.ToString() != version)
+            {
+                throw new InvalidDataException("版本号必须为三段数字");
+            }
+            var games = Strings(manifest["games"], 2);
+            if (!games.Contains(GameConstants.AppName) || games.Any(g => g is not ("PAL3" or "PAL3A")) || games.Distinct().Count() != games.Length)
+            {
+                throw new InvalidDataException("插件不适用于当前作品");
+            }
+            string[] requires = manifest["requires"] == null ? Array.Empty<string>() : Strings(manifest["requires"], 128);
+            if (requires.Any(r => !ScenePackTarget.ValidId(r) || r == id) || requires.Distinct().Count() != requires.Length)
+            {
+                throw new InvalidDataException("插件依赖无效");
+            }
+            if (manifest["sha256"] != null)
+            {
+                hashes = manifest["sha256"] as JObject ?? throw new InvalidDataException("需要文件摘要表");
+            }
+
+            var rules = new ScenePackRules
+            {
+                id = id,
+                title = DisplayText(manifest["title"] ?? manifest["name"], id, 80),
+                description = DisplayText(manifest["description"], "", 240),
+                edition = games.Length == 2 ? "*" : games[0],
+                requires = requires
+            };
+            var bindings = new List<ScenePackRule>();
+            var pack = new ScenePack(target, parsed, requires, rules)
+            {
+                ContentBytes = ContentLimit - (int)remaining
+            };
+            if (inspect)
+            {
+                foreach (var item in entries)
+                {
+                    pack._supported &= catalog.Contains(Text(item["target"]));
+                }
+                return pack;
+            }
+            foreach (var token in entries)
+            {
+                if (token is not JObject entry)
+                {
+                    throw new InvalidDataException("无效的插件条目");
+                }
+                Fields(entry, "target", "mode", "value", "source", "scope");
+                var handler = catalog.Resolve(Text(entry["target"]));
+                var scope = entry["scope"] as JObject;
+                if (entry["scope"] != null && (scope == null || scope.Count == 0))
+                {
+                    throw new InvalidDataException("无效的 scope");
+                }
+                if (scope != null)
+                {
+                    Fields(scope, "include", "exclude");
+                }
+                var mode = Text(entry["mode"], "replace");
+                var rule = new ScenePackRule
+                {
+                    Capability = handler,
+                    disable = mode == "disable",
+                    append = mode == "add",
+                    merge = mode == "merge",
+                    include = Filters(scope?["include"], true),
+                    exclude = Filters(scope?["exclude"], false)
+                };
+                bindings.Add(rule);
+                int payloads = (entry["source"] == null ? 0 : 1) + (entry["value"] == null ? 0 : 1);
+                if (!handler.Supports(mode) || payloads != (rule.disable ? 0 : 1))
+                {
+                    throw new InvalidDataException("操作和条目内容不匹配 " + entry.Path);
+                }
+                if (rule.disable)
+                {
+                    continue;
+                }
+                string source = Text(entry["source"], "");
+                if (source.EndsWith("/", StringComparison.Ordinal))
+                {
+                    source += handler.Target[(handler.Target.LastIndexOf('/') + 1)..] + ".json";
+                }
+                if (source == "manifest.json")
+                {
+                    throw new InvalidDataException("不能将清单用作资源");
+                }
+                var value = source.Length == 0 ? entry["value"] as JObject : Document(Read(source, 1024 * 1024));
+                if (value == null)
+                {
+                    throw new InvalidDataException("场景内容需要 JSON 对象");
+                }
+                handler.Decode(pack, rule, source, value, Read);
+            }
+            rules.entries = bindings.ToArray();
+            foreach (var rule in rules.entries)
+            {
+                foreach (var scope in rule.include.Concat(rule.exclude))
+                {
+                    scope.Validate(rules.edition, rule.Layered);
+                }
+            }
+            // A module can share assets across its own entries, never claim another decoder's data.
+            foreach (var group in bindings.Where(r => !r.disable && r.Capability.Finish != null).GroupBy(r => r.Capability.Finish))
+            {
+                group.Key(pack, group.ToArray(), Read, name => archive.GetEntry(name) != null);
+            }
+            foreach (var file in archive.Entries)
+            {
+                if (file.FullName.StartsWith($"placements/{GameConstants.AppName}/", StringComparison.Ordinal) &&
+                    hashes?[file.FullName]?.Type == JTokenType.String)
+                {
+                    pack.PlacementHashes.Add(file.FullName, (string)hashes[file.FullName]);
+                }
+            }
+            return pack;
+        }
+    }
+}

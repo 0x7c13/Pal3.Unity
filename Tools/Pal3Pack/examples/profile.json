@@ -1,0 +1,13 @@
+{
+  "game": "PAL3",
+  "packs": [
+    {
+      "id": "demo.shop",
+      "enabled": true
+    },
+    {
+      "id": "demo.sale",
+      "enabled": false
+    }
+  ]
+}

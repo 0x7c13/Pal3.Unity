@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "id": "demo.sparse",
+  "version": "1.0.0",
+  "games": ["PAL3", "PAL3A"],
+  "requires": ["base-meadow"],
+  "entries": [
+    { "target": "scene:/current/grass", "mode": "merge", "value": { "density": 0.6 } }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "formatVersion": 1,
+  "id": "demo.world",
+  "version": "1.0.0",
+  "games": ["PAL3", "PAL3A"],
+  "entries": [
+    {
+      "target": "scene:/current/grass",
+      "source": "grass/",
+      "scope": { "exclude": [{ "sceneType": "indoor" }] }
+    },
+    {
+      "target": "scene:/current/grass",
+      "mode": "disable",
+      "scope": { "include": [{ "game": "PAL3", "city": "m02", "scene": "1", "layer": 0 }] }
+    },
+    {
+      "target": "scene:/current/props",
+      "mode": "add",
+      "source": "garden.json",
+      "scope": { "include": [{ "game": "PAL3A", "city": "q03", "scene": "q03", "layer": 0 }] }
+    },
+    {
+      "target": "cpk:/sce.cpk/Sce/q03.sce",
+      "source": "story/q03.sce",
+      "scope": { "include": [{ "game": "PAL3A" }] }
+    },
+    { "target": "music:/theme", "source": "theme.ogg" },
+    { "target": "movie:/intro", "source": "intro.mp4" }
+  ]
+}
