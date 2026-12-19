@@ -26,8 +26,10 @@ namespace Pal3.Game.Dev
     {
         private enum SettingsCategory
         {
-            Graphics, Audio, Controls, Game, Data
+            Graphics, Audio, Controls, Game, Data, Plugins
         }
+
+        private static readonly string[] SettingsCategories = { "画面", "声音", "操作", "游戏", "数据与存档", "插件管理" };
 
         private static readonly Color SettingsTextColor = NativeMenuView.DefaultTextColor;
         private static readonly Color SettingsValueText = NativeMenuView.DefaultTextColor;
@@ -54,8 +56,7 @@ namespace Pal3.Game.Dev
             string pending = _gameSettings.EnhancedGraphicsActive != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
                 _gameSettings.HasPendingGameDataFolderChange() ? "部分选项将在重新启动后生效" : "即时生效 · 关闭时保存";
             SettingsText("Settings save status", pending, new Rect(190, 69, 470, 20), 11, SettingsMuted);
-            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            SettingsText("Settings section", categories[(int)_settingsCategory], new Rect(236, 138, 470, 26), 19);
+            SettingsText("Settings section", SettingsCategories[(int)_settingsCategory], new Rect(236, 138, 236, 26), 19);
             _settingsRow = 180;
             switch (_settingsCategory)
             {
@@ -74,23 +75,31 @@ namespace Pal3.Game.Dev
                 case SettingsCategory.Data:
                     DrawSettingsData();
                     break;
+                case SettingsCategory.Plugins:
+                    DrawScenePacks();
+                    break;
             }
             Button focus = _nativeView.Selectables.OfType<Button>().FirstOrDefault(button => _settingsFocus != null && (button.name == _settingsFocus || button.name.StartsWith(_settingsFocus + "：", StringComparison.Ordinal)));
-            NativeComplete(focus ?? _nativeView.Selectables.OfType<Button>().First(button => button.name == categories[(int)_settingsCategory]));
+            NativeComplete(focus ?? _nativeView.Selectables.OfType<Button>().First(button => button.name == SettingsCategories[(int)_settingsCategory]));
             _settingsFocus = null;
         }
 
         private void DrawSettingsCategories()
         {
-            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取" };
-            for (int i = 0; i < categories.Length; i++)
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取", "导入 · 启停 · 卸载" };
+            int count = Scene.Details.ScenePackStore.Current.HasCapabilities ? SettingsCategories.Length : (int)SettingsCategory.Plugins;
+            if ((int)_settingsCategory >= count)
+            {
+                _settingsCategory = SettingsCategory.Graphics;
+                _settingsFocus = null;
+            }
+            for (int i = 0; i < count; i++)
             {
                 var category = (SettingsCategory)i;
-                Button button = SettingsButton(categories[i], new Rect(52, 148 + i * 66, 144, 56), () =>
+                Button button = SettingsButton(SettingsCategories[i], new Rect(52, 148 + i * 66, 144, 56), () =>
                 {
                     _settingsCategory = category;
-                    _settingsFocus = categories[(int)category];
+                    _settingsFocus = SettingsCategories[(int)category];
                     ShowNativeSettingsPage();
                 }, selected: category == _settingsCategory);
                 var categoryText = button.GetComponentInChildren<TextMeshProUGUI>();
