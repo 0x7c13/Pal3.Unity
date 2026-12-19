@@ -246,12 +246,105 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeBishanSuspensionBridgeMeetsBothBanksAtSmallSteps()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m01", "1");
+            var start = new Vector2Int(174, 49);
+            var end = new Vector2Int(188, 49);
+            yield return CheckPlatformCrossing(scene, start, end, false);
+            yield return StandOnMazePlatform(scene, 10);
+            yield return Wait(() => scene.GetSceneObject(11).GetGameEntity().GetComponent<StandingPlatformController>() != null &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lower suspension bridge");
+            yield return CheckPlatformCrossing(scene, start, end, true, stride: .05f);
+            yield return CheckPlatformCrossing(scene, end, start, true, stride: .05f);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazePenglaiFloatingBridgeMeetsBothBanks()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m06", "3");
+            var start = new Vector2Int(162, 155);
+            var end = new Vector2Int(144, 172);
+            yield return CheckPlatformCrossing(scene, start, end, false);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(9));
+            yield return Wait(() => scene.GetSceneObject(10).ObjectInfo.SwitchState == 1 &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "raise floating bridge");
+            yield return CheckPlatformCrossing(scene, start, end, true);
+            yield return CheckPlatformCrossing(scene, end, start, true, tap: true);
+        }
+
+        private static IEnumerator CheckPlatformCrossing(GameScene scene, Vector2Int from, Vector2Int to,
+            bool open, bool tap = false, Vector3 offset = default, float stride = .125f)
+        {
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            var start = map.GetWorldPosition(from, 0) + offset;
+            var goal = map.GetWorldPosition(to, 0) + offset;
+            var tick = new WaitForFixedUpdate();
+            movement.CancelMovement();
+            player.Transform.Position = start;
+            Physics.SyncTransforms();
+            yield return tick;
+            yield return tick;
+
+            if (tap)
+                Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                {
+                    [0] = (goal, false),
+                }, false), Is.True);
+
+            int stalled = 0;
+            int maxTicks = Mathf.Max(360, Mathf.CeilToInt(Vector3.Distance(start, goal) / stride) + 30);
+            for (int i = 0; i < maxTicks && stalled < 15 && movement.GetTilePosition() != to; i++)
+            {
+                var before = player.Transform.Position;
+                if (!tap)
+                    movement.MoveTowards(goal, MovementMode.Walk, false, stride, Mathf.PI);
+                yield return tick;
+                stalled = Vector3.Distance(before, player.Transform.Position) < .005f ? stalled + 1 : 0;
+                Assert.That(player.Transform.Position.y, Is.GreaterThan(Mathf.Min(start.y, goal.y) - 1f), "Fell off the platform");
+            }
+            movement.CancelMovement();
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            string route = $"{from} to {to}, tap={tap}, stopped at {movement.GetTilePosition()}";
+            if (open)
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(to), route);
+            else
+            {
+                Assert.That(stalled, Is.EqualTo(15), route);
+                Assert.That(Vector3.Distance(player.Transform.Position, goal), Is.GreaterThan(2f), route);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeLingshanNorthwestBridgeNeedsTheBluePlateAndStaysOpenOnReturn()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m19", "2");
+            var north = new Vector2Int(51, 16);
+            var south = new Vector2Int(51, 58);
+            var bridge = scene.GetSceneObject(3);
+            yield return CheckPlatformCrossing(scene, north, south, false);
+            yield return StandOnMazePlatform(scene, 7);
+            yield return Wait(() => bridge.ObjectInfo.SwitchState == 1 && !bridge.HasPendingMotion &&
+                Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "northwest bridge raised");
+            yield return CheckPlatformCrossing(scene, north, south, true, stride: .05f);
+            LoadMazeMechanismScene("m19", "1");
+            yield return null;
+            scene = LoadMazeWithoutCombatNpcs("m19", "2");
+            yield return CheckPlatformCrossing(scene, south, north, true, tap: true);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRaisedBridgeConnectsBothBanksInLingshanCave() =>
             CrossRaisedBridge("m19", "2", 8, 4, new Vector2Int(103, 7), new Vector2Int(140, 7));
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRaisedBridgeConnectsBothBanksInSwordTomb() =>
-            CrossRaisedBridge("m24", "3", 6, 18, new Vector2Int(79, 114), new Vector2Int(84, 133));
+            CrossRaisedBridge("m24", "3", 6, 18, new Vector2Int(79, 113), new Vector2Int(84, 134));
 
         private static IEnumerator CrossRaisedBridge(string city, string room, int switchId, int bridgeId,
             Vector2Int start, Vector2Int end)
@@ -259,6 +352,11 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             var scene = LoadMazeWithoutCombatNpcs(city, room);
             var bridge = scene.GetSceneObject(bridgeId);
+            if (city == "m24")
+            {
+                yield return CheckPlatformCrossing(scene, start, end, false);
+                yield return CheckPlatformCrossing(scene, end, start, false, tap: true);
+            }
             yield return StandOnMazePlatform(scene, switchId);
             yield return Wait(() => bridge.ObjectInfo.SwitchState == 1 && !bridge.HasPendingMotion &&
                 Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "bridge raised");

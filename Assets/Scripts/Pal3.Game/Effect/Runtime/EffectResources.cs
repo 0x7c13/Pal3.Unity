@@ -59,7 +59,7 @@ namespace Pal3.Game.Effect.Runtime
         private readonly Dictionary<string, PolFile> _polModels = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, SparFile> _sparFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, CvdFile> _models = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<(string, int, int, bool, int, int), Material> _materials = new();
+        private readonly Dictionary<(string, int, int, bool, int, int, float), Material> _materials = new();
         private readonly Dictionary<int, string[]> _diagnostics = new();
         private readonly HashSet<string> _missingBattleTextures = new(StringComparer.OrdinalIgnoreCase);
 
@@ -78,9 +78,15 @@ namespace Pal3.Game.Effect.Runtime
 
         public string OverridesPath => $"Effects/{GameVariant}Overrides";
 
-        public EffectResources(ICpkFileSystem fileSystem, int codepage = 936, EffectDefinitionFile definitions = null)
+        internal bool SoftenAdditive
+        {
+            get;
+        }
+
+        public EffectResources(ICpkFileSystem fileSystem, int codepage = 936, EffectDefinitionFile definitions = null, bool toon = false)
             : this(fileSystem, codepage, definitions, null)
         {
+            SoftenAdditive = toon;
         }
 
         internal EffectResources(ICpkFileSystem fileSystem, int codepage, EffectDefinitionFile definitions, TextureInput textureInput)
@@ -274,10 +280,17 @@ namespace Pal3.Game.Effect.Runtime
             RenderMaterial(texture, alphaMode == 1 ? BlendMode.One : BlendMode.SrcAlpha,
                 additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha, noZ, alphaMode, CullMode.Off);
 
-        public Material EffectTextureMaterial(string path, bool additive, bool noZ, bool battleContext)
+        // Screen blending bounds repeated light contributions before HDR bloom.
+        // Keep the original blend for non-additive geometry, battle and classic art.
+        internal Material ScreenMaterial(string path, bool noZ, int alphaMode, float weight) =>
+            RenderMaterial(path, BlendMode.One, BlendMode.OneMinusSrcColor, noZ, alphaMode, CullMode.Off, weight);
+
+        public Material EffectTextureMaterial(string path, bool additive, bool noZ, bool battleContext, float weight = 1f)
         {
             try
             {
+                if (SoftenAdditive && additive && !battleContext)
+                    return ScreenMaterial(path, noZ, 0, weight);
                 return Material(path, additive, noZ);
             }
             catch (FileNotFoundException) when (battleContext)
@@ -299,9 +312,9 @@ namespace Pal3.Game.Effect.Runtime
             _ => RenderMaterial(texture, BlendMode.One, BlendMode.Zero, false, 0, CullMode.Back)
         };
 
-        private Material RenderMaterial(string texture, BlendMode source, BlendMode destination, bool noZ, int alphaMode, CullMode cull)
+        private Material RenderMaterial(string texture, BlendMode source, BlendMode destination, bool noZ, int alphaMode, CullMode cull, float screenWeight = 0f)
         {
-            var key = (texture, (int)source, (int)destination, noZ, alphaMode, (int)cull);
+            var key = (texture, (int)source, (int)destination, noZ, alphaMode, (int)cull, screenWeight);
             if (_materials.TryGetValue(key, out Material cached))
                 return cached;
             Shader shader = Shader.Find("Pal3/Effect");
@@ -322,6 +335,7 @@ namespace Pal3.Game.Effect.Runtime
             material.SetInt("_Cull", (int)cull);
             material.SetInt("_ZTest", (int)(noZ ? CompareFunction.Always : CompareFunction.LessEqual));
             material.SetFloat("_AlphaMode", alphaMode);
+            material.SetFloat("_ScreenWeight", screenWeight);
             _materials.Add(key, material);
             return material;
         }

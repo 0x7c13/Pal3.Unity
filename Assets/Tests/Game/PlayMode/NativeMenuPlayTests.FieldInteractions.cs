@@ -927,6 +927,19 @@ namespace Pal3.Game.Tests
             Assert.That(map.TryFindRecovery(position, 0, scene.MaxWalkingStep,
                 new HashSet<Vector2Int>(), _ => false, _ => false, out _, out var stuck), Is.False);
             Assert.That(stuck, Is.False);
+
+            // Automatic displacement must stop at its radius even if every
+            // nearby cell is blocked. Manual recovery may still search farther.
+            bool BlockNearby(Vector3 candidate)
+            {
+                Assert.That(Vector3.Distance(position, candidate), Is.LessThanOrEqualTo(.2f));
+                return true;
+            }
+
+            Assert.That(map.TryFindRecovery(position, 0, scene.MaxWalkingStep,
+                new HashSet<Vector2Int>(), BlockNearby, _ => false, out _, out stuck,
+                maxDistance: .2f), Is.False);
+            Assert.That(stuck, Is.True);
         }
 
         [UnityTest, Category("LocalGameData")]

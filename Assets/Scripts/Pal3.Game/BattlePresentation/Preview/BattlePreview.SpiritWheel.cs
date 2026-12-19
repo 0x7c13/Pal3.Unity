@@ -53,21 +53,21 @@ namespace Pal3.BattleEditor
                 GUI.DrawTextureWithTexCoords(CanvasRect(x, y, width, height), texture,
                     BattleHudCanvas.SpriteUv(texture, new Vector2(width, height)), true);
             }
+            bool hasWheel = combat.HasSpiritWheel;
             // Released UI 0x50b63f / 0x513941: a 90x140 padded backdrop,
             // followed by five cropped pieces. Charge tiers use unwtN0..2;
             // the full tier uses wtN0. Native core order swaps wind/thunder.
-            // Capture also opens the wheel, without registering command buttons
-            // or giving focus to Nangong while the player controls another actor.
-            // An enemy field can seal magic during another ally's turn.
-            // Show the wheel as a status display without granting controls.
-            bool enemyField = combat.NangongAbilitiesEnabled && combat.FiveSpiritForce == 2 &&
-                combat.FiveSpiritElement is >= 1 and <= 5;
-            int stage = wheelControls || enemyField ? 3 : combat.SpiritCaptureWheelStage;
-            if (stage > 0)
+            // The closed housing stays visible through field changes. Only
+            // Nangong's command panel or a capture animation opens the petals.
+            if (hasWheel)
             {
                 Sprite("wll", 710, 20, 90, 140);
                 if (!wheelControls)
                     Sprite("unbs", BeastButton.x, BeastButton.y, BeastButton.width, BeastButton.height);
+            }
+            int stage = wheelControls ? 3 : combat.SpiritCaptureWheelStage;
+            if (hasWheel && stage > 0)
+            {
                 var charges = combat.Pal3AState.SpiritWheel.Charges;
                 for (int element = 0; element < 5; element++)
                 {

@@ -32,6 +32,9 @@ namespace Pal3.Game.MiniGames
 
         private void PreparePropInput(float delta)
         {
+            if (Application.isMobilePlatform)
+                ApplyTouchLayout(Screen.safeArea.size);
+
             // Only Screen.Advance calls this hook, after assigning this frame's
             // complete device snapshot. UI button callbacks use their explicit
             // virtual target and never reprocess last frame's Aim/Secondary.
@@ -41,10 +44,12 @@ namespace Pal3.Game.MiniGames
             {
                 if (input.PointerFromTouch)
                     _virtualPropPointer = true;
-                else if (!_aimOnly && (!_lastPropPointer.HasValue || pointer.Value != _lastPropPointer.Value))
+                else if (!_aimOnly && pointer != _lastPropPointer)
                 {
                     Vector2 ndc = PointerPropNdc(pointer.Value);
-                    if (InsidePropView(ndc))
+                    if (_touchWidth > 0 && IsOverTouchControl(pointer.Value))
+                        _virtualPropPointer = true;
+                    else if (InsidePropView(ndc))
                     {
                         _virtualPropPointer = false;
                         _virtualPropNdc = ndc; // UI Use retains the last in-view target.
@@ -80,10 +85,20 @@ namespace Pal3.Game.MiniGames
             return _stage.ProjectionNdc(boardPoint);
         }
 
+        private bool IsOverTouchControl(Vector2 pointer)
+        {
+            // The mobile overlay overlaps the board, especially on tablets.
+            // Keep the last field target when a mouse moves onto a button.
+            foreach (var button in _buttons)
+                if (button.isActiveAndEnabled &&
+                    RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer))
+                    return true;
+            return false;
+        }
+
         private void PrimaryFromButton()
         {
-            // The button is outside the view. Mouse/touch clicks on its rect
-            // must use the selected cursor, never project the button position.
+            // Mouse/touch clicks use the selected cursor, never the button position.
             _useVirtualPropTarget = true;
             if (!_editing)
                 _virtualPropPointer = true;

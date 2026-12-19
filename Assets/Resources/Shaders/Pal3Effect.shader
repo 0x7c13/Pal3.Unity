@@ -13,6 +13,7 @@ Shader "Pal3/Effect"
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("Depth test", Float) = 4
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 0
         _AlphaMode ("Original alpha operation", Float) = 0
+        _ScreenWeight ("Screen blend weight", Float) = 0
     }
     SubShader
     {
@@ -49,6 +50,7 @@ Shader "Pal3/Effect"
             SAMPLER(sampler_MainTex);
             CBUFFER_START(UnityPerMaterial)
                 float _AlphaMode;
+                float _ScreenWeight;
             CBUFFER_END
             Varyings Vert(Attributes i)
             {
@@ -69,6 +71,13 @@ Shader "Pal3/Effect"
                 else if (_AlphaMode > 0.5)
                 {
                     col.a = saturate(tex.a + i.color.a);
+                }
+                // Screen uses premultiplied light. Original ONE/ONE particles
+                // carry their intensity in RGB, while geometry uses SRC_ALPHA.
+                if (_ScreenWeight > 0)
+                {
+                    half opacity = _AlphaMode > 0.5 ? 1.0h : col.a;
+                    col.rgb = saturate(col.rgb * (opacity * _ScreenWeight));
                 }
                 return col;
             }

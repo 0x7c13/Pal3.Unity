@@ -55,6 +55,7 @@ namespace Pal3.Game.MiniGames
         private readonly TextMeshProUGUI _facing;
         private readonly TextMeshProUGUI _selection;
         private readonly TextMeshProUGUI _hint;
+        private readonly TextMeshProUGUI _useLabel, _startLabel;
         private readonly Button _use, _start, _delete, _buy, _mode, _forfeit;
         private int _level, _selected, _prop, _trapSpend, _propSpend, _hp, _bossHp, _combo, _totalCombo;
         // Wallet refunds track net debits independently of native Edit+74,
@@ -66,6 +67,8 @@ namespace Pal3.Game.MiniGames
         private readonly GhostHuntResultFlow _result;
         private readonly Action _completeAllClear;
         private readonly Button[] _buttons;
+        private readonly Button _previous, _next, _leave, _turn, _up, _down, _left, _right;
+        private float _touchWidth;
         private bool _confirmEditingExit;
         private int _lastConfirmationFrame = int.MinValue;
         private ResultRequest _resultRequest;
@@ -170,20 +173,22 @@ namespace Pal3.Game.MiniGames
                 _propCursor.gameObject.SetActive(false);
                 _bossEmote = new GhostHuntBossEmoteOwner(screen, _stage);
                 _use = screen.Button("布置 · A", new Vector2(-210, -210), PrimaryFromButton, 135);
+                _useLabel = _use.GetComponentInChildren<TextMeshProUGUI>();
                 _start = screen.Button("开始 · X", new Vector2(-60, -210), Next, 135);
+                _startLabel = _start.GetComponentInChildren<TextMeshProUGUI>();
                 _delete = screen.Button("拆除退款", new Vector2(90, -210), Delete, 135);
                 _buy = screen.Button("购买 · Y", new Vector2(240, -210), Buy, 135);
-                screen.Button("上种 · LB", new Vector2(-290, -266), () => Select(-1), 125);
-                screen.Button("下种 · RB", new Vector2(-150, -266), () => Select(1), 125);
+                _previous = screen.Button("上种 · LB", new Vector2(-290, -266), () => Select(-1), 125);
+                _next = screen.Button("下种 · RB", new Vector2(-150, -266), () => Select(1), 125);
                 _mode = screen.Button("机关 / 道具", new Vector2(0, -266), ToggleEditingMode, 150);
-                screen.Button("离开 · B", new Vector2(290, -266), Leave, 125);
+                _leave = screen.Button("离开 · B", new Vector2(290, -266), Leave, 125);
                 _forfeit = screen.Button("放弃本次现金 · Y", new Vector2(160, -266), () => QueueResult(ResultRequest.DiscardCash), 155);
                 _forfeit.gameObject.SetActive(false);
-                screen.DirectionButton("↑", new Vector2(-300, -48), Vector2.up);
-                screen.DirectionButton("↓", new Vector2(-300, -128), Vector2.down);
-                screen.DirectionButton("←", new Vector2(-340, -88), Vector2.left);
-                screen.DirectionButton("→", new Vector2(-260, -88), Vector2.right);
-                screen.Button("转向 / 瞄准", new Vector2(285, -124), () =>
+                _up = screen.DirectionButton("↑", new Vector2(-300, -48), Vector2.up);
+                _down = screen.DirectionButton("↓", new Vector2(-300, -128), Vector2.down);
+                _left = screen.DirectionButton("←", new Vector2(-340, -88), Vector2.left);
+                _right = screen.DirectionButton("→", new Vector2(-260, -88), Vector2.right);
+                _turn = screen.Button("转向 / 瞄准", new Vector2(285, -124), () =>
                 {
                     if (_editing)
                         RotateAim();
@@ -201,7 +206,7 @@ namespace Pal3.Game.MiniGames
                             QueueResult(ResultRequest.Primary);
                         return;
                     }
-                    if (!_editing && !CanControlPlayer)
+                    if (InTouchShop || !_editing && !CanControlPlayer)
                         return;
                     if (!_editing && _aimOnly)
                     {
@@ -229,6 +234,8 @@ namespace Pal3.Game.MiniGames
                 screen.Closing = interrupted => { if (!interrupted) RefundEditing(); };
                 screen.Tick = Tick;
                 _buttons = screen.Root.GetComponentsInChildren<Button>(true);
+                if (Application.isMobilePlatform)
+                    ApplyTouchLayout(Screen.safeArea.size);
                 Begin(screen.Options.GhostStartingLevel >= 0 ? screen.Options.GhostStartingLevel :
                     startingLevel ?? (progress.LastWonLevel < 0 ? 0 : progress.LastWonLevel == 4 ? 1 : progress.LastWonLevel + 1));
             }
@@ -238,6 +245,90 @@ namespace Pal3.Game.MiniGames
                 ClearNativeMirror();
                 _stage.Dispose();
                 throw;
+            }
+        }
+
+        private bool InTouchShop => _touchWidth > 0 && _editing && _propsMode;
+
+        private string Caption(string touch, string desktop) => _touchWidth > 0 ? touch : desktop;
+
+        private string PlayingHint => Caption("点地面行走，点瞄准后选落点，再按使用。", "方向移动 · A 使用道具 · LB/RB 换道具 · 右摇杆瞄准 · 点击地面行走");
+
+        private string EditingHint => _touchWidth > 0
+            ? "点地面选位置，按“布置”后依提示确认。\n血咒引开游魂，火折子引燃机关。"
+            : "方向移动 · A/空格布置 · X/Tab开始 · Start切换机关/道具\nR/按钮转向 · Select/Delete拆除 · 血咒引开游魂，火折子引燃机关";
+
+        // FitToSafeArea already centers and scales the 800 x 600 root. Use the
+        // extra landscape width for thumb controls, keeping the 16:9 projection
+        // identical for rendering, ground picking and the virtual prop cursor.
+        internal void ApplyTouchLayout(Vector2 safeSize)
+        {
+            if (safeSize.x <= 0 || safeSize.y <= 0)
+                return;
+            float width = Mathf.Clamp(600f * safeSize.x / safeSize.y, 800f, 1280f);
+            if (Mathf.Approximately(width, _touchWidth))
+                return;
+            bool enteringTouch = _touchWidth == 0;
+            _touchWidth = width;
+            float edge = width * .5f - 92f;
+            float viewWidth = Mathf.Min(880f, width - 16f);
+            var size = new Vector2(viewWidth, viewWidth * 9f / 16f);
+            _screen.Board.sizeDelta = size;
+            // Leave the top strip free for the optional performance overlay.
+            _screen.Board.anchoredPosition = new Vector2(0, -14);
+            _stage.ResizeView(size);
+            _screen.Title.gameObject.SetActive(false);
+            Place(_screen.Status, new Vector2(0, 255), new Vector2(width - 20, 40), 22);
+            Place(_selection, new Vector2(0, -280), new Vector2(width - 350, 38), 21);
+            Place(_hint, new Vector2(0, size.y * .5f - 36), new Vector2(width - 380, 70), 19);
+
+            PlaceButton(_leave, -edge, 203, caption: "离开");
+            PlaceButton(_delete, -edge, 123);
+            PlaceButton(_mode, -edge, 43);
+            PlaceButton(_start, edge, 203);
+            // On touch the primary button buys the displayed prop. A second
+            // shortcut could buy a hidden selection while placing traps.
+            _buy.gameObject.SetActive(false);
+            if (enteringTouch)
+            {
+                if (_confirmEditingExit || _finished)
+                    ShowResult();
+                else if (_editing)
+                {
+                    _startLabel.text = "开始";
+                    RefreshTouchEditingControls();
+                }
+                else
+                    _hint.text = PlayingHint;
+            }
+            PlaceButton(_turn, edge, -50);
+            PlaceButton(_use, edge, -141);
+            PlaceButton(_previous, -edge, -257, caption: "上一种");
+            PlaceButton(_next, edge, -257, caption: "下一种");
+            PlaceButton(_forfeit, 0, -153, 220, caption: "放弃本次现金");
+
+            float pad = 126 - width * .5f;
+            PlaceButton(_up, pad, -32, 76);
+            PlaceButton(_down, pad, -182, 76);
+            PlaceButton(_left, pad - 78, -107, 76);
+            PlaceButton(_right, pad + 78, -107, 76);
+
+            static void PlaceButton(Button button, float x, float y, float w = 164, string caption = null)
+            {
+                var rect = (RectTransform)button.transform;
+                rect.anchoredPosition = new Vector2(x, y);
+                rect.sizeDelta = new Vector2(w, 72);
+                var label = button.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (caption != null)
+                    label.text = caption;
+                Place(label, Vector2.zero, rect.sizeDelta - new Vector2(8, 4), w == 76 ? 30 : 22);
+            }
+
+            static void Place(TextMeshProUGUI label, Vector2 position, Vector2 size, float font)
+            {
+                label.rectTransform.anchoredPosition = position;
+                label.rectTransform.sizeDelta = size;
+                label.fontSize = font;
             }
         }
 
@@ -271,7 +362,6 @@ namespace Pal3.Game.MiniGames
             _selected = _prop = _trapSpend = _propSpend = _refundableTrapSpend = 0;
             _aimOnly = false;
             MiniGameModelStage.SetVisible(_cursor, true);
-            _start.GetComponentInChildren<TextMeshProUGUI>().text = "开始 · X";
             _hp = _screen.Options.GhostPlayerHealth;
             _bossHp = _screen.Options.GhostBossHealth;
             _combo = _totalCombo = 1;
@@ -292,12 +382,6 @@ namespace Pal3.Game.MiniGames
             SetNativeFrameInput(true);
             _fixedCamera = null;
             ClearDestination();
-            _use.gameObject.SetActive(true);
-            _delete.gameObject.SetActive(true);
-            _buy.gameObject.SetActive(true);
-            _mode.gameObject.SetActive(true);
-            _forfeit.gameObject.SetActive(false);
-            _hint.text = "方向移动 · A/空格布置 · X/Tab开始 · Start切换机关/道具\nR/按钮转向 · Select/Delete拆除 · 血咒引开游魂，火折子引燃机关";
             Render(0);
         }
 
@@ -311,7 +395,11 @@ namespace Pal3.Game.MiniGames
                 DiscardPendingPlacementOnTypeChange();
             }
             else
+            {
                 _prop = (_prop + direction + 5) % 5;
+                if (_editing)
+                    RefreshTouchEditingControls();
+            }
         }
 
         private void ToggleEditingMode()
@@ -325,6 +413,28 @@ namespace Pal3.Game.MiniGames
                     return;
             }
             _propsMode = !_propsMode;
+            RefreshTouchEditingControls();
+        }
+
+        private void RefreshTouchEditingControls()
+        {
+            if (_touchWidth == 0)
+                return;
+            // Blood curse draws from HP during play and has no shop item.
+            _use.gameObject.SetActive(!_propsMode || _prop != 0);
+            _turn.gameObject.SetActive(!_propsMode);
+            _delete.gameObject.SetActive(!_propsMode);
+            ShowDirections(!_propsMode);
+            if (_placingTrap == null)
+                _hint.text = _propsMode ? "点上一种或下一种切换道具。" : EditingHint;
+        }
+
+        private void ShowDirections(bool visible)
+        {
+            _up.gameObject.SetActive(visible);
+            _down.gameObject.SetActive(visible);
+            _left.gameObject.SetActive(visible);
+            _right.gameObject.SetActive(visible);
         }
 
         private void Primary()
@@ -398,7 +508,7 @@ namespace Pal3.Game.MiniGames
                     QueueResult(ResultRequest.DiscardCash);
                 return;
             }
-            if (!_editing || _prop == 0)
+            if (!_editing || _prop == 0 || (_touchWidth > 0 && !_propsMode))
                 return;
             if (_inventory.TryApplyInventoryChanges(new Dictionary<int, long> { [6701 + _prop] = 1 }, -PropPrices[_prop]))
                 _propSpend += PropPrices[_prop];
@@ -439,8 +549,11 @@ namespace Pal3.Game.MiniGames
             _delete.gameObject.SetActive(false);
             _buy.gameObject.SetActive(false);
             _mode.gameObject.SetActive(false);
+            _use.gameObject.SetActive(true);
+            _turn.gameObject.SetActive(true);
+            ShowDirections(true);
             ClearDestination();
-            _hint.text = "方向移动 · A 使用道具 · LB/RB 换道具 · 右摇杆瞄准 · 点击地面行走";
+            _hint.text = PlayingHint;
             MiniGameModelStage.SetVisible(_cursor, false);
         }
 
@@ -631,25 +744,21 @@ namespace Pal3.Game.MiniGames
                 Next();
             if (input.Buy)
                 Buy();
-            if (input.Rotate)
+            if (input.Rotate && !InTouchShop)
                 RotateAim();
-            if (input.Delete)
+            if (input.Delete && !InTouchShop)
                 Delete();
             if (input.Toggle && _editing)
                 ToggleEditingMode();
-            Vector2 aim = input.Aim;
-            if (_editing && aim.sqrMagnitude > .1f)
-                _aim = new Vector3(aim.x, 0, aim.y).normalized;
             if (!_editing && input.Secondary)
                 UseProp();
-            if (!_finished)
+            if (_editing && !_finished && !InTouchShop)
             {
-                if (_editing)
-                {
-                    Vector2 direction = _screen.Direction;
-                    _position = MoveEditingCursor(_position, direction, Math.Min(delta, .05f));
-                    UpdatePendingPlacementDirection(_position);
-                }
+                Vector2 aim = input.Aim;
+                if (aim.sqrMagnitude > .1f)
+                    _aim = new Vector3(aim.x, 0, aim.y).normalized;
+                _position = MoveEditingCursor(_position, _screen.Direction, Math.Min(delta, .05f));
+                UpdatePendingPlacementDirection(_position);
             }
             Step(delta);
             Render(delta);
@@ -698,8 +807,10 @@ namespace Pal3.Game.MiniGames
             {
                 _screen.Status.text = $"第 {_level + 1}/5 档 · 精 {_hp}/{_screen.Options.GhostPlayerHealth} · 龙葵 {_bossHp}/{_screen.Options.GhostBossHealth} · {Mathf.CeilToInt(_time)} 秒 · 金钱 {_inventory.GetTotalMoney()}";
                 _selection.text = _editing && !_propsMode ? $"{Names[_selected]} · {Prices[_selected]}文 · 已布置 {_traps.Count}/247" :
+                    _touchWidth > 0 && _prop == 0 ? $"血咒 · 每次消耗 1 点精 · 可用 {Math.Max(0, _hp - 1)} 次" :
                     $"{Props[_prop]} · 持有 {(_prop == 0 ? Math.Max(0, _hp - 1) : _inventory.GetQuantity(6701 + _prop))} · 售价 {PropPrices[_prop]}文";
-                _use.GetComponentInChildren<TextMeshProUGUI>().text = _editing ? _propsMode ? "购买 · A" : "布置 · A" : "使用 · A";
+                _useLabel.text = !_editing ? Caption("使用", "使用 · A") :
+                    _propsMode ? Caption("购买", "购买 · A") : Caption("布置", "布置 · A");
             }
         }
 
@@ -831,9 +942,10 @@ namespace Pal3.Game.MiniGames
         {
             _screen.PointerPressConfirms = false;
             foreach (Button button in _buttons)
-                button.gameObject.SetActive(button != _forfeit);
-            _start.GetComponentInChildren<TextMeshProUGUI>().text = "开始 · X";
-            _hint.text = "方向移动 · A/空格布置 · X/Tab开始 · Start切换机关/道具\nR/按钮转向 · Select/Delete拆除 · 血咒引开游魂，火折子引燃机关";
+                button.gameObject.SetActive(button != _forfeit && (button != _buy || _touchWidth == 0));
+            _startLabel.text = Caption("开始", "开始 · X");
+            _hint.text = EditingHint;
+            RefreshTouchEditingControls();
         }
 
         private void ShowResult()
@@ -853,31 +965,32 @@ namespace Pal3.Game.MiniGames
             {
                 _screen.Status.text = "离开捉鬼布置？";
                 _hint.text = "退出时退还已布置机关的费用，道具费用不退还。";
-                ShowChoice("退出并退款 · A", "继续布置 · B");
+                ShowChoice(Caption("退出并退款", "退出并退款 · A"), Caption("继续布置", "继续布置 · B"));
                 return;
             }
             _screen.Status.text = _won ? $"第 {_level + 1} 档获胜" : "捉鬼失败";
+            string next = Caption("点按继续。", "按任意键继续。");
             _hint.text = _result.Stage switch
             {
                 GhostHuntResultStage.VictoryCamera => "",
-                GhostHuntResultStage.AwaitConfirmation => "按任意键继续。",
-                GhostHuntResultStage.ResultInformation => $"本档报酬 {_result.CashReceived} 文。按任意键继续。",
+                GhostHuntResultStage.AwaitConfirmation => next,
+                GhostHuntResultStage.ResultInformation => $"本档报酬 {_result.CashReceived} 文。{next}",
                 GhostHuntResultStage.ContinueChoice => "继续下一档？",
                 GhostHuntResultStage.RetryChoice => "重试本档？",
-                GhostHuntResultStage.AllClearInformation => "五档全通。按任意键完成捉鬼任务并返回。",
+                GhostHuntResultStage.AllClearInformation => Caption("五档全通。点按完成捉鬼任务并返回。", "五档全通。按任意键完成捉鬼任务并返回。"),
                 GhostHuntResultStage.CashOverflow => _level == 4 ? "金钱持有已满，可放弃本次现金后继续通关确认。" : "金钱持有已满，可放弃本次现金后继续。",
                 _ => "",
             };
             if (_result.Stage == GhostHuntResultStage.ContinueChoice)
-                ShowChoice("继续下一档 · A", "离开 · B");
+                ShowChoice(Caption("继续下一档", "继续下一档 · A"), Caption("离开", "离开 · B"));
             else if (_result.Stage == GhostHuntResultStage.RetryChoice)
-                ShowChoice("重试 · A", "离开 · B");
+                ShowChoice(Caption("重试", "重试 · A"), Caption("离开", "离开 · B"));
             else if (_result.Stage == GhostHuntResultStage.CashOverflow)
                 _forfeit.gameObject.SetActive(true);
             else if (_result.Stage != GhostHuntResultStage.VictoryCamera)
             {
                 _use.gameObject.SetActive(true);
-                _use.GetComponentInChildren<TextMeshProUGUI>().text = "确定 · A";
+                _useLabel.text = Caption("确定", "确定 · A");
             }
         }
 
@@ -885,8 +998,8 @@ namespace Pal3.Game.MiniGames
         {
             _use.gameObject.SetActive(true);
             _start.gameObject.SetActive(true);
-            _use.GetComponentInChildren<TextMeshProUGUI>().text = yes;
-            _start.GetComponentInChildren<TextMeshProUGUI>().text = no;
+            _useLabel.text = yes;
+            _startLabel.text = no;
         }
 
         private void RefundEditing()

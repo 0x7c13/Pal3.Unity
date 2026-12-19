@@ -139,6 +139,9 @@ namespace Pal3.Game.Effect.Runtime
             if (groupId < 0 || groupId >= _resources.Definitions.Groups.Length)
                 throw new ArgumentOutOfRangeException(nameof(groupId));
             EffectGroup group = _resources.Definitions.Groups[groupId];
+            // Both PAL3 transformation groups stack three floor discs and
+            // eight rising particle emitters on the same actor.
+            bool transformation = groupId is 255 or 468 && _battleContext == null && _resources.GameVariant == "PAL3";
             for (int i = 0; i < group.Objects.Length; i++)
             {
                 EffectGroupObject obj = group.Objects[i];
@@ -160,9 +163,10 @@ namespace Pal3.Game.Effect.Runtime
                     {
                         "action" or "camera" or "quake" or "bink" or "time" when _battleContext != null => new BattleControlNode(root, d, obj.Tasks, position, Time, _battleContext, kind, _resources.GameVariant == "PAL3A"),
                         "callback" or "audio" => new ControlEffectNode(root, d, obj.Tasks, position, Time, this, kind),
-                        "quad" => new QuadNode(root, d, obj.Tasks, position, Time, _resources, _battleContext != null),
+                        "quad" => new QuadNode(root, d, obj.Tasks, position, Time, _resources, _battleContext != null, transformation ? .65f : 1f),
                         "S-Particle" => new SparNode(root, d, obj.Tasks, position, Time, _resources, seed),
-                        "particle" => new ParticleNode(root, d, obj.Tasks, position, Time, _resources, seed, _overrides),
+                        "particle" => new ParticleNode(root, d, obj.Tasks, position, Time, _resources, seed, _overrides,
+                            transformation: transformation, battleContext: _battleContext != null),
                         "cylinder" or "grid" => new GeometryNode(root, d, obj.Tasks, position, Time, _resources, kind, _battleContext != null),
                         "meteor" or "shock" => new TrailNode(root, d, obj.Tasks, position, Time, _resources, kind, seed, _battleContext != null, _battleContext == null ? null : _battleContext.NextEffectRandom),
                         "model" => new ModelNode(root, d, obj.Tasks, position, Time, _resources, _nativeLighting),

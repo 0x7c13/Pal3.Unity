@@ -296,6 +296,41 @@ namespace Pal3.BattleEditor.Tests
 #endif
         }
 
+        [TestCase(false, 0)]
+        [TestCase(true, 0)]
+        [TestCase(true, 49)]
+        public void NormalAttackGrantsSpOnlyToTheHitAlly(bool enemyAttacks, int initialSp)
+        {
+            BattleScenario scenario = Create(false);
+            scenario.Encounter = enemyAttacks ? BattleEncounter.EnemyAmbush : BattleEncounter.AllyAmbush;
+            BattleParticipant ally = scenario.Participants[0], enemy = scenario.Participants[1];
+            ally.Vitals[1] = initialSp;
+            var setup = new BattleSetup(scenario);
+            var definitions = BattleDefinitionCompiler.Build(_session.Data, setup);
+            var catalog = new BattleAnimationCatalog(_session.Data, setup, definitions);
+            var battle = new BattleSession(setup, catalog, definitions: definitions);
+            battle.SetAutomatic(BattleSide.Enemy, false);
+            var display = new BattleHudVitalDisplay();
+            display.Advance(battle, 0f, true);
+
+            string source = enemyAttacks ? enemy.InstanceId : ally.InstanceId;
+            string target = enemyAttacks ? ally.InstanceId : enemy.InstanceId;
+            Assert.That(battle.Submit(source, BattleAction.Attack, target), Is.True);
+            for (int tick = 0; tick < 400 && !battle.Events.Any(entry => entry.Kind == BattleEventKind.Hit); tick++)
+                battle.Step();
+
+            Assert.That(battle.Actors.Single(actor => actor.Id == target).Hp, Is.LessThan(80));
+            int impact = _session.Data.Database.CombatActorInfos[enemy.ActorId].SpImpactValue;
+            Assert.That(impact, Is.Positive);
+            int expected = enemyAttacks ? Math.Min(initialSp + impact, ally.Attributes[1]) : initialSp;
+            Assert.That(battle.TryGetHudVitals(ally.InstanceId, out var vitals), Is.True);
+            Assert.That(vitals.Sp, Is.EqualTo(expected));
+            display.Advance(battle, 1f, true);
+            BattleActorSnapshot snapshot = battle.Actors.Single(actor => actor.Id == ally.InstanceId);
+            Assert.That(snapshot.Sp, Is.EqualTo(expected));
+            Assert.That(display.Get(ally.InstanceId, 1)?.Value ?? snapshot.Sp, Is.EqualTo(expected));
+        }
+
         [Test]
         public void NextHitAdvancesRunningActionsWhileAnotherActorWaitsForInput()
         {

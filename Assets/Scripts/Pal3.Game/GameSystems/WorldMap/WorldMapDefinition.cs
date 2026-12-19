@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.WorldMap
 {
     using System;
+    using Core.DataReader.Scn;
     using UnityEngine;
 
     internal readonly struct WorldMapRegion
@@ -101,6 +102,42 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         internal static int FindCity(string city) => Array.FindIndex(Regions,
             region => string.Equals(region.City, city, StringComparison.OrdinalIgnoreCase));
+
+        // BigMap.sce 100 + region. Only destinations enabled for travel by
+        // story scripts have a return point. Keep the authored room and NAV
+        // layer so the same coordinates on another floor cannot bypass a maze.
+        internal static bool IsMazeLanding(int region, ScnSceneInfo scene, int layer, Vector2Int tile)
+        {
+            (string room, int floor, int x, int y) = region switch
+            {
+#if PAL3
+                3 => ("1", 0, 246, 37),
+                4 => ("5", 0, 28, 6),
+                5 => ("1", 0, 325, 269),
+                8 => ("1", 0, 12, 35),
+                12 => ("1", 0, 33, 58),
+                14 => ("1", 0, 27, 49),
+                16 => ("1", 0, 53, 305),
+                17 => ("1b", 1, 112, 20),
+                18 => ("1", 0, 400, 47),
+                23 => ("1", 0, 19, 104),
+                24 => ("1", 1, 18, 222),
+                29 => ("1", 1, 268, 401),
+                30 => ("1", 0, 7, 36),
+                32 => ("1", 0, 44, 18),
+                33 => ("1", 0, 13, 106),
+#elif PAL3A
+                1 => ("1", 0, 204, 189),
+                4 => ("1", 0, 153, 151),
+                8 => ("1", 0, 237, 332),
+#endif
+                _ => (null, 0, 0, 0)
+            };
+            // Allow a few steps around the landing, including restored saves.
+            const int radius = 3;
+            return room != null && scene.IsScene(room) && layer == floor &&
+                (tile - new Vector2Int(x, y)).sqrMagnitude <= radius * radius;
+        }
 
         internal static Vector2 ClampOffset(Vector2 offset) => new(
             Mathf.Clamp(offset.x, 0, MapSize.x - ViewSize.x),

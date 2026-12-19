@@ -30,6 +30,8 @@ namespace Pal3.Battle
 
         public bool NangongAbilitiesEnabled => _scenario.Variant == "PAL3A" && _scenario.Pal3A.NangongAbilitiesEnabled;
 
+        public bool HasSpiritWheel => NangongAbilitiesEnabled && ActorAtNativeIndex(0) != null;
+
         public bool IsPal3ATransformed(string actorId) => actorId != null && _pal3AForms.TryGetValue(actorId, out Pal3AFormState state) &&
             state.Kind != BattlePal3AFormKind.Human;
 

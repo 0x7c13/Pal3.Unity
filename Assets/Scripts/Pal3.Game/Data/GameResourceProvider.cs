@@ -103,7 +103,7 @@ namespace Pal3.Game.Data
 
             _codepage = _gameSettings.Language == Language.SimplifiedChinese ? 936 : 950;
             _gameDatabase = GetGameDatabaseFile(); // Initialize game database file
-            Effects = new EffectRuntime(_fileSystem, _codepage);
+            Effects = new EffectRuntime(_fileSystem, _codepage, _materialManager.UsesToonRendering);
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }

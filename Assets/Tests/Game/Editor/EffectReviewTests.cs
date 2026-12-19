@@ -72,6 +72,68 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(255, false)]
+        [TestCase(255, true)]
+        [TestCase(468, false)]
+        [TestCase(468, true)]
+        public void TransformationColumnStaysOnTheActorAndFloorDiscs(int group, bool toon)
+        {
+            using var resources = new EffectResources(OpenFileSystem("PAL3"), toon: toon);
+            var root = new GameObject("Transformation");
+            try
+            {
+                var player = root.AddComponent<EffectPlayer>();
+                player.AutoAdvance = false;
+                player.Initialize(resources, group, 123);
+                for (int frame = 0; frame < 100; frame++)
+                    player.AdvanceFrame(1f / 60);
+                player.Render(null);
+                Assert.That(player.Error, Is.Null);
+                var particles = root.GetComponentsInChildren<ParticleSystem>().SelectMany(system =>
+                {
+                    var buffer = new ParticleSystem.Particle[system.particleCount];
+                    system.GetParticles(buffer);
+                    return buffer;
+                }).ToArray();
+                Assert.That(particles, Is.Not.Empty);
+                var center = new Vector2(particles.Average(p => p.position.x), particles.Average(p => p.position.z));
+                Assert.That(center.magnitude, Is.LessThan(.1f));
+                var discs = root.GetComponentsInChildren<MeshFilter>().Where(m => m.sharedMesh.vertexCount > 0).ToArray();
+                Assert.That(discs, Is.Not.Empty);
+                foreach (var disc in discs)
+                {
+                    var origin = disc.transform.TransformPoint(disc.sharedMesh.bounds.center);
+                    Assert.That(Vector2.Distance(center, new Vector2(origin.x, origin.z)), Is.LessThan(.1f));
+                }
+                var blend = toon ? UnityEngine.Rendering.BlendMode.OneMinusSrcColor : UnityEngine.Rendering.BlendMode.One;
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>())
+                    Assert.That(renderer.sharedMaterial.GetInt("_DstBlend"), Is.EqualTo((int)blend));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ToonEffectMaterialsKeepBattleAndAlphaBlendsSeparate(string variant)
+        {
+            using var resources = new EffectResources(OpenFileSystem(variant), toon: true);
+            const string texture = @"effect\dian.0.tga";
+            var scene = resources.EffectTextureMaterial(texture, true, false, false);
+            var dimmed = resources.EffectTextureMaterial(texture, true, false, false, .65f);
+            var battle = resources.EffectTextureMaterial(texture, true, false, true);
+            var alpha = resources.EffectTextureMaterial(texture, false, false, false);
+            Assert.That(resources.EffectTextureMaterial(texture, true, false, false), Is.SameAs(scene));
+            Assert.That(scene.GetFloat("_ScreenWeight"), Is.EqualTo(1f));
+            Assert.That(dimmed.GetFloat("_ScreenWeight"), Is.EqualTo(.65f));
+            Assert.That(battle, Is.SameAs(resources.Material(texture, true, false)));
+            Assert.That(alpha, Is.SameAs(resources.Material(texture, false, false)));
+            Assert.That(battle.GetFloat("_ScreenWeight"), Is.Zero);
+            Assert.That(alpha.GetFloat("_ScreenWeight"), Is.Zero);
+        }
+
         [Test]
         public void BattleTextureInputReusesOneBoundedBufferAndReleasesItOnSceneTrim()
         {

@@ -359,6 +359,179 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator NativeRoadPanguSlowFrameSaveSettlesBothLinkedDropsOnRestore()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = NativeRoadLoad("m18", "2");
+            var source = scene.GetSceneObject(19);
+            int[] ids = { 18, 33 };
+            var drops = ids.Select(id => NativeRoad(scene, id)).ToArray();
+            var endpoints = drops.Select(drop => drop.ObjectInfo.GameBoxPosition.Y -
+                MathF.Abs(drop.ObjectInfo.GetParameterValue(2))).ToArray();
+            Assert.That(source.IsInteractableBasedOnTimesCount(), Is.True);
+            Assert.That(NativeDoorRunPlayerInteraction(source).MoveNext(), Is.False);
+            // A49 accelerates per update. At long frame intervals script
+            // 1304 releases the player before these two drops can land.
+            var scripts = Get<ScriptManager>();
+            var clock = GameTimeProvider.Instance;
+            const float delta = .25f;
+            for (int tick = 0; tick < 16 && scripts.GetNumberOfRunningScripts() > 0; tick++)
+            {
+                clock.Tick(delta);
+                scripts.Update(delta);
+                scene.TickScriptObjectMovements(delta);
+                Get<PlayerGamePlayManager>().Update(delta);
+            }
+            clock.Tick(0f);
+            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+            Assert.That(source.ObjectInfo.Times, Is.Zero);
+            Assert.That(drops.All(drop => drop.InteractionCount == 1 && drop.ObjectInfo.Times == 1), Is.True);
+            // Older builds could save the leader riding the falling drop.
+            int layer = drops[0].NativeMapLayer;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            var tile = scene.GetTilemap().GetTilePosition(drops[0].GetGameEntity().Transform.Position, layer);
+            var floor = scene.GetTilemap().GetWorldPosition(tile, layer);
+            scene.GetActorGameEntity(0).Transform.Position = floor + Vector3.up * 2f;
+            Vector3 recovered = default;
+            for (int cycle = 0; cycle < 2; cycle++)
+            {
+                Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    var drop = NativeRoad(scene, ids[i]);
+                    Assert.That(drop.ObjectInfo.GameBoxPosition.Y, Is.EqualTo(endpoints[i]).Within(.002f));
+                    Assert.That(drop.HasNativeRoadActions, Is.False);
+                    Assert.That(drop.NativeRoadCompleted, Is.True);
+                    Assert.That(drop.ObjectInfo.Times, Is.Zero);
+                    Assert.That(drop.RuntimeNonBlocking, Is.False);
+                    Assert.That(drop.InteractionState, Is.Zero);
+                }
+                Assert.That(NativeRoad(scene, 16).RuntimeNonBlocking, Is.True, "An untriggered drop stays open.");
+                var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+                var position = movement.GetWorldPosition();
+                Assert.That(NativeRoadCanGo(movement, position, position, out _), Is.True);
+                Assert.That(Vector3.Distance(position, floor), Is.InRange(.5f, 3.1f));
+                if (cycle == 0)
+                    recovered = position;
+                else
+                    Assert.That(Vector3.Distance(position, recovered), Is.LessThan(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator NativeRoadPanguLandedDropStaysClosedWhenSavedBeforeTheSplashEnds()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var scene = NativeRoadLoad("m18", "1");
+            var road = NativeRoad(scene, 2);
+            var floor = NativeRoadOwnedFloor(scene, road);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(2));
+            yield return Wait(() => road.InteractionCount > 0, "drop accepted");
+            for (int i = 0; i < 600 && road.RuntimeNonBlocking; i++)
+                road.TickNativeRoadActions(scene, 1f / 60f);
+            Assert.That(road.RuntimeNonBlocking, Is.False);
+            Assert.That(road.ObjectInfo.Times, Is.Zero);
+            Assert.That(road.NativeRoadCompleted, Is.False);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            road = NativeRoad(scene, 2);
+            Assert.That(road.HasNativeRoadActions, Is.False);
+            Assert.That(road.RuntimeNonBlocking, Is.False, "The splash cannot reopen the landing.");
+            Assert.That(road.NativeRoadCompleted, Is.True);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            var saved = ObjectMovementRead99().World.Single(row => row.City == "m18" && row.Scene == "1" && row.Id == 2).State;
+            Assert.That(saved.InteractionAnimationCompleted, Is.True);
+            var renderer = road.GetCvdModelRenderer();
+            Assert.That(renderer.GetCurrentAnimationTime(),
+                Is.EqualTo(renderer.GetDefaultAnimationDuration() * .99f).Within(.001f));
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, road.NativeMapLayer));
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(NativeRoadCanGo(movement, floor.Position, floor.Position, out _), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator NativeRoadPanguWaitsForScriptControlBeforeClearingTheLanding()
+        {
+            yield return BootAndEnter();
+            var scene = NativeRoadLoad("m18", "2");
+            var drop = NativeRoad(scene, 16);
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, drop.NativeMapLayer));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 19, 227));
+            var before = movement.GetWorldPosition();
+            Call(movement, "BeginScriptedMovement");
+            drop.EnqueueNativeRoadInteraction(MechanismContact(scene, 17));
+            drop.TickNativeRoadActions(scene, .01f);
+            Assert.That(movement.HasScriptedMovement, Is.True);
+            Assert.That(movement.GetWorldPosition(), Is.EqualTo(before));
+            movement.CancelMovement();
+            drop.TickNativeRoadActions(scene, .01f);
+            var after = movement.GetWorldPosition();
+            Assert.That(NativeRoadCanGo(movement, after, after, out _), Is.True);
+            Assert.That(Vector3.Distance(before, after), Is.InRange(.5f, 3.1f));
+            // The closest open cell is diagonally across the blocked bank.
+            var trace = scene.GetTilemap().TraceTiles(drop.NativeMapLayer, before, after);
+            while (trace.Cell != trace.Target)
+            {
+                trace.Advance(out _);
+                Assert.That(scene.GetTilemap().TryGetTile(trace.Cell, drop.NativeMapLayer, out var tile) && tile.IsWalkable(), Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator NativeRoadPanguDropsCloseWithoutCarryingOrTrappingThePlayer()
+        {
+            yield return BootAndEnter();
+            yield return CheckDrops("1", new[] { 1, 2, 3, 4, 25 }, 2);
+            yield return CheckDrops("2", new[] { 14, 16, 18, 20, 32, 33, 34 }, 16);
+
+            static IEnumerator CheckDrops(string room, int[] ids, int occupied)
+            {
+                var scene = NativeRoadLoad("m18", room);
+                var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+                var tiles = scene.GetTilemap();
+                var cells = new Dictionary<int, Vector3>();
+                foreach (int id in ids)
+                {
+                    var drop = NativeRoad(scene, id);
+                    int layer = drop.NativeMapLayer;
+                    var tile = tiles.GetTilePosition(drop.GetGameEntity().Transform.Position, layer);
+                    cells[id] = tiles.GetWorldPosition(tile, layer);
+                    Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+                    Assert.That(NativeRoadCanGo(movement, cells[id], cells[id], out _), Is.True, id.ToString());
+                }
+
+                int playerLayer = NativeRoad(scene, occupied).NativeMapLayer;
+                var start = tiles.GetTilePosition(cells[occupied], playerLayer);
+                Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, playerLayer));
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, start.x, start.y));
+                yield return null;
+                // The first four drops are directly triggered. The rest
+                // must be started by their linked parent, including 14 -> 32.
+                foreach (int id in ids.Take(4))
+                    Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                yield return Wait(() => NativeRoad(scene, occupied).InteractionCount > 0, "drop begins");
+                Assert.That(NativeRoadCanGo(movement, cells[occupied], cells[occupied], out _), Is.False);
+                yield return Wait(() => ids.All(id => NativeRoad(scene, id).NativeRoadCompleted), "drops settle");
+                var position = movement.GetWorldPosition();
+                Assert.That(Vector3.Distance(position, cells[occupied]), Is.InRange(.5f, 3.1f));
+                Assert.That(NativeRoadCanGo(movement, position, position, out _), Is.True);
+                foreach (int id in ids)
+                {
+                    var drop = NativeRoad(scene, id);
+                    Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, drop.NativeMapLayer));
+                    Assert.That(NativeRoadCanGo(movement, cells[id], cells[id], out _), Is.False, id.ToString());
+                    Assert.That(drop.GetGameEntity().GetComponent<StandingPlatformController>(), Is.Null);
+                }
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeRoadActualSwitchStartsAReentryAfterEarlyBusyRelease()
         {

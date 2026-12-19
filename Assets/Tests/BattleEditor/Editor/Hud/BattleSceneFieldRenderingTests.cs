@@ -35,6 +35,8 @@ namespace Pal3.BattleEditor.Tests
             public Rect Area = new(20, 40, 800, 600);
             public Texture2D Reference;
             public Rect ReferenceArea;
+            public bool Overlay;
+            public bool WheelControls;
 
             public Canvas(BattleEditorSession editor)
             {
@@ -53,7 +55,8 @@ namespace Pal3.BattleEditor.Tests
                 if (Editor?.Battle == null)
                     return;
                 EditorGUI.DrawRect(Area, Color.black);
-                Editor.Preview.DrawBattleOverlay(Editor.Battle, Area, wheelControls: false);
+                if (Overlay)
+                    Editor.Preview.DrawBattleOverlay(Editor.Battle, Area, wheelControls: WheelControls);
                 Hud.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, _ => { });
                 if (Reference != null)
                     using (new BattleHudCanvas(new BattleHudViewport(Area, default)))
@@ -92,9 +95,9 @@ namespace Pal3.BattleEditor.Tests
                     string pixelsAt = string.Join("; ", regions.Select(rect => Vector2.Scale(viewport.ToViewport(rect.position), pixelsPerPoint).ToString("F3")));
                     File.WriteAllText(Path.Combine(folder, name + ".txt"), $"Area={canvas.Area}; buffer={buffer.width}x{buffer.height}; pixelsPerPoint={pixelsPerPoint}; pixel origins={pixelsAt}; regions={string.Join("; ", regions.Select(rect => rect.ToString()))}");
                 }
-                return regions.Select(native => Enumerable.Range(0, 45 * 60).Select(index =>
+                return regions.Select(native => Enumerable.Range(0, (int)native.width * (int)native.height).Select(index =>
                 {
-                    Vector2 sample = native.position + new Vector2(index % 45 + .5f, index / 45 + .5f);
+                    Vector2 sample = native.position + new Vector2(index % (int)native.width + .5f, index / (int)native.width + .5f);
                     Vector2 point = Vector2.Scale(viewport.ToViewport(sample), pixelsPerPoint);
                     int x = Mathf.Clamp((int)point.x, 0, buffer.width - 1);
                     int y = Mathf.Clamp((int)point.y, 0, buffer.height - 1);
@@ -105,6 +108,37 @@ namespace Pal3.BattleEditor.Tests
             {
                 RenderTexture.active = previous;
                 Object.DestroyImmediate(image);
+            }
+        }
+
+        [TestCase(102, true)]
+        [TestCase(101, false)]
+        public void ClosedWheelRequiresNangongAndHisUnlockedAbilities(int ally, bool unlocked)
+        {
+            string root = Environment.GetEnvironmentVariable("PAL3A_TEST_DATA_ROOT") ??
+                Path.GetFullPath(Path.Combine(Application.dataPath, "../../Game Data/PAL3A"));
+            if (!Directory.Exists(root))
+                Assert.Ignore("Original local data unavailable.");
+            using var editor = new BattleEditorSession();
+            editor.Load(root, 936);
+            var scenario = new BattleScenario { Variant = BattleData.Variant, Scene = editor.Data.Scenes.First(), DataFingerprint = editor.Data.Fingerprint };
+            scenario.Pal3A.NangongAbilitiesEnabled = unlocked;
+            scenario.Participants.Add(editor.Data.CreateParticipant(ally, BattleSide.Ally, BattleSlot.Water));
+            scenario.Participants.Add(editor.Data.CreateParticipant(7311, BattleSide.Enemy, BattleSlot.Water));
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            Assert.That(editor.Battle.HasSpiritWheel, Is.False);
+
+            using var canvas = new Canvas(editor);
+            Rect wheel = new(710, 20, 90, 140);
+            canvas.Paint();
+            Color32[] hidden = Region(canvas, wheel);
+            canvas.Overlay = true;
+            foreach (bool controls in new[] { false, true })
+            {
+                canvas.WheelControls = controls;
+                canvas.Paint();
+                Assert.That(Region(canvas, wheel), Is.EqualTo(hidden), $"Wheel controls enabled: {controls}");
             }
         }
 
@@ -130,15 +164,25 @@ namespace Pal3.BattleEditor.Tests
             {
                 canvas.Area = area;
                 canvas.Reference = null;
+                canvas.Overlay = false;
                 canvas.Paint();
                 var viewport = new BattleHudViewport(area, default);
                 Rect indicator = new(viewport.CanvasSize.x - 56, 81, 45, 60);
                 // Keep both Point-filtered images at the same subpixel phase.
                 // The tested scales (1 and .75) map this gap to 600/450 points.
                 canvas.ReferenceArea = new Rect(indicator.x - 600, indicator.y, 45, 60);
-                Color32[] neutral = Region(canvas, indicator);
-                Rect wheel = new(viewport.CanvasSize.x - 80, 20, 45, 60);
+                Rect wheel = new(viewport.CanvasSize.x - 90, 20, 90, 60);
                 Color32[] hidden = Region(canvas, wheel);
+                canvas.Overlay = true;
+                canvas.Paint();
+                Color32[] neutral = Region(canvas, indicator);
+                Color32[] closed = Region(canvas, wheel);
+                Assert.That(closed, Is.Not.EqualTo(hidden), "The wheel stays folded between commands.");
+                canvas.WheelControls = true;
+                canvas.Paint();
+                Color32[] opened = Region(canvas, wheel);
+                Assert.That(opened, Is.Not.EqualTo(closed));
+                canvas.WheelControls = false;
                 foreach (int force in new[] { 1, 2 })
                     foreach (int element in Enumerable.Range(1, 5))
                     {
@@ -152,8 +196,12 @@ namespace Pal3.BattleEditor.Tests
                         FilterMode filter = canvas.Reference.filterMode;
                         canvas.Reference.filterMode = FilterMode.Point;
                         canvas.Paint();
-                        if (force == 2)
-                            Assert.That(Region(canvas, wheel), Is.Not.EqualTo(hidden), "The enemy seal shows the wheel without command input.");
+                        Assert.That(Region(canvas, wheel), Is.EqualTo(closed), "A field cannot open another actor's wheel.");
+                        canvas.WheelControls = true;
+                        canvas.Paint();
+                        Assert.That(Region(canvas, wheel), Is.EqualTo(opened));
+                        canvas.WheelControls = false;
+                        canvas.Paint();
                         Color32[][] regions = Regions(canvas, indicator, canvas.ReferenceArea);
                         Color32[] shown = regions[0], reference = regions[1];
                         Color32[] source = canvas.Reference.GetPixels32();
@@ -176,7 +224,7 @@ namespace Pal3.BattleEditor.Tests
                         Assert.That((editor.Battle.FiveSpiritElement, editor.Battle.FiveSpiritForce), Is.EqualTo((0, 0)));
                         canvas.Reference = null;
                         canvas.Paint();
-                        Assert.That(Region(canvas, wheel), Is.EqualTo(hidden));
+                        Assert.That(Region(canvas, wheel), Is.EqualTo(closed));
                         Assert.That(Region(canvas, indicator), Is.EqualTo(neutral), "Expiry must hide the persistent indicator and restore the underlying HUD.");
                         Assert.That(editor.Battle.ActiveScene, Is.EqualTo(initialScene));
                         Assert.That(editor.Battle.SceneElement, Is.EqualTo(initialElement), "Temporary field UI must not recolor the base scene formation.");

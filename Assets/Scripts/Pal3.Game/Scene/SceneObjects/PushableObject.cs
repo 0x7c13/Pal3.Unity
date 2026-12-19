@@ -267,36 +267,50 @@ namespace Pal3.Game.Scene.SceneObjects
             _triggerController.StopsTapMovement = true;
             _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
 
-            // For pushable object player can stand on
-            // Boxes in PAL3 M24-3 scene
             if (ObjectInfo.Parameters[0] == 1)
             {
-                Bounds platformBounds = new()
+                // Line up the authored starting position with the two-push lane.
+                Vector3 position = sceneObjectGameEntity.Transform.Position;
+                if (ObjectInfo.Id == 13 && MathF.Abs(position.x - (-49.04671f)) < .01f)
                 {
-                    center = new Vector3(0f, 2.8f, 0f),
-                    size = new Vector3(3.5f, 0.7f, 1.3f),
-                };
-
-                // Hack for object 13 in PAL3 M24-3 scene,
-                // to block player from walking over the box without pushing it
-                if (ObjectInfo.Id == 13)
-                {
-                    Vector3 currentPosition = sceneObjectGameEntity.Transform.Position;
-                    if (MathF.Abs(currentPosition.x - (-49.04671f)) < 0.01f)
-                    {
-                        sceneObjectGameEntity.Transform.Position = new Vector3(TombBoxLaneX,
-                            currentPosition.y,
-                            currentPosition.z);
-                    }
-                    platformBounds.center = new Vector3(0f, 2.8f, 0f);
-                    platformBounds.size = new Vector3(1.3f, 0.7f, 3.5f);
+                    position.x = TombBoxLaneX;
+                    sceneObjectGameEntity.Transform.Position = position;
                 }
 
                 _standingPlatformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
-                _standingPlatformController.Init(platformBounds, ObjectInfo.LayerIndex, -0.4f);
+                UpdateBoxDeck(position);
             }
 
             return sceneObjectGameEntity;
+        }
+
+        private void UpdateBoxDeck(Vector3 position)
+        {
+            // M24/3 has two gaps beside the upper walkway. Only a box centred
+            // in a gap may bridge the NAV margin. Keep the push collider below
+            // and the width across the lane unchanged.
+            var cell = _tilemap.GetTilePosition(position, ObjectInfo.LayerIndex);
+            bool inTomb = SceneInfo.Is("m24", "3");
+            bool single = inTomb && cell.x is >= 147 and <= 150 && cell.y is 159 or 160;
+            bool pair = inTomb && cell.y is >= 177 and <= 179 && cell.x is >= 119 and <= 125;
+            bool alongZ = single || (!pair && ObjectInfo.Id == 13);
+
+            // Fixed boxes retain their full span. Elsewhere a movable box
+            // only supports its own length, even one push short of the bank.
+            float length = inTomb && !single && !pair && ObjectInfo.Times != 0 ? 2.5f : 3.5f;
+            var bounds = new Bounds(new Vector3(0f, 2.8f, 0f),
+                alongZ ? new Vector3(1.3f, .7f, length) : new Vector3(length, .7f, 1.3f));
+
+            // The single box and the near half of the pair fall about half
+            // a unit short of the bank. Extend only the bank-facing end.
+            if (single || (pair && cell.x <= 121))
+            {
+                const float reach = .8f;
+                Vector3 towardBank = single ? Vector3.back : Vector3.right;
+                bounds.Encapsulate(bounds.center + towardBank * (length * .5f + reach));
+            }
+
+            _standingPlatformController.Init(bounds, ObjectInfo.LayerIndex, -.4f);
         }
 
         // A click from the top of a standable box belongs to platform movement.
@@ -419,6 +433,8 @@ namespace Pal3.Game.Scene.SceneObjects
             void Commit()
             {
                 motion.Commit();
+                if (_standingPlatformController != null)
+                    UpdateBoxDeck(pushableEntity.Transform.Position);
                 completed = true;
             }
 
