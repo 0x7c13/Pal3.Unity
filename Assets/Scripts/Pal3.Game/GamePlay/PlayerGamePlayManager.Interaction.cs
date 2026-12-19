@@ -289,7 +289,7 @@ namespace Pal3.Game.GamePlay
                 _sceneManager.GetCurrentScene() == null)
                 return;
 
-            bool canJump = IsPlayerActorInsideJumpableArea();
+            bool canJump = CanJumpFromCurrentTile();
 #if PAL3A
             if (canJump)
             {

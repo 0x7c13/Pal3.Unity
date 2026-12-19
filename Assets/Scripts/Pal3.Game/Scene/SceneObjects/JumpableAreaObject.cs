@@ -9,49 +9,68 @@ namespace Pal3.Game.Scene.SceneObjects
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
-    using Data;
-    using Engine.Core.Abstraction;
-    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
 
-    using Color = Core.Primitives.Color;
+    using GameBoxRect = Core.Primitives.GameBoxRect;
+    using Vector2Int = UnityEngine.Vector2Int;
 
     [ScnSceneObject(SceneObjectType.JumpableArea)]
     public sealed class JumpableAreaObject : SceneObject
     {
-        private TilemapTriggerController _triggerController;
+        private bool _inside;
+#if PAL3
+        private readonly GameBoxRect? _otherLogEnd;
+#endif
         private readonly PlayerGamePlayManager _gamePlayManager;
 
         public JumpableAreaObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
             _gamePlayManager = ServiceLocator.Instance.Get<PlayerGamePlayManager>();
+#if PAL3
+            // Gu Teng Forest has a trigger only at the save-point end of the log.
+            // Keep the other end separate so the middle and the isolated tile
+            // at (91, 40) cannot become landing sites. Preserve SCN allocation order.
+            if (sceneInfo.Is("m10", "2") && objectInfo.Id == 37 && objectInfo.LayerIndex == 1)
+                _otherLogEnd = new GameBoxRect(87, 37, 96, 39);
+#endif
         }
 
-        public override IGameEntity Activate(GameResourceProvider resourceProvider,
-            Color tintColor)
+        internal bool Contains(int layerIndex, Vector2Int tile, Vector2Int? origin = null)
         {
-            if (IsActivated) return GetGameEntity();
+            if (layerIndex != ObjectInfo.LayerIndex)
+                return false;
 
-            IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
+            bool InArea(GameBoxRect area) => area.IsPointInsideRect(tile.x, tile.y) &&
+                (!origin.HasValue || area.IsPointInsideRect(origin.Value.x, origin.Value.y));
 
-            _triggerController = sceneObjectGameEntity.AddComponent<TilemapTriggerController>();
-            _triggerController.Init(ObjectInfo.TileMapTriggerRect, ObjectInfo.LayerIndex);
-            _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
-            _triggerController.OnPlayerActorExited += OnPlayerActorExited;
-
-            return sceneObjectGameEntity;
+#if PAL3
+            if (_otherLogEnd is { } other && InArea(other))
+                return true;
+#endif
+            return InArea(ObjectInfo.TileMapTriggerRect);
         }
 
-        private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
+        internal void UpdateContact(int layerIndex, Vector2Int tile, bool movedByScript)
         {
-            _gamePlayManager.PlayerActorEnteredJumpableArea();
+            // Scripts can leave a jump area. Wait for player control before
+            // entering one, even if the script stops on the destination tile.
+            bool inside = Contains(layerIndex, tile);
+            if (!inside || !movedByScript)
+                SetInside(inside);
         }
 
-        private void OnPlayerActorExited(object sender, (int x, int y) tilePosition)
+        private void SetInside(bool inside)
         {
-            _gamePlayManager.PlayerActorExitedJumpableArea();
+            if (_inside == inside)
+                return;
+
+            _inside = inside;
+            if (inside)
+                _gamePlayManager.PlayerActorEnteredJumpableArea();
+            else
+                _gamePlayManager.PlayerActorExitedJumpableArea();
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
@@ -65,14 +84,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
-            if (_triggerController != null)
-            {
-                _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
-                _triggerController.OnPlayerActorExited -= OnPlayerActorExited;
-                _triggerController.Destroy();
-                _triggerController = null;
-            }
-
+            SetInside(false);
             base.Deactivate();
         }
     }

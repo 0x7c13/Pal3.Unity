@@ -90,9 +90,8 @@ namespace Pal3.Game.Tests
                 string[] labels = { "购买", "出售", "交谈", "离开" };
                 foreach (string label in labels)
                 {
-                    // The bottom-right exit icon also carries the label “离开”.
                     var button = View().Content.GetComponentsInChildren<NativeMenuControl>()
-                        .First(control => control.Label == label).GetComponent<Button>();
+                        .Single(control => control.Label == label).GetComponent<Button>();
                     Rect rect = ((RectTransform)button.transform).rect;
                     Assert.That(rect.width, Is.GreaterThanOrEqualTo(140));
                     Assert.That(rect.height, Is.GreaterThanOrEqualTo(40));
@@ -103,6 +102,153 @@ namespace Pal3.Game.Tests
             finally
             {
                 menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TradeCardUsesNativeCategoryAndPartyArtForBuyAndSale()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var items = Get<GameResourceProvider>().GetGameItemInfos().Values;
+            var weapon = items.First(item => item.Type == ItemType.Weapon && !string.IsNullOrEmpty(item.ModelName));
+            var healing = items.First(item => item.Type == ItemType.Healing);
+#if PAL3
+            const string portrait = @"ui\GameMainUI\Communal\AttFrameHead0.tga";
+            var cases = new[] { (weapon, true, "wq_word"), (weapon, false, "Equip_word"), (healing, false, "Resume_word") };
+#elif PAL3A
+            const string portrait = @"ui\assistant\Communal\RoleHead0.tga";
+            var cases = new[] { (weapon, true, "wz_wq"), (weapon, false, "wz_st"), (healing, false, "wz_hf") };
+#endif
+            menu.ShowMenu();
+            try
+            {
+                foreach (var (item, purchase, word) in cases)
+                {
+                    menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
+                    {
+                        ShopName = "商铺",
+                        Purchase = purchase,
+                        Money = 100000,
+                        Offers = new[]
+                        {
+                            new MainMenu.NativeTradeOffer
+                            {
+                                ItemId = (int)item.Id, Type = item.Type, Name = item.Name,
+                                UnitPrice = 100, Owned = 1, MaxQuantity = 1,
+                            },
+                        },
+                        SelectedItemId = (int)item.Id,
+                        Quantity = 1,
+                        SelectItem = _ => { },
+                        SetQuantity = _ => { },
+                        Back = menu.HideMenu,
+                    });
+                    yield return null;
+                    var view = View();
+                    CaptureLayoutScreenshot(view, "Trade-" + word);
+                    Image[] images = view.Content.GetComponentsInChildren<Image>();
+                    Sprite head = view.Art.Get(portrait);
+                    Assert.That(head, Is.Not.Null, portrait);
+                    RectTransform face = images.First(image => image.sprite == head).rectTransform;
+                    if (item.Type == ItemType.Healing)
+                    {
+                        var name = (RectTransform)view.Content.Find("Role name 0");
+                        var vitals = (RectTransform)view.Content.Find("Role vitals 0");
+                        float top = face.anchoredPosition.y - name.anchoredPosition.y;
+                        float bottom = face.rect.height - (face.anchoredPosition.y - vitals.anchoredPosition.y + vitals.rect.height);
+                        Assert.That(top, Is.InRange(14f, 22f));
+                        Assert.That(bottom, Is.GreaterThanOrEqualTo(0f));
+                    }
+                    Sprite badge = view.Art.Get($@"ui\GameMainUI\Communal\{word}.tga");
+                    Assert.That(badge, Is.Not.Null, word);
+                    Image label = images.Single(image => image.name == "Trade category");
+                    Assert.That(label.sprite, Is.SameAs(badge));
+                    Assert.That(label.raycastTarget, Is.False);
+                    Assert.That(label.rectTransform.anchoredPosition.x, Is.InRange(400f, 430f));
+                    Assert.That(-label.rectTransform.anchoredPosition.y, Is.InRange(150f, 180f));
+                }
+
+                menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
+                {
+                    ShopName = "商铺",
+                    Offers = Array.Empty<MainMenu.NativeTradeOffer>(),
+                    Back = menu.HideMenu,
+                });
+                yield return null;
+                Assert.That(View().Content.Find("Empty item"), Is.Not.Null);
+                Assert.That(View().Content.Find("Trade category"), Is.Null);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TradeAndHotelHaveOneLeaveActionOnWideScreens()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var size = new Vector2Int(2400, 1080);
+            Action restoreSize = SetRenderSize(size);
+            try
+            {
+                yield return WaitForRenderSize(size);
+                menu.ShowMenu();
+                int exits = 0;
+                menu.NativeRenderTradeHome("阿郁", "来看看吧，不买不要紧啦。", 100000, false,
+                    () => { }, () => { }, () => { }, () => exits++);
+                yield return null;
+                CaptureLayoutScreenshot(View(), "Trade-exit-wide");
+                yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "离开"), "touch");
+                Assert.That(exits, Is.EqualTo(1));
+
+                menu.NativeRenderHotelHome("客栈", 100, 1000, null, () => { }, null, () => exits++);
+                yield return null;
+                CaptureLayoutScreenshot(View(), "Hotel-exit-wide");
+                yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "离开"), "mouse");
+                Assert.That(exits, Is.EqualTo(2));
+            }
+            finally
+            {
+                menu.HideMenu();
+                restoreSize();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StandaloneCatalogueExitUsesTheFullIconAndClosesOnTouch()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var model = new MainMenu.NativeCatalogueViewModel
+            {
+                Entries = Array.Empty<MainMenu.NativeCatalogueEntry>(),
+                SelectRace = _ => { },
+                Back = () => menu.CloseServiceMenu(),
+            };
+            Assert.That(menu.TryOpenServiceMenu(() => menu.NativeRenderCatalogueView(model), false), Is.True);
+            try
+            {
+                yield return null;
+                var view = View();
+                var exit = view.Selectables.OfType<Button>().Single(button => button.name == "离开");
+                var icon = view.Art.Get(@"ui\Menu\Sub_Exit0.tga");
+                Assert.That(icon, Is.Not.Null);
+                Assert.That(exit.image.sprite, Is.SameAs(icon));
+                var rect = (RectTransform)exit.transform;
+                Assert.That(rect.anchoredPosition.x + rect.rect.width, Is.LessThanOrEqualTo(800f));
+                Assert.That(-rect.anchoredPosition.y + rect.rect.height, Is.LessThanOrEqualTo(600f));
+                CaptureLayoutScreenshot(view, "Standalone-catalogue-exit");
+                yield return Activate(exit, "touch");
+                Assert.That(menu.IsServiceMenuOpen, Is.False);
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+            finally
+            {
+                if (menu.IsServiceMenuOpen)
+                    menu.CloseServiceMenu();
             }
         }
 

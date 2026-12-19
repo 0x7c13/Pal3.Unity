@@ -205,12 +205,34 @@ namespace Pal3.Game.GamePlay
 
         public void PlayerActorExitedJumpableArea()
         {
+            // Scene teardown can reset the indicator before its areas deactivate.
+            if (_jumpableAreaEnterCount == 0)
+                return;
+
             _jumpableAreaEnterCount--;
 
             if (_jumpableAreaEnterCount == 0 && _jumpIndicatorRenderer != null)
             {
                 _jumpIndicatorRenderer.StopAnimation();
             }
+        }
+
+        // Input callbacks may precede the field update after a teleport, leader
+        // change or area activation. Use the takeoff tile, not last frame's prompt.
+        private bool CanJumpFromCurrentTile()
+        {
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay ||
+                !_playerActorManager.IsPlayerInputEnabled() || !_playerActorManager.IsPlayerActorControlEnabled() ||
+                _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() is not { } scene)
+                return false;
+
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+            Vector2Int tile = _playerActorMovementController.GetTilePosition();
+#if PAL3
+            if (LotusAt(scene, layer, tile) != null)
+                return true;
+#endif
+            return scene.IsPositionInsideJumpableArea(layer, tile);
         }
 
         private bool IsPlayerActorInsideJumpableArea()

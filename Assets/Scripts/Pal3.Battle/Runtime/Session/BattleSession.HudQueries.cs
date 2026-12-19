@@ -380,7 +380,8 @@ namespace Pal3.Battle
                         (run.Casting ? 2UL : 0UL) |
                         (run.ElementWheel ? 4UL : 0UL) |
                         (run.EndRequested ? 8UL : 0UL) |
-                        (run.StageHandle.HasValue ? 16UL : 0UL));
+                        (run.StageHandle.HasValue ? 16UL : 0UL) |
+                        (HasPendingStageAction(run) ? 32UL : 0UL));
                 }
                 else
                 {
