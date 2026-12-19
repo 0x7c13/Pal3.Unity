@@ -91,7 +91,6 @@ namespace Pal3.Game.Scene
         private bool _isNight;
         private bool _isIndoors;
         private bool _lightingDirty = true;
-        private bool _enhancedFire;
         private float _nextFireUpdate;
 
         private readonly List<IGameEntity> _navMeshEntities = new();
@@ -249,7 +248,6 @@ namespace Pal3.Game.Scene
 
             _isNight = IsNightScene();
             _isIndoors = ScnFile.SceneInfo.SceneType == SceneType.InDoor;
-            _enhancedFire = _isNight && _lightingSettings?.ToonNightFireBoost == true;
             Color actorTintColor = Color.White;
             if (_isNight)
             {
@@ -607,7 +605,6 @@ namespace Pal3.Game.Scene
 
             if (_lightingDirty)
             {
-                _enhancedFire = _isNight && _lightingSettings.ToonNightFireBoost;
                 float contrast = _lightingSettings.ToonEnvironmentContrast
                     ? _lightingSettings.ToonEnvironmentContrastStrength : 0f;
                 _mainLight.intensity = _mainLightIntensity * (_isNight && _isIndoors ? Mathf.Lerp(1f, 0.65f, contrast) : 1f);
@@ -615,28 +612,30 @@ namespace Pal3.Game.Scene
                 foreach (Light light in _fireLights.Values)
                 {
                     if (light != null)
-                        ToonLighting.ConfigureFireFill(light, _enhancedFire, _isIndoors, _lightingSettings);
+                        ToonLighting.ConfigureFireFill(light, _isNight, _isIndoors, _lightingSettings);
                 }
                 _lightingDirty = false;
             }
 
-            bool fireShadows = _lightingSettings.ToonRealtimeShadows && _lightingSettings.ToonFireLighting &&
-                               _lightingSettings.ToonFireShadows && _lightingSettings.ToonShadowStrength > 0f &&
-                               _lightingSettings.ToonFireIntensityScale > 0f && _lightingSettings.ToonFireRangeScale > 0f;
-            if (fireShadows && _lightingSettings.ToonFireShadowBudget > 0)
-                SelectFireShadows();
-            else
+            int budget = _lightingSettings.ActiveFireShadowBudget;
+            if (budget == 0 || _fireLights.Count == 0)
+            {
                 ClearFireShadows();
+                // Adding a light, resuming the scene or changing lighting settings wakes selection.
+                _nextFireUpdate = float.PositiveInfinity;
+                return;
+            }
+
+            SelectFireShadows(budget);
         }
 
-        private void SelectFireShadows()
+        private void SelectFireShadows(int budget)
         {
             GeometryUtility.CalculateFrustumPlanes(_lightingCamera, _fireFrustum);
             Transform cameraTransform = _lightingCamera.transform;
             Vector3 cameraPosition = cameraTransform.position;
             Vector3 forward = cameraTransform.forward;
             float shadowDistance = UniversalRenderPipeline.asset.shadowDistance;
-            int budget = _lightingSettings.ToonFireShadowBudget;
             Array.Clear(_shadowCandidates, 0, _shadowCandidates.Length);
             Array.Fill(_shadowCandidateScores, float.PositiveInfinity);
             foreach (Light light in _fireLights.Values)
@@ -645,12 +644,13 @@ namespace Pal3.Game.Scene
                     continue;
 
                 Vector3 position = light.transform.position;
-                if (!IsFireInView(position, light.range) ||
-                    (position - cameraPosition).sqrMagnitude > Mathf.Pow(shadowDistance + light.range, 2f))
+                Vector3 toLight = position - cameraPosition;
+                float range = light.range;
+                float reach = shadowDistance + range;
+                if (toLight.sqrMagnitude > reach * reach || !IsFireInView(position, range))
                     continue;
 
                 // Prefer coverage near the middle of the shot, including fires just beyond the frame.
-                Vector3 toLight = position - cameraPosition;
                 float depth = Vector3.Dot(toLight, forward);
                 float lateral = (toLight - depth * forward).sqrMagnitude;
                 float score = lateral / Mathf.Max(depth * depth, 1f) + Mathf.Abs(depth) * 0.005f;
@@ -1029,7 +1029,7 @@ namespace Pal3.Game.Scene
                 {
                     var yOffset = EffectConstants.FireEffectInfo[fireEffect.FireEffectType].lightSourceYOffset;
                     var parent = (Transform)fireEffect.EffectGameEntity.Transform.NativeObject;
-                    var light = ToonLighting.CreateFireFill(parent, yOffset, _enhancedFire, _isIndoors, _lightingSettings);
+                    var light = ToonLighting.CreateFireFill(parent, yOffset, _isNight, _isIndoors, _lightingSettings);
                     light.enabled = _mainLight.enabled;
                     _fireLights.Add(sceneObject, light);
                     _nextFireUpdate = 0f;

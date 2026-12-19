@@ -173,7 +173,7 @@ namespace Pal3.Game.Effect.PostProcessing
 
         internal bool RequiresPostProcessing => BloomEnabled || _gradingEnabled;
 
-        private bool BloomEnabled => _bloom != null && _settings.BloomEnabled;
+        private bool BloomEnabled => _bloom != null && _settings.EnhancedGraphicsActive && _settings.BloomEnabled;
 
         private void UpdateBloom()
         {

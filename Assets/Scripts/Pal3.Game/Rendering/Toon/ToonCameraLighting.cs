@@ -125,12 +125,14 @@ namespace Pal3.Game.Rendering.Toon
         {
             if (camera == _camera)
             {
-                float character = PreviewStrength(_preview?.CharacterFill, _settings?.ToonCharacterLighting, _settings?.ToonCharacterLightingStrength, .9f, 1f) ?? (_settings?.ToonCharacterLighting == true ? _settings.ToonCharacterLightingStrength : 0f);
+                float character = _settings == null
+                    ? _preview?.CharacterFill ?? 0f
+                    : PreviewStrength(_preview?.CharacterFill, true, _settings.ToonCharacterLightingStrength, .9f, 1f) ?? _settings.ToonCharacterLightingStrength;
                 float contrast = PreviewStrength(_preview?.Contrast, _settings?.ToonEnvironmentContrast, _settings?.ToonEnvironmentContrastStrength, 1f, 1f) ?? (_settings?.ToonEnvironmentContrast == true ? _settings.ToonEnvironmentContrastStrength : 0f);
                 float baked = PreviewStrength(_preview?.BakedStrength, _settings?.ToonBakedShadows, _settings?.ToonBakedShadowStrength, .65f, 1f) ?? (_settings?.ToonBakedShadows == true ? _settings.ToonBakedShadowStrength : 0f);
                 Shader.SetGlobalFloat(CharacterLightingId, character);
                 Shader.SetGlobalFloat(NightFireBoostId,
-                    _scene != null && _night && _settings?.ToonNightFireBoost == true ? 1f : 0f);
+                    _scene != null && _night && _settings != null ? 1f : 0f);
                 Shader.SetGlobalVector(SceneLightingId, new Vector4(
                     _scene != null && _night ? 1f : 0f,
                     _scene != null && _indoors ? 1f : 0f,

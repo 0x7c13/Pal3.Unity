@@ -18,6 +18,70 @@ namespace Pal3.Game.Tests
     public sealed class SettingsPreferenceTests
     {
         [Test]
+        public void GraphicsModeChangesOnRestartAndRetainsEnhancedPreferences()
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set(nameof(GameSettings.ToonRendering), false);
+            store.Set("ToonCharacterLighting", false);
+            store.Set("ToonNightFireLighting", false);
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.EnhancedGraphicsActive, Is.False);
+                settings.ToonRendering = true;
+                settings.ToonContactShadows = false;
+                settings.ToonFireShadows = false;
+                settings.BloomEnabled = false;
+                settings.SaveSettings();
+                Assert.That(settings.EnhancedGraphicsActive, Is.False);
+            }
+
+            using (var enhanced = new GameSettings(store))
+            {
+                enhanced.InitOrLoadSettings();
+                Assert.That(enhanced.EnhancedGraphicsActive, Is.True);
+                Assert.That(enhanced.ToonCharacterLightingStrength, Is.EqualTo(.9f));
+                enhanced.ToonRendering = false;
+                enhanced.SaveSettings();
+                Assert.That(enhanced.EnhancedGraphicsActive, Is.True);
+            }
+
+            using var original = new GameSettings(store);
+            original.InitOrLoadSettings();
+            Assert.That(original.EnhancedGraphicsActive, Is.False);
+            Assert.That(original.ToonContactShadows || original.ToonFireShadows || original.BloomEnabled, Is.False);
+            original.ResetSettings();
+            Assert.That(original.ToonRendering, Is.True);
+            Assert.That(original.EnhancedGraphicsActive, Is.False);
+        }
+
+        [Test]
+        public void FireShadowsUseTheSavedBudgetOnlyWhileActive()
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                settings.ToonFireShadowBudget = 4;
+                Assert.That(settings.ActiveFireShadowBudget, Is.EqualTo(4));
+                settings.ToonFireShadows = false;
+                Assert.That(settings.ActiveFireShadowBudget, Is.Zero);
+                settings.ToonFireShadows = true;
+                settings.ToonFireRangeScale = 0f;
+                Assert.That(settings.ActiveFireShadowBudget, Is.Zero);
+                settings.ToonFireRangeScale = 1f;
+                settings.ToonRendering = false;
+                Assert.That(settings.ActiveFireShadowBudget, Is.EqualTo(4));
+                settings.SaveSettings();
+            }
+
+            using var original = new GameSettings(store);
+            original.InitOrLoadSettings();
+            Assert.That(original.ToonFireShadowBudget, Is.EqualTo(4));
+            Assert.That(original.ActiveFireShadowBudget, Is.Zero);
+        }
+
+        [Test]
         public void GamepadVibrationIsOptInAndResetClearsIt()
         {
             var store = new InMemoryKeyValueStore();
@@ -75,7 +139,7 @@ namespace Pal3.Game.Tests
                     Assert.That(settings.ResolutionScale, Is.EqualTo(.75f));
                     Assert.That(settings.VSyncCount, Is.EqualTo(UnityEngineUtility.IsDesktopDevice() ? 1 : 0));
                     Assert.That(settings.TargetFrameRate, Is.EqualTo(-1));
-                    Assert.That(settings.ToonContactShadows && settings.ToonCharacterLighting && settings.ToonNightFireBoost &&
+                    Assert.That(settings.ToonContactShadows && settings.ToonCharacterLightingStrength > 0f &&
                         settings.ToonFireShadows && settings.BloomEnabled && settings.ToonRendering, Is.True);
                     settings.SaveSettings();
                     Assert.That(store.TryGet(nameof(GameSettings.TargetFrameRate), out int _), Is.False,

@@ -25,6 +25,16 @@ namespace Pal3.Game.Settings
 
         public event Action<string> OnGameSettingsChanged;
 
+        // Materials are selected at startup. Keep all dependent effects on that mode until restart.
+        private bool? _startupToonRendering;
+
+        internal bool EnhancedGraphicsActive => _startupToonRendering ?? ToonRendering;
+
+        internal int ActiveFireShadowBudget =>
+            EnhancedGraphicsActive && ToonRealtimeShadows && ToonFireLighting && ToonFireShadows &&
+            ToonShadowStrength > 0f && ToonFireIntensityScale > 0f && ToonFireRangeScale > 0f
+                ? ToonFireShadowBudget : 0;
+
         public bool AllowMazeSaving
         {
             get; private set;
@@ -123,15 +133,13 @@ namespace Pal3.Game.Settings
                 });
 
             DebugLogConsole.AddCommand<bool>("Settings.ToonRendering",
-                "设置卡通画风与实时光影，重启后生效", enabled =>
+                "切换画面效果（开启为增强版，关闭为原版），重启后生效", enabled =>
                 {
                     ToonRendering = enabled;
                     SaveSettings();
                 });
 
             RegisterVisualOption(nameof(ToonContactShadows), "环境光遮蔽", enabled => ToonContactShadows = enabled);
-            RegisterVisualOption(nameof(ToonCharacterLighting), "角色光照", enabled => ToonCharacterLighting = enabled);
-            RegisterVisualOption(nameof(ToonNightFireBoost), "增强夜景火光", enabled => ToonNightFireBoost = enabled);
             RegisterVisualOption(nameof(BloomEnabled), "泛光", enabled => BloomEnabled = enabled);
             RegisterVisualOption(nameof(ToonFireShadows), "火光投影", enabled => ToonFireShadows = enabled);
 
@@ -278,13 +286,10 @@ namespace Pal3.Game.Settings
             }
 
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
+            _startupToonRendering ??= ToonRendering;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
-            ToonCharacterLighting = !SettingsStore.TryGet(nameof(ToonCharacterLighting), out bool characterLighting)
-                || characterLighting;
-            ToonNightFireBoost = !SettingsStore.TryGet(NightFireBoostSettingsKey, out bool nightFireBoost)
-                || nightFireBoost;
             LoadBloomSetting(defaultEnabled: true);
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
                 ? fireShadows : true;
@@ -879,7 +884,8 @@ namespace Pal3.Game.Settings
                 SettingsStore.DeleteKey(property.Name);
             }
 
-            SettingsStore.DeleteKey(NightFireBoostSettingsKey);
+            SettingsStore.DeleteKey("ToonCharacterLighting");
+            SettingsStore.DeleteKey("ToonNightFireLighting");
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
             SettingsStore.DeleteKey(nameof(AllowMazeSaving));

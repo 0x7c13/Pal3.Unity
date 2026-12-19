@@ -42,6 +42,7 @@ namespace Pal3.Game.Tests
             Func<bool> pause = clock.PauseRequested;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
             using var settings = new GameSettings(new InMemoryKeyValueStore());
+            settings.ToonRendering = true;
             settings.BloomEnabled = false;
             PostProcessManager manager = null;
 #if PAL3
@@ -163,7 +164,12 @@ namespace Pal3.Game.Tests
                     material.SetColor("_BaseColor", Color.white * 5);
                     yield return null;
                     Color32[] withoutBloom = Read(target);
+                    settings.ToonRendering = false;
                     settings.BloomEnabled = true;
+                    manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
+                    Assert.That(camera.allowHDR, Is.False);
+                    Assert.That(manager.RequiresPostProcessing, Is.False);
+                    settings.ToonRendering = true;
                     manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
                     yield return null;
                     Assert.That(camera.allowHDR, Is.True);
