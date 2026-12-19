@@ -57,7 +57,7 @@
       "properties": {
         "target": {"type": "string", "pattern": "^[a-z][a-z0-9.-]*:/.+"},
         "mode": {"enum": ["replace", "merge", "add", "disable"]},
-        "source": {"$ref": "#/$defs/text"}, "value": true,
+        "source": {"$ref": "#/$defs/text"}, "value": {"type": "object"},
         "scope": {
           "type": "object", "minProperties": 1, "additionalProperties": false,
           "properties": {"include": {"$ref": "#/$defs/filters"}, "exclude": {"$ref": "#/$defs/filters"}}
