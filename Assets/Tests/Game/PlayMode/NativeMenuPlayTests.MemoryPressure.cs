@@ -243,6 +243,16 @@ namespace Pal3.Game.Tests
             Assert.That(blended.Count, Is.Zero);
         }
 
+        private static MobileResourcePolicy CreateSlowUploadPolicy()
+        {
+            var policy = new MobileResourcePolicy(3072);
+            policy.BeginLoad(0);
+            policy.EndLoad(500, 1);
+            policy.Sample(2);
+            Assert.That(policy.BudgetBytes, Is.EqualTo(32L * 1024 * 1024));
+            return policy;
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator FailedSceneLoadReleasesTemporaryTextureBudget()
         {
@@ -251,10 +261,7 @@ namespace Pal3.Game.Tests
             var cache = (TextureCache)Field(resources, "_textureCache");
             var policyField = typeof(GameResourceProvider).GetField("_uploadPolicy", Members);
             object previous = policyField.GetValue(resources);
-            var policy = new MobileResourcePolicy(3072);
-            policy.BeginLoad(0);
-            policy.EndLoad(500, 1);
-            policy.Sample(2);
+            var policy = CreateSlowUploadPolicy();
             const string key = "temporary-test|world";
             using var probe = new ScenePostLoadProbe();
             try
@@ -281,7 +288,14 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator MemoryPressureOutdoorVariantsRetireOnlyThePreviousDirectory()
+        public IEnumerator MemoryPressureOutdoorVariantsRetireOnlyThePreviousDirectory() =>
+            CheckOutdoorVariants(retainTextures: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureOutdoorVariantsRetireTexturesWithinMobileBudget() =>
+            CheckOutdoorVariants(retainTextures: true);
+
+        private static IEnumerator CheckOutdoorVariants(bool retainTextures)
         {
             yield return BootAndEnter();
 #if PAL3
@@ -297,33 +311,54 @@ namespace Pal3.Game.Tests
 #endif
             var resources = Get<GameResourceProvider>();
             var files = (IDictionary)Field(resources, "_gameResourceFileCache");
-            var textures = (IDictionary)Field(Field(resources, "_textureCache"), "_textureCache");
-            var info = SceneStorageLoad(city, first).GetSceneInfo();
-            var prefix = FileConstants.GetGameObjectModelFileVirtualPath(info, string.Empty);
-            bool FromFirst(string key) => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-            bool HasModel() => ((IDictionary)files[typeof(PolFile)]).Keys.Cast<string>().Any(FromFirst);
-            bool HasTextures() => textures.Keys.Cast<string>().Any(key => FromFirst(key) && key.EndsWith("|world", StringComparison.Ordinal));
+            var cache = (TextureCache)Field(resources, "_textureCache");
+            var textures = (IDictionary)Field(cache, "_textureCache");
+            var policyField = typeof(GameResourceProvider).GetField("_uploadPolicy", Members);
+            object previous = policyField.GetValue(resources);
+            try
+            {
+                var policy = retainTextures ? CreateSlowUploadPolicy() : new MobileResourcePolicy(0);
+                policyField.SetValue(resources, policy);
+                var info = SceneStorageLoad(city, first).GetSceneInfo();
+                var prefix = FileConstants.GetGameObjectModelFileVirtualPath(info, string.Empty);
+                bool FromFirst(string key) => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                bool HasModel() => ((IDictionary)files[typeof(PolFile)]).Keys.Cast<string>().Any(FromFirst);
+                bool HasTextures() => textures.Keys.Cast<string>().Any(key => FromFirst(key) && key.EndsWith("|world", StringComparison.Ordinal));
 
-            Assert.IsTrue(HasModel());
-            Assert.IsTrue(HasTextures());
+                void AssertStreetActive()
+                {
+                    cache.TrimUnused();
+                    Assert.IsTrue(HasModel());
+                    Assert.IsTrue(HasTextures());
+                }
+
+                void ExitToOtherStreet()
+                {
+                    SceneStorageLoad(city, second);
+                    Assert.IsFalse(HasModel());
+                    // TryGet would pin retired entries again. Observe them before and after trimming.
+                    Assert.That(HasTextures(), Is.EqualTo(retainTextures));
+                    cache.TrimUnused();
+                    Assert.IsFalse(HasTextures());
+                }
+
+                AssertStreetActive();
 #if PAL3
-            SceneStorageLoad(city, "ba");
-            Assert.IsTrue(HasModel());
-            Assert.IsTrue(HasTextures());
+                SceneStorageLoad(city, "ba");
+                AssertStreetActive();
 #endif
-            SceneStorageLoad(city, second);
-            Assert.IsFalse(HasModel());
-            Assert.IsFalse(HasTextures());
-            SceneStorageLoad(city, first);
-            Assert.IsTrue(HasModel());
-            Assert.IsTrue(HasTextures());
-
-            SceneStorageLoad(city, interior);
-            Assert.IsTrue(HasModel());
-            Assert.IsTrue(HasTextures());
-            SceneStorageLoad(city, second);
-            Assert.IsFalse(HasModel());
-            Assert.IsFalse(HasTextures());
+                ExitToOtherStreet();
+                SceneStorageLoad(city, first);
+                AssertStreetActive();
+                SceneStorageLoad(city, interior);
+                AssertStreetActive();
+                ExitToOtherStreet();
+            }
+            finally
+            {
+                policyField.SetValue(resources, previous);
+                cache.TrimUnused();
+            }
             yield return null;
         }
 
