@@ -7,10 +7,12 @@
 
 namespace Pal3.Game.Script.Patcher
 {
+    using System;
     using System.Collections.Generic;
     using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using GameCamera = UnityEngine.Camera;
     using Mathf = UnityEngine.Mathf;
 
@@ -52,6 +54,19 @@ namespace Pal3.Game.Script.Patcher
         public bool TryPatchCommandInScript(PalScriptType scriptType, uint scriptId, string scriptDescription,
             long positionInScript, int codepage, ICommand command, out ICommand fixedCommand, string scriptFile = null)
         {
+            // M05/2001 advances the story to 50500 after teaching 摄灵法阵. M05/1 still lets
+            // the party walk back to 里蜀山, but the original < 50400 check leaves them stranded.
+            // Keep thunder portal 46 open until arrival in 胜州 (Q05/2001 sets 50600).
+            // This entry script also runs on load, so stranded saves recover without rewriting them.
+            if (scriptType == PalScriptType.Scene && scriptId == 6002 && scriptDescription == "_q04_wn" &&
+                string.Equals(scriptFile, "q04.sce", StringComparison.OrdinalIgnoreCase) &&
+                positionInScript == 156 && command is ScriptEvaluateVarIsLessThanCommand
+                { Variable: ScriptConstants.MainStoryVariableId, Value: 50400 })
+            {
+                fixedCommand = new ScriptEvaluateVarIsLessThanCommand(ScriptConstants.MainStoryVariableId, 50600);
+                return true;
+            }
+
             // M11/6: Lei Yuange waits off the left of the shot after picking up
             // the mirror. The original stop is visible beyond 16:10. At this
             // camera angle each extra unit of aspect exposes about 12 tiles.

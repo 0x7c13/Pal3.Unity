@@ -10,6 +10,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Actor.Controllers;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using GameSystems.Dialogue;
     using NUnit.Framework;
     using Scene;
@@ -21,6 +22,63 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LishushanThunderPortalAllowsBacktrackingUntilShengzhou()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var globals = Get<IUserVariableStore<ushort, int>>();
+            var scenes = Get<SceneManager>();
+            var scripts = Get<ScriptManager>();
+            globals.Set(ScriptConstants.MainStoryVariableId, 50500);
+            var fourth = NativeRoadPrepareScene(scenes.LoadScene("m05", "4"));
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "M05/4 after learning skill 4102");
+            Assert.That(fourth.GetSceneObject(15).IsActivated, Is.True, "The exit to Shengzhou remains available.");
+
+            // Select the actual transfer objects all the way back to town and into M05 again.
+            foreach (var (id, city, room) in new[] { (11, "m05", "3"), (7, "m05", "2"), (10, "m05", "1"),
+                (3, "q04", "wn"), (46, "m05", "1") })
+            {
+                var portal = scenes.GetCurrentScene().GetSceneObject(id);
+                Assert.That(portal.IsActivated, Is.True, $"Portal {id} to {city}/{room}");
+                yield return NativeDoorRunPlayerInteraction(portal);
+                yield return Wait(() => scenes.GetCurrentScene().GetSceneInfo().Is(city, room) &&
+                    scripts.GetNumberOfRunningScripts() == 0, $"Transfer to {city}/{room}");
+                Assert.That(globals.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(50500));
+            }
+
+            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("q04", "wn", 46, out _), Is.False);
+            globals.Set(ScriptConstants.MainStoryVariableId, 50600);
+            var town = NativeRoadPrepareScene(scenes.LoadScene("q04", "wn"));
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Q04/wn after reaching Shengzhou");
+            Assert.That(town.GetSceneObject(46).IsActivated, Is.False);
+            Assert.That(town.GetSceneObject(49).IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LishushanThunderPortalReopensOnLoadingAStrandedCheckpoint()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var globals = Get<IUserVariableStore<ushort, int>>();
+            globals.Set(ScriptConstants.MainStoryVariableId, 50500);
+            // Skip entry only to create the pre-fix checkpoint with the SCN default (closed).
+            var town = SceneStorageLoad("q04", "wn");
+            Assert.That(town.GetSceneObject(46).IsActivated, Is.False);
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var revision = saves.GetSlotCardData(99).Revision;
+
+            yield return ObjectMovementRestore99();
+            var restored = Get<SceneManager>().GetCurrentScene();
+            Assert.That(restored.GetSceneInfo().Is("q04", "wn"), Is.True);
+            Assert.That(restored.GetSceneObject(46).IsActivated, Is.True);
+            Assert.That(restored.GetSceneObject(46).ObjectInfo.ScriptId, Is.EqualTo(1402));
+            Assert.That(restored.GetSceneObject(49).IsActivated, Is.False);
+            Assert.That(globals.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(50500));
+            Assert.That(revision.Matches(saves.GetSlotCardData(99).Revision), Is.True);
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator LishushanEntryReplacesTheOldThunderPortalAfterShuangxi()
         {
