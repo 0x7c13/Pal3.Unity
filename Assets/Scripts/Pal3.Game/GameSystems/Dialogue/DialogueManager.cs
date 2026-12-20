@@ -83,6 +83,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private Texture2D _avatarTexture;
         private bool _isSkipDialogueRequested;
         private bool _isDialogueRenderingAnimationInProgress;
+        private Action _finishClosingDialogue;
 
         private int _lastSelectedButtonIndex;
         private readonly List<GameObject> _selectionButtons = new();
@@ -97,7 +98,11 @@ namespace Pal3.Game.GameSystems.Dialogue
         private IEnumerator _typingRoutine;
         private IEnumerator _flashingRoutine;
         private Vector3 _dialoguePosition;
+        private readonly Guid _dialogueControl = Guid.NewGuid();
         private PalScriptRunner _selectionOwner;
+        private WaitUntilCanceled _selectionWaiter;
+        private bool _choiceNavigationPending;
+        private GameState? _dialogueReturnState;
 
         public DialogueManager(GameResourceProvider resourceProvider,
             GameStateManager gameStateManager,
@@ -159,6 +164,8 @@ namespace Pal3.Game.GameSystems.Dialogue
 #if PAL3
             CancelStarForestDialogue();
 #endif
+            _selectionWaiter?.CancelWait();
+            ReleaseDialogueControl();
             DebugLogConsole.RemoveCommand("Dialogue.Tint");
             ClearHeadDialogues();
             ClearDialogueBodyShadows();
@@ -301,7 +308,23 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
-            if (_trackingReactionTime && !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused)
+            // A paused menu owns input even if the state is still UI. Do not
+            // start queued text or carry an unfinished gesture across the pause.
+            if (GameTimeProvider.Instance.IsPaused)
+            {
+                RetireDialoguePresses();
+                return;
+            }
+
+            // A concurrent script can switch input to Cutscene while the choice
+            // owner is waiting. Restore the UI map after the script pass.
+            if (_selectionWaiter != null && _gameStateManager.GetCurrentState() == GameState.Cutscene)
+                _gameStateManager.TryGoToState(GameState.UI);
+
+            if (_choiceNavigationPending)
+                TryResumeChoiceNavigation();
+
+            if (_trackingReactionTime && !_gameStateManager.IsDebugging)
                 _reactionElapsed += deltaTime;
             UpdateHeadDialogues();
             UpdateDialogueLayout();
@@ -343,8 +366,8 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private IEnumerator RenderDialogueAndWaitAsync(string text,
             bool trackReactionTime,
-            DialogueRenderActorAvatarCommand avatarCommand = null,
-            Action onFinished = null)
+            Action onFinished,
+            DialogueRenderActorAvatarCommand avatarCommand = null)
         {
             Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
@@ -461,13 +484,18 @@ namespace Pal3.Game.GameSystems.Dialogue
                 EngineLogger.LogWarning($"Reaction time: {_totalTimeUsedBeforeSkippingTheLastDialogue:0.00f}");
             }
 
-            yield return PlayDialogueBackgroundPopAnimationAsync(false);
+            // Choices share the parent transform and must stay still while the text closes.
+            if (_selectionButtons.Count == 0)
+            {
+                _finishClosingDialogue = onFinished;
+                yield return PlayDialogueBackgroundPopAnimationAsync(false);
+            }
 
-            ResetUI();
+            ResetUI(keepSelections: true);
 
             _activeDialogue = default;
-
-            onFinished?.Invoke();
+            onFinished();
+            ResumeAfterDialogueIfReady();
         }
 
         private IEnumerator PlayDialogueBackgroundFlashingAnimationAsync(float duration, CancellationToken cancellationToken)
@@ -514,26 +542,31 @@ namespace Pal3.Game.GameSystems.Dialogue
                 dialogueCanvasGroupTransform.localPosition = startPosition;
             }
 
-            yield return CoreAnimation.EnumerateValueAsync(startValue, endValue, DIALOGUE_SHOW_HIDE_ANIMATION_DURATION,
+            IEnumerator animation = CoreAnimation.EnumerateValueAsync(startValue, endValue, DIALOGUE_SHOW_HIDE_ANIMATION_DURATION,
                 AnimationCurveType.EaseIn, value =>
                 {
-                    _dialogueCanvasGroup.transform.localPosition = finalPosition + new Vector3(0f, yOffset * (1 - value), 0);
+                    dialogueCanvasGroupTransform.localPosition = finalPosition + new Vector3(0f, yOffset * (1 - value), 0);
                     _dialogueCanvasGroup.alpha = value;
                 });
 
+            while (_selectionButtons.Count == 0 && animation.MoveNext())
+                yield return animation.Current;
+
             _dialogueCanvasGroup.transform.localPosition = finalPosition; // Always set to final position
-            _dialogueCanvasGroup.alpha = showDialogue ? 1f : 0f;
+            _dialogueCanvasGroup.alpha = showDialogue || _selectionButtons.Count > 0 ? 1f : 0f;
         }
 
-        private void ResetUI()
+        private void ResetUI(bool keepSelections = false)
         {
+            _finishClosingDialogue = null;
             HideTimedDialogueIndicator();
             _layoutText = null;
             _pageText = null;
             _visibleCharacterCount = 0;
             _visibleDialogueText = string.Empty;
             _dialogueSkin.ClearPortrait();
-            _dialogueCanvasGroup.alpha = 0f;
+            // The choice canvas is a child of the same group as the outgoing text.
+            _dialogueCanvasGroup.alpha = keepSelections && _selectionButtons.Count > 0 ? 1f : 0f;
             _dialogueCanvasGroup.enabled = true;
 
             _dialogueTextLeft.text = string.Empty;
@@ -550,11 +583,15 @@ namespace Pal3.Game.GameSystems.Dialogue
             _avatarImageLeft.sprite = null;
             _avatarImageRight.sprite = null;
 
-            ClearSelections();
+            if (!keepSelections)
+                ClearSelections();
         }
 
         private void ClearSelections()
         {
+            _selectionWaiter?.CancelWait();
+            _selectionWaiter = null;
+            _choiceNavigationPending = false;
             _dialogueSelectionButtonsCanvas.enabled = false;
             _selectionOwner = null;
             foreach (GameObject button in _selectionButtons)
@@ -583,7 +620,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void SkipDialoguePerformed(InputAction.CallbackContext context)
         {
-            if (_gameStateManager.IsDebugging || (_trackingReactionTime && GameTimeProvider.Instance.IsPaused))
+            if (_gameStateManager.IsDebugging || GameTimeProvider.Instance.IsPaused || _dialogueSelectionButtonsCanvas.enabled)
                 return;
             if (_heads.Count > 0)
             {
@@ -600,37 +637,47 @@ namespace Pal3.Game.GameSystems.Dialogue
                     }
                 }
                 CloseHeadDialogue(_heads.Keys.Last());
+                ResumeAfterDialogueIfReady();
                 return;
             }
-            if (_dialogueSelectionButtonsCanvas.enabled)
-                return;
             _isSkipDialogueRequested = true;
         }
 
-        public void Execute(DialogueRenderTextCommand command)
+        public void Execute(DialogueRenderTextCommand command) =>
+            QueueDialogue(command.DialogueText, false);
+
+        public void Execute(DialogueRenderTextWithTimeLimitCommand command) =>
+            QueueDialogue(command.DialogueText, true);
+
+        private void QueueDialogue(string text, bool trackReactionTime)
         {
-            WaitUntilCanceled skipDialogueWaiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(skipDialogueWaiter));
-            DialogueRenderActorAvatarCommand avatarCommand = _pendingAvatar.Command;
-            _dialogueRenderQueue.Enqueue((_scriptManager.ExecutingScript, RenderDialogueAndWaitAsync(
-                DialogueTextProcessor.GetDisplayText(command.DialogueText, INFORMATION_TEXT_COLOR_HEX),
-                false,
-                avatarCommand,
-                () => skipDialogueWaiter.CancelWait())));
+            var owner = _scriptManager.ExecutingScript;
+            var waiter = new WaitUntilCanceled();
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            _dialogueRenderQueue.Enqueue((owner, RenderDialogueAndWaitAsync(
+                DialogueTextProcessor.GetDisplayText(text, INFORMATION_TEXT_COLOR_HEX),
+                trackReactionTime, waiter.CancelWait, _pendingAvatar.Command)));
             _pendingAvatar = default;
+            // Cancellation can arrive before the next Update dequeues the text.
+            HoldControlForText(owner);
         }
 
-        public void Execute(DialogueRenderTextWithTimeLimitCommand command)
+        private void HoldControlForText(PalScriptRunner owner)
         {
-            WaitUntilCanceled skipDialogueWaiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(skipDialogueWaiter));
-            DialogueRenderActorAvatarCommand avatarCommand = _pendingAvatar.Command;
-            _dialogueRenderQueue.Enqueue((_scriptManager.ExecutingScript, RenderDialogueAndWaitAsync(
-                DialogueTextProcessor.GetDisplayText(command.DialogueText, INFORMATION_TEXT_COLOR_HEX),
-                true,
-                avatarCommand,
-                () => skipDialogueWaiter.CancelWait())));
-            _pendingAvatar = default;
+            GameState state = _gameStateManager.GetCurrentState();
+            if (state is GameState.Gameplay or GameState.UI or GameState.Cutscene)
+                HoldDialogueControl(GetDialogueReturnState(state, owner));
+        }
+
+        private GameState GetDialogueReturnState(GameState state, PalScriptRunner owner)
+        {
+            // UI can interrupt an external cutscene. Protect standalone text
+            // and choices from unrelated script completion without ending it.
+            if (state == GameState.UI)
+                state = _gameStateManager.PreviousState;
+            if (state == GameState.Cutscene && owner != null)
+                return GameState.Gameplay;
+            return state == GameState.UI ? GameState.Cutscene : state;
         }
 
         public void Execute(DialogueRenderActorAvatarCommand command)
@@ -640,12 +687,32 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Execute(DialogueAddSelectionsCommand command)
         {
-            _gameStateManager.TryGoToState(GameState.UI);
-            GameState returnState = _gameStateManager.PreviousState;
-            _selectionOwner = _scriptManager.ExecutingScript;
+            // An empty list has no answer. Leave any pending choice and its waiter intact.
+            if (command.Selections is not { Length: > 0 })
+                return;
 
-            WaitUntilCanceled waiter = new();
-            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            var owner = _scriptManager.ExecutingScript;
+            GameState returnState = GetDialogueReturnState(_gameStateManager.GetCurrentState(), owner);
+
+            // The choice replaces the fade. Complete the outgoing text now,
+            // even if the choice itself is canceled before the next frame.
+            if (_finishClosingDialogue is { } finish)
+            {
+                StopActiveDialogue();
+                ResetUI();
+                finish();
+            }
+            else
+            {
+                ClearSelections();
+            }
+
+            // Finishing the previous script must not return control while a new choice is open.
+            HoldDialogueControl(returnState);
+            _gameStateManager.TryGoToState(GameState.UI);
+            _selectionOwner = owner;
+            _selectionWaiter = new WaitUntilCanceled();
+            Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_selectionWaiter));
 
             Transform canvasTransform = _dialogueSelectionButtonsCanvas.transform;
             for (int i = 0; i < command.Selections.Length; i++)
@@ -663,9 +730,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                             return;
                         }
 
-                        SelectionButtonClicked(buttonIndex);
-                        waiter.CancelWait();
-                        _gameStateManager.TryGoToState(returnState);
+                        _lastSelectedButtonIndex = buttonIndex;
+                        CloseSelections();
                     });
                 _selectionButtons.Add(selectionButton);
             }
@@ -706,6 +772,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 _eventSystem.firstSelectedGameObject = null;
             }
 
+            if (_activeDialogue.Routine != null)
+                _dialogueCanvasGroup.transform.localPosition = _dialoguePosition;
             _dialogueCanvasGroup.alpha = 1f;
             _dialogueCanvasGroup.enabled = true;
             _dialogueSelectionButtonsCanvas.enabled = true;
@@ -713,7 +781,9 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         // The UI module stays active while a different state owns input.
         // Releasing a finger after returning must not answer the dialogue.
-        public void Execute(GameStateChangedNotification command)
+        public void Execute(GameStateChangedNotification command) => RetireDialoguePresses();
+
+        private void RetireDialoguePresses()
         {
             RetireChoicePresses();
             foreach (var head in _heads.Values)
@@ -729,13 +799,25 @@ namespace Pal3.Game.GameSystems.Dialogue
                 _dialogueSkin.Choices.Presses.RetirePendingPresses();
         }
 
+        private bool CanAcceptChoiceInput() =>
+            _dialogueSelectionButtonsCanvas.enabled && !_gameStateManager.IsDebugging &&
+            _gameStateManager.GetCurrentState() == GameState.UI && !GameTimeProvider.Instance.IsPaused;
+
         public void Execute(ActiveInputDeviceChangedNotification command)
         {
-            if (command.Device is not (Keyboard or Gamepad) || _selectionButtons.Count == 0 ||
-                !_dialogueSelectionButtonsCanvas.enabled || _gameStateManager.IsDebugging ||
-                _gameStateManager.GetCurrentState() != GameState.UI)
+            // The input manager only reports a device switch once. If another
+            // state owns input, defer navigation until this choice regains it.
+            _choiceNavigationPending = _selectionButtons.Count > 0 && command.Device is Keyboard or Gamepad;
+            if (_choiceNavigationPending)
+                TryResumeChoiceNavigation();
+        }
+
+        private void TryResumeChoiceNavigation()
+        {
+            if (!CanAcceptChoiceInput())
                 return;
 
+            _choiceNavigationPending = false;
             _dialogueSkin.Choices.ResumeNavigation();
             Button first = null;
             foreach (GameObject choice in _selectionButtons)
@@ -756,8 +838,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private bool CanCommitSelection(GameObject selectionButton, Button button)
         {
-            if (_gameStateManager.IsDebugging || _gameStateManager.GetCurrentState() != GameState.UI ||
-                !_dialogueSelectionButtonsCanvas.enabled || selectionButton == null || button == null ||
+            if (!CanAcceptChoiceInput() || selectionButton == null || button == null ||
                 !button.IsInteractable() || !button.gameObject.activeInHierarchy || !_selectionButtons.Contains(selectionButton))
                 return false;
 
@@ -768,10 +849,62 @@ namespace Pal3.Game.GameSystems.Dialogue
             return false;
         }
 
-        private void SelectionButtonClicked(int index)
+        private void CloseSelections()
         {
-            _lastSelectedButtonIndex = index;
-            ResetUI();
+            GameState returnState = _dialogueReturnState ?? GameState.Cutscene;
+            if (_activeDialogue.Routine == null)
+                ResetUI();
+            else
+                ClearSelections();
+
+            // An input command can change the state before a canceled choice is
+            // removed. The remaining text still owns its lock in that case.
+            GameState state = _gameStateManager.GetCurrentState();
+            if (HasPendingDialogue)
+            {
+                if (state == GameState.UI)
+                    _gameStateManager.TryGoToState(GameState.Cutscene);
+                return;
+            }
+            if (state != GameState.UI)
+            {
+                ResumeAfterDialogueIfReady();
+                return;
+            }
+
+            ReleaseDialogueControl();
+            if (!_gameStateManager.TryGoToState(returnState))
+                _gameStateManager.TryGoToState(GameState.Cutscene);
+        }
+
+        private bool HasPendingDialogue =>
+            _activeDialogue.Routine != null || _dialogueRenderQueue.Count > 0 || _heads.Count > 0;
+
+        private void HoldDialogueControl(GameState returnState = GameState.Gameplay)
+        {
+            // Replacements and overlapping text share the first dialogue's return
+            // state, even if another script changes the input map in between.
+            if (_dialogueReturnState.HasValue)
+                return;
+
+            _dialogueReturnState = returnState;
+            _gameStateManager.AddGamePlayStateLocker(_dialogueControl);
+        }
+
+        private void ReleaseDialogueControl()
+        {
+            _dialogueReturnState = null;
+            _gameStateManager.RemoveGamePlayStateLocker(_dialogueControl);
+        }
+
+        private void ResumeAfterDialogueIfReady()
+        {
+            if (_dialogueReturnState is not GameState returnState || _selectionWaiter != null || HasPendingDialogue)
+                return;
+
+            ReleaseDialogueControl();
+            if (returnState == GameState.Gameplay && _gameStateManager.GetCurrentState() == GameState.Cutscene)
+                _gameStateManager.TryGoToState(GameState.Gameplay);
         }
 
         public void Execute(ScriptFinishedRunningNotification command)
@@ -799,19 +932,14 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (IsCanceled(_activeDialogue.Owner))
             {
                 StopActiveDialogue();
-                if (_selectionOwner == null)
-                    ResetUI();
+                if (!selectionCanceled)
+                    ResetUI(keepSelections: true);
             }
 
             if (selectionCanceled)
-            {
-                if (_activeDialogue.Routine == null)
-                    ResetUI();
-                else
-                    ClearSelections();
-                if (_gameStateManager.GetCurrentState() == GameState.UI)
-                    _gameStateManager.TryGoToState(GameState.Cutscene);
-            }
+                CloseSelections();
+            else
+                ResumeAfterDialogueIfReady();
         }
 
         private void StopActiveDialogue()
@@ -846,9 +974,10 @@ namespace Pal3.Game.GameSystems.Dialogue
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
 #if PAL3
-            CancelStarForestDialogue(restoreGameplay: true);
+            CancelStarForestDialogue();
 #endif
             ClearHeadDialogues();
+            ResumeAfterDialogueIfReady();
         }
 
         public void Execute(ResetGameStateCommand command)
@@ -862,6 +991,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _pendingAvatar = default;
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
             _dialogueRenderQueue.Clear();
+            ReleaseDialogueControl();
             StopActiveDialogue();
             _reactionElapsed = 0;
 

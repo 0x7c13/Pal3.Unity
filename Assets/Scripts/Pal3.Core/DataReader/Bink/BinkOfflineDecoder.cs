@@ -60,7 +60,6 @@ namespace Pal3.Core.DataReader.Bink
 
             BinkVideoInfo info = player.Info;
             BinkVideoDecoder video = player.Video;
-            bool fullRange = info.Version == 'k';
             byte[] rgbaFrame = new byte[checked(info.Width * info.Height * 4)];
 
             using var rgbaStream = new FileStream(rgbaPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
@@ -88,16 +87,7 @@ namespace Pal3.Core.DataReader.Bink
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    ConvertYuv420pToRgba32(
-                        video.YPlane,
-                        video.UPlane,
-                        video.VPlane,
-                        video.YStride,
-                        video.UvStride,
-                        info.Width,
-                        info.Height,
-                        fullRange,
-                        rgbaFrame);
+                    video.CopyRgba32(rgbaFrame);
                     rgbaStream.Write(rgbaFrame, 0, rgbaFrame.Length);
                     decodedFrames++;
 
@@ -218,77 +208,6 @@ namespace Pal3.Core.DataReader.Bink
             header[38] = (byte)'t';
             header[39] = (byte)'a';
             BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(40, 4), dataBytes);
-        }
-
-        private static void ConvertYuv420pToRgba32(
-            byte[] yPlane,
-            byte[] uPlane,
-            byte[] vPlane,
-            int yStride,
-            int uvStride,
-            int width,
-            int height,
-            bool fullRange,
-            byte[] rgbaDestination)
-        {
-            int dst = 0;
-            for (int y = 0; y < height; y++)
-            {
-                int yRow = y * yStride;
-                int uvRow = (y >> 1) * uvStride;
-
-                if (fullRange)
-                {
-                    for (int x = 0; x < width; x++)
-                    {
-                        int yVal = yPlane[yRow + x];
-                        int uvIdx = uvRow + (x >> 1);
-                        int d = uPlane[uvIdx] - 128;
-                        int e = vPlane[uvIdx] - 128;
-
-                        int r = (256 * yVal + 359 * e + 128) >> 8;
-                        int g = (256 * yVal - 88 * d - 183 * e + 128) >> 8;
-                        int b = (256 * yVal + 454 * d + 128) >> 8;
-
-                        rgbaDestination[dst++] = ClampToByte(r);
-                        rgbaDestination[dst++] = ClampToByte(g);
-                        rgbaDestination[dst++] = ClampToByte(b);
-                        rgbaDestination[dst++] = 255;
-                    }
-                }
-                else
-                {
-                    for (int x = 0; x < width; x++)
-                    {
-                        int c = yPlane[yRow + x] - 16;
-                        int uvIdx = uvRow + (x >> 1);
-                        int d = uPlane[uvIdx] - 128;
-                        int e = vPlane[uvIdx] - 128;
-
-                        int r = (298 * c + 409 * e + 128) >> 8;
-                        int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-                        int b = (298 * c + 516 * d + 128) >> 8;
-
-                        rgbaDestination[dst++] = ClampToByte(r);
-                        rgbaDestination[dst++] = ClampToByte(g);
-                        rgbaDestination[dst++] = ClampToByte(b);
-                        rgbaDestination[dst++] = 255;
-                    }
-                }
-            }
-        }
-
-        private static byte ClampToByte(int value)
-        {
-            if (value <= 0)
-            {
-                return 0;
-            }
-            if (value >= 255)
-            {
-                return 255;
-            }
-            return (byte)value;
         }
     }
 }

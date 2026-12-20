@@ -195,6 +195,110 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldFireShadowsResumeAfterToggleNewLightAndBattleReturn()
+        {
+#if PAL3A
+            using var poses = new GhostEntryProcessIsolation();
+#endif
+            using var random = new Native17ProcessScope();
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            if (!settings.EnhancedGraphicsActive)
+                Assert.Ignore("Fire shadows require a session started with enhanced graphics.");
+
+            using var slots = new SceneStorageSlotScope();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var world = new LegacyCheckpointWorldScope();
+            using var paused = new Native17PausedWorld();
+            var scenes = Get<SceneManager>();
+            var sample = WorldFireCandle();
+            var (scene, owner, renderer) = WorldFireLoad(sample);
+            var camera = Camera.main;
+            Vector3 position = camera.transform.position;
+            var previous = (settings.ToonRealtimeShadows, settings.ToonFireLighting, settings.ToonFireShadows,
+                settings.ToonFireShadowBudget, settings.ToonShadowStrength, settings.ToonFireIntensityScale, settings.ToonFireRangeScale);
+            try
+            {
+                settings.ToonRealtimeShadows = true;
+                settings.ToonFireLighting = true;
+                settings.ToonFireShadows = true;
+                settings.ToonFireShadowBudget = 1;
+                settings.ToonShadowStrength = 1f;
+                settings.ToonFireIntensityScale = 1f;
+                settings.ToonFireRangeScale = 1f;
+
+                // Keep the candle alone in a fixed shot. Run selection before the follow camera moves.
+                foreach (var item in scene.GetSceneObjects().Where(item => item.IsActivated &&
+                    item.GraphicsEffectType == Core.Contract.Enums.GraphicsEffectType.Fire && item != owner).ToArray())
+                    scene.DeactivateSceneObject(item.ObjectInfo.Id);
+                var light = renderer.GetComponentInChildren<Light>();
+                Assert.That(light, Is.Not.Null);
+                camera.transform.position = light.transform.position - camera.transform.forward * 5f;
+                Call(scene, "LateUpdate");
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.Soft));
+                settings.ToonFireLighting = false;
+                Call(scene, "LateUpdate");
+                Assert.That(light.intensity, Is.Zero);
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.None));
+                scenes.SuspendOverworldForBattle(scene);
+                try
+                {
+                    Assert.That(light.enabled, Is.False);
+                }
+                finally
+                {
+                    scenes.ResumeOverworldAfterBattle(scene, restoreScene: true);
+                }
+                Call(scene, "LateUpdate");
+                Assert.That(light.intensity, Is.Zero, "Resuming must preserve disabled fire lighting.");
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.None));
+
+                settings.ToonFireLighting = true;
+                Call(scene, "LateUpdate");
+                Assert.That(light.intensity, Is.GreaterThan(0f));
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.Soft));
+
+                settings.ToonFireShadows = false;
+                Call(scene, "LateUpdate");
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.None));
+                Assert.That((float)Field(scene, "_nextFireUpdate"), Is.EqualTo(float.PositiveInfinity));
+                settings.ToonFireShadows = true;
+                Call(scene, "LateUpdate");
+                Assert.That(light.shadows, Is.EqualTo(LightShadows.Soft), "Re-enabling fire shadows must wake selection.");
+
+                scene.DeactivateSceneObject(sample.Id);
+                Call(scene, "LateUpdate");
+                Assert.That((float)Field(scene, "_nextFireUpdate"), Is.EqualTo(float.PositiveInfinity),
+                    "The scene must enter the no-lights sleep path before the new candle is added.");
+                scene.ActivateSceneObject(sample.Id);
+                var replacement = ((GameObject)owner.GetGameEntity().NativeObject).GetComponentInChildren<Light>();
+                Assert.That(replacement, Is.Not.Null.And.Not.SameAs(light));
+                Call(scene, "LateUpdate");
+                Assert.That(replacement.shadows, Is.EqualTo(LightShadows.Soft), "The first new fire must wake an empty scene.");
+
+                scenes.SuspendOverworldForBattle(scene);
+                try
+                {
+                    Assert.That(replacement.enabled, Is.False);
+                    Assert.That(replacement.shadows, Is.EqualTo(LightShadows.None));
+                }
+                finally
+                {
+                    scenes.ResumeOverworldAfterBattle(scene, restoreScene: true);
+                }
+                Call(scene, "LateUpdate");
+                Assert.That(replacement.isActiveAndEnabled, Is.True);
+                Assert.That(replacement.shadows, Is.EqualTo(LightShadows.Soft), "Returning from battle must restore the world light.");
+            }
+            finally
+            {
+                camera.transform.position = position;
+                (settings.ToonRealtimeShadows, settings.ToonFireLighting, settings.ToonFireShadows,
+                    settings.ToonFireShadowBudget, settings.ToonShadowStrength, settings.ToonFireIntensityScale, settings.ToonFireRangeScale) = previous;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator WorldFireSmallLightsKeepWarmHalosInToonMode()
         {
 #if PAL3A

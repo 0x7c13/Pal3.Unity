@@ -21,9 +21,7 @@ namespace Pal3.Game.Actor.Controllers
     using Input;
     using GamePlay;
     using Script.Waiter;
-#if PAL3
     using State;
-#endif
 
     using Quaternion = UnityEngine.Quaternion;
     using Vector3 = UnityEngine.Vector3;
@@ -234,7 +232,6 @@ namespace Pal3.Game.Actor.Controllers
 
         private void TryStartContactEncounter(ActorController player)
         {
-#if PAL3
             // Script command 204 can restore the player's dynamic body before input
             // resumes. Role::UpdateMonster tests for combat again on the next scene update.
             GameState state = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
@@ -242,6 +239,12 @@ namespace Pal3.Game.Actor.Controllers
             {
                 // Do not queue a second encounter against an active battle.
                 _deferredEncounterPlayer = state == GameState.Combat ? null : player;
+                return;
+            }
+#if PAL3A
+            if (!player._movementController.CanEncounterAt(Transform.Position))
+            {
+                _deferredEncounterPlayer = player;
                 return;
             }
 #endif

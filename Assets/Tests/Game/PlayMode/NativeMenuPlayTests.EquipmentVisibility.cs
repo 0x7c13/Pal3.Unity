@@ -213,7 +213,7 @@ namespace Pal3.Game.Tests
 
             menu.ShowNativeEquipment(actor, EquipmentSlot.Weapon, selected: weapon);
             yield return null;
-            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain(weaponStats).And.Contain("连击×2"));
+            Assert.That(NativeLabel("EquipDetailDesc"), Does.Contain(weaponStats).And.Not.Contain("连击×2"));
 
 #if PAL3
             const int crossbow = 82104;
@@ -308,7 +308,7 @@ namespace Pal3.Game.Tests
                 (8134, "经验+15%\n战后金钱+5% 战斗中使用药品恢复量+10%"),
                 (82001, "水 武+10"),
                 (82007, "风 武+80 风毒"),
-                (82213, "土 武+120\n连击×2"),
+                (82213, "土 武+120"),
 #elif PAL3A
                 (8108, "4%概率反弹"),
                 (8114, "爆击+10%"),
@@ -317,11 +317,11 @@ namespace Pal3.Game.Tests
                 (8132, "经验+15%\n战后金钱+5% 战斗中使用药品恢复量+10%"),
                 (8146, "雷 防+5"),
                 (8148, "水 武+5 防+15"),
-                (82102, "水 武+10\n连击×2"),
-                (82104, "火 武+60\n连击×2"),
+                (82102, "水 武+10"),
+                (82104, "火 武+60"),
                 (82211, "风 武+105 风毒"),
                 (82213, "土 武+160"),
-                (82311, "土 武+95\n连击×2"),
+                (82311, "土 武+95 经验+5%"),
                 (82510, "雷 武+105"),
 #endif
             })

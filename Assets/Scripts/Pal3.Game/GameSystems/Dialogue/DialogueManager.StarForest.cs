@@ -18,7 +18,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         internal bool HasStarForestDialogue => _starForestDialogue != null;
 
-        private void CancelStarForestDialogue(bool restoreGameplay = false)
+        private void CancelStarForestDialogue()
         {
             if (_starForestDialogue == null)
                 return;
@@ -27,8 +27,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (ReferenceEquals(_activeDialogue.Routine, routine))
             {
                 StopActiveDialogue();
-                if (_selectionOwner == null)
-                    ResetUI();
+                ResetUI(keepSelections: true);
             }
             int count = _dialogueRenderQueue.Count;
             for (int i = 0; i < count; i++)
@@ -37,13 +36,11 @@ namespace Pal3.Game.GameSystems.Dialogue
                 if (!ReferenceEquals(entry.Routine, routine))
                     _dialogueRenderQueue.Enqueue(entry);
             }
-            if (restoreGameplay && _gameStateManager.GetCurrentState() == GameState.Cutscene)
-                _gameStateManager.TryGoToState(GameState.Gameplay);
         }
 
         internal bool TryQueueStarForestDialogue(string text, Func<bool> commit = null)
         {
-            if (_activeDialogue.Routine != null || _dialogueRenderQueue.Count != 0 || _selectionButtons.Count != 0 ||
+            if (HasPendingDialogue || _selectionButtons.Count != 0 ||
                 _gameStateManager.GetCurrentState() != GameState.Gameplay ||
                 !_gameStateManager.TryGoToState(GameState.Cutscene))
                 return false;
@@ -58,12 +55,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             if (player?.GetComponent<ActorController>() is { } controller)
                 player.GetComponent<ActorActionController>().PerformAction(controller.GetActor().GetIdleAction());
             _starForestDialogue = RenderDialogueAndWaitAsync(
-                DialogueTextProcessor.GetDisplayText(text, INFORMATION_TEXT_COLOR_HEX), false, onFinished: () =>
-            {
-                _starForestDialogue = null;
-                if (_gameStateManager.GetCurrentState() == GameState.Cutscene)
-                    _gameStateManager.TryGoToState(GameState.Gameplay);
-            });
+                DialogueTextProcessor.GetDisplayText(text, INFORMATION_TEXT_COLOR_HEX), false,
+                onFinished: () => _starForestDialogue = null);
+            HoldDialogueControl();
             _dialogueRenderQueue.Enqueue((null, _starForestDialogue));
             return true;
         }

@@ -307,7 +307,6 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(count, Is.GreaterThan(50));
         }
 
-#if PAL3
         [UnityTest]
         public IEnumerator OriginalTreasureMovieDecodesAndPresentsItsActualFrames()
         {
@@ -316,13 +315,11 @@ namespace Pal3.BattleEditor.Tests
             preview.Rendering += movies.Render;
             using IEffectMovie film = movies.Play("2DEFFECT\\t102.bik");
             Assert.That(movies.MissingMovies, Is.Empty, "The original local movie archive must contain t102.BIK.");
-            bool decoded = false;
             int frames = 0;
             var timeout = Stopwatch.StartNew();
             while (!film.Finished && timeout.Elapsed.TotalSeconds < 60)
             {
                 movies.Advance((float)BattleSession.StepSeconds);
-                decoded |= movies.HasDecodedFrame;
                 if (movies.HasDecodedFrame)
                 {
                     RenderTexture rendered = preview.Render(800, 600);
@@ -331,7 +328,7 @@ namespace Pal3.BattleEditor.Tests
                 }
                 yield return null;
             }
-            Assert.That(decoded, Is.True, "The actual Bink-derived frames were not decoded by the editor video player.");
+            Assert.That(frames, Is.GreaterThanOrEqualTo(60), "The movie must reach the rendered image comparison.");
             Assert.That(film.Finished, Is.True, "The modal movie did not finish on its original frame clock.");
             Assert.That(movies.BlocksBattleTime, Is.False);
         }
@@ -356,7 +353,7 @@ namespace Pal3.BattleEditor.Tests
                     }
                 string output = Environment.GetEnvironmentVariable("PAL3_BATTLE_REPORT_DIR");
                 if (output != null)
-                    File.WriteAllBytes(Path.Combine(output, "PAL3-t102-editor-frame.png"), image.EncodeToPNG());
+                    File.WriteAllBytes(Path.Combine(output, BattleData.Variant + "-t102-editor-frame.png"), image.EncodeToPNG());
                 Assert.That(error, Is.LessThan(0.025f), "The rendered overlay must preserve the decoded original image and its vertical orientation.");
             }
             finally
@@ -365,7 +362,6 @@ namespace Pal3.BattleEditor.Tests
                 UnityEngine.Object.DestroyImmediate(image);
             }
         }
-#endif
 
         private sealed class CameraPort : IEffectCamera
         {

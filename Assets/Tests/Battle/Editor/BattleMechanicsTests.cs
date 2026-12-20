@@ -15,6 +15,61 @@ namespace Pal3.BattleEditor.Tests
     // the original EXEs in workspace/Analysis/Battle-Stage3, not by this session.
     public sealed partial class BattleMechanicsTests
     {
+        [TestCase("PAL3A", 20, 158)]
+        [TestCase("PAL3A", 24, 151)]
+        [TestCase("PAL3", 20, 151)]
+        [TestCase("PAL3", 24, 151)]
+        public void WeaponExperienceIsTruncatedAfterAccessoryBonus(string variant, int special, int expected)
+        {
+            var scenario = Scenario(variant);
+            Learn(scenario.Participants[0], 301);
+            var hero = new BattleActorData
+            {
+                InstanceId = "A",
+                Identity = 0,
+                Equipment = new[]
+                {
+                    new BattleEquipmentDefinition(new BattleEquipmentData { Id = 82311, Slot = 0, SpecialEffect = special }),
+                    new BattleEquipmentDefinition(new BattleEquipmentData { Id = 80001, Slot = 1, SpecialEffect = 21 })
+                }
+            };
+            var enemy = new BattleActorData { InstanceId = "E", ExperienceReward = 101 };
+            var session = Session(scenario, new[] { Magic(301, -1000) }, new[] { hero, enemy });
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301)), Is.True);
+            Steps(session, 2);
+            Complete(session);
+            // 101 + 30 finishing EXP, then round 150.65 to 151 before the weapon.
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(expected));
+        }
+
+        [TestCase(false, 303)]
+        [TestCase(true, 333)]
+        public void CaptureOnFinalTickExcludesOnlyCapturedEnemiesFromFinishingExperience(bool sameTick, int expected)
+        {
+            var scenario = Scenario("PAL3A");
+            scenario.Participants.Add(Participant("Captured", BattleSide.Enemy, BattleSlot.Fire));
+            var rewards = new[]
+            {
+                new BattleActorData { InstanceId = "E", ExperienceReward = 101 },
+                new BattleActorData { InstanceId = "Captured", ExperienceReward = 202 }
+            };
+            var session = Session(scenario, Array.Empty<BattleAbilityData>(), rewards);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var actors = (System.Collections.IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(session);
+            var captured = (HashSet<string>)typeof(BattleSession).GetField("_spiritCapturedActors", flags).GetValue(session);
+            var changeHp = typeof(BattleSession).GetMethod("ChangeHp", flags);
+            void Kill(string id) => changeHp.Invoke(session, new object[] { actors[id], -500, actors["A"], 0L, "settlement", false, false, false });
+
+            session.Step();
+            Kill("E");
+            if (!sameTick)
+                session.Step();
+            captured.Add("Captured");
+            Kill("Captured");
+            Complete(session);
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(expected));
+        }
+
         [Test]
         public void AttackTimingCapturesOrderedHitsIncludingSimultaneousAndBoundaryTicks()
         {

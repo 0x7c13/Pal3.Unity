@@ -41,8 +41,10 @@ namespace Pal3.Game.Tests
             var clock = GameTimeProvider.Instance;
             Func<bool> pause = clock.PauseRequested;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
-            using var settings = new GameSettings(new InMemoryKeyValueStore());
-            settings.ToonRendering = true;
+            var store = new InMemoryKeyValueStore();
+            store.Set(nameof(GameSettings.ToonRendering), true);
+            using var settings = new GameSettings(store, "", "", Application.platform);
+            settings.InitOrLoadSettings();
             settings.BloomEnabled = false;
             PostProcessManager manager = null;
 #if PAL3
@@ -164,18 +166,40 @@ namespace Pal3.Game.Tests
                     material.SetColor("_BaseColor", Color.white * 5);
                     yield return null;
                     Color32[] withoutBloom = Read(target);
-                    settings.ToonRendering = false;
-                    settings.BloomEnabled = true;
-                    manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
                     Assert.That(camera.allowHDR, Is.False);
                     Assert.That(manager.RequiresPostProcessing, Is.False);
-                    settings.ToonRendering = true;
+                    settings.BloomEnabled = true;
                     manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
                     yield return null;
                     Assert.That(camera.allowHDR, Is.True);
                     Color32[] withBloom = Read(target, "bloom");
                     Assert.That(withBloom.Where((pixel, i) => pixel.r != withoutBloom[i].r || pixel.g != withoutBloom[i].g || pixel.b != withoutBloom[i].b).Count(),
                         Is.GreaterThan(100), "Bloom setting changes rendered pixels");
+
+                    // A pending switch to original graphics must survive a live bloom refresh.
+                    settings.ToonRendering = false;
+                    settings.SaveSettings();
+                    manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.ToonRendering)));
+                    manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
+                    yield return null;
+                    Assert.That(camera.allowHDR, Is.True);
+                    Assert.That(manager.RequiresPostProcessing, Is.True);
+                    Assert.That(Read(target), Is.EqualTo(withBloom), "The mode change takes effect on the next launch.");
+
+                    using var restarted = new GameSettings(store, "", "", Application.platform);
+                    restarted.InitOrLoadSettings();
+                    Assert.That(restarted.ToonRendering, Is.False);
+                    Assert.That(restarted.BloomEnabled, Is.True);
+                    manager.Dispose();
+                    manager = null;
+                    using var restartedManager = new PostProcessManager(profile, camera, restarted, () => Texture2D.whiteTexture);
+                    restarted.ToonRendering = true;
+                    restartedManager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.ToonRendering)));
+                    restartedManager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
+                    yield return null;
+                    Assert.That(camera.allowHDR, Is.False);
+                    Assert.That(restartedManager.RequiresPostProcessing, Is.False);
+                    Assert.That(Read(target), Is.EqualTo(withoutBloom), "An original-mode session keeps bloom off until restart.");
                 }
                 finally
                 {

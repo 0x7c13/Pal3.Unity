@@ -31,6 +31,31 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryDefeatKeepsPreBattleChargesButCommitsWheelUses()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            uint enemy = PrepareTitleBattleScene();
+            var manager = Get<BattleManager>();
+            var before = manager.Progress.Capture();
+            before.SpiritCharges = new[] { 3, 2, 1, 0, 0 };
+            before.SpiritWheelUseCount = 399;
+            manager.Progress.Restore(before);
+            Pal3.Instance.Execute(new CombatSetNoGameOverWhenLoseCommand());
+            var session = EnterTitleBattle(enemy);
+            var empty = new Model.BattleSpiritWheel();
+            typeof(Model.BattleSession).GetField("_spiritWheel", Members).SetValue(session, empty.Capture());
+            typeof(Model.BattleSession).GetField("_spiritWheelUseCount", Members).SetValue(session, 400);
+            Call(session, "End", Model.BattleSessionStatus.Completed, Model.BattleSide.Enemy, "story defeat");
+            Assert.That(session.Result.GameOver, Is.False);
+            Assert.That(session.Result.Pal3A.SpiritWheel.Charges, Is.All.Zero);
+            manager.SettleProgress();
+            var after = manager.Progress.Capture();
+            Assert.That(after.SpiritCharges, Is.EqualTo(new[] { 3, 2, 1, 0, 0 }));
+            Assert.That(after.SpiritWheelUseCount, Is.EqualTo(400));
+        }
+
         private sealed class TitleBattleScope : IDisposable
         {
             private readonly Action _restore;

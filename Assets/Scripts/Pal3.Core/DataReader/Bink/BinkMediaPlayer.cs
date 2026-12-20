@@ -11,10 +11,17 @@ namespace Pal3.Core.DataReader.Bink
 
     /// <summary>
     /// Engine-independent Bink 1 media player coordinating demuxing, video decoding,
-    /// audio decoding, linear resampling to target sample rate (stereo), and audio ring buffering.
+    /// audio decoding, linear resampling to target sample rate (stereo), and buffered or synchronous audio output.
     /// </summary>
     public sealed class BinkMediaPlayer : IDisposable
     {
+        /// <summary>
+        /// Receives interleaved stereo blocks synchronously during DecodeNextFrame.
+        /// Supplying a sink bypasses the audio ring buffer and ReadAudioSamples.
+        /// </summary>
+        public delegate void AudioSink(ReadOnlySpan<float> samples);
+
+        private readonly AudioSink _audioSink;
         private readonly BinkDemuxer _demuxer;
         private readonly BinkVideoDecoder _videoDecoder;
         private readonly BinkAudioDecoder _audioDecoder;
@@ -22,7 +29,7 @@ namespace Pal3.Core.DataReader.Bink
         private int _outputSampleRate;
 
         private readonly float[] _audioDecodeBuffer;
-        private float[] _resampleScratch;
+        private readonly float[] _resampleScratch;
 
         // Resampler state (linear interpolation from source stereo/mono -> target stereo)
         private double _resampleStep;
@@ -46,12 +53,18 @@ namespace Pal3.Core.DataReader.Bink
         public long DroppedAudioFrames => Interlocked.Read(ref _droppedAudioFrames);
 
         public BinkMediaPlayer(Stream stream, int outputSampleRate = 48000, bool leaveOpen = false)
+            : this(stream, null, outputSampleRate, leaveOpen)
+        {
+        }
+
+        public BinkMediaPlayer(Stream stream, AudioSink audioSink, int outputSampleRate = 48000, bool leaveOpen = false)
         {
             if (outputSampleRate <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(outputSampleRate));
             }
 
+            _audioSink = audioSink;
             _outputSampleRate = outputSampleRate;
             _demuxer = new BinkDemuxer(stream, leaveOpen);
             _videoDecoder = new BinkVideoDecoder(_demuxer.Info);
@@ -61,15 +74,18 @@ namespace Pal3.Core.DataReader.Bink
                 BinkAudioTrackInfo track = _demuxer.Info.AudioTracks[0];
                 _audioDecoder = new BinkAudioDecoder(_demuxer.Info, track);
 
-                // Enough capacity for ~4 seconds of stereo audio at outputSampleRate
-                _audioRingBuffer = new PcmRingBuffer(outputSampleRate * 2 * 4);
+                if (_audioSink == null)
+                {
+                    // Four seconds of stereo audio for the asynchronous audio thread.
+                    _audioRingBuffer = new PcmRingBuffer(outputSampleRate * 2 * 4);
+                }
 
                 int maxPacketSamples = (int)Math.Max(_audioDecoder.MaxBlockOutputSamples * 4, track.MaxPacketSize);
                 _audioDecodeBuffer = new float[maxPacketSamples];
 
-                double ratio = (double)outputSampleRate / track.SampleRate;
-                int maxResampledFloats = (int)Math.Ceiling(maxPacketSamples * ratio) + 64;
-                _resampleScratch = new float[maxResampledFloats * 2];
+                // Both resampling paths flush complete stereo frames as the block
+                // fills, even when the first packet contains most of a second of PCM.
+                _resampleScratch = new float[4096 * 2];
                 _resampleStep = (double)track.SampleRate / outputSampleRate;
             }
         }
@@ -174,16 +190,12 @@ namespace Pal3.Core.DataReader.Bink
                 : 0.0;
 
             _outputSampleRate = newOutputSampleRate;
-            _audioRingBuffer = new PcmRingBuffer(newOutputSampleRate * 2 * 4);
-
-            BinkAudioTrackInfo track = _demuxer.Info.AudioTracks[0];
-            double ratio = (double)newOutputSampleRate / track.SampleRate;
-            int maxResampledFloats = (int)Math.Ceiling(_audioDecodeBuffer.Length * ratio) + 64;
-            if (_resampleScratch.Length < maxResampledFloats * 2)
+            if (_audioRingBuffer != null)
             {
-                _resampleScratch = new float[maxResampledFloats * 2];
+                _audioRingBuffer = new PcmRingBuffer(newOutputSampleRate * 2 * 4);
             }
 
+            BinkAudioTrackInfo track = _demuxer.Info.AudioTracks[0];
             _resampleStep = (double)track.SampleRate / newOutputSampleRate;
             _resamplePhase = 0.0;
             _hasPrevSample = false;
@@ -200,7 +212,14 @@ namespace Pal3.Core.DataReader.Bink
                 return;
             }
 
-            int written = _audioRingBuffer.Write(stereoSamples.Slice(0, alignedLength));
+            stereoSamples = stereoSamples.Slice(0, alignedLength);
+            if (_audioSink != null)
+            {
+                _audioSink(stereoSamples);
+                return;
+            }
+
+            int written = _audioRingBuffer.Write(stereoSamples);
             int dropped = alignedLength - written;
             if (dropped > 0)
             {
