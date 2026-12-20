@@ -105,7 +105,10 @@ namespace Pal3.Game.Actor.Controllers
         {
             // RoleEndAction can release a scene pose before the first activation
             // (Q01/N07A, Yuan Jinchun). There may be no renderer yet.
-            if (_actor.Id == command.ActorId && _currentBehaviour == ActorBehaviourType.Hold)
+            if (_actor.Id != command.ActorId)
+                return;
+            _actionController.ClearPendingPose();
+            if (_currentBehaviour == ActorBehaviourType.Hold)
                 _currentBehaviour = ActorBehaviourType.None;
         }
 
@@ -157,6 +160,7 @@ namespace Pal3.Game.Actor.Controllers
 
             if (_actor.Info.Type == ActorType.MainActor)
             {
+                _actionController.RestorePendingPose();
                 if (string.IsNullOrEmpty(_actionController.GetCurrentAction()))
                 {
                     _actionController.PerformAction(_actor.GetIdleAction());

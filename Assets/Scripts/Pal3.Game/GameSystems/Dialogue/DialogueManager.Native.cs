@@ -120,7 +120,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private void RefreshDialogueText(TextMeshProUGUI label)
         {
             ApplyDialogueText(label,
-                FormatDialogueText(label, _pageText, _pageText.Contains('\n')),
+                FormatDialogueText(_pageText),
                 _visibleCharacterCount);
         }
 
@@ -130,23 +130,19 @@ namespace Pal3.Game.GameSystems.Dialogue
             _visibleDialogueText = fullText;
             if (string.IsNullOrEmpty(label.text) && !string.IsNullOrEmpty(fullText))
             {
-                ApplyDialogueText(label, FormatDialogueText(label, fullText, fullText.Contains('\n')), int.MaxValue);
+                ApplyDialogueText(label, FormatDialogueText(fullText), int.MaxValue);
                 return;
             }
 
             label.maxVisibleCharacters = int.MaxValue;
         }
 
-        private string FormatDialogueText(TextMeshProUGUI _, string text, bool hasSpeakerName)
+        private string FormatDialogueText(string text)
         {
-            if (!hasSpeakerName || text.Length == 0)
+            int end = DialogueTextProcessor.SpeakerEnd(text);
+            if (end < 0)
                 return text;
 
-            // The script's first line is the speaker, repeated on every page.
-            // Keep the same font asset, size, spacing, and shadow as the body while preserving speaker color.
-            int end = text.IndexOf('\n');
-            if (end < 0)
-                end = text.Length;
             string speaker = text[..end];
             string color = ColorUtility.ToHtmlStringRGB(_dialogueSkin.NameColor);
             return $"<color=#{color}>{speaker}</color>" + text[end..];

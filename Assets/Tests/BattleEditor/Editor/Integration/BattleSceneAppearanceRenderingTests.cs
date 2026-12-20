@@ -309,11 +309,15 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void MixedVertexColorChannelsStayCompleteAndUseIndependentBatchBindings(bool coloredFirst)
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        public void MixedVertexColorChannelsStayCompleteAndUseIndependentBatchBindings(bool coloredFirst, bool toon, bool battle)
         {
-            using var preview = new ResourceModelPreview(null, true);
+            using var preview = new ResourceModelPreview(null, toon);
             Core.DataReader.Pol.PolMesh MakeMesh(bool colored, float offset)
             {
                 return new Core.DataReader.Pol.PolMesh
@@ -340,9 +344,10 @@ namespace Pal3.BattleEditor.Tests
             var model = new Core.DataReader.Pol.PolFile(100,
                 new[] { new Core.DataReader.Pol.PolGeometryNode { Name = "first" }, new Core.DataReader.Pol.PolGeometryNode { Name = "second" } },
                 new[] { MakeMesh(coloredFirst, 1), MakeMesh(!coloredFirst, 12) }, Array.Empty<Core.DataReader.Pol.TagNode>());
-            preview.ReplaceEnvironment(new ResourceEntry("basedata.cpk\\mixed.pol"), model, (_, _) => null);
+            preview.ReplaceEnvironment(new ResourceEntry("basedata.cpk\\mixed.pol"), model, battle ? (_, _) => null : null);
             MeshFilter[] meshes = preview.Root.GetComponentsInChildren<MeshFilter>();
             Assert.That(meshes.Length, Is.EqualTo(2), "A renderer-wide vertex-color flag requires separate bindings for unlike channels.");
+            Assert.That(meshes.Count(filter => filter.sharedMesh.colors32.Length > 0), Is.EqualTo(1));
             foreach (MeshFilter filter in meshes)
             {
                 Mesh mesh = filter.sharedMesh;
@@ -350,6 +355,29 @@ namespace Pal3.BattleEditor.Tests
                 var properties = new MaterialPropertyBlock();
                 filter.GetComponent<MeshRenderer>().GetPropertyBlock(properties);
                 Assert.That(properties.GetFloat("_GbVertexColor"), Is.EqualTo(mesh.colors32.Length > 0 ? 1 : 0));
+                if (mesh.colors32.Length > 0)
+                {
+                    // An opaque POL should still fade from full coverage when switching to blend.
+                    Assert.That(mesh.colors32[0].a, Is.EqualTo(battle ? 90 : 255));
+                }
+                if (battle)
+                    continue;
+
+                FrameSelectedTriangle(preview, filter.GetComponent<MeshRenderer>());
+                Texture2D image = Read(preview.Render(128, 128));
+                try
+                {
+                    Color pixel = image.GetPixel(64, 64);
+                    Assert.That(pixel.r, Is.GreaterThan(.2f));
+                    if (mesh.colors32.Length > 0)
+                        Assert.That(pixel.r, Is.GreaterThan(pixel.b * 1.4f), "Ordinary POL must modulate the white texture.");
+                    else
+                        Assert.That(pixel.b, Is.GreaterThan(pixel.r * .75f), "Uncolored neighbor must stay neutral.");
+                }
+                finally
+                {
+                    Object.DestroyImmediate(image);
+                }
             }
         }
 

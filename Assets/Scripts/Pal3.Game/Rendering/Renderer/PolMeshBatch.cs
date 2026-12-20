@@ -45,7 +45,7 @@ namespace Pal3.Game.Rendering.Renderer
         // arrays are retained by Mesh.SetVertices / SetUVs after the synchronous upload.
         internal void Add(PolMeshIndexMap map, ReadOnlySpan<GameBoxVector3> positions, ReadOnlySpan<GameBoxVector3> normals,
             ReadOnlySpan<GameBoxVector2> mainUvs, ReadOnlySpan<GameBoxVector2> lightmapUvs,
-            ReadOnlySpan<Core.Primitives.Color32> colors, bool geometricNormals)
+            ReadOnlySpan<Core.Primitives.Color32> colors, bool geometricNormals, bool opaqueVertexAlpha)
         {
             int offset = Positions.Count;
             int normalStart = Normals.Count;
@@ -57,7 +57,14 @@ namespace Pal3.Game.Rendering.Renderer
                 else if (!normals.IsEmpty)
                     Normals.Add(normals[source].ToUnityNormal());
                 if (!colors.IsEmpty)
-                    Colors.Add(colors[source].ToUnityColor32());
+                {
+                    var color = colors[source].ToUnityColor32();
+                    // Opaque groups must fade from full coverage, even if they share
+                    // source vertices with a blended group that uses authored alpha.
+                    if (opaqueVertexAlpha)
+                        color.a = byte.MaxValue;
+                    Colors.Add(color);
+                }
                 MainUvs.Add(mainUvs[source].ToUnityVector2());
                 LightmapUvs.Add(lightmapUvs[source].ToUnityVector2());
             }

@@ -259,9 +259,9 @@ namespace Pal3.BattleEditor
             else if (WorldSelectionOpen)
             {
                 var actors = WorldSelectionActors();
-                bool mouseAttack = !isTouch && MouseCanConfirmAttack;
+                bool viewportClick = !isTouch && MouseCanConfirmInViewport;
                 actor = _preview.PickActor(viewportPoint, _viewport.Viewport,
-                    mouseAttack ? actors.Select(target => target.Actor) : _battle.Actors.Select(value => value.Id));
+                    viewportClick ? actors.Select(target => target.Actor) : _battle.Actors.Select(value => value.Id));
                 if (actor == null && isTouch && _viewport.Viewport.Contains(viewportPoint))
                     actor = actors.Where(target => _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center) && Vector2.Distance(center, viewportPoint) <= 28)
                         .OrderBy(target =>
@@ -269,16 +269,22 @@ namespace Pal3.BattleEditor
                             _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center);
                             return Vector2.Distance(center, viewportPoint);
                         }).Select(target => target.Actor).FirstOrDefault();
-                // Attack keeps its highlighted enemy when the mouse misses all selectable targets.
-                if (actor == null && mouseAttack && _viewport.Viewport.Contains(viewportPoint))
+                // Non-target actors and empty ground both keep the highlighted mouse selection.
+                if (actor == null && viewportClick && _viewport.Viewport.Contains(viewportPoint))
                     actor = _presenter.Target;
                 // Reserve the opposite half for the touch-only Back gesture.
-                if (actor == null && isTouch && TouchCanConfirmFocusedOpponent && _viewport.SafeRect.Contains(viewportPoint) &&
-                    viewportPoint.x < _viewport.SafeRect.center.x)
+                if (actor == null && isTouch && _viewport.SafeRect.Contains(viewportPoint) &&
+                    (viewportPoint.x < _viewport.SafeRect.center.x ? TouchCanConfirmFocusedOpponent : TouchCanConfirmAllies))
                 {
                     actor = _presenter.Target;
                 }
                 id = actor == null ? null : actors.FirstOrDefault(target => target.Actor == actor).Control;
+                if (id != null && SelectingAll && _presenter.CapturedPointerId == pointerId)
+                {
+                    // Crossing a model edge does not change the group. Keep the original
+                    // press only while its actor is still eligible. The presenter checks replacement.
+                    (id, actor) = actors.FirstOrDefault(target => target.Control == _presenter.PressedControlId);
+                }
                 // The original AI flag panel still owns its native controls.
                 if (_presenter.Page == BattleHudPage.Ai)
                     id = HitControl(point, isTouch) ?? (CommandPanelViewport(AiPanelBounds).Contains(viewportPoint) ? null : id);
@@ -290,7 +296,7 @@ namespace Pal3.BattleEditor
             if (OutsideMenuGesture(phase, pointerId, viewportPoint, id, isTouch))
                 return true;
             // World targets and formation portraits have their own drag rules.
-            if (isTouch && _presenter.CapturedPointerId == pointerId && _touchWorldPointer != pointerId && !slotsOnly &&
+            if ((isTouch || SelectingAll) && _presenter.CapturedPointerId == pointerId && _touchWorldPointer != pointerId && !slotsOnly &&
                 phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp && IsTouchDrag(_buttonPressStart, viewportPoint))
             {
                 // Cancel on the first excursion, even if the finger later returns.
@@ -406,11 +412,11 @@ namespace Pal3.BattleEditor
             }
             bool captured = _presenter.CapturedPointerId == pointerId;
             bool accepted = Dispatch(new BattleHudIntent(phase, id, pointerId));
-            if (isTouch && phase == BattleHudIntentKind.PointerDown)
+            if (phase == BattleHudIntentKind.PointerDown)
             {
                 if (accepted)
                     _buttonPressStart = viewportPoint;
-                else if (pointerId > 0 && _touchCandidatePointer != pointerId && _touchWorldPointer != pointerId)
+                else if (isTouch && pointerId > 0 && _touchCandidatePointer != pointerId && _touchWorldPointer != pointerId)
                     // An unclaimed finger must not hover a target on the next page.
                     _retiredPointers.Add(pointerId);
             }

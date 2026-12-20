@@ -22,7 +22,7 @@ struct ToonVaryings
     float3 positionWS : TEXCOORD2;
     half3 normalWS : TEXCOORD3;
     float fogFactor : TEXCOORD4;
-    float4 paintedVertexColor : TEXCOORD5;
+    float4 vertexColor : TEXCOORD5;
     UNITY_VERTEX_OUTPUT_STEREO
 };
 
@@ -37,7 +37,7 @@ ToonVaryings ToonVertex(ToonAttributes input)
     output.uv = TRANSFORM_TEX(input.uv, _MainTex);
     output.lightmapUV = TRANSFORM_TEX(input.lightmapUV, _ShadowTex);
     output.fogFactor = ComputeFogFactor(output.positionCS.z);
-    output.paintedVertexColor = ToonPaintedVertexColor(input.color);
+    output.vertexColor = ToonVertexColor(input.color);
     return output;
 }
 
@@ -178,16 +178,19 @@ half4 ToonFragmentWithSurface(ToonVaryings input, out ToonSurface surface)
     half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
     surface.texel = color.rgb;
     surface.shadowAttenuation = 1;
-    half classificationAlpha = color.a;
     half4 lightmap = 1.0;
     if (_UnlitBackground > 0.5)
     {
         // Painted POL alpha depends on the original lightmap texture stage.
         if (_HasShadowTex > 0.5)
             lightmap = SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV);
-        color = ToonPaintedTextureStages(color, lightmap, input.paintedVertexColor);
-        classificationAlpha = color.a;
+        color = ToonPaintedTextureStages(color, lightmap, input.vertexColor);
     }
+    else
+    {
+        color *= input.vertexColor;
+    }
+    half classificationAlpha = color.a;
     #if defined(PAL3_TOON_CUTOUT)
         clip(classificationAlpha - _Threshold);
     #elif defined(PAL3_TOON_TRANSPARENT)

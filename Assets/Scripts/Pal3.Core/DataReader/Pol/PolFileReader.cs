@@ -140,11 +140,11 @@ namespace Pal3.Core.DataReader.Pol
                 }
                 if ((vertexTypeFlag & GameBoxVertexType.Diffuse) != 0)
                 {
-                    diffuseColors[i] = reader.ReadColor32();
+                    diffuseColors[i] = reader.ReadGameBoxColor32();
                 }
                 if ((vertexTypeFlag & GameBoxVertexType.Specular) != 0)
                 {
-                    specularColors[i] = reader.ReadColor32();
+                    specularColors[i] = reader.ReadGameBoxColor32();
                 }
                 if ((vertexTypeFlag & GameBoxVertexType.UV0) != 0)
                 {

@@ -10,33 +10,33 @@ namespace Pal3.Game.GameSystems.Dialogue
 
     public static class DialogueTextProcessor
     {
-        /// <summary>
-        /// Break long dialogue into pieces
-        /// Basically separate a dialogue into two pieces if there are more
-        /// than three new line chars found in the dialogue text.
-        /// </summary>
-        /// <param name="text">The input text.</param>
-        /// <returns>One or two sub dialogues</returns>
+        internal static int SpeakerEnd(string text)
+        {
+            int end = text.IndexOf('\n');
+            if (end <= 0)
+                return -1;
+            ReadOnlySpan<char> name = text.AsSpan(0, end).TrimEnd();
+            return name.Length > 1 && name[^1] is '：' or ':' ? end : -1;
+        }
+
         public static IEnumerable<string> GetSubDialoguesAsync(string text)
         {
-            if (text.Contains('\n'))
+            text = text.TrimEnd('\n');
+            int body = SpeakerEnd(text) + 1;
+            int linesPerPage = body == 0 ? 3 : 2;
+            int start = body;
+            for (int i = body, lines = 1; i < text.Length; i++)
             {
-                int indexOfSecondNewLineChar = text.IndexOf('\n', text.IndexOf('\n') + 1);
-                if (indexOfSecondNewLineChar != -1)
-                {
-                    int indexOfThirdNewLineChar = text.IndexOf('\n', indexOfSecondNewLineChar + 1);
-                    if (indexOfThirdNewLineChar != -1 && indexOfThirdNewLineChar != text.Length)
-                    {
-                        string firstPart = text[..indexOfThirdNewLineChar];
-                        string secondPart = text.Substring(indexOfThirdNewLineChar, text.Length - indexOfThirdNewLineChar);
-                        yield return firstPart;
-                        yield return text[..text.IndexOf('\n')] + secondPart;
-                        yield break;
-                    }
-                }
+                if (text[i] != '\n')
+                    continue;
+                lines++;
+                if (lines <= linesPerPage)
+                    continue;
+                yield return text[..body] + text[start..i];
+                start = i + 1;
+                lines = 1;
             }
-
-            yield return text;
+            yield return start == body ? text : text[..body] + text[start..];
         }
 
         /// <summary>
@@ -124,7 +124,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                              startOfInformation + startPattern.Length,
                              endOfInformation - startOfInformation - startPattern.Length))
                 {
-                    newStr += $"{charStartPattern}{ch}{charEndPattern}";
+                    // A page break must never split a TMP color tag from its closing tag.
+                    newStr += ch == '\n' ? "\n" : $"{charStartPattern}{ch}{charEndPattern}";
                 }
 
                 currentIndex = endOfInformation + endPattern.Length;

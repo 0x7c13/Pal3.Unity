@@ -137,7 +137,7 @@ namespace Pal3.Game.Rendering.Renderer
                     Materials[i].SetColor(TintId, tint);
                     if (Materials == _faded || _blend == GameBoxBlendFlag.AlphaBlend)
                     {
-                        // Both shaders classify raw texture alpha before tinting.
+                        // Both shaders classify texture and vertex alpha before tinting.
                         // Disable the opaque part and let the blended part draw all
                         // pixels during a fade, including originally opaque texels.
                         Materials[i].SetFloat(ThresholdId, opacity < 1f ? 2f : _thresholds[i]);

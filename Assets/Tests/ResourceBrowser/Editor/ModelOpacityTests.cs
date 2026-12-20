@@ -420,6 +420,112 @@ namespace Pal3.ResourceBrowser.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WhiteSceneVerticesBatchWithUncoloredGeometry(bool toon)
+        {
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), toon);
+            using var textures = new Textures(fullyOpaque: true);
+            var root = new GameObject("White scene POL");
+            try
+            {
+                var part = Weapon();
+                var white = part.Meshes[0];
+                white.VertexFvfFlag |= GameBoxVertexType.Diffuse;
+                white.VertexInfo.DiffuseColors = Enumerable.Repeat(Core.Primitives.Color32.White, Vertices.Length).ToArray();
+                var pol = new PolFile(1, new[] { part.NodeDescriptions[0], part.NodeDescriptions[0] },
+                    new[] { white, part.Meshes[0] }, Array.Empty<TagNode>());
+                root.AddComponent<PolyModelRenderer>().Render(pol, textures, manager, true,
+                    textureFactory: new UnityTextureFactory(), animateWater: false);
+                var meshes = root.GetComponentsInChildren<MeshFilter>();
+                Assert.That(meshes.Length, Is.EqualTo(1));
+                Assert.That(meshes[0].sharedMesh.vertexCount, Is.EqualTo(2 * Vertices.Length));
+                Assert.That(meshes[0].sharedMesh.colors32, Is.Empty);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OpaqueAndBlendedGroupsSharingVerticesKeepIndependentFadeAlpha(bool opaqueFirst)
+        {
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), true);
+            using var textures = new Textures(fullyOpaque: true);
+            var root = new GameObject("Shared POL vertices");
+            try
+            {
+                var source = Weapon();
+                var opaque = source.Meshes[0].Textures[0];
+                var blended = opaque;
+                blended.BlendFlag = GameBoxBlendFlag.AlphaBlend;
+                source.Meshes[0].Textures = opaqueFirst ? new[] { opaque, blended } : new[] { blended, opaque };
+                source.Meshes[0].VertexFvfFlag |= GameBoxVertexType.Diffuse;
+                source.Meshes[0].VertexInfo.DiffuseColors = new Core.Primitives.Color32[]
+                {
+                    new(224, 32, 16, 0), new(224, 32, 16, 80), new(224, 32, 16, 255)
+                };
+
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(source, textures, manager, false, textureFactory: new UnityTextureFactory(), animateWater: false);
+                var meshes = root.GetComponentsInChildren<MeshFilter>();
+                Assert.That(meshes.Length, Is.EqualTo(2));
+                foreach (float opacity in new[] { 1f, .99f, .5f, 1f })
+                {
+                    model.SetOpacity(opacity);
+                    Assert.That(meshes[opaqueFirst ? 0 : 1].sharedMesh.colors32,
+                        Is.EqualTo(Enumerable.Repeat(new UnityEngine.Color32(224, 32, 16, 255), 3)));
+                    Assert.That(meshes[opaqueFirst ? 1 : 0].sharedMesh.colors32.Select(color => (int)color.a),
+                        Is.EquivalentTo(new[] { 0, 80, 255 }));
+                }
+                Assert.That(source.Meshes[0].VertexInfo.DiffuseColors[0].A, Is.Zero);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SharedOpaqueTextureDoesNotHideVertexAlpha(bool translucentFirst)
+        {
+            using var manager = new GameMaterialManager(new UnityMaterialFactory(), true);
+            using var textures = new Textures(fullyOpaque: true);
+            var root = new GameObject("Vertex alpha POL");
+            try
+            {
+                var part = Weapon(GameBoxBlendFlag.AlphaBlend);
+                var white = Core.Primitives.Color32.White;
+                PolMesh MakeMesh(bool translucent)
+                {
+                    var mesh = part.Meshes[0];
+                    mesh.VertexFvfFlag = GameBoxVertexType.Diffuse;
+                    mesh.VertexInfo.DiffuseColors = new[] { white, white, new Core.Primitives.Color32(224, 32, 16, translucent ? (byte)80 : byte.MaxValue) };
+                    return mesh;
+                }
+
+                var pol = new PolFile(1, new[] { part.NodeDescriptions[0], part.NodeDescriptions[0] },
+                    new[] { MakeMesh(translucentFirst), MakeMesh(!translucentFirst) }, Array.Empty<TagNode>());
+                var model = root.AddComponent<PolyModelRenderer>();
+                model.Render(pol, textures, manager, true, textureFactory: new UnityTextureFactory(), animateWater: false);
+                model.SetOpacity(.5f);
+                model.SetOpacity(1f);
+                var renderers = root.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(renderers.Length, Is.EqualTo(2));
+                var gradient = renderers[translucentFirst ? 0 : 1].GetComponent<MeshFilter>().sharedMesh.colors32;
+                Assert.That(gradient.Select(c => (int)c.a), Is.EquivalentTo(new[] { 255, 255, 80 }));
+                Assert.That(renderers[0].sharedMaterials.Length, Is.EqualTo(translucentFirst ? 2 : 1));
+                Assert.That(renderers[1].sharedMaterials.Length, Is.EqualTo(translucentFirst ? 1 : 2));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void OpaqueAlphaOptimizationReevaluatesTextureChangesAndRetainsUnknownCoverage()
         {

@@ -190,6 +190,14 @@ namespace Pal3.Core.DataReader
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Color32 ReadColor32() => new (ReadByte(), ReadByte(), ReadByte(), ReadByte());
 
+        // D3D9 gbColorQuad fields in POL and CVD are stored as B, G, R, A.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Color32 ReadGameBoxColor32()
+        {
+            Color32 raw = ReadColor32();
+            return new Color32(raw.B, raw.G, raw.R, raw.A);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Color32[] ReadColor32s(int count)
         {

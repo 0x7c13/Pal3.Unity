@@ -45,7 +45,8 @@ namespace Pal3.Game.Tests
                         for (int side = 0; side < 2; side++)
                         {
                             Pal3.Instance.Execute(new DialogueRenderActorAvatarCommand(actorId, actor + "A", side));
-                            Pal3.Instance.Execute(new DialogueRenderTextCommand("立绘换边后仍保持相同大小。"));
+                            const string firstPage = "景天：\n这是需要自动折行的第一行对白，换到另一边的立绘也要留出足够的空间。\n第二行正文在窄屏下仍然应该完整显示，不能丢失末尾的文字。";
+                            Pal3.Instance.Execute(new DialogueRenderTextCommand(firstPage + "\n下一页。"));
                             yield return Wait(() => canvas.alpha >= 1f, "portrait dialogue is fully visible");
                             Canvas.ForceUpdateCanvases();
 
@@ -63,6 +64,10 @@ namespace Pal3.Game.Tests
 
                             Assert.That(canvasWidth, Is.EqualTo(sourceWidth).Within(.02f), $"Source width at {size}, actor {actor}, side {side}");
                             var text = (TextMeshProUGUI)Field(dialogue, "_layoutText");
+                            Assert.That(Field(dialogue, "_pageText"), Is.EqualTo(firstPage));
+                            float preferredHeight = text.GetPreferredValues(text.text, text.rectTransform.rect.width, 0f).y;
+                            Assert.That(preferredHeight, Is.LessThanOrEqualTo(text.rectTransform.rect.height + 1f),
+                                $"Wrapped dialogue at {size}, actor {actor}, side {side}");
                             Bounds textBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(root, text.rectTransform);
                             Assert.That(bounds.Intersects(textBounds), Is.False, "The portrait must leave the text column clear.");
 

@@ -46,7 +46,7 @@ namespace Pal3.Game.Rendering.Renderer
         private readonly List<IGameEntity> _meshEntities = new();
         private float _opacity = 1f;
         // Materials share one tint and texture provider within this POL instance.
-        private readonly Dictionary<(string main, string lightmap, GameBoxBlendFlag blend, int nativeMaterial), RenderModelOpacity> _meshMaterials = new();
+        private readonly Dictionary<(string main, string lightmap, GameBoxBlendFlag blend, int nativeMaterial, bool vertexAlpha), RenderModelOpacity> _meshMaterials = new();
         private readonly Dictionary<(Color diffuse, Color ambient, bool vertexColors), int> _nativeMaterialIds = new();
 
         private List<Mesh> _shadowMeshes;
@@ -159,6 +159,9 @@ namespace Pal3.Game.Rendering.Renderer
                     mesh.vertexCount > PolMeshBatch.MaximumVertices || !mesh.isReadable || mesh.subMeshCount != 1)
                     continue;
                 bool masked = material.shader == cutout;
+                // A combined shadow renderer does not inherit per-renderer color bindings.
+                if (masked && mesh.HasVertexAttribute(VertexAttribute.Color))
+                    continue;
                 var key = (Vector3Int.FloorToInt(bounds.center / cellSize), material.shader,
                     masked ? material.mainTexture : null, masked ? material.mainTextureScale : default,
                     masked ? material.mainTextureOffset : default, masked ? material.GetFloat("_Threshold") : 0f);
@@ -266,8 +269,29 @@ namespace Pal3.Game.Rendering.Renderer
         {
             ReadOnlySpan<GameBoxVector3> positions = mesh.VertexInfo.GameBoxPositions;
             GameBoxVector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals : null;
-            Core.Primitives.Color32[] colors = (_modelMode == PolModelMode.Authored || _materialManager.NativeLighting != null || surfaceAppearance != null) && (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0
-                ? mesh.VertexInfo.DiffuseColors : null;
+            Core.Primitives.Color32[] colors = (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0 &&
+                mesh.VertexInfo.DiffuseColors?.Length == positions.Length ? mesh.VertexInfo.DiffuseColors : null;
+            bool regular = _modelMode == PolModelMode.Game && _materialManager.NativeLighting == null && surfaceAppearance == null;
+            bool vertexAlpha = false;
+            if (colors != null)
+            {
+                // Plain white only modulates by one in exploration. Native lighting and
+                // painted backgrounds also use the presence of the channel to select a stage.
+                bool keepColors = !regular;
+                foreach (var color in colors)
+                {
+                    if (color.A != byte.MaxValue)
+                    {
+                        vertexAlpha = true;
+                        break;
+                    }
+                    if (color.R != byte.MaxValue || color.G != byte.MaxValue || color.B != byte.MaxValue)
+                        keepColors = true;
+                }
+                if (!keepColors && !vertexAlpha)
+                    colors = null;
+            }
+
             Bounds? sourceBounds = null;
             if (_modelMode == PolModelMode.Authored && positions.Length > 0)
             {
@@ -323,12 +347,13 @@ namespace Pal3.Game.Rendering.Renderer
                 }
                 else
                 {
-                    var key = (mainTexture.name, bakedLightmap.name, blendFlag, NativeMaterialId(mesh.Textures[i].Material, colors != null, appearance?.UnlitBackground == true));
+                    int materialId = NativeMaterialId(mesh.Textures[i].Material, colors != null, appearance?.UnlitBackground == true);
+                    var key = (mainTexture.name, bakedLightmap.name, blendFlag, materialId, vertexAlpha && blendFlag == GameBoxBlendFlag.AlphaBlend);
                     if (!_meshMaterials.TryGetValue(key, out materials))
                     {
                         materials = new RenderModelOpacity(_materialManager, rendererType, mainTexture, bakedLightmap, _tintColor, blendFlag,
                             sourceMaterial: mesh.Textures[i].Material,
-                            allowOpaqueAlphaOptimization: _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
+                            allowOpaqueAlphaOptimization: !vertexAlpha && _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
                                 _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
                         materials.SetOpacity(_opacity);
                         _meshMaterials.Add(key, materials);
@@ -381,7 +406,9 @@ namespace Pal3.Game.Rendering.Renderer
                 });
 #endif
                 geometry.Add(map, positions, normals, mesh.VertexInfo.Uvs[mainTextureIndex],
-                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors, geometricNormals: flatNormals || appearance?.GeometricNormals == true);
+                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors,
+                    geometricNormals: flatNormals || appearance?.GeometricNormals == true,
+                    opaqueVertexAlpha: regular && blendFlag == GameBoxBlendFlag.Opaque);
                 if (!batchable)
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance);
