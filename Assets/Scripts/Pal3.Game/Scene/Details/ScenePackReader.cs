@@ -136,7 +136,7 @@ namespace Pal3.Game.Scene.Details
                 throw new InvalidDataException("场景包超过 64 MiB");
             }
             using var stream = new MemoryStream(bytes, false);
-            var pack = ParseArchive(stream, catalog ?? Catalog, checkTarget);
+            var pack = ParseArchive(stream, catalog ?? Catalog, checkTarget, probeSceneFiles: preview || checkTarget != null);
             if (preview && pack.HasSceneFiles)
             {
                 // The caller can reuse its buffer. Keep a private snapshot only for in-memory previews.
@@ -173,12 +173,23 @@ namespace Pal3.Game.Scene.Details
             return new Info(summary);
         }
 
-        private static ScenePack ParseArchive(Stream stream, SceneCatalog catalog, Action<ScenePackTarget> checkTarget = null)
+        private static ScenePack ParseArchive(Stream stream, SceneCatalog catalog, Action<ScenePackTarget> checkTarget = null,
+            bool probeSceneFiles = false)
         {
             try
             {
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
-                return ReadArchive(archive, catalog, checkTarget: checkTarget);
+                var pack = ReadArchive(archive, catalog, checkTarget: checkTarget);
+                if (probeSceneFiles)
+                {
+                    // Opening detects unsupported ZIP methods before an import replaces the current
+                    // revision. Leave decompression and digest checks to the scene that needs the data.
+                    foreach (string name in pack._sceneFiles.Keys)
+                    {
+                        using var probe = archive.GetEntry(name).Open();
+                    }
+                }
+                return pack;
             }
             catch (Exception error) when (error is JsonException or ArgumentException or FormatException or OverflowException)
             {

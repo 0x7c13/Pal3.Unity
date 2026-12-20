@@ -26,10 +26,22 @@ def unique_fields(pairs):
     return fields
 
 
+def check_depth(value, depth=1):
+    # Match JsonTextReader.MaxDepth. Only containers count, including the root.
+    if not isinstance(value, (dict, list)):
+        return
+    if depth > 32:
+        raise ValueError("JSON nesting exceeds 32 levels")
+    children = value.values() if isinstance(value, dict) else value
+    for child in children:
+        check_depth(child, depth + 1)
+
+
 def document(data):
     doc = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique_fields)
     if not isinstance(doc, dict):
         raise ValueError("Expected a JSON object")
+    check_depth(doc)
     return doc
 
 
@@ -105,6 +117,8 @@ def read_manifest(archive):
     seen = set()
     for file in archive.infolist():
         path = file.filename
+        if file.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise ValueError(f"Unsupported ZIP compression for {path}. Use Store or Deflate")
         name = path[:-1] if file.is_dir() else path
         key = unicodedata.normalize("NFC", name).casefold()
         if (key in seen or len(path.encode("utf-16-le")) > 512 or ":" in path or "\\" in path

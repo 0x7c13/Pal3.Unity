@@ -41,6 +41,56 @@ class PackageValidationTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     self.validator.validate(doc)
 
+    def test_scene_compression_must_be_portable(self):
+        tile = b"tile"
+        self.doc.update(load={"scene": ["maps/"]}, sha256={"maps/a": hashlib.sha256(tile).hexdigest()})
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(method=method):
+                with zipfile.ZipFile(self.path, "w") as archive:
+                    archive.writestr("manifest.json", json.dumps(self.doc))
+                    archive.writestr("maps/a", tile, compress_type=method)
+                if method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    verify(self.path, self.validator)
+                else:
+                    with self.assertRaisesRegex(ValueError, "Unsupported ZIP compression"):
+                        verify(self.path, self.validator)
+
+    def test_json_depth_counts_containers_from_each_document_root(self):
+        def nested(levels):
+            value = 1
+            for _ in range(levels - 1):
+                value = [value]
+            return {"child": value}
+
+        # The manifest object, entries array and entry object consume three levels.
+        self.entry["value"] = nested(29)
+        self.check()
+        self.entry["value"] = nested(30)
+        with self.assertRaisesRegex(ValueError, "32 levels"):
+            self.check()
+        del self.entry["value"]
+        self.entry["source"] = "data.json"
+        self.check({"data.json": json.dumps(nested(32))})
+        with self.assertRaisesRegex(ValueError, "32 levels"):
+            self.check({"data.json": json.dumps(nested(33))})
+
+    def test_trailing_newline_is_part_of_the_field(self):
+        for field in ("id", "version"):
+            with self.subTest(field=field), self.assertRaises(ValidationError):
+                self.validator.validate(dict(self.doc, **{field: self.doc[field] + "\n"}))
+        self.entry["scope"] = {"include": [{"city": "Q01\n"}]}
+        with self.assertRaises(ValidationError):
+            self.check()
+
+    def test_current_scene_target_has_one_code_without_restricting_other_namespaces(self):
+        for suffix in ("/probe/extra", "/probe\n", "/" + "a" * 33, "/", ""):
+            self.entry["target"] = "scene:/current" + suffix
+            with self.subTest(suffix=suffix), self.assertRaises(ValidationError):
+                self.check()
+        for target in ("scene:/current/New_Module-2", "audio:/music/track", "scene:/future/path"):
+            self.entry["target"] = target
+            self.check()
+
     def test_version_components_are_int32(self):
         self.doc["version"] = "0.0.2147483647"
         self.check()

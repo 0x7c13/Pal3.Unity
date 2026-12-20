@@ -632,38 +632,72 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static byte[] SceneFilePackage(string path, byte[] bytes, string selector, bool corrupt = false)
+        {
+            using var data = new MemoryStream();
+            using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
+            {
+                var manifest = new JObject
+                {
+                    ["formatVersion"] = 1,
+                    ["id"] = "test",
+                    ["version"] = "1.0.0",
+                    ["games"] = new JArray("PAL3", "PAL3A"),
+                    ["entries"] = new JArray(new JObject { ["target"] = Probe.Target, ["value"] = new JObject() }),
+                    ["sha256"] = new JObject { [path] = corrupt ? new string('0', 64) : ScenePack.Digest(bytes) }
+                };
+                if (selector != null)
+                {
+                    manifest["load"] = new JObject { ["scene"] = new JArray(selector) };
+                }
+                using (var stream = zip.CreateEntry(path).Open())
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+                using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                {
+                    writer.Write(manifest.ToString());
+                }
+            }
+            return data.ToArray();
+        }
+
+        [TestCase(12)]
+        [TestCase(14)]
+        public void ScenePackRejectsUnsupportedSceneCompressionBeforeReplacement(int method)
+        {
+            const string path = "tiles/a.bin";
+            var tile = new byte[] { 1, 2, 3, 4 };
+            byte[] package = SceneFilePackage(path, tile, "tiles/");
+            var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new ScenePackStore(root, TestCatalog);
+                var original = store.Install(package);
+                // ZipArchive writes the tile first and no ZIP comment. Change its compression
+                // method in both headers without touching the readable manifest.
+                int directory = BitConverter.ToInt32(package, package.Length - 6);
+                Assert.AreEqual(0x02014b50, BitConverter.ToInt32(package, directory));
+                package[8] = (byte)method;
+                package[directory + 10] = (byte)method;
+                Assert.Throws<InvalidDataException>(() => store.PrepareImport(package, ScenePackTarget.Suffix));
+                var active = new ScenePackStore(root, TestCatalog).Active().Single();
+                Assert.AreEqual(original.InstalledPath, active.InstalledPath);
+                using var files = new ScenePack.SceneFiles();
+                CollectionAssert.AreEqual(tile, files.Read(active, path, tile.Length));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
         [Test]
         public void ScenePackSceneFilesAreDeferredVerifiedAndUnavailableToEagerDecoders()
         {
             const string path = "tiles/a.bin";
             var bytes = new byte[1024 * 1024];
-            byte[] Package(string selector, bool corrupt = false)
-            {
-                using var data = new MemoryStream();
-                using (var zip = new ZipArchive(data, ZipArchiveMode.Create, true))
-                {
-                    var manifest = new JObject
-                    {
-                        ["formatVersion"] = 1,
-                        ["id"] = "test",
-                        ["version"] = "1.0.0",
-                        ["games"] = new JArray("PAL3", "PAL3A"),
-                        ["entries"] = new JArray(new JObject { ["target"] = Probe.Target, ["value"] = new JObject() }),
-                        ["sha256"] = new JObject { [path] = corrupt ? new string('0', 64) : ScenePack.Digest(bytes) }
-                    };
-                    if (selector != null)
-                    {
-                        manifest["load"] = new JObject { ["scene"] = new JArray(selector) };
-                    }
-                    using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
-                    {
-                        writer.Write(manifest.ToString());
-                    }
-                    using var stream = zip.CreateEntry(path).Open();
-                    stream.Write(bytes, 0, bytes.Length);
-                }
-                return data.ToArray();
-            }
+            byte[] Package(string selector, bool corrupt = false) => SceneFilePackage(path, bytes, selector, corrupt);
 
             var eager = new SceneCapability(Probe.Target, true, (pack, rule, source, value, read) => read(path, bytes.Length));
             var catalog = new SceneCatalog(new[] { eager });
