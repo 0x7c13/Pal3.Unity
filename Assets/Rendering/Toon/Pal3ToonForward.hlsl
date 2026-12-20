@@ -63,7 +63,7 @@ float3 ShadeToonFill(uint lightIndex, float3 positionWS, half3 normalWS)
 }
 #endif
 
-half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS, half3 normalWS)
+half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS, half3 normalWS, out half shadowAttenuation)
 {
     Light key = GetMainLight();
     #if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
@@ -71,6 +71,8 @@ half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS,
             key.shadowAttenuation = MainLightRealtimeShadow(TransformWorldToShadowCoord(positionWS));
         key.shadowAttenuation = lerp(key.shadowAttenuation, 1.0, GetMainLightShadowFade(positionWS));
     #endif
+    // Surface detail needs the faded shadow before the toon bands lift dark values.
+    shadowAttenuation = key.shadowAttenuation;
     half3 keyColor = key.color * key.distanceAttenuation;
     if (max(max(keyColor.r, keyColor.g), keyColor.b) <= 0.001)
         return albedo * baked;
@@ -158,11 +160,24 @@ half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS,
     return albedo * lighting;
 }
 
-half4 ToonFragment(ToonVaryings input) : SV_Target
+half3 ShadeToon(half3 albedo, half3 baked, float4 positionCS, float3 positionWS, half3 normalWS)
+{
+    half shadowAttenuation;
+    return ShadeToon(albedo, baked, positionCS, positionWS, normalWS, shadowAttenuation);
+}
+
+struct ToonSurface
+{
+    half3 texel;
+    half shadowAttenuation;
+};
+
+half4 ToonFragmentWithSurface(ToonVaryings input, out ToonSurface surface)
 {
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
-    half3 selectionTexture = color.rgb;
+    surface.texel = color.rgb;
+    surface.shadowAttenuation = 1;
     half classificationAlpha = color.a;
     half4 lightmap = 1.0;
     if (_UnlitBackground > 0.5)
@@ -201,7 +216,7 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
                 color.rgb *= baked;
             else
         #endif
-            color.rgb = ShadeToon(color.rgb, baked, input.positionCS, input.positionWS, SafeNormalize(input.normalWS));
+            color.rgb = ShadeToon(color.rgb, baked, input.positionCS, input.positionWS, SafeNormalize(input.normalWS), surface.shadowAttenuation);
     }
 
     #if !defined(PAL3_TOON_CUTOUT) && !defined(PAL3_TOON_TRANSPARENT) && !defined(PAL3_TOON_WATER)
@@ -211,9 +226,17 @@ half4 ToonFragment(ToonVaryings input) : SV_Target
     #endif
     #if !defined(PAL3_TOON_WATER)
         if (_BattleSelection >= 0)
-            color.rgb = selectionTexture * _BattleSelection;
+            color.rgb = surface.texel * _BattleSelection;
     #endif
-    color.rgb = lerp(MixFog(color.rgb, input.fogFactor), color.rgb, _Pal3FogReduction);
-    color.rgb = ApplyPal3PlaneFog(color.rgb, input.positionWS);
+    #if !defined(PAL3_DEFER_TOON_FOG)
+        color.rgb = lerp(MixFog(color.rgb, input.fogFactor), color.rgb, _Pal3FogReduction);
+        color.rgb = ApplyPal3PlaneFog(color.rgb, input.positionWS);
+    #endif
     return color;
+}
+
+half4 ToonFragment(ToonVaryings input) : SV_Target
+{
+    ToonSurface surface;
+    return ToonFragmentWithSurface(input, surface);
 }

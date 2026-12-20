@@ -75,6 +75,7 @@ namespace Pal3.Game.Scene
             }
 
             IsOverworldSuspendedForBattle = suspended;
+            _currentGameScene?.SuspendDetails(suspended);
             OverworldBattleSuspensionChanged?.Invoke(suspended);
         }
 
@@ -471,7 +472,11 @@ namespace Pal3.Game.Scene
                     !string.Equals(previous.Model, next.Model, StringComparison.OrdinalIgnoreCase));
         }
 
-        internal void RequestMemoryPressureCollection() => _fullCollection = true;
+        internal void RequestMemoryPressureCollection()
+        {
+            _fullCollection = true;
+            _currentGameScene?.TrimHiddenDetails();
+        }
 
         internal void CollectRetiredScene(bool covered)
         {

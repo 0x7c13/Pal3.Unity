@@ -10,11 +10,16 @@ float4 _Pal3PlaneFog;
 float4 _Pal3PlaneFogColor;
 float _Pal3PlaneFogReceiver;
 
-half3 ApplyPal3PlaneFog(half3 color, float3 positionWS)
+half3 ApplyPal3PlaneFog(half3 color, float3 positionWS, float receiver)
 {
     // ScenePlaneFog supplies the complete plane divided by the native end distance.
     float amount = saturate(dot(float4(positionWS, 1.0), _Pal3PlaneFog));
-    return lerp(color, _Pal3PlaneFogColor.rgb, amount * _Pal3PlaneFogReceiver);
+    return lerp(color, _Pal3PlaneFogColor.rgb, amount * receiver);
+}
+
+half3 ApplyPal3PlaneFog(half3 color, float3 positionWS)
+{
+    return ApplyPal3PlaneFog(color, positionWS, _Pal3PlaneFogReceiver);
 }
 
 #endif
