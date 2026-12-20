@@ -218,6 +218,14 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonEnvironmentContrast, value);
         }
 
+        private bool _toonSceneDetails;
+
+        public bool ToonSceneDetails
+        {
+            get => _toonSceneDetails;
+            internal set => SetBooleanOption(ref _toonSceneDetails, value);
+        }
+
         private bool _toonFireLighting;
         public bool ToonFireLighting
         {

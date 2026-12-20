@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PAL3Pack v1",
+  "type": "object",
+  "oneOf": [
+    {
+      "required": ["formatVersion", "id", "version", "games", "entries"],
+      "allOf": [{"$ref": "#/$defs/package"}],
+      "dependentRequired": {"load": ["sha256"]},
+      "properties": {
+        "load": {
+          "type": "object", "additionalProperties": false, "required": ["scene"],
+          "properties": {
+            "scene": {"type": "array", "minItems": 1, "maxItems": 256, "uniqueItems": true,
+                      "items": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S"}}
+          }
+        },
+        "formatVersion": {"const": 1},
+        "requires": {"type": "array", "maxItems": 128, "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+        "sha256": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}},
+        "entries": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/entry"}}
+      }
+    },
+    {
+      "required": ["items"],
+      "not": {"required": ["formatVersion"]},
+      "properties": {"items": {"type": "array", "items": {
+        "type": "object", "required": ["id", "version", "games", "url"],
+        "anyOf": [{"required": ["title"]}, {"required": ["name"]}],
+        "allOf": [{"$ref": "#/$defs/package"}],
+        "properties": {"url": {"$ref": "#/$defs/text"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"}}
+      }}}
+    },
+    {
+      "required": ["game", "packs"],
+      "not": {"required": ["formatVersion"]},
+      "properties": {
+        "game": {"$ref": "#/$defs/game"},
+        "packs": {"type": "array", "items": {
+          "type": "object", "required": ["id", "enabled"],
+          "properties": {"id": {"$ref": "#/$defs/id"}, "enabled": {"type": "boolean"}}
+        }}
+      }
+    }
+  ],
+  "$comment": "Use (?![\\s\\S]) for an absolute end anchor. Some validators match $ before a trailing newline.",
+  "$defs": {
+    "id": {
+      "type": "string", "minLength": 1, "maxLength": 80,
+      "pattern": "^[a-z0-9_-]+([.][a-z0-9_-]+)*(?![\\s\\S])", "not": {"const": "profile.json"}
+    },
+    "text": {"type": "string", "minLength": 1},
+    "game": {"enum": ["PAL3", "PAL3A"]},
+    "code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}(?![\\s\\S])"},
+    "ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/game"}},
+    "line": {"type": "string", "pattern": "\\S", "not": {"pattern": "[<>\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]"}},
+    "title": {"$ref": "#/$defs/line", "maxLength": 80},
+    "package": {"properties": {
+      "id": {"$ref": "#/$defs/id"},
+      "name": {"$ref": "#/$defs/title"},
+      "title": {"$ref": "#/$defs/title"},
+      "description": {"$ref": "#/$defs/line", "maxLength": 240},
+      "version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,9})[.](0|[1-9][0-9]{0,9})[.](0|[1-9][0-9]{0,9})(?![\\s\\S])"},
+      "games": {"$ref": "#/$defs/ids", "minItems": 1}
+    }},
+    "entry": {
+      "type": "object", "required": ["target"], "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string", "pattern": "^[a-z][a-z0-9.-]*:/[^\\r\\n]+(?![\\s\\S])",
+          "if": {"pattern": "^scene:/current(/|$)"},
+          "then": {"pattern": "^scene:/current/[A-Za-z0-9_-]{1,32}(?![\\s\\S])"}
+        },
+        "mode": {"enum": ["replace", "merge", "add", "disable"]},
+        "source": {"$ref": "#/$defs/text", "pattern": "\\S", "not": {"const": "manifest.json"}}, "value": {"type": "object"},
+        "scope": {
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "properties": {"include": {"$ref": "#/$defs/filters"}, "exclude": {"$ref": "#/$defs/filters"}}
+        }
+      },
+      "if": {"required": ["mode"], "properties": {"mode": {"const": "disable"}}},
+      "then": {"not": {"anyOf": [{"required": ["source"]}, {"required": ["value"]}]}},
+      "else": {"oneOf": [{"required": ["source"]}, {"required": ["value"]}]}
+    },
+    "filters": {"type": "array", "minItems": 1, "maxItems": 256, "items": {
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "dependentRequired": {"scene": ["city"], "model": ["city"]},
+      "properties": {
+        "game": {"$ref": "#/$defs/game"}, "city": {"$ref": "#/$defs/code"},
+        "scene": {"$ref": "#/$defs/code"}, "model": {"$ref": "#/$defs/code"},
+        "sceneType": {"type": "string", "pattern": "^([iI][nN][dD][oO][oO][rR]|[oO][uU][tT][dD][oO][oO][rR]|[mM][aA][zZ][eE])(?![\\s\\S])"},
+        "layer": {"type": "integer", "minimum": 0, "maximum": 255}
+      }
+    }}
+  }
+}
