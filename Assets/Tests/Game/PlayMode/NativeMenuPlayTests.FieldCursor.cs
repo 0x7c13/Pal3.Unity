@@ -26,6 +26,91 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator VirtualInvestigationUsesTheFarSideOfThePointerBox()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q08", "qn08");
+            var target = scene.GetSceneObject(4);
+            var tile = new Vector2Int(3, 11);
+#elif PAL3A
+            var scene = SceneStorageLoad("q07", "n04y");
+            var target = scene.GetSceneObject(4);
+            var tile = new Vector2Int(8, 15);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            var bounds = new Bounds(target.ObjectInfo.GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
+            bounds.Encapsulate(target.ObjectInfo.GameBoxBoundsMax.ToUnityPosition());
+            player.Transform.LookAt(new Vector3(bounds.center.x, player.Transform.Position.y, bounds.center.z));
+            yield return null;
+            Assert.That(PlayerGamePlayManager.PointerInteractionBounds(target), Is.EqualTo(bounds));
+            Assert.That(target.GetRendererBounds(), Is.EqualTo(bounds));
+
+            // Keep the exact same reach and facing while moving the box to the other floor.
+            var original = target.ObjectInfo;
+            var otherFloor = original;
+            otherFloor.LayerIndex = (byte)(1 - original.LayerIndex);
+            target.ObjectInfo = otherFloor;
+            try
+            {
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                // Q07/2004 can finish on the next update, so check the runner in this frame.
+                Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(original.ScriptId), Is.Null);
+            }
+            finally
+            {
+                target.ObjectInfo = original;
+            }
+
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            for (int frame = 0; frame < 180; frame++)
+            {
+                if (Get<Script.ScriptManager>().CreateInteractionScriptWaiter(target.ObjectInfo.ScriptId) != null)
+                    yield break;
+                yield return null;
+            }
+            Assert.Fail("The interaction key did not start the investigation script.");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ForwardNpcTakesPriorityInsideVirtualInvestigationBox()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q08", "qn08");
+            var tile = new Vector2Int(3, 11);
+            const uint talk = 1306;
+#elif PAL3A
+            var scene = SceneStorageLoad("q07", "n04y");
+            var tile = new Vector2Int(8, 15);
+            const uint talk = 4026;
+#endif
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            var npc = scene.GetActorGameEntity(11);
+            scene.GetActor(11).ChangeScriptId(talk);
+            npc.GetComponent<ActorController>().IsActive = true;
+            yield return null;
+
+            var box = scene.GetSceneObject(4);
+            var info = box.ObjectInfo;
+            Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            info.GameBoxBoundsMin = (center - Vector3.one).ToGameBoxPosition();
+            info.GameBoxBoundsMax = (center + Vector3.one).ToGameBoxPosition();
+            box.ObjectInfo = info;
+            Assert.That(box.GetRendererBounds().Contains(center), Is.True);
+            Assert.That(box.IsDirectlyInteractable(0f), Is.True);
+            npc.Transform.Position = player.Transform.Position + Vector3.forward;
+            player.Transform.Forward = Vector3.forward;
+            Physics.SyncTransforms();
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            var scripts = Get<Script.ScriptManager>();
+            Assert.That(scripts.CreateInteractionScriptWaiter(talk), Is.Not.Null);
+            Assert.That(scripts.CreateInteractionScriptWaiter(info.ScriptId), Is.Null);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorTracksStationaryMouseWithoutStartingDialogue()
         {

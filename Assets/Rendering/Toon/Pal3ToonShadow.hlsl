@@ -14,6 +14,7 @@ struct ToonShadowVaryings
     float4 positionCS : SV_POSITION;
     #if defined(PAL3_TOON_CUTOUT)
         float2 uv : TEXCOORD0;
+        float vertexAlpha : TEXCOORD1;
     #endif
 };
 
@@ -31,6 +32,7 @@ ToonShadowVaryings ToonShadowVertex(ToonAttributes input)
     output.positionCS = ApplyShadowClamping(TransformWorldToHClip(ApplyShadowBias(positionWS, normalWS, lightDirectionWS)));
     #if defined(PAL3_TOON_CUTOUT)
         output.uv = TRANSFORM_TEX(input.uv, _MainTex);
+        output.vertexAlpha = _GbVertexColor > 0.5 ? input.color.a : 1.0;
     #endif
     return output;
 }
@@ -38,7 +40,7 @@ ToonShadowVaryings ToonShadowVertex(ToonAttributes input)
 half4 ToonShadowFragment(ToonShadowVaryings input) : SV_Target
 {
     #if defined(PAL3_TOON_CUTOUT)
-        clip(SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).a - _Threshold);
+        clip(SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv).a * input.vertexAlpha - _Threshold);
     #endif
     return 0;
 }

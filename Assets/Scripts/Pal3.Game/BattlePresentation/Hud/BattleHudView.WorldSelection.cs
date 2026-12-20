@@ -17,8 +17,13 @@ namespace Pal3.BattleEditor
         private bool WorldSelectionOpen => _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection ||
             _presenter.Page == BattleHudPage.Ai && _presenter.AllowToolAiEditing;
 
-        private bool MouseCanConfirmAttack => _presenter.Page == BattleHudPage.Targets &&
+        private bool MouseCanConfirmInViewport => SelectingAll || _presenter.Page == BattleHudPage.Targets &&
             _presenter.Command.Action == BattleAction.Attack && _presenter.Target != null;
+
+        private bool SelectingAll => _presenter.Page == BattleHudPage.Targets && _presenter.Target != null &&
+            _presenter.Range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll;
+
+        private bool TouchCanConfirmAllies => SelectingAll && _presenter.Range == BattleTargetRange.OwnAll;
 
         private bool TouchCanConfirmFocusedOpponent => _presenter.Page == BattleHudPage.Targets &&
             _presenter.Target != null && _presenter.Range is

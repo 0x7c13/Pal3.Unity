@@ -46,6 +46,113 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator HiddenMainActorDefersPosesWithoutWaitingOrRendering()
+        {
+            yield return BootAndEnter();
+            int id = Get<PlayerActorManager>().GetPlayerActorId();
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var entity = scene.GetActorGameEntity(id);
+            var actor = entity.GetComponent<ActorController>();
+            var action = entity.GetComponent<ActorActionController>();
+            string pose = scene.GetActor(id).GetMovementAction(MovementMode.Walk);
+            foreach (int count in new[] { 1, 0, -1, -2 })
+            {
+                actor.IsActive = false;
+                action.Execute(new ActorPerformActionCommand(id, pose, count));
+                Assert.That(action.GetCurrentAction(), Is.Empty, $"Hidden action {count}");
+                Assert.That(typeof(ActorActionController).GetField("_currentActionWaiter", Members).GetValue(action), Is.Null);
+                actor.IsActive = true;
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(count < 0 ? pose : scene.GetActor(id).GetIdleAction()).IgnoreCase);
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(count == -2 ? -2 : -1));
+                Assert.That(typeof(ActorActionController).GetField("_currentActionWaiter", Members).GetValue(action), Is.Null);
+            }
+            // A new one-shot supersedes the old loop even when neither can render.
+            actor.IsActive = false;
+            action.Execute(new ActorPerformActionCommand(id, pose, -1));
+            action.Execute(new ActorPerformActionCommand(id, pose, 1));
+            actor.IsActive = true;
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+
+            actor.IsActive = false;
+            action.Execute(new ActorPerformActionCommand(id, pose, -1));
+            Pal3.Instance.Execute(new ActorStopActionCommand(id));
+            actor.IsActive = true;
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HiddenNpcWithMainActorModelDoesNotQueueAPose()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q08", "qn10");
+            const int id = 12;
+#elif PAL3A
+            var scene = SceneStorageLoad("m19", "4");
+            const int id = 23;
+#endif
+            var entity = scene.GetActorGameEntity(id);
+            var action = entity.GetComponent<ActorActionController>();
+            var npc = scene.GetActor(id);
+            Assert.That(npc.Info.Type, Is.EqualTo(ActorType.StoryNpc));
+            Assert.That(npc.IsMainActor(), Is.True, "The NPC uses a protagonist model.");
+            entity.GetComponent<ActorController>().IsActive = false;
+            string pose = npc.GetMovementAction(MovementMode.Walk);
+            foreach (int count in new[] { 1, -1, -2 })
+            {
+                action.Execute(new ActorPerformActionCommand(id, pose, count));
+                Assert.That(action.GetCurrentAction(), Is.Empty);
+                Assert.That(typeof(ActorActionController).GetField("_pendingPose", Members).GetValue(action), Is.Null);
+                Assert.That(typeof(ActorActionController).GetField("_currentActionWaiter", Members).GetValue(action), Is.Null);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HiddenActorFadesOwnIndependentWaiters()
+        {
+            yield return BootAndEnter();
+            int id = Get<PlayerActorManager>().GetPlayerActorId();
+            var entity = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(id);
+            var actor = entity.GetComponent<ActorController>();
+            var action = entity.GetComponent<ActorActionController>();
+            var field = typeof(ActorActionController).GetField("_fadeWaiter", Members);
+            actor.IsActive = false;
+            action.Execute(new ActorFadeOutCommand(id));
+            var first = (Script.Waiter.WaitUntilCanceled)field.GetValue(action);
+            Assert.That(first, Is.Not.Null);
+            action.Execute(new ActorFadeInCommand(id));
+            var second = (Script.Waiter.WaitUntilCanceled)field.GetValue(action);
+            Assert.That(first.ShouldWait(), Is.False);
+            Assert.That(second.ShouldWait(), Is.True);
+            Assert.That(action.GetCurrentAction(), Is.Empty);
+            Assert.That(actor.IsActive, Is.False);
+            GameTimeProvider clock = GameTimeProvider.Instance;
+            Func<bool> previousPause = clock.PauseRequested;
+            double start = clock.TimeSinceStartup;
+            try
+            {
+                clock.PauseRequested = () => true;
+                yield return new WaitForSecondsRealtime(.2f);
+                Assert.That(clock.TimeSinceStartup, Is.EqualTo(start));
+                Assert.That(second.ShouldWait(), Is.True);
+            }
+            finally
+            {
+                clock.PauseRequested = previousPause;
+            }
+
+            yield return Wait(() => !second.ShouldWait(), "hidden fade finishes in game time");
+            Assert.That(clock.TimeSinceStartup - start, Is.GreaterThanOrEqualTo(5d));
+            Assert.That(actor.IsActive, Is.False);
+            action.Execute(new ActorFadeOutCommand(id));
+            var third = (Script.Waiter.WaitUntilCanceled)field.GetValue(action);
+            Assert.That(third.ShouldWait(), Is.True);
+            actor.IsActive = false;
+            Assert.That(third.ShouldWait(), Is.False);
+            actor.IsActive = true;
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator DialogueChoiceRestoresGamepadFocusAfterInputChange()
         {
             yield return BootAndEnter();
@@ -388,6 +495,42 @@ namespace Pal3.Game.Tests
                 Call(scripts, "ClearScripts");
                 dialogue.Execute(new ResetGameStateCommand());
                 states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MultiPageDialogueHoldsScriptThroughLastConfirmation()
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            var file = (SceFile)Field(scripts, "_currentSceFile");
+            const uint id = 60977;
+            var block = DialogueCommandBlock(id, 62);
+            var bytes = System.Text.Encoding.ASCII.GetBytes(@"Hero:\nA\nB\nC\nD\nE" + "\0");
+            block.ScriptData = new byte[] { 62, 0, 0, 0, (byte)bytes.Length, 0 }.Concat(bytes).ToArray();
+            file.ScriptBlocks.Add(id, block);
+            try
+            {
+                Assert.That(scripts.TryAddScript(id, false, out var runner), Is.True);
+                foreach (string page in new[] { "Hero:\nA\nB", "Hero:\nC\nD", "Hero:\nE" })
+                {
+                    yield return Wait(() => (string)Field(dialogue, "_pageText") == page &&
+                        (bool)Field(dialogue, "_isDialogueRenderingAnimationInProgress"), "typing " + page);
+                    Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                    yield return Wait(() => (string)Field(dialogue, "_visibleDialogueText") == page, "complete page");
+                    Assert.That(runner.IsCompleted, Is.False);
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                    Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                }
+                yield return Wait(() => runner.IsCompleted && states.GetCurrentState() == GameState.Gameplay, "last page releases script");
+            }
+            finally
+            {
+                file.ScriptBlocks.Remove(id);
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
             }
         }
 

@@ -207,7 +207,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _visibleDialogueText = string.Empty;
             if (!string.IsNullOrEmpty(sentence) && string.IsNullOrEmpty(textUI.text))
             {
-                ApplyDialogueText(textUI, FormatDialogueText(textUI, sentence, sentence.Contains('\n')), 0);
+                ApplyDialogueText(textUI, FormatDialogueText(sentence), 0);
             }
             else
             {

@@ -11,7 +11,7 @@ struct ToonDepthVaryings
     #if defined(PAL3_TOON_CUTOUT)
         float2 uv : TEXCOORD0;
         float2 lightmapUV : TEXCOORD2;
-        float4 paintedVertexColor : TEXCOORD3;
+        float4 vertexColor : TEXCOORD3;
     #endif
     #if defined(PAL3_TOON_DEPTH_NORMALS)
         half3 normalWS : TEXCOORD1;
@@ -31,7 +31,7 @@ ToonDepthVaryings ToonDepthVertex(ToonAttributes input)
     #if defined(PAL3_TOON_CUTOUT)
         output.uv = TRANSFORM_TEX(input.uv, _MainTex);
         output.lightmapUV = TRANSFORM_TEX(input.lightmapUV, _ShadowTex);
-        output.paintedVertexColor = ToonPaintedVertexColor(input.color);
+        output.vertexColor = ToonVertexColor(input.color);
     #endif
     return output;
 }
@@ -44,11 +44,11 @@ half ToonDepthFragment(ToonDepthVaryings input) : SV_Target
 {
     #if defined(PAL3_TOON_CUTOUT)
         half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
-        half alpha = color.a;
+        half alpha = color.a * input.vertexColor.a;
         if (_UnlitBackground > 0.5)
         {
             half4 lightmap = _HasShadowTex > 0.5 ? SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV) : 1.0;
-            alpha = ToonPaintedTextureStages(color, lightmap, input.paintedVertexColor).a;
+            alpha = ToonPaintedTextureStages(color, lightmap, input.vertexColor).a;
         }
         clip(alpha - _Threshold);
     #endif

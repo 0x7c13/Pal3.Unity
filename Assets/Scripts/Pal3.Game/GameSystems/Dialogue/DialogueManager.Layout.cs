@@ -130,7 +130,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
             _layoutText.fontSize = _layoutText.fontSizeMax = fontSize;
             _layoutText.fontSizeMin = fontSize - 2f;
-            string formattedText = FormatDialogueText(_layoutText, _pageText, _pageText.Contains('\n'));
+            string formattedText = FormatDialogueText(_pageText);
             float required = _layoutText.GetPreferredValues(
                 formattedText,
                 Mathf.Max(40f, size.x - left - right), 0f).y;

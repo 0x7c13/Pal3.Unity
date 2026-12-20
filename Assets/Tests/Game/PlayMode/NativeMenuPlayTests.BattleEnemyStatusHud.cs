@@ -360,6 +360,25 @@ namespace Pal3.Game.Tests
                 var iconsAfterDeath = new List<BattleHudLayout.SelectedStatusIcon>();
                 BattleHudLayout.LayoutSelectedTarget(new Vector2(320f, 240f), new Vector2(800f, 600f), "0/100", deadNormal, iconsAfterDeath);
                 Assert.That(iconsAfterDeath, Is.Empty);
+
+                // A blank click must submit the whole spell with only the surviving enemy affected.
+                hud.Presenter.Back();
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Magic);
+                Assert.That(hud.Presenter.ChooseAbility(aoeAbility.Id), Is.True);
+                gui.Paint(screenSize);
+                hud.SetInputFocus(true);
+                Rect fieldRect = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
+                string[] actorIds = session.Actors.Select(actor => actor.Id).ToArray();
+                Vector2 blank = Enumerable.Range(1, 9)
+                    .Select(x => fieldRect.min + Vector2.Scale(fieldRect.size, new Vector2(x * .1f, .1f)))
+                    .First(point => preview.PickActor(point, fieldRect, actorIds) == null);
+                Assert.That(hud.Presenter.Affected.Select(actor => actor.Id), Is.EquivalentTo(new[] { bossEnemyId }));
+                int inputs = session.Inputs.Count;
+                hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerDown, 0, blank, false);
+                hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerUp, 0, blank, false);
+                Model.BattleInput submitted = session.Inputs.Skip(inputs).Single(i => i.Kind == Model.BattleInputKind.Command);
+                Assert.That(submitted.AbilityId, Is.EqualTo(aoeAbility.Id));
+                Assert.That(submitted.Target, Is.Null);
             }
             finally
             {

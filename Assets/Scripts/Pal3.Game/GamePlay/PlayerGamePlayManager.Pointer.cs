@@ -233,18 +233,16 @@ namespace Pal3.Game.GamePlay
         {
             if (target is CollectableObject pickup)
                 return pickup.GetInteractionBounds();
-            var info = target.ObjectInfo;
-            if (info.Type != SceneObjectType.VirtualInvestigationTrigger
 #if PAL3
-                && info.Type != SceneObjectType.WishPool
+            var info = target.ObjectInfo;
+            if (info.Type == SceneObjectType.WishPool)
+            {
+                var bounds = new Bounds(info.GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
+                bounds.Encapsulate(info.GameBoxBoundsMax.ToUnityPosition());
+                return bounds;
+            }
 #endif
-                )
-                return target.GetRendererBounds();
-
-            // A virtual box may be across the room from its model-less SCN origin.
-            var bounds = new Bounds(info.GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
-            bounds.Encapsulate(info.GameBoxBoundsMax.ToUnityPosition());
-            return bounds;
+            return target.GetRendererBounds();
         }
 
         // Default search radius for climbables and the wish pool.

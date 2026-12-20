@@ -297,6 +297,167 @@ namespace Pal3.BattleEditor.Tests
             LogAssert.NoUnexpectedReceived();
         }
 
+        private int OpenAllTargetSpell(BattleTargetRange range, bool touch)
+        {
+            var presenter = _canvas.Hud.Presenter;
+            presenter.Open(BattleHudPage.Magic);
+            int ability = _editor.Battle.Definitions.Skills.Values.First(skill => skill.IsMagic &&
+                skill.Range == range && presenter.Reason(BattleAction.Skill, skill.Id) == null).Id;
+            Assert.That(presenter.ChooseAbility(ability), Is.True);
+            Assert.That(presenter.Affected, Is.Not.Empty);
+            _canvas.Touch = touch;
+            _canvas.Paint();
+            return ability;
+        }
+
+        private void AssertGroupCast(Vector2 down, Vector2 up, bool touch, int ability)
+        {
+            var hud = _canvas.Hud;
+            int pointer = touch ? 8 : 0;
+            if (!touch)
+                hud.SendMouseHover(down);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EquivalentTo(hud.Presenter.Affected.Select(actor => actor.Id)));
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, down, touch);
+            hud.SendPointer(BattleHudIntentKind.PointerMove, pointer, up, touch);
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, up, touch);
+            Assert.That(Commands, Is.EqualTo(1));
+            BattleInput command = _editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command);
+            Assert.That(command.AbilityId, Is.EqualTo(ability));
+            Assert.That(command.Target, Is.Null);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void AllTargetTapCanCrossAnActorEdgeByOnePixel(bool touch, bool startOnActor)
+        {
+            int ability = OpenAllTargetSpell(BattleTargetRange.OpponentAll, touch);
+            var presenter = _canvas.Hud.Presenter;
+            var points = presenter.Affected.Select(actor =>
+            {
+                Assert.That(_editor.Preview.TryActorSelectionPoint(actor.Id, _canvas.Area, out Vector2 center), Is.True);
+                return (actor.Id, center);
+            }).OrderBy(point => point.center.x).ToArray();
+            Assert.That(points.Length, Is.EqualTo(2));
+            Assert.That(presenter.SetFocus("target:" + points[1].Id), Is.True);
+            string[] ids = _editor.Battle.Actors.Select(actor => actor.Id).ToArray();
+            Vector2 edge = points[0].center;
+            // Touch also accepts a 28 px radius around each projected center.
+            bool HitsActor(Vector2 point) => _editor.Preview.PickActor(point, _canvas.Area, ids) != null ||
+                touch && points.Any(candidate => Vector2.Distance(point, candidate.center) <= 28);
+            while (_canvas.Area.Contains(edge) && HitsActor(edge + Vector2.left))
+                edge += Vector2.left;
+            Vector2 blank = edge + Vector2.left;
+            Assert.That(_canvas.Area.Contains(blank), Is.True);
+            Assert.That(edge.x, Is.LessThan(_canvas.Area.center.x));
+            Assert.That(HitsActor(edge), Is.True);
+            Assert.That(HitsActor(blank), Is.False);
+            AssertGroupCast(startOnActor ? edge : blank, startOnActor ? blank : edge, touch, ability);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void AllTargetReleaseCannotRetargetAfterDeathOrReplacement(bool touch, bool replacement)
+        {
+            int ability = OpenAllTargetSpell(BattleTargetRange.OpponentAll, touch);
+            var battle = _editor.Battle;
+            var hud = _canvas.Hud;
+            Vector2 blank = EmptyPoint(true);
+            int pointer = touch ? 8 : 0;
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, blank, touch);
+            string pressed = hud.Presenter.Target;
+            Assert.That(hud.Presenter.PressedControlId, Is.EqualTo("target:" + pressed));
+
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            if (replacement)
+            {
+                var generations = (System.Collections.IDictionary)typeof(BattleSession)
+                    .GetField("_monsterGenerations", flags).GetValue(battle);
+                generations[pressed] = battle.MonsterGeneration(pressed) + 1;
+            }
+            else
+            {
+                var actors = (System.Collections.IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(battle);
+                object actor = actors[pressed];
+                actor.GetType().GetField("Alive").SetValue(actor, false);
+            }
+            hud.Presenter.Synchronize(battle);
+            Assert.That(hud.Presenter.Affected, Is.Not.Empty);
+            if (!replacement)
+                Assert.That(hud.Presenter.Target, Is.Not.EqualTo(pressed));
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, blank, touch);
+            Assert.That(Commands, Is.Zero);
+            AssertGroupCast(blank, blank, touch, ability);
+        }
+
+        [TestCase(BattleTargetRange.OwnAll)]
+        [TestCase(BattleTargetRange.OpponentAll)]
+        public void MouseAllTargetClickOnOtherSideKeepsTheHighlightedGroup(BattleTargetRange range)
+        {
+            var actors = _editor.Battle.Actors;
+            // The default camera can crop the party from the viewport.
+            Vector3 center = actors.Select(actor => BattleAnimationCatalog.UnityPosition(actor.Position))
+                .Aggregate(Vector3.zero, (sum, position) => sum + position) / actors.Count;
+            _editor.Preview.View.SetCamera(center + new Vector3(18, 18, -28), center + Vector3.up, 60);
+            int ability = OpenAllTargetSpell(range, false);
+            string[] ids = actors.Select(actor => actor.Id).ToArray();
+            string[] affected = _canvas.Hud.Presenter.Affected.Select(actor => actor.Id).ToArray();
+            string other = ids.First(id => !affected.Contains(id));
+            Assert.That(_editor.Preview.TryActorSelectionPoint(other, _canvas.Area, out Vector2 point), Is.True);
+            Assert.That(_editor.Preview.PickActor(point, _canvas.Area, ids), Is.EqualTo(other));
+            AssertGroupCast(point, point, false, ability);
+        }
+
+        [TestCase(BattleTargetRange.OwnAll, false)]
+        [TestCase(BattleTargetRange.OpponentAll, false)]
+        [TestCase(BattleTargetRange.OwnAll, true)]
+        [TestCase(BattleTargetRange.OpponentAll, true)]
+        public void BlankFieldConfirmsAllTargetsOnceAfterRelease(BattleTargetRange range, bool touch)
+        {
+            BattleHudView hud = _canvas.Hud;
+            BattleHudPresenter presenter = hud.Presenter;
+            int ability = OpenAllTargetSpell(range, touch);
+            string[] affected = presenter.Affected.Select(actor => actor.Id).ToArray();
+            int pointer = touch ? 8 : 0;
+            Vector2 blank = EmptyPoint(range == BattleTargetRange.OpponentAll);
+            Vector2 opposite = EmptyPoint(range != BattleTargetRange.OpponentAll);
+            if (touch)
+            {
+                hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, opposite, true);
+                Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+                hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, opposite, true);
+                Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Magic));
+                Assert.That(Commands, Is.Zero);
+                Assert.That(presenter.ChooseAbility(ability), Is.True);
+                _canvas.Paint();
+            }
+            else
+            {
+                hud.SendMouseHover(opposite);
+                Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EquivalentTo(affected));
+            }
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, blank, touch);
+            hud.SendPointer(BattleHudIntentKind.PointerMove, pointer, opposite, touch);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, blank, touch);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, blank, touch);
+            hud.SendPointer(BattleHudIntentKind.PointerCancel, pointer, blank, touch);
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, blank, touch);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EquivalentTo(affected));
+            Assert.That(Commands, Is.Zero);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, blank, touch);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, blank, touch);
+            BattleInput command = _editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command);
+            Assert.That(command.Action, Is.EqualTo(BattleAction.Skill));
+            Assert.That(command.Target, Is.Null);
+        }
+
         [TestCase(2, BattleTargetRange.OpponentAll)]
         [TestCase(2, BattleTargetRange.OpponentSingle)]
         [TestCase(2, BattleTargetRange.None)]

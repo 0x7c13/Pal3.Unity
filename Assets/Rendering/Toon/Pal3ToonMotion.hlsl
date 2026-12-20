@@ -28,7 +28,7 @@ ToonMotionVaryings ToonMotionVertex(ToonAttributes input)
     output.previousCS = mul(_PrevViewProjMatrix, mul(UNITY_PREV_MATRIX_M, previousOS));
     output.uv = TRANSFORM_TEX(input.uv, _MainTex);
     output.lightmapUV = TRANSFORM_TEX(input.lightmapUV, _ShadowTex);
-    output.color = ToonPaintedVertexColor(input.color);
+    output.color = ToonVertexColor(input.color);
     return output;
 }
 
@@ -37,7 +37,7 @@ half4 ToonMotionFragment(ToonMotionVaryings input) : SV_Target
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
     #if defined(PAL3_TOON_CUTOUT)
         half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv);
-        half alpha = color.a;
+        half alpha = color.a * input.color.a;
         if (_UnlitBackground > 0.5)
         {
             half4 lightmap = _HasShadowTex > 0.5 ? SAMPLE_TEXTURE2D(_ShadowTex, sampler_ShadowTex, input.lightmapUV) : 1.0;

@@ -305,9 +305,7 @@ namespace Pal3.Game.GamePlay
             float nearestInteractableFacingAngle = canJump ? 90f : 181f;
             IEnumerator interactionRoutine = null;
 
-#if PAL3
             bool investigating = false;
-#endif
             foreach (int sceneObjectId in
                      _sceneManager.GetCurrentScene().GetAllActivatedSceneObjects())
             {
@@ -320,6 +318,11 @@ namespace Pal3.Game.GamePlay
                     sceneObject.ObjectInfo.Parameters[1] == 1))
                     continue;
 #endif
+                // Match CanInvestigateFromPointer even when two floors overlap in world space.
+                if (sceneObject.ObjectInfo.Type == SceneObjectType.VirtualInvestigationTrigger &&
+                    sceneObject.ObjectInfo.LayerIndex != currentLayerIndex)
+                    continue;
+
                 var bounds = sceneObject is CollectableObject pickup ? pickup.GetInteractionBounds() : sceneObject.GetRendererBounds();
                 Vector3 closestPoint = bounds.ClosestPoint(actorCenterPosition);
                 float distanceToActor = Vector3.Distance(actorCenterPosition, closestPoint);
@@ -350,9 +353,7 @@ namespace Pal3.Game.GamePlay
 #endif
                 if (facingAngle < nearestInteractableFacingAngle)
                 {
-#if PAL3
                     investigating = sceneObject.ObjectInfo.Type == SceneObjectType.VirtualInvestigationTrigger;
-#endif
                     nearestInteractableFacingAngle = facingAngle;
                     interactionRoutine = InteractWithSceneObjectAsync(sceneObject, startedByPlayer: true);
                 }
@@ -364,6 +365,7 @@ namespace Pal3.Game.GamePlay
                 StartInteraction(interactionRoutine ?? JumpAsync());
                 return;
             }
+#endif
 
             // A virtual investigation box (such as the bed in QN08) may
             // surround the player and win every angle comparison at zero.
@@ -384,7 +386,7 @@ namespace Pal3.Game.GamePlay
                     return;
                 }
             }
-#endif
+
             if (TrySelectNativeSpaceSavingPoint(out SceneObject savingPoint))
             {
                 var actor = SelectNativeInteractionActor();

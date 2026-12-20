@@ -353,10 +353,10 @@ namespace Pal3.Core.DataReader.Cvd
 
             GameBoxMaterial material = new ()
             {
-                Diffuse = (Color)reader.ReadColor32(),
-                Ambient = (Color)reader.ReadColor32(),
-                Specular = (Color)reader.ReadColor32(),
-                Emissive = (Color)reader.ReadColor32(),
+                Diffuse = (Color)reader.ReadGameBoxColor32(),
+                Ambient = (Color)reader.ReadGameBoxColor32(),
+                Specular = (Color)reader.ReadGameBoxColor32(),
+                Emissive = (Color)reader.ReadGameBoxColor32(),
                 SpecularPower = reader.ReadSingle(),
                 TextureFileNames = new [] { reader.ReadString(64, codepage) }
             };

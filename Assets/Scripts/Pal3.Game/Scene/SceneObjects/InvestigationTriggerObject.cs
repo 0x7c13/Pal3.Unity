@@ -45,20 +45,17 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override UnityEngine.Bounds GetRendererBounds()
         {
-#if PAL3
-            // Xuejian's bed has no mesh. Its origin is across the room from
-            // the world-space investigation box used by Q05 script 1405.
-            if (!SceneInfo.Is("q05", "n09") || ObjectInfo.Id != 3)
+            // SCN stores two world-space corners. Some scenes reverse an axis.
+            if (ObjectInfo.Type != SceneObjectType.VirtualInvestigationTrigger)
                 return base.GetRendererBounds();
-#elif PAL3A
-            // The M18 stone inscription is over fourteen units from the
-            // nearest floor at its origin. Match its pointer investigation box.
-            if (!SceneInfo.Is("m18", "2") || ObjectInfo.Id != 10)
-                return base.GetRendererBounds();
-#endif
 
-            var bounds = new UnityEngine.Bounds(ObjectInfo.GameBoxBoundsMin.ToUnityPosition(), UnityEngine.Vector3.zero);
-            bounds.Encapsulate(ObjectInfo.GameBoxBoundsMax.ToUnityPosition());
+            var first = ObjectInfo.GameBoxBoundsMin.ToUnityPosition();
+            var second = ObjectInfo.GameBoxBoundsMax.ToUnityPosition();
+            if (first == second || !float.IsFinite((second - first).sqrMagnitude))
+                return base.GetRendererBounds();
+
+            var bounds = new UnityEngine.Bounds(first, UnityEngine.Vector3.zero);
+            bounds.Encapsulate(second);
             return bounds;
         }
 

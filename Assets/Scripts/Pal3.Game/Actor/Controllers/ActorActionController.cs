@@ -67,6 +67,7 @@ namespace Pal3.Game.Actor.Controllers
         private bool _isFieldMonsterWalkPaused;
         private bool _isScriptOwnedAction;
         private bool _startingScriptOwnedAction;
+        private (string Name, int Loops)? _pendingPose;
         private WaitUntilCanceled _currentActionWaiter;
 
         public int CurrentActionLoopCount
@@ -297,13 +298,13 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorFadeInCommand command)
         {
-            if (command.ActorId == _actor.Id && _actor.IsActive)
+            if (command.ActorId == _actor.Id)
                 StartActorFade(0f, 1f);
         }
 
         public void Execute(ActorFadeOutCommand command)
         {
-            if (command.ActorId == _actor.Id && _actor.IsActive)
+            if (command.ActorId == _actor.Id)
                 StartActorFade(1f, 0f);
         }
 
@@ -356,6 +357,7 @@ namespace Pal3.Game.Actor.Controllers
             int loopCount = -1,
             WaitUntilCanceled waiter = null)
         {
+            _pendingPose = null;
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
             _isScriptOwnedAction = _startingScriptOwnedAction &&
@@ -485,6 +487,7 @@ namespace Pal3.Game.Actor.Controllers
 
         internal virtual void DeActivate()
         {
+            _pendingPose = null;
             DisposeCurrentAction();
             ClearEmoji();
             _fadeWaiter?.CancelWait();
@@ -712,42 +715,48 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorPerformActionCommand command)
         {
-            if (command.ActorId == _actor.Id && command.LoopCount != 0)
+            if (command.ActorId != _actor.Id || command.LoopCount == 0)
+                return;
+
+            if (!_actor.IsActive)
             {
-                if (!_actor.IsActive && !_actor.IsMainActor())
-                {
-                    EngineLogger.LogError("Failed to perform action " +
-                                   $"since actor {command.ActorId} is inactive");
-                    return;
-                }
+                // Q01/1015 prepares the hero's loop before replacing the stand-in.
+                // No hidden role renders or owns an action waiter.
+                _pendingPose = _actor is GameActor { Info: { Type: ActorType.MainActor } } && command.LoopCount is -1 or -2
+                    ? (command.ActionName, command.LoopCount) : null;
+                return;
+            }
 
-#if PAL3A
-                // RoleShowAction does not activate a companion. An inactive role
-                // neither renders nor waits for a one-shot (Q04/3011, Wen Hui).
-                // Keep scripted loop and hold poses available for later activation.
-                if (!_actor.IsActive && command.LoopCount > 0)
-                    return;
-#endif
+            WaitUntilCanceled waiter = null;
+            if (command.LoopCount is > 0 or -2)
+            {
+                waiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            }
+            PerformScriptAction(command.ActionName, command.LoopCount, waiter);
+        }
 
-                // We can safely assume that when loop count > 0 or == -2 (1 time),
-                // the requested action will be played for finite times, which means
-                // it has to be triggered by the story script and we should wait for
-                // the action sequence to complete before executing next command.
-                WaitUntilCanceled waiter = null;
-                if (command.LoopCount is > 0 or -2)
-                {
-                    waiter = new WaitUntilCanceled();
-                    Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
-                }
-                _startingScriptOwnedAction = true;
-                try
-                {
-                    PerformAction(command.ActionName, true, command.LoopCount, waiter);
-                }
-                finally
-                {
-                    _startingScriptOwnedAction = false;
-                }
+        internal void ClearPendingPose() => _pendingPose = null;
+
+        internal void RestorePendingPose()
+        {
+            if (_pendingPose is not { } pose)
+                return;
+            _pendingPose = null;
+            if (_actor.HasAction(pose.Name))
+                PerformScriptAction(pose.Name, pose.Loops, null);
+        }
+
+        private void PerformScriptAction(string name, int loops, WaitUntilCanceled waiter)
+        {
+            _startingScriptOwnedAction = true;
+            try
+            {
+                PerformAction(name, true, loops, waiter);
+            }
+            finally
+            {
+                _startingScriptOwnedAction = false;
             }
         }
 
@@ -782,7 +791,9 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId)
                 return;
-            ReturnToLoopingIdle();
+            ClearPendingPose();
+            if (_actor.IsActive)
+                ReturnToLoopingIdle();
         }
 
         public void Execute(ActorEnablePlayerControlCommand command)
