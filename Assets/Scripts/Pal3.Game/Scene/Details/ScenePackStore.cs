@@ -38,8 +38,6 @@ namespace Pal3.Game.Scene.Details
         private readonly ScenePackBundle _bundle;
         private readonly bool _preloading;
 
-        internal bool HasBuiltIns => _bundle != null && _bundle.Ids.Any();
-
         internal bool IsBuiltIn(ScenePackTarget target) => _bundle?.Hash(target.Id) != null;
 
         private void RequireUserPack(ScenePackTarget target)

@@ -27,7 +27,7 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator LightweightWaterDefaultsOffTogglesCleanlyAndReleasesResources()
+        public IEnumerator LightweightWaterTogglesCleanlyAndReleasesResources()
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
@@ -63,7 +63,7 @@ namespace Pal3.Game.Tests
                 camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * dist, look);
                 yield return null;
 
-                // Default OFF: original Pal3/ToonWater active, component disabled (zero LateUpdate cost), zero GPU resources.
+                // Switching off restores the original water and releases the reflection resources.
                 MeshRenderer[] initialWater = FindSceneWaterRenderers(scene, "Pal3/ToonWater");
                 Assert.That(initialWater.Length, Is.GreaterThan(0));
                 Assert.That(controller.enabled, Is.False);

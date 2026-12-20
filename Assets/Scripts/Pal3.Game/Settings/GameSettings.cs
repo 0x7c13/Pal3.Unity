@@ -295,14 +295,13 @@ namespace Pal3.Game.Settings
             bool desktop = UnityEngineUtility.IsDesktopDevice();
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
-            ToonWaterReflection = SettingsStore.TryGet(nameof(ToonWaterReflection), out bool toonWaterReflection) && toonWaterReflection;
+            ToonWaterReflection = !SettingsStore.TryGet(nameof(ToonWaterReflection), out bool toonWaterReflection) || toonWaterReflection;
             LoadBloomSetting(defaultEnabled: true);
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
                 ? fireShadows : true;
 
             ToonEnvironmentContrast = !SettingsStore.TryGet(nameof(ToonEnvironmentContrast), out bool toonEnvironmentContrast) || toonEnvironmentContrast;
-            ToonSceneDetails = SettingsStore.TryGet(nameof(ToonSceneDetails), out bool sceneDetails)
-                ? sceneDetails : Scene.Details.ScenePack.Catalog.HasCapabilities && Scene.Details.ScenePackStore.Current.HasBuiltIns;
+            ToonSceneDetails = !SettingsStore.TryGet(nameof(ToonSceneDetails), out bool sceneDetails) || sceneDetails;
             ToonFireLighting = !SettingsStore.TryGet(nameof(ToonFireLighting), out bool toonFireLighting) || toonFireLighting;
             ToonBakedShadows = !SettingsStore.TryGet(nameof(ToonBakedShadows), out bool toonBakedShadows) || toonBakedShadows;
             ToonRealtimeShadows = !SettingsStore.TryGet(nameof(ToonRealtimeShadows), out bool toonRealtimeShadows) || toonRealtimeShadows;

@@ -162,22 +162,22 @@ namespace Pal3.Game.Tests
 
 #endif
         [Test]
-        public void ToonWaterReflectionDefaultsOffPersistsAndResets()
+        public void ToonWaterReflectionDefaultsOnAndKeepsOptOutUntilReset()
         {
             var store = new InMemoryKeyValueStore();
             using (var settings = new GameSettings(store))
             {
                 settings.InitOrLoadSettings();
-                Assert.That(settings.ToonWaterReflection, Is.False);
-                settings.ToonWaterReflection = true;
+                Assert.That(settings.ToonWaterReflection, Is.True);
+                settings.ToonWaterReflection = false;
                 settings.SaveSettings();
             }
 
             using var reloaded = new GameSettings(store);
             reloaded.InitOrLoadSettings();
-            Assert.That(reloaded.ToonWaterReflection, Is.True);
-            reloaded.ResetSettings();
             Assert.That(reloaded.ToonWaterReflection, Is.False);
+            reloaded.ResetSettings();
+            Assert.That(reloaded.ToonWaterReflection, Is.True);
         }
 
         [Test]
