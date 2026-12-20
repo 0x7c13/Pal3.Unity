@@ -75,7 +75,8 @@ namespace Pal3.Battle
                 Actor last = dead.Where(actor => actor.DeathTick > 0).OrderByDescending(actor => actor.DeathTick).FirstOrDefault();
                 if (last?.Killer != null && gains.ContainsKey(last.Killer))
                 {
-                    int finishingExperience = dead.Where(actor => actor.DeathTick >= last.DeathTick && actor.Killer == last.Killer)
+                    int finishingExperience = dead.Where(actor => actor.DeathTick >= last.DeathTick && actor.Killer == last.Killer &&
+                            !WasSpiritCaptured(actor.Initial.InstanceId))
                         .Aggregate(0, (sum, actor) => unchecked(sum + Math.Max(0, actor.Definition.ExperienceReward)));
                     gains[last.Killer] += finishingExperience * 3 / 10;
                 }
@@ -92,6 +93,9 @@ namespace Pal3.Battle
                     if (_scenario.FieldExperienceBoost)
                         bonus += 20;
                     gained = BattleBasicRules.Round(gains[actor.Initial.InstanceId] * (float)(100 + bonus) / 100);
+                    // PAL3A applies the weapon separately after rounding the other bonuses.
+                    if (Definitions.Variant == "PAL3A" && actor.Definition.Equipment.Any(item => item.Slot == 0 && item.SpecialEffect == 20))
+                        gained = (int)(gained + gained * .01f * 5f);
                     // The released commit adds signed int32 values before CalLevel.
                     // A wrapped runtime result is distinct from validated initial EXP.
                     actor.Experience = unchecked(actor.Experience + gained);

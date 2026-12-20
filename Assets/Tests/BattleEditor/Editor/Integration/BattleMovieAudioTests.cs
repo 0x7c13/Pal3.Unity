@@ -14,6 +14,8 @@ namespace Pal3.BattleEditor.Tests
     using System.Threading.Tasks;
     using Battle;
     using Battle.Presentation;
+    using Core.DataReader.Bink;
+    using Game.Effect.Runtime;
     using Game.Rendering.Native;
     using NUnit.Framework;
     using Pal3.Tests.EditorSupport;
@@ -51,47 +53,48 @@ namespace Pal3.BattleEditor.Tests
             // audio device in both variants without substituting absent A media.
             _directory = Path.Combine(Environment.GetEnvironmentVariable("PAL3_BATTLE_REPORT_DIR") ?? Application.temporaryCachePath, "AudioTransport-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_directory);
-            var frames = new byte[4 * 3 * 4 * 300];
-            for (int pixel = 0; pixel < 4 * 3; pixel++)
-            {
-                frames[pixel * 4] = 255;
-                frames[pixel * 4 + 3] = 255;
-            }
-            File.WriteAllBytes(Path.Combine(_directory, "video.rgba"), frames);
-            using (var writer = new BinaryWriter(File.Create(Path.Combine(_directory, "audio.wav"))))
-            {
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
-                writer.Write(36 + 48000 * 10 * 2);
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
-                writer.Write(16);
-                writer.Write((ushort)1);
-                writer.Write((ushort)1);
-                writer.Write(48000);
-                writer.Write(96000);
-                writer.Write((ushort)2);
-                writer.Write((ushort)16);
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
-                writer.Write(48000 * 10 * 2);
-                writer.Write(new byte[48000 * 10 * 2]);
-            }
             _movie = AddMovie(_movies);
         }
 
-        private object AddMovie(BattleMoviePlayer player)
+        private static byte[] SilentMovieBytes(int frames, bool truncate = false)
         {
-            Type decodedType = typeof(BattleMoviePlayer).GetNestedType("DecodedMovie", BindingFlags.NonPublic);
-            object decoded = Activator.CreateInstance(decodedType, true);
-            foreach (var pair in new[] { ("Width", 4), ("Height", 3), ("Frames", 300) })
-                decodedType.GetField(pair.Item1, Members).SetValue(decoded, pair.Item2);
-            decodedType.GetField("Directory", Members).SetValue(decoded, _directory);
-            decodedType.GetField("Name", Members).SetValue(decoded, "fixture.bik");
-            decodedType.GetField("Rate", Members).SetValue(decoded, 30u);
-            decodedType.GetField("Divisor", Members).SetValue(decoded, 1u);
-            decodedType.GetField("HasAudio", Members).SetValue(decoded, true);
-            object movie = Activator.CreateInstance(typeof(BattleMoviePlayer).GetNestedType("Movie", BindingFlags.NonPublic), Members, null,
-                new[] { (object)player, decoded }, null);
-            ((IList)typeof(BattleMoviePlayer).GetField("_movies", Members).GetValue(player)).Add(movie);
+            // Silent BIK packets with no picture changes exercise the real decoder and clock.
+            using var data = new MemoryStream();
+            using var writer = new BinaryWriter(data);
+            int start = 56 + frames * 4;
+            writer.Write(System.Text.Encoding.ASCII.GetBytes("BIKi"));
+            foreach (int field in new[] { start + frames * 4 - 8, frames, 4, frames, 16, 12, 30, 1, 0, 1, 4096 })
+                writer.Write(field);
+            writer.Write((ushort)48000);
+            writer.Write((ushort)0x6000);
+            writer.Write(0);
+            for (int frame = 0; frame < frames; frame++)
+                writer.Write(start + frame * 4);
+            writer.Write(new byte[(truncate ? frames - 1 : frames) * 4]);
+            return data.ToArray();
+        }
+
+        internal static IEffectMovie AddMovie(BattleMoviePlayer player, int frames = 300, bool truncate = false)
+        {
+            const string name = "fixture.bik";
+            byte[] bytes = SilentMovieBytes(frames, truncate);
+            Type type = typeof(BattleMoviePlayer).GetNestedType("Preparation", BindingFlags.NonPublic);
+            object result = Activator.CreateInstance(type, true);
+            type.GetField("Open", Members).SetValue(result, (Func<Stream>)(() => new MemoryStream(bytes, writable: false)));
+            type.GetField("Duration", Members).SetValue(result, frames / 30d);
+            var prepared = (IDictionary)typeof(BattleMoviePlayer).GetField("_prepared", Members).GetValue(player);
+            prepared[name] = typeof(Task).GetMethod(nameof(Task.FromResult)).MakeGenericMethod(type).Invoke(null, new[] { result });
+            IEffectMovie movie = player.Play(name);
+            player.Advance(0);
+            PaintMovie(player, Color.red);
             return movie;
+        }
+
+        internal static void PaintMovie(BattleMoviePlayer player, Color color)
+        {
+            var texture = (Texture2D)player.CurrentTexture;
+            texture.SetPixels(Enumerable.Repeat(color, texture.width * texture.height).ToArray());
+            texture.Apply();
         }
 
         [TearDown]
@@ -146,6 +149,8 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(video.g, Is.Zero.Within(.03), $"Red frame at 210,90: {video}");
 
                 Assert.That(_movies.Skip(), Is.True);
+                var overlay = (MeshRenderer)typeof(BattleMoviePlayer).GetField("_overlay", Members).GetValue(_movies);
+                Assert.That(overlay.enabled, Is.False, "Skip must hide the movie before the next render.");
                 ReadFrame();
                 Assert.That(image.GetPixel(20, 90).g, Is.EqualTo(1f).Within(.03), "The stage returns after skipping.");
                 Assert.That(image.GetPixel(210, 90).g, Is.EqualTo(1f).Within(.03));
@@ -156,6 +161,7 @@ namespace Pal3.BattleEditor.Tests
             }
             finally
             {
+                _preview.Rendering -= _movies.Render;
                 RenderTexture.active = previous;
                 Object.DestroyImmediate(image);
                 Object.DestroyImmediate(geometry);
@@ -322,6 +328,11 @@ namespace Pal3.BattleEditor.Tests
                 get; private set;
             }
 
+            public int Stops
+            {
+                get; private set;
+            }
+
             public UnsupportedMovieAudio(Exception error) => _error = error;
 
             public void SynchronizeMovie(object owner, AudioClip clip, double elapsed, bool playing)
@@ -335,6 +346,7 @@ namespace Pal3.BattleEditor.Tests
 
             public void StopMovie(object owner)
             {
+                Stops++;
             }
         }
 
@@ -361,6 +373,67 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(player.BlocksBattleTime, Is.False);
         }
 
+        [Test]
+        public void ConcurrentPreloadsShareAnIndexAndCanReplayAfterThePreviousPlayerCloses()
+        {
+            using var previous = new BattleMoviePlayer(_data, _preview);
+            const string first = @"2DEFFECT\t102.bik";
+            const string second = @"2DEFFECT\t103.bik";
+            const string missing = @"2DEFFECT\missing.bik";
+            previous.Preload(first);
+            previous.Preload(second);
+            PrepareMovie(previous, first);
+            PrepareMovie(previous, second);
+            var archives = (IDictionary)typeof(BattleMoviePlayer).GetField("_archives", Members).GetValue(previous);
+            Assert.That(archives.Count, Is.EqualTo(1), "Both original movies are in movie.cpk.");
+            object index = archives.Values.Cast<object>().Single();
+            PrepareMovie(previous, missing);
+
+            using var player = new BattleMoviePlayer(_data, _preview) { Muted = true };
+            player.ReusePreparedMovies(previous);
+            previous.Dispose();
+            var prepared = (IDictionary)typeof(BattleMoviePlayer).GetField("_prepared", Members).GetValue(player);
+            Assert.That(prepared.Keys, Is.EquivalentTo(new[] { first, second }));
+            PrepareMovie(player, @"2DEFFECT\t104.bik");
+            var reused = (IDictionary)typeof(BattleMoviePlayer).GetField("_archives", Members).GetValue(player);
+            Assert.That(reused.Values.Cast<object>().Single(), Is.SameAs(index));
+            using var replay = player.Play(second);
+            player.Advance(0);
+            Assert.That(player.HasDecodedFrame, Is.True);
+            Assert.That(player.Diagnostics, Is.Empty);
+        }
+
+        [Test]
+        public void MovieSkipsExpiredFirstStepAndDrainsAudioAfterDeviceFailure()
+        {
+            var transport = new UnsupportedMovieAudio(new NotSupportedException("Audio backend unavailable"));
+            using var player = new BattleMoviePlayer(_data, _preview, transport);
+            const string name = @"2DEFFECT\t102.bik";
+            PrepareMovie(player, name);
+            using var expired = player.Play(name);
+            player.Advance(10);
+            Assert.That(expired.Finished, Is.True);
+            Assert.That(expired.GetType().GetField("_decoder", Members).GetValue(expired), Is.Null);
+            Assert.That(expired.GetType().GetField("Texture", Members).GetValue(expired), Is.Null);
+            Assert.That(expired.GetType().GetField("_audio", Members).GetValue(expired), Is.Null);
+            Assert.That(transport.Attempts, Is.Zero);
+            Assert.That(player.Diagnostics, Is.Empty);
+
+            using var replay = player.Play(name);
+            player.Advance(.02);
+            Assert.That(transport.Attempts, Is.EqualTo(1));
+            Assert.That(replay.GetType().GetField("_audio", Members).GetValue(replay), Is.Null);
+            Assert.That(replay.GetType().GetField("_audioBlock", Members).GetValue(replay), Is.Null);
+            var decoder = (BinkMediaPlayer)replay.GetType().GetField("_decoder", Members).GetValue(replay);
+            double lastFrame = (decoder.Info.FrameCount - 1) * decoder.FrameDurationSeconds;
+            player.Advance(lastFrame - .02);
+            Assert.That(decoder.BufferedAudioSamples, Is.Zero);
+            Assert.That(decoder.DroppedAudioFrames, Is.Zero);
+            Assert.That(player.HasDecodedFrame, Is.True);
+            Assert.That(player.Diagnostics.Single(), Does.Contain("Audio backend unavailable"));
+            Assert.That(transport.Stops, Is.EqualTo(1), "Release the failed transport once, even if playback never started.");
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void MissingConfiguredRootStillSearchesInstallationAndReportsAbsentMovies(bool installed)
@@ -376,12 +449,12 @@ namespace Pal3.BattleEditor.Tests
                 {
                     string install = Directory.CreateDirectory(Path.Combine(_directory, BattleData.Variant + " Installation")).FullName;
                     // The invalid Bink header identifies the file that was found without invoking a decoder.
-                    File.WriteAllBytes(Path.Combine(install, name), new byte[4]);
+                    File.WriteAllBytes(Path.Combine(install, name), new byte[44]);
                 }
                 PrepareMovie(_movies, name);
                 _movies.Advance(0);
                 Assert.That(_movies.MissingMovies.Contains(name), Is.EqualTo(!installed));
-                Assert.That(_movies.Diagnostics.Single(), Does.Contain(installed ? "Invalid original Bink header" : "未找到影片文件"));
+                Assert.That(_movies.Diagnostics.Single(), Does.Contain(installed ? "Not a valid Bink 1 stream" : "未找到影片文件"));
             }
             finally
             {
@@ -389,72 +462,38 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        [TestCase("PAL3_BATTLE_FFMPEG")]
-        [TestCase("video.rgba")]
-        [TestCase("audio.wav")]
-        [TestCase("Invalid decoded PCM")]
-        public void UnavailableDecoderOrBrokenCacheSkipsTheMovieAndExplainsWhy(string expectedDiagnostic)
+        [Test]
+        public void SkippingPendingPlaybackReleasesTheBattleAndDisposalCancelsPreparation()
         {
-            const string movie = "decoder-fixture.bik";
-            byte[] bytes = new byte[44];
-            bytes[0] = (byte)'B';
-            bytes[1] = (byte)'I';
-            bytes[2] = (byte)'K';
-            foreach (int offset in new[] { 8, 20, 24, 28, 32 })
-                BitConverter.GetBytes(1u).CopyTo(bytes, offset);
-            if (expectedDiagnostic is "audio.wav" or "Invalid decoded PCM")
-                BitConverter.GetBytes(1u).CopyTo(bytes, 40);
-            File.WriteAllBytes(Path.Combine(_directory, movie), bytes);
-            string cache = Path.Combine(_directory, "cache");
-            string ready = null;
-            if (expectedDiagnostic != "PAL3_BATTLE_FFMPEG")
-            {
-                using var sha = System.Security.Cryptography.SHA256.Create();
-                string hash = BitConverter.ToString(sha.ComputeHash(bytes))
-                    .Replace("-", "").ToLowerInvariant();
-                string entry = Path.Combine(cache, hash, "rgba-pcm-v1");
-                Directory.CreateDirectory(entry);
-                ready = Path.Combine(entry, "complete");
-                File.WriteAllText(ready, "");
-                if (expectedDiagnostic is "audio.wav" or "Invalid decoded PCM")
-                    File.WriteAllBytes(Path.Combine(entry, "video.rgba"), new byte[4]);
-                if (expectedDiagnostic == "Invalid decoded PCM")
-                {
-                    byte[] emptyWave = File.ReadAllBytes(Path.Combine(_directory, "audio.wav"))[..44];
-                    BitConverter.GetBytes(36).CopyTo(emptyWave, 4);
-                    BitConverter.GetBytes(0).CopyTo(emptyWave, 40);
-                    File.WriteAllBytes(Path.Combine(entry, "audio.wav"), emptyWave);
-                }
-            }
-            const string rootKey = "PAL3_BATTLE_MOVIE_ROOT";
-            const string cacheKey = "PAL3_BATTLE_MOVIE_CACHE";
-            const string decoderKey = "PAL3_BATTLE_FFMPEG";
-            string previousRoot = Environment.GetEnvironmentVariable(rootKey);
-            string previousCache = Environment.GetEnvironmentVariable(cacheKey);
-            string previousDecoder = Environment.GetEnvironmentVariable(decoderKey);
-            try
-            {
-                Environment.SetEnvironmentVariable(rootKey, _directory);
-                Environment.SetEnvironmentVariable(cacheKey, cache);
-                Environment.SetEnvironmentVariable(decoderKey, Path.Combine(_directory, "missing-ffmpeg"));
-                using var player = new BattleMoviePlayer(_data, _preview);
-                PrepareMovie(player, movie);
-                using var first = player.Play(movie);
-                using var repeat = player.Play(movie);
-                player.Advance(0);
-                Assert.That(first.Finished && repeat.Finished, Is.True);
-                Assert.That(player.BlocksBattleTime, Is.False);
-                Assert.That(player.MissingMovies, Is.Empty, "The source was found.");
-                Assert.That(player.Diagnostics.Single(), Does.Contain(movie).And.Contain(expectedDiagnostic));
-                if (ready != null)
-                    Assert.That(File.Exists(ready), Is.False, "A future preview must be able to rebuild the broken entry.");
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(rootKey, previousRoot);
-                Environment.SetEnvironmentVariable(cacheKey, previousCache);
-                Environment.SetEnvironmentVariable(decoderKey, previousDecoder);
-            }
+            using var player = new BattleMoviePlayer(_data, _preview);
+            const string name = "pending.bik";
+            Type result = typeof(BattleMoviePlayer).GetNestedType("Preparation", BindingFlags.NonPublic);
+            Type sourceType = typeof(TaskCompletionSource<>).MakeGenericType(result);
+            object source = Activator.CreateInstance(sourceType);
+            var pending = (Task)sourceType.GetProperty("Task").GetValue(source);
+            var prepared = (IDictionary)typeof(BattleMoviePlayer).GetField("_prepared", Members).GetValue(player);
+            prepared.Add(name, pending);
+            var shutdown = (CancellationTokenSource)typeof(BattleMoviePlayer).GetField("_shutdown", Members).GetValue(player);
+            CancellationToken token = shutdown.Token;
+            using var cancel = token.Register(() => sourceType.GetMethod("SetCanceled", Type.EmptyTypes).Invoke(source, null));
+            using var movie = player.Play(name);
+            Assert.That(player.IsPreparingPlayback, Is.True);
+            Assert.That(player.BlocksBattleTime, Is.True);
+            Assert.That(player.Skip(), Is.True);
+            Assert.That(player.IsPreparingPlayback, Is.False);
+            Assert.That(player.BlocksBattleTime, Is.False);
+            Assert.That(pending.IsCompleted, Is.False, "A replay may still use this lookup.");
+            player.Dispose();
+            Assert.That(pending.IsCanceled, Is.True);
+            Assert.That(prepared, Is.Empty);
+        }
+
+        [Test]
+        public void InvalidClockStepCannotStallPlayback()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => _movies.Advance(double.NaN));
+            _movies.Advance(11);
+            Assert.That(_movies.BlocksBattleTime, Is.False);
         }
 
         [TestCase(false)]
@@ -472,6 +511,7 @@ namespace Pal3.BattleEditor.Tests
             cache.Add(name, prepared);
 
             using var first = player.Play(name);
+            Assert.That(player.BlocksBattleTime, Is.False, "A known failure must not suspend the effect step.");
             player.Advance(.02);
             Assert.That(first.Finished, Is.True);
             using var second = player.Play(name);
@@ -488,91 +528,247 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(((Task)pending[name]).Wait(TimeSpan.FromSeconds(30)), Is.True, "The fixture's movie preparation did not finish.");
         }
 
-#if UNITY_EDITOR_OSX || UNITY_EDITOR_LINUX
-        [Test]
-        public void ColdPlaybackReturnsWhileTheDecoderRunsAndDisposingCancelsIt()
+#if PAL3
+        [TestCase(2, 8)]
+#elif PAL3A
+        [TestCase(1, 6)]
+#endif
+        public void OriginalMoviesStreamOneFrameAtATimeAndReopenAfterSkipping(int first, int last)
         {
-            const string movie = "slow-movie.bik";
-            byte[] header = new byte[44];
-            header[0] = (byte)'B';
-            header[1] = (byte)'I';
-            header[2] = (byte)'K';
-            foreach (int offset in new[] { 8, 20, 24, 28, 32 })
-                BitConverter.GetBytes(1u).CopyTo(header, offset);
-            File.WriteAllBytes(Path.Combine(_directory, movie), header);
-            string decoder = Path.Combine(_directory, "slow-decoder");
-            File.WriteAllText(decoder, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\n: > \"$0.started\"\nexec /bin/sleep 30\n");
-            using (var chmod = System.Diagnostics.Process.Start("/bin/chmod", "+x \"" + decoder + "\""))
+            var transport = new UnsupportedMovieAudio(new NotSupportedException());
+            using var player = new BattleMoviePlayer(_data, _preview, transport) { AudioPlaybackEnabled = false };
+            int checkedClips = 0;
+            for (int id = first; id <= last; id++)
             {
-                Assert.That(chmod.WaitForExit(2000), Is.True);
-                Assert.That(chmod.ExitCode, Is.Zero);
+                string name = $@"2DEFFECT\t10{id}.bik";
+                PrepareMovie(player, name);
+                using var initial = player.Play(name);
+                player.Advance(0);
+                Assert.That(player.Diagnostics, Is.Empty, name);
+                FieldInfo decoder = initial.GetType().GetField("_decoder", Members);
+                var firstPass = (BinkMediaPlayer)decoder.GetValue(initial);
+                Assert.That(firstPass.CurrentFrameIndex, Is.EqualTo(1));
+                Assert.That(player.Skip(), Is.True);
+                Assert.That(decoder.GetValue(initial), Is.Null);
+                using var replay = player.Play(name);
+                player.Advance(0);
+                var current = (BinkMediaPlayer)decoder.GetValue(replay);
+                Assert.That(current, Is.Not.SameAs(firstPass));
+                Assert.That(current.CurrentFrameIndex, Is.EqualTo(1));
+                Assert.That(player.CurrentTexture.width, Is.EqualTo(800));
+                Assert.That(player.CurrentTexture.height, Is.EqualTo(600));
+                FieldInfo offset = replay.GetType().GetField("_decodedAudioFrames", Members);
+                Assert.That((int)offset.GetValue(replay), Is.InRange(32000, 40000));
+                var clip = (AudioClip)replay.GetType().GetField("_audio", Members).GetValue(replay);
+                var prefix = new float[4096];
+                if (clip.samples > 0)
+                    Assert.That(clip.GetData(prefix, 0), Is.True);
+
+                for (int tick = 0; tick < 10; tick++)
+                    player.Advance(.02);
+                Assert.That(current.CurrentFrameIndex, Is.EqualTo(7), "At 0.2 s the seventh frame of a 30 fps movie is visible.");
+                double duration = current.FrameDurationSeconds * current.Info.FrameCount;
+                player.Advance(duration - .21);
+                Assert.That(current.CurrentFrameIndex, Is.EqualTo(current.Info.FrameCount));
+                int expected = (int)Math.Round(duration * current.OutputSampleRate);
+                Assert.That((int)offset.GetValue(replay), Is.InRange(expected - 1, expected + 4096));
+                float[] catchUpSamples = null;
+                if (clip.samples > 0)
+                {
+                    catchUpSamples = new float[clip.samples * clip.channels];
+                    Assert.That(clip.GetData(catchUpSamples, 0), Is.True);
+                    Assert.That(catchUpSamples.Any(sample => Math.Abs(sample) > .001f), Is.True, name);
+                    Assert.That(catchUpSamples.Take(prefix.Length), Is.EqualTo(prefix), "The last audio packet must not wrap over the start.");
+                    checkedClips++;
+                }
+                Assert.That(current.DroppedAudioFrames, Is.Zero);
+                player.Advance(.02);
+                Assert.That(player.BlocksBattleTime, Is.False);
+                Assert.That(player.Diagnostics, Is.Empty, name);
+
+                // A long seek batches packets across several uploads. Compare the full clip
+                // against playback that flushes the pending samples after each video frame.
+                if (id == first && catchUpSamples != null)
+                {
+                    using var stepped = player.Play(name);
+                    player.Advance(0);
+                    var steppedDecoder = (BinkMediaPlayer)decoder.GetValue(stepped);
+                    for (int frame = 1; frame < steppedDecoder.Info.FrameCount; frame++)
+                        player.Advance(steppedDecoder.FrameDurationSeconds);
+                    var steppedClip = (AudioClip)stepped.GetType().GetField("_audio", Members).GetValue(stepped);
+                    var steppedSamples = new float[steppedClip.samples * steppedClip.channels];
+                    Assert.That(steppedClip.GetData(steppedSamples, 0), Is.True);
+                    Assert.That(steppedSamples.AsSpan().SequenceEqual(catchUpSamples), Is.True, name);
+                    Assert.That(player.Skip(), Is.True);
+                }
             }
 
-            const string rootKey = "PAL3_BATTLE_MOVIE_ROOT";
-            const string cacheKey = "PAL3_BATTLE_MOVIE_CACHE";
-            const string decoderKey = "PAL3_BATTLE_FFMPEG";
-            string previousRoot = Environment.GetEnvironmentVariable(rootKey);
-            string previousCache = Environment.GetEnvironmentVariable(cacheKey);
-            string previousDecoder = Environment.GetEnvironmentVariable(decoderKey);
-            try
-            {
-                Environment.SetEnvironmentVariable(rootKey, _directory);
-                Environment.SetEnvironmentVariable(cacheKey, Path.Combine(_directory, "slow cache"));
-                Environment.SetEnvironmentVariable(decoderKey, decoder);
-                using var player = new BattleMoviePlayer(_data, _preview);
-                using var playback = player.Play(movie);
-                Assert.That(player.IsPreparingPlayback, Is.True);
-                Assert.That(playback.Finished, Is.False);
-                Assert.That(SpinWait.SpinUntil(() => File.Exists(decoder + ".started"), TimeSpan.FromSeconds(5)), Is.True);
-                string[] arguments = File.ReadAllLines(decoder + ".args");
-                int inputIndex = Array.IndexOf(arguments, "-i");
-                Assert.That(inputIndex, Is.GreaterThanOrEqualTo(0));
-                string input = arguments[inputIndex + 1];
-                Assert.That(input, Does.StartWith(Path.Combine(_directory, "slow cache") + Path.DirectorySeparatorChar));
-                Assert.That(Path.GetFileName(input), Is.EqualTo("original.bik"));
-                Assert.That(arguments[^1], Is.EqualTo(Path.Combine(Path.GetDirectoryName(input), "video.rgba")));
-                var pending = (IDictionary)typeof(BattleMoviePlayer).GetField("_prepared", Members).GetValue(player);
-                var preparation = (Task)pending[movie];
-                Assert.That(preparation.IsCompleted, Is.False);
-                Assert.That(player.Skip(), Is.True);
-                Assert.That(player.BlocksBattleTime, Is.False);
-                player.Dispose();
-                Assert.That(SpinWait.SpinUntil(() => preparation.IsCompleted, TimeSpan.FromSeconds(5)), Is.True);
-                Assert.That(preparation.IsCanceled, Is.True);
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(rootKey, previousRoot);
-                Environment.SetEnvironmentVariable(cacheKey, previousCache);
-                Environment.SetEnvironmentVariable(decoderKey, previousDecoder);
-            }
+            if (checkedClips == 0)
+                Assert.Ignore("No audio samples available. Run with the muted audio backend to verify writes and wraparound.");
+            Assert.That(checkedClips, Is.EqualTo(last - first + 1));
         }
 
         [TestCase(false)]
         [TestCase(true)]
-        public void StalledDecoderIsStoppedOnTimeoutOrCancellation(bool cancel)
+        public void ReplayPreservesTheFirstModalBoundaryForAMissingMovie(bool pending)
         {
-            using var process = new System.Diagnostics.Process
+            const string name = @"2DEFFECT\missing.bik";
+            using var original = new BattleMoviePlayer(_data, _preview);
+            if (!pending)
+                PrepareMovie(original, name);
+
+            // Hold the archive lock to keep a new lookup pending independently of disk speed.
+            object ArchiveLock(BattleMoviePlayer player) => typeof(BattleMoviePlayer).GetField("_archives", Members).GetValue(player);
+
+            lock (ArchiveLock(original))
             {
-                StartInfo = new System.Diagnostics.ProcessStartInfo("/bin/sleep", "30")
-                {
-                    UseShellExecute = false,
-                    RedirectStandardError = true
-                }
-            };
-            using var cancellation = new CancellationTokenSource();
-            if (cancel)
-                cancellation.CancelAfter(TimeSpan.FromMilliseconds(250));
-            MethodInfo run = typeof(BattleMoviePlayer).GetMethod("RunDecoder", Static);
-            TimeSpan timeout = TimeSpan.FromSeconds(cancel ? 4 : .15);
-            var error = Assert.Throws<TargetInvocationException>(() => run.Invoke(null, new object[]
+                original.Play(name);
+                Assert.That(original.BlocksBattleTime, Is.EqualTo(pending));
+            }
+            PrepareMovie(original, name);
+            original.Advance(0);
+            Assert.That(original.BlocksBattleTime, Is.False);
+
+            using var replay = new BattleMoviePlayer(_data, _preview);
+            replay.ReusePreparedMovies(original);
+            original.Dispose();
+            lock (ArchiveLock(replay))
             {
-                process, "stalled.bik", timeout, cancellation.Token
-            }));
-            Assert.That(error.InnerException, Is.TypeOf(cancel ? typeof(OperationCanceledException) : typeof(TimeoutException)));
-            Assert.That(process.HasExited, Is.True);
+                replay.Preload(name);
+                using var first = replay.Play(name);
+                Assert.That(replay.IsPreparingPlayback, Is.False);
+                Assert.That(replay.BlocksBattleTime, Is.EqualTo(pending));
+                replay.Advance(0);
+                Assert.That(first.Finished, Is.True);
+                using var repeated = replay.Play(name);
+                Assert.That(repeated.Finished, Is.True);
+                Assert.That(replay.MissingMovies, Is.EquivalentTo(new[] { name }));
+            }
         }
-#endif
+
+        [Test]
+        public void FailedPreloadReportsActualSkipOnlyWhenPlaybackIsRequested()
+        {
+            string name = Guid.NewGuid().ToString("N") + ".bik";
+            using var player = new BattleMoviePlayer(_data, _preview);
+            PrepareMovie(player, name);
+            player.Advance(0);
+            Assert.That(player.Diagnostics.Single(), Does.Contain("预读失败").And.Not.Contain("已跳过"));
+
+            using var movie = player.Play(name);
+            Assert.That(movie.Finished, Is.True);
+            player.Advance(0);
+            using var repeated = player.Play(name);
+            Assert.That(player.Diagnostics.Single(), Does.Contain("已跳过").And.Contain(name));
+            Assert.That(player.MissingMovies, Is.EquivalentTo(new[] { name }));
+        }
+
+        [Test]
+        public void MissingMovieAfterIncompletePreloadReportsBothFailures()
+        {
+            const string option = "PAL3_BATTLE_MOVIE_ROOT";
+            string saved = Environment.GetEnvironmentVariable(option);
+            string name = Guid.NewGuid().ToString("N") + ".bik";
+            string path = Path.Combine(_directory, name);
+            using var player = new BattleMoviePlayer(_data, _preview);
+            try
+            {
+                Environment.SetEnvironmentVariable(option, _directory);
+                File.WriteAllBytes(path, Array.Empty<byte>());
+                PrepareMovie(player, name);
+                player.Advance(0);
+                File.Delete(path);
+                PrepareMovie(player, name);
+                using var movie = player.Play(name);
+                player.Advance(0);
+                Assert.That(player.MissingMovies, Is.EquivalentTo(new[] { name }));
+                Assert.That(player.Diagnostics.Count, Is.EqualTo(2));
+                Assert.That(player.Diagnostics[0], Does.Not.Contain("已跳过"));
+                Assert.That(movie.Finished, Is.True);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(option, saved);
+            }
+        }
+
+        [Test]
+        public void IncompletePreloadCanRecoverOnTheNextRequest()
+        {
+            const string option = "PAL3_BATTLE_MOVIE_ROOT";
+            string saved = Environment.GetEnvironmentVariable(option);
+            string name = Guid.NewGuid().ToString("N") + ".bik";
+            string path = Path.Combine(_directory, name);
+            using var player = new BattleMoviePlayer(_data, _preview) { Muted = true };
+            try
+            {
+                Environment.SetEnvironmentVariable(option, _directory);
+                File.WriteAllBytes(path, Array.Empty<byte>());
+                PrepareMovie(player, name);
+                player.Advance(0);
+                Assert.That(player.Diagnostics.Single(), Does.Contain(name));
+
+                File.WriteAllBytes(path, SilentMovieBytes(30));
+                PrepareMovie(player, name);
+                using var movie = player.Play(name);
+                player.Advance(0);
+                Assert.That(player.HasDecodedFrame, Is.True);
+                Assert.That(player.Diagnostics.Count, Is.EqualTo(1));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(option, saved);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void PreparedMovieSkipsExpiredReadsAndCanReopenAfterAnIoFailure(bool expired)
+        {
+            const string option = "PAL3_BATTLE_MOVIE_ROOT";
+            string saved = Environment.GetEnvironmentVariable(option);
+            string name = Guid.NewGuid().ToString("N") + ".bik";
+            string path = Path.Combine(_directory, name);
+            byte[] bytes = SilentMovieBytes(30);
+            using var player = new BattleMoviePlayer(_data, _preview) { Muted = true };
+            try
+            {
+                File.WriteAllBytes(path, bytes);
+                Environment.SetEnvironmentVariable(option, _directory);
+                PrepareMovie(player, name);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(option, saved);
+            }
+
+            File.Delete(path);
+            using var first = player.Play(name);
+            player.Advance(expired ? 1 : 0);
+            Assert.That(first.Finished, Is.True);
+            Assert.That(player.Diagnostics.Count, Is.EqualTo(expired ? 0 : 1));
+
+            File.WriteAllBytes(path, bytes);
+            using var replay = player.Play(name);
+            player.Advance(0);
+            Assert.That(player.HasDecodedFrame, Is.True);
+            Assert.That(player.Diagnostics.Count, Is.EqualTo(expired ? 0 : 1));
+        }
+
+        [Test]
+        public void TruncatedLastPacketReleasesTheMovieAndReportsOnce()
+        {
+            using var player = new BattleMoviePlayer(_data, _preview) { Muted = true };
+            using var movie = AddMovie(player, 30, truncate: true);
+            Texture first = player.CurrentTexture;
+            Assert.That(player.HasDecodedFrame, Is.True);
+            player.Advance(.99);
+            Assert.That(movie.Finished, Is.True);
+            Assert.That(first == null, Is.True);
+            Assert.That(player.BlocksBattleTime, Is.False);
+            player.Advance(0);
+            Assert.That(player.Diagnostics.Single(), Does.Contain("fixture.bik"));
+        }
 
         [Test]
         public void CompletingAMovieReleasesItsFrameAudioAndOwnerEntry()
@@ -601,9 +797,7 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [TestCase(false)]
-#if PAL3
         [TestCase(true)]
-#endif
         public void EscapeInTheWorkbenchSkipsTheMovieAndReleasesThePausedBattleFrame(bool originalMovie)
         {
             var window = ScriptableObject.CreateInstance<BattleEditorWindow>();

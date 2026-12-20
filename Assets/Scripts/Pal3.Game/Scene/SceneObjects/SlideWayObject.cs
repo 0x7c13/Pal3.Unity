@@ -13,7 +13,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
-    using Engine.Navigation;
 
     using Color = Core.Primitives.Color;
     using Vector3 = UnityEngine.Vector3;
@@ -25,6 +24,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private TilemapTriggerController _triggerController;
         private bool _isInteractionInProgress;
+        private ActorMovementController _movement;
+        private int _pathVersion;
 
         public SlideWayObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -47,9 +48,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
         {
-            if (_isInteractionInProgress) return; // Prevent re-entry
-            _isInteractionInProgress = true;
-            RequestForInteraction();
+            // A request can be deferred or rejected. Claim the slide only when it starts.
+            if (!_isInteractionInProgress)
+                RequestForInteraction();
         }
 
         public override bool IsDirectlyInteractable(float distance) => false;
@@ -58,39 +59,60 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override IEnumerator InteractAsync(InteractionContext ctx)
         {
-            IGameEntity playerActorGameEntity = ctx.PlayerActorGameEntity;
+            if (_isInteractionInProgress)
+                yield break;
 
-            Vector3[] waypoints = new Vector3[ObjectInfo.Path.NumberOfWaypoints];
-            for (int i = 0; i < ObjectInfo.Path.NumberOfWaypoints; i++)
+            ActorMovementController movement = null;
+            int version = 0;
+            _isInteractionInProgress = true;
+            try
             {
-                waypoints[i] = ObjectInfo.Path.GameBoxWaypoints[i].ToUnityPosition();
+                IGameEntity player = ctx.PlayerActorGameEntity;
+                if (player.IsNullOrDisposed())
+                    yield break;
+
+                movement = player.GetComponent<ActorMovementController>();
+                if (movement == null)
+                    yield break;
+
+                Vector3[] waypoints = new Vector3[ObjectInfo.Path.NumberOfWaypoints];
+                for (int i = 0; i < waypoints.Length; i++)
+                {
+                    waypoints[i] = ObjectInfo.Path.GameBoxWaypoints[i].ToUnityPosition();
+                }
+
+                version = movement.StartSlide(waypoints, ACTOR_SLIDE_SPEED);
+                _movement = movement;
+                _pathVersion = version;
+                while (!player.IsNullOrDisposed() && movement != null && movement.PathVersion == version && movement.IsMovementInProgress())
+                    yield return null;
+
+                if (player.IsNullOrDisposed() || movement == null || movement.PathVersion != version ||
+                    !ReferenceEquals(_movement, movement) || _pathVersion != version)
+                    yield break;
             }
-
-            ActorMovementController movementController = playerActorGameEntity.GetComponent<ActorMovementController>();
-            movementController.CancelMovement();
-
-            ActorController actorController = playerActorGameEntity.GetComponent<ActorController>();
-
-            // Temporarily set the speed to a higher value to make the actor slide faster
-            actorController.GetActor().ChangeMoveSpeed(ACTOR_SLIDE_SPEED);
-
-            movementController.SetupPath(waypoints, MovementMode.Run, EndOfPathActionType.Idle, ignoreObstacle: true);
-
-            while (movementController.IsMovementInProgress())
+            finally
             {
-                yield return null;
+                if (_movement is null || (ReferenceEquals(_movement, movement) && _pathVersion == version))
+                    EndSlide();
             }
-
-            // Restore the original speed
-            actorController.GetActor().ResetMoveSpeed();
 
             ExecuteScriptIfAny();
+        }
+
+        private void EndSlide()
+        {
+            if (_movement != null)
+                _movement.StopSlide(_pathVersion);
+            _movement = null;
+            _pathVersion = 0;
             _isInteractionInProgress = false;
         }
 
         public override void Deactivate()
         {
-            _isInteractionInProgress = false;
+            // A stopped Unity coroutine may never resume to run its finally block.
+            EndSlide();
 
             if (_triggerController != null)
             {

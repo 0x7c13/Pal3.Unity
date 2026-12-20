@@ -15,6 +15,112 @@ namespace Pal3.Bink.Tests
 
     public sealed class BinkRecoveryTests
     {
+        [TestCase('b')]
+        [TestCase('i')]
+        public void BundleRefillsPreserveUnreadBlockTypesAcrossRows(char version)
+        {
+            // Three solid 8x8 blocks. One type bundle covers all three rows,
+            // but the color bundle has to be refilled at every row.
+            var info = new BinkVideoInfo(version, 8, 24, 1, 30, 1, 0, false, false, Array.Empty<BinkAudioTrackInfo>());
+            var decoder = new BinkVideoDecoder(info);
+            var packet = new byte[40];
+            int bit = 0;
+            void WriteBits(int value, int count)
+            {
+                for (int i = 0; i < count; i++, bit++)
+                    packet[bit >> 3] |= (byte)(((value >> i) & 1) << (bit & 7));
+            }
+
+            if (version == 'b')
+            {
+                WriteBits(3, 13);
+                WriteBits(0x555, 12);
+            }
+            else
+            {
+                bit = 32 + 23 * 4; // Plane size and identity Huffman trees.
+                WriteBits(3, 10);
+                WriteBits(1, 1);
+                WriteBits(6, 4);
+                WriteBits(0, 9); // No scaled blocks.
+            }
+
+            for (int row = 1; row <= 3; row++)
+            {
+                WriteBits(1, version == 'b' ? 13 : 10);
+                if (version != 'b')
+                    WriteBits(1, 1);
+                WriteBits(row * 0x11, 8);
+                if (row == 1)
+                    bit += version == 'b' ? 8 * 13 : 6 * 10; // Other bundles are empty.
+            }
+
+            decoder.DecodeFrame(packet.AsSpan(0, ((bit + 31) / 32) * 4));
+            for (int y = 0; y < info.Height; y++)
+                Assert.That(decoder.YPlane[y * decoder.YStride + 7], Is.EqualTo((1 + y / 8) * 0x11));
+        }
+
+        [Test]
+        public void ConstantChromaCoversTheLastPixelOfOddSizedFrames()
+        {
+            var info = new BinkVideoInfo('k', 3, 3, 1, 30, 1, 0, false, true, Array.Empty<BinkAudioTrackInfo>());
+            var decoder = new BinkVideoDecoder(info);
+            // Each 32-bit aligned plane starts with a fill bit and an 8-bit value.
+            decoder.DecodeFrame(new byte[] { 0, 0, 0, 0, 201, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0 });
+            var pixels = new byte[3 * 3 * 4];
+            decoder.CopyRgba32(pixels);
+            for (int i = 0; i < pixels.Length; i += 4)
+                Assert.That(pixels.AsSpan(i, 4).ToArray(), Is.EqualTo(new byte[] { 100, 100, 100, 255 }));
+        }
+
+        [TestCase('i', 0, 255, 185)]
+        [TestCase('k', 16, 235, 176)]
+        public void RgbaConversionUsesSharedChromaAndAnOddTrailingPixel(char version, byte dark, byte light, byte green)
+        {
+            var info = new BinkVideoInfo(version, 3, 1, 1, 30, 1, 0, false, false, Array.Empty<BinkAudioTrackInfo>());
+            var decoder = new BinkVideoDecoder(info);
+            decoder.YPlane[0] = 16;
+            decoder.YPlane[1] = 235;
+            decoder.YPlane[2] = 128;
+            decoder.UPlane[0] = decoder.VPlane[0] = 128;
+            decoder.UPlane[1] = 255;
+            decoder.VPlane[1] = 0;
+
+            byte[] rgba = new byte[12];
+            decoder.CopyRgba32(rgba);
+            Assert.That(rgba, Is.EqualTo(new byte[] { dark, dark, dark, 255, light, light, light, 255, 0, green, 255, 255 }));
+            Assert.Throws<ArgumentException>(() => decoder.CopyRgba32(new byte[11]));
+        }
+
+        [Test]
+        public void RgbaConversionUsesPaddedAlphaAndChromaStridesOnOddRows()
+        {
+            var info = new BinkVideoInfo('k', 3, 3, 1, 30, 1, 0, true, false, Array.Empty<BinkAudioTrackInfo>());
+            var decoder = new BinkVideoDecoder(info);
+            for (int y = 0; y < 3; y++)
+            {
+                for (int x = 0; x < 3; x++)
+                {
+                    decoder.YPlane[y * decoder.YStride + x] = (byte)(100 + y);
+                    decoder.AlphaPlane[y * decoder.YStride + x] = (byte)(y * 3 + x);
+                }
+            }
+            decoder.UPlane[0] = 138;
+            decoder.UPlane[1] = 128;
+            decoder.UPlane[decoder.UvStride] = 118;
+            decoder.UPlane[decoder.UvStride + 1] = 128;
+            Array.Fill(decoder.VPlane, (byte)128);
+
+            byte[] rgba = new byte[36];
+            decoder.CopyRgba32(rgba);
+            Assert.That(rgba, Is.EqualTo(new byte[]
+            {
+                100, 97, 118, 0, 100, 97, 118, 1, 100, 100, 100, 2,
+                101, 98, 119, 3, 101, 98, 119, 4, 101, 101, 101, 5,
+                102, 105, 84, 6, 102, 105, 84, 7, 102, 102, 102, 8
+            }));
+        }
+
         [TestCase(2.0)]
         [TestCase(5.0)]
         public void JointPauseDoesNotAdvancePastUnchangedAudio(double pauseSeconds)
@@ -128,7 +234,47 @@ namespace Pal3.Bink.Tests
             }
         }
 
-        private static RecoveryPlayback OpenOriginalMovie(string movie = "Pal3op.bik")
+        [Test]
+        public void SynchronousAudioMatchesBufferedSamplesAcrossRateChanges()
+        {
+            var received = new float[48000 * 2];
+            var expected = new float[received.Length];
+            int count = 0;
+            void Receive(ReadOnlySpan<float> samples)
+            {
+                samples.CopyTo(received.AsSpan(count));
+                count += samples.Length;
+            }
+
+            using var buffered = new BinkMediaPlayer(OpenMovieStream("END2.bik"));
+            using var direct = new BinkMediaPlayer(OpenMovieStream("END2.bik"), Receive);
+            foreach (int rate in new[] { 48000, 44100, 48000 })
+            {
+                buffered.SetOutputSampleRate(rate);
+                Assert.That(direct.SetOutputSampleRate(rate), Is.Zero);
+                // Some video frames carry no audio. Compare each packet and require PCM at each rate.
+                int total = 0;
+                for (int frame = 0; frame < 8; frame++)
+                {
+                    count = 0;
+                    Assert.That(buffered.DecodeNextFrame(), Is.True);
+                    Assert.That(direct.DecodeNextFrame(), Is.True);
+                    int read = buffered.ReadAudioSamples(expected);
+                    total += read;
+                    Assert.That(count, Is.EqualTo(read));
+                    Assert.That(received.AsSpan(0, count).SequenceEqual(expected.AsSpan(0, read)), Is.True);
+                    Assert.That(direct.BufferedAudioSamples, Is.Zero);
+                    Assert.That(direct.ReadAudioSamples(expected), Is.Zero);
+                    Assert.That(direct.DroppedAudioFrames, Is.Zero);
+                }
+                Assert.That(total, Is.Positive);
+            }
+        }
+
+        private static RecoveryPlayback OpenOriginalMovie(string movie = "Pal3op.bik") =>
+            new(OpenMovieStream(movie));
+
+        private static Stream OpenMovieStream(string movie)
         {
             string root = Environment.GetEnvironmentVariable("PAL3_STEAM_ROOT");
             if (string.IsNullOrEmpty(root) || !File.Exists(Path.Combine(root, "movie", "movie_end.cpk")))
@@ -143,7 +289,7 @@ namespace Pal3.Bink.Tests
             hash.Init();
             var files = new CpkFileSystem(root, hash, 936);
             files.Mount(Path.Combine("movie", "movie_end.cpk"), 936);
-            return new RecoveryPlayback(files.OpenRead(@"movie_end.cpk\movie\" + movie));
+            return files.OpenRead(@"movie_end.cpk\movie\" + movie);
         }
 
         private sealed class RecoveryPlayback : IDisposable

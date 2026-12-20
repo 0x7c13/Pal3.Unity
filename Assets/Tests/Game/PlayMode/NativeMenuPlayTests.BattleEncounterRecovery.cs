@@ -24,6 +24,68 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterContactWaitsForControlAndChecksPlayerFloorUntilSeparation()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            var states = Get<GameStateManager>();
+            PrepareRuntimeBattleField(states);
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var player = scene.GetActorGameEntity(0);
+            var guard = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.IsActive);
+            var enemy = scene.GetActorGameEntity(guard.Id);
+            var controller = enemy.GetComponent<ActorController>();
+            var movement = player.GetComponent<ActorMovementController>();
+            var floor = scene.GetTilemap().GetLayer(movement.GetCurrentLayerIndex());
+            int index = System.Array.FindIndex(floor.Tiles, tile => tile.DistanceToNearestObstacle == 1);
+            Assert.That(index, Is.GreaterThanOrEqualTo(0));
+            var blocked = scene.GetTilemap().GetWorldPosition(new Vector2Int(index % floor.Width, index / floor.Width), movement.GetCurrentLayerIndex());
+            Vector3 initialPosition = enemy.Transform.Position;
+            blocked.y = player.Transform.Position.y;
+            var simulation = Physics.simulationMode;
+            try
+            {
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                enemy.Transform.Position = blocked;
+                Assert.That(movement.CanEncounterAt(blocked), Is.False);
+                Call(controller, "OnCollisionEnterGameEntity", player);
+                Assert.That(Field(controller, "_deferredEncounterPlayer"), Is.SameAs(player.GetComponent<ActorController>()));
+                Call(controller, "OnCollisionExitGameEntity", player);
+                enemy.Transform.Position = initialPosition;
+                Assert.That(Field(controller, "_deferredEncounterPlayer"), Is.Null);
+
+                // Opcode 204 can make the player dynamic before gameplay resumes. A sleeping
+                // contact must then be retried by OnCollisionStay without a second entry.
+                Physics.simulationMode = SimulationMode.Script;
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                var body = player.GetComponent<ActorActionController>().GetRigidBody();
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(body.isKinematic, Is.False);
+                enemy.Transform.Position = player.Transform.Position + Vector3.right * .1f;
+                Assert.That(movement.CanEncounterAt(enemy.Transform.Position), Is.True);
+                Physics.SyncTransforms();
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(Field(controller, "_deferredEncounterPlayer"), Is.SameAs(player.GetComponent<ActorController>()));
+                body.Sleep();
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(body.IsSleeping(), Is.False);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Combat));
+                Assert.That(Field(controller, "_deferredEncounterPlayer"), Is.Null);
+            }
+            finally
+            {
+                enemy.Transform.Position = initialPosition;
+                Physics.SyncTransforms();
+                Physics.simulationMode = simulation;
+            }
+        }
+#endif
+
 #if PAL3
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator PilitangWallEncounterKeepsTheLastWalkablePosition()

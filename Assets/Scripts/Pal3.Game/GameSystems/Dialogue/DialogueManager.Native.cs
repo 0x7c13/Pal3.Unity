@@ -11,6 +11,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Engine.Extensions;
+    using Engine.Services;
     using Engine.UI;
     using Script;
     using Script.Waiter;
@@ -261,8 +262,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 var scroll = root.gameObject.AddComponent<NativeMenuScrollRect>();
                 scroll.Highlights = _dialogueSkin.Choices;
                 root.gameObject.AddComponent<MenuPressMonitor>().Group = scroll.Highlights;
-                scroll.CanAcceptInput = () => _dialogueSelectionButtonsCanvas.enabled &&
-                    !_gameStateManager.IsDebugging && _gameStateManager.GetCurrentState() == GameState.UI;
+                scroll.CanAcceptInput = CanAcceptChoiceInput;
                 _choiceScroll = scroll;
                 _choiceScroll.viewport = viewport;
                 _choiceScroll.content = content;
@@ -434,15 +434,18 @@ namespace Pal3.Game.GameSystems.Dialogue
                 }
 
                 CloseHeadDialogue(command.Slot);
+                ResumeAfterDialogueIfReady();
             });
             UpdateHeadDialogues();
-            Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
+            HoldControlForText(head.Owner);
+            if (_selectionWaiter == null)
+                Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
         }
 
         private bool CanCloseHeadDialogueFromUi(int slot, HeadDialogue head, Button button)
         {
-            return !_gameStateManager.IsDebugging &&
+            return !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused &&
                 _gameStateManager.GetCurrentState() == GameState.Cutscene &&
                 !_dialogueSelectionButtonsCanvas.enabled &&
                 button != null &&

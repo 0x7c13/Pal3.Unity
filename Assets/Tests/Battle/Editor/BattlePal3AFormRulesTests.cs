@@ -602,7 +602,7 @@ namespace Pal3.BattleEditor.Tests
                         })
                     }
                 }),
-                new BattleActorDefinition(new BattleActorData { InstanceId = "E", Boss = boss, PhysicalAttackElementValues = new[] { 1, 2, 0, 0, 1 } })
+                new BattleActorDefinition(new BattleActorData { InstanceId = "E", Boss = boss, ExperienceReward = 100, PhysicalAttackElementValues = new[] { 1, 2, 0, 0, 1 } })
             });
             var session = new BattleSession(new BattleSetup(scenario), new Catalog(), new ReadyRules(), definitions, new Effects());
             session.SetAutomatic(BattleSide.Enemy, false);
@@ -629,6 +629,7 @@ namespace Pal3.BattleEditor.Tests
             for (int tick = 0; tick < 250 && session.Status == BattleSessionStatus.Running; tick++)
                 session.Step();
             Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Completed), session.Result?.Reason);
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(100), "Capture gives shared EXP only.");
             Assert.That(session.Result.Pal3A.SpiritWheel.Charges, Is.EqualTo(new[] { 1, 2, 0, 0, 1 }));
             Assert.That(session.Result.Actors.Single(actor => actor.Id == "A").Sp, Is.EqualTo(96));
         }

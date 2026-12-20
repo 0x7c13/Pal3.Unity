@@ -6,22 +6,131 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Linq;
     using System.Reflection;
     using Actor;
     using Actor.Controllers;
+    using Command.Extensions;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Scn;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Navigation;
     using NUnit.Framework;
     using Rendering.Renderer;
     using Scene;
+    using Scene.SceneObjects;
+    using Scene.SceneObjects.Common;
     using UnityEngine;
     using UnityEngine.TestTools;
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RejectedSlideRequestLeavesTheIceValleyEntranceAvailable()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m22", "4");
+            var manager = Get<GamePlay.PlayerGamePlayManager>();
+            var slide = scene.GetSceneObjects().OfType<SlideWayObject>()
+                .First(item => item.IsActivated && item.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(32, 86));
+            var trigger = slide.GetGameEntity().GetComponent<TilemapTriggerController>();
+            bool replay = manager.IsTitleReplay;
+            try
+            {
+                manager.IsTitleReplay = true;
+                Assert.That(trigger.WasTriggered, Is.False);
+                trigger.Execute(new PlayerActorTilePositionUpdatedNotification(32, 86, slide.ObjectInfo.LayerIndex, movedByScript: false));
+                Assert.That(trigger.WasTriggered, Is.True);
+                Assert.That(Field(slide, "_isInteractionInProgress"), Is.False);
+            }
+            finally
+            {
+                manager.IsTitleReplay = replay;
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SlideInterruptionRestoresThePlayerAndCannotResetANewerSlide()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            GameScene scene = SceneStorageLoad("q01", "1n01a");
+#elif PAL3A
+            GameScene scene = SceneStorageLoad("q09", "b");
+#endif
+            yield return null;
+            IGameEntity player = scene.GetActorGameEntity(0);
+            GameActor actor = scene.GetActor(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            Vector3 start = player.Transform.Position;
+            var slide = new SlideWayObject(new ScnObjectInfo
+            {
+                Name = "",
+                Type = SceneObjectType.SlideWay,
+                ScriptId = ScriptConstants.InvalidScriptId,
+                Path = new ScnPath
+                {
+                    NumberOfWaypoints = 1,
+                    GameBoxWaypoints = new[] { (player.Transform.Position + Vector3.forward * 5).ToGameBoxPosition() }
+                }
+            }, scene.GetSceneInfo());
+            var context = new InteractionContext { CurrentScene = scene, PlayerActorGameEntity = player };
+            try
+            {
+                bool canceled = false;
+                IEnumerator first = GamePlay.PlayerGamePlayManager.RunInteractionAsync(slide.InteractAsync(context), () => canceled);
+                Assert.That(first.MoveNext(), Is.True);
+                ActorMovementUpdateMethod.Invoke(movement, new object[] { .01f });
+                Assert.That(player.Transform.Position.z - start.z, Is.EqualTo(.25f).Within(.01f));
+                canceled = true;
+                Assert.That(first.MoveNext(), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.False, "Canceled slides must release their obstacle-ignoring path.");
+                Assert.That(actor.GetMovementSpeed(MovementMode.Run), Is.EqualTo(ActorConstants.PlayerActorRunSpeed));
+                Assert.That(Field(slide, "_isInteractionInProgress"), Is.False);
+
+                IEnumerator teleported = slide.InteractAsync(context);
+                Assert.That(teleported.MoveNext(), Is.True);
+                int version = movement.PathVersion;
+                int layer = movement.GetCurrentLayerIndex();
+                Assert.That(movement.PortalToPosition(start + Vector3.right * 10000f, layer, false), Is.False);
+                Assert.That(movement.PathVersion, Is.EqualTo(version));
+                Assert.That(teleported.MoveNext(), Is.True);
+                Assert.That(movement.PortalToPosition(start, layer, true), Is.True);
+                Assert.That(movement.PathVersion, Is.Not.EqualTo(version), "A portal must not count as arrival at the slide exit.");
+                Assert.That(teleported.MoveNext(), Is.False);
+                Assert.That(Field(slide, "_isInteractionInProgress"), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+
+                actor.ChangeMoveSpeed(15);
+                IEnumerator interrupted = slide.InteractAsync(context);
+                Assert.That(interrupted.MoveNext(), Is.True);
+                slide.Deactivate();
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+                Assert.That(actor.GetMovementSpeed(MovementMode.Run), Is.EqualTo(15));
+                IEnumerator next = slide.InteractAsync(context);
+                Assert.That(next.MoveNext(), Is.True);
+                Assert.That(interrupted.MoveNext(), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.True);
+                Assert.That(actor.GetMovementSpeed(MovementMode.Run), Is.EqualTo(15), "The slide speed belongs to its path.");
+                movement.SetupPath(new[] { start + Vector3.right * 5f }, MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: true);
+                Assert.That(next.MoveNext(), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.True, "Ending a slide must preserve a replacement path.");
+                Assert.That(actor.GetMovementSpeed(MovementMode.Run), Is.EqualTo(15));
+                Assert.That(Field(slide, "_isInteractionInProgress"), Is.False);
+            }
+            finally
+            {
+                slide.Deactivate();
+                movement.CancelMovement();
+                player.Transform.Position = start;
+                actor.ResetMoveSpeed();
+            }
+        }
+
         private static readonly MethodInfo ActorMovementUpdateMethod =
             typeof(ActorMovementController).GetMethod("OnUpdateGameEntity", Members);
 

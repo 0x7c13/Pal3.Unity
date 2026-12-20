@@ -200,61 +200,39 @@ namespace Pal3.BattleEditor.Tests
             HideOrdinaryMeshes(editor.Preview);
             const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             var movies = (BattleMoviePlayer)typeof(BattleEffectDirector).GetField("_movies", members).GetValue(editor.Preview.Effects);
-            string directory = Path.Combine(Environment.GetEnvironmentVariable("PAL3_BATTLE_QA_ROOT") ?? Application.temporaryCachePath,
-                "ModalHitFeedback-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
-            object movie = null;
+            movies.Muted = true;
+            using var movie = BattleMovieAudioTests.AddMovie(movies, 30);
+            long simulationTick = editor.Battle.SimulationTick;
+            editor.StepBattle();
+            Assert.That(editor.Battle.IsModalPresentation, Is.True);
+            Assert.That(editor.Battle.SimulationTick, Is.EqualTo(simulationTick));
+            Assert.That(editor.Battle.HitFlashes.Single().Frame, Is.EqualTo(flash.Frame));
+            HideOrdinaryMeshes(editor.Preview);
+            BattleMovieAudioTests.PaintMovie(movies, Color.black);
+            Texture2D during = Read(editor.Preview.View.Render(256, 256));
             try
             {
-                // A tiny decoded black movie exercises the actual movie mesh,
-                // modal owner and post-composite pass without an external codec.
-                File.WriteAllBytes(Path.Combine(directory, "video.rgba"), new byte[2 * 2 * 4 * 30]);
-                Type decodedType = typeof(BattleMoviePlayer).GetNestedType("DecodedMovie", BindingFlags.NonPublic);
-                object decoded = Activator.CreateInstance(decodedType, true);
-                foreach (var pair in new[] { ("Width", 2), ("Height", 2), ("Frames", 30) })
-                    decodedType.GetField(pair.Item1, members).SetValue(decoded, pair.Item2);
-                decodedType.GetField("Directory", members).SetValue(decoded, directory);
-                decodedType.GetField("Rate", members).SetValue(decoded, 30u);
-                decodedType.GetField("Divisor", members).SetValue(decoded, 1u);
-                movie = Activator.CreateInstance(typeof(BattleMoviePlayer).GetNestedType("Movie", BindingFlags.NonPublic), members, null,
-                    new[] { (object)movies, decoded }, null);
-                ((IList)typeof(BattleMoviePlayer).GetField("_movies", members).GetValue(movies)).Add(movie);
-                long simulationTick = editor.Battle.SimulationTick;
-                editor.StepBattle();
-                Assert.That(editor.Battle.IsModalPresentation, Is.True);
-                Assert.That(editor.Battle.SimulationTick, Is.EqualTo(simulationTick));
-                Assert.That(editor.Battle.HitFlashes.Single().Frame, Is.EqualTo(flash.Frame));
-                HideOrdinaryMeshes(editor.Preview);
-                Texture2D during = Read(editor.Preview.View.Render(256, 256));
-                try
-                {
-                    Assert.That(during.GetPixels().Any(pixel => pixel.r > .1f || pixel.g > .1f || pixel.b > .1f), Is.False,
-                        "The black modal movie must cover the frozen world's post-composite hit flash.");
-                }
-                finally
-                {
-                    Object.DestroyImmediate(during);
-                }
-                movies.Advance(2);
-                editor.SyncBattle();
-                Assert.That(editor.Battle.IsModalPresentation, Is.False);
-                Assert.That(editor.Battle.HitFlashes.Single().Frame, Is.EqualTo(flash.Frame));
-                HideOrdinaryMeshes(editor.Preview);
-                Texture2D resumed = Read(editor.Preview.View.Render(256, 256));
-                try
-                {
-                    Assert.That(resumed.GetPixels().Any(pixel => pixel.r > .35f && pixel.g > .35f), Is.True,
-                        "Modal drawing must not consume or permanently discard the frozen hit flash.");
-                }
-                finally
-                {
-                    Object.DestroyImmediate(resumed);
-                }
+                Assert.That(during.GetPixels().Any(pixel => pixel.r > .1f || pixel.g > .1f || pixel.b > .1f), Is.False,
+                    "The black modal movie must cover the frozen world's post-composite hit flash.");
             }
             finally
             {
-                (movie as IDisposable)?.Dispose();
-                Directory.Delete(directory, true);
+                Object.DestroyImmediate(during);
+            }
+            movies.Advance(2);
+            editor.SyncBattle();
+            Assert.That(editor.Battle.IsModalPresentation, Is.False);
+            Assert.That(editor.Battle.HitFlashes.Single().Frame, Is.EqualTo(flash.Frame));
+            HideOrdinaryMeshes(editor.Preview);
+            Texture2D resumed = Read(editor.Preview.View.Render(256, 256));
+            try
+            {
+                Assert.That(resumed.GetPixels().Any(pixel => pixel.r > .35f && pixel.g > .35f), Is.True,
+                    "Modal drawing must not consume or permanently discard the frozen hit flash.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(resumed);
             }
         }
 

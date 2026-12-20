@@ -77,6 +77,13 @@ namespace Pal3.Game.Actor.Controllers
         private int _currentLayerIndex = 0;
 
         private readonly Path _currentPath = new();
+        private float? _slideSpeed;
+
+        internal int PathVersion
+        {
+            get; private set;
+        }
+
         private bool _isMovementOnHold;
         private bool _isMovingBackwards;
         // Null for directional input, -1 for a same-floor tap, otherwise the paired NAV slot.
@@ -371,6 +378,8 @@ namespace Pal3.Game.Actor.Controllers
             _waitingForPointerTalk = false;
             _savingPointMovementOwner = null;
             _movementGeneration++;
+            PathVersion++;
+            _slideSpeed = null;
             _isWaitingToResumePath = false;
             _movementWaiter?.CancelWait();
             _movementWaiter = null;
@@ -459,7 +468,7 @@ namespace Pal3.Game.Actor.Controllers
 
             MovementMode mode = _doorMovementMode ?? _currentPath.MovementMode;
             // Opcode 208 (Role::MoveBack) uses a fixed velocity, independent of gait.
-            float speed = _isMovingBackwards ? 70f.ToUnityDistance() : _actor.GetMovementSpeed(mode);
+            float speed = _isMovingBackwards ? 70f.ToUnityDistance() : _slideSpeed ?? _actor.GetMovementSpeed(mode);
             if (_currentPath.EndOfPathAction == EndOfPathActionType.WaitAndReverse &&
                 !HasScriptedMovement && _actor.PatrolSpeed is float patrolSpeed)
                 speed = patrolSpeed;
@@ -761,6 +770,13 @@ namespace Pal3.Game.Actor.Controllers
                 _activeStandingPlatforms.RemoveWhere(contact => contact.Platform == platform);
         }
 
+#if PAL3A
+        // CanGoTile_NoObj uses the monster position on the player's layer.
+        // Only the NAV clearance byte matters, not other actors or scenery.
+        internal bool CanEncounterAt(Vector3 enemy) =>
+            _tilemap.TryGetTile(enemy, _currentLayerIndex, out var tile) && tile.DistanceToNearestObstacle > 1;
+#endif
+
         public int GetCurrentLayerIndex()
         {
             return _currentLayerIndex;
@@ -778,30 +794,23 @@ namespace Pal3.Game.Actor.Controllers
 
         public bool PortalToPosition(Vector3 position, int layerIndex, bool isPositionOnStandingPlatform)
         {
+            NavTile tile = default;
+            if (!isPositionOnStandingPlatform &&
+                (!_tilemap.TryGetTile(position, layerIndex, out tile) || !tile.IsWalkable()))
+                return false;
+
+            // A successful portal interrupts the path. A rejected one leaves it running.
+            CancelMovement();
+            _actionController.PerformAction(_actor.GetIdleAction());
+            SetNavLayer(layerIndex);
             if (isPositionOnStandingPlatform)
             {
-                _isMovingBackwards = false;
-                _tapPortal = null;
-                _currentPath?.Clear();
-                _actionController.PerformAction(_actor.GetIdleAction());
-                SetNavLayer(layerIndex);
                 Transform.Position = position;
-
-                EngineLogger.LogWarning($"Portal to standing platform: {position}, " +
-                                 $"layer: {layerIndex}");
+                EngineLogger.LogWarning($"Portal to standing platform: {position}, layer: {layerIndex}");
             }
-            else if (_tilemap.TryGetTile(position, layerIndex, out NavTile tile) && tile.IsWalkable())
+            else
             {
-                _isMovingBackwards = false;
-                _tapPortal = null;
-                _currentPath?.Clear();
-                _actionController.PerformAction(_actor.GetIdleAction());
-                SetNavLayer(layerIndex);
-                Transform.Position = new Vector3(
-                    position.x,
-                    tile.GameBoxYPosition.ToUnityYPosition(),
-                    position.z);
-
+                Transform.Position = new Vector3(position.x, tile.GameBoxYPosition.ToUnityYPosition(), position.z);
                 Vector2Int tilePosition = _tilemap.GetTilePosition(position, layerIndex);
                 EngineLogger.LogWarning($"Portal to: {position}, " +
                                  $"layer: {layerIndex}, " +
@@ -809,8 +818,6 @@ namespace Pal3.Game.Actor.Controllers
                                  $"DistanceToNearestObstacle: {tile.DistanceToNearestObstacle}, " +
                                  $"FloorKind: {tile.FloorType}");
             }
-            else
-                return false;
 
             return true;
         }
@@ -1872,6 +1879,8 @@ namespace Pal3.Game.Actor.Controllers
             string specialAction = null,
             int? tapPortal = null)
         {
+            PathVersion++;
+            _slideSpeed = null;
             _tapPortal = tapPortal;
             _patrolApproach?.Clear();
             _retryPatrolAt = 0f;
@@ -1879,6 +1888,23 @@ namespace Pal3.Game.Actor.Controllers
             _currentPath.SetPath(wayPoints, movementMode, endOfPathAction, ignoreObstacle);
             SkipReachedLeadingWayPoints();
             PerformMovementAction(movementMode, specialAction);
+        }
+
+        internal int StartSlide(Vector3[] waypoints, float speed)
+        {
+            CancelMovement();
+            SetupPath(waypoints, MovementMode.Run, EndOfPathActionType.Idle, ignoreObstacle: true);
+            _slideSpeed = speed;
+            return PathVersion;
+        }
+
+        internal void StopSlide(int version)
+        {
+            if (version != PathVersion || !_slideSpeed.HasValue)
+                return;
+            CancelMovement();
+            if (_actor.IsActive)
+                _actionController.PerformAction(_actor.GetIdleAction());
         }
 
         internal void StartAuthoredPatrol()
@@ -1995,6 +2021,9 @@ namespace Pal3.Game.Actor.Controllers
 
         private void ReachingToEndOfPath(bool reachedDestination = true)
         {
+            if (!reachedDestination && _slideSpeed.HasValue)
+                PathVersion++;
+            _slideSpeed = null;
             _tapPortal = null;
             bool preservePoseAndFacing = _isMovingBackwards;
             _isMovingBackwards = false;

@@ -171,6 +171,7 @@ namespace Pal3.Core.DataReader.Bink
         private readonly Stream _stream;
         private readonly bool _leaveOpen;
         private readonly FrameIndexEntry[] _frames;
+        private readonly int _initialPacketSize;
         private byte[] _packetBuffer;
         private readonly BinkPacketSlice[] _audioSlices;
         private int _currentFrameIndex;
@@ -329,7 +330,8 @@ namespace Pal3.Core.DataReader.Bink
                 swapPlanes,
                 audioTracks);
 
-            _packetBuffer = new byte[Math.Max(4096, (int)largestFrameSize)];
+            // Battle preloads inspect the index without reading any packets.
+            _initialPacketSize = Math.Max(4096, (int)largestFrameSize);
             _audioSlices = new BinkPacketSlice[audioTrackCount];
             _currentFrameIndex = 0;
         }
@@ -359,9 +361,9 @@ namespace Pal3.Core.DataReader.Bink
 
             FrameIndexEntry entry = _frames[_currentFrameIndex];
             int frameSize = checked((int)entry.Size);
-            if (_packetBuffer.Length < frameSize)
+            if (_packetBuffer == null || _packetBuffer.Length < frameSize)
             {
-                _packetBuffer = new byte[frameSize];
+                _packetBuffer = new byte[Math.Max(_initialPacketSize, frameSize)];
             }
 
             if (_stream.Position != entry.Offset)

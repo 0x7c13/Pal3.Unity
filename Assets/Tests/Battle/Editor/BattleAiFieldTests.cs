@@ -312,6 +312,27 @@ namespace Pal3.BattleEditor.Tests
                 yield return new TestCaseData(vector);
         }
 
+        [TestCase(1, 0)]
+        [TestCase(0, 1)]
+        public void EnemyHealingIgnoresBothFieldModifiers(int enhancement, int weather)
+        {
+            var caster = new BattleParticipant { Side = BattleSide.Enemy, Level = 20 };
+            var target = new BattleParticipant { Side = BattleSide.Enemy };
+            var rules = new BattleEffectRules("PAL3A");
+            int normal = rules.MagicPower(101, caster, target, 1, new BattleRandom(1));
+            Assert.That(rules.MagicPower(101, caster, target, 1, new BattleRandom(1), enhancement, weather), Is.EqualTo(normal));
+            var ally = new BattleParticipant { Side = BattleSide.Ally, Level = 20, Slot = BattleSlot.Center };
+            foreach (var source in new[] { caster, ally })
+            {
+                int baseline = rules.MagicPower(101, source, ally, 1, new BattleRandom(1));
+                int adjusted = rules.MagicPower(101, source, ally, 1, new BattleRandom(1), enhancement, weather);
+                if (enhancement != 0)
+                    Assert.That(adjusted, Is.GreaterThan(baseline));
+                else
+                    Assert.That(adjusted, Is.LessThan(baseline));
+            }
+        }
+
         [TestCaseSource(nameof(NativeCases))]
         public void DynamicFiveSpiritPowerMatchesPublishedImage(string vector)
         {

@@ -92,6 +92,9 @@ namespace Pal3.Game.Actor.Controllers
         private float _opacity = 1f;
         private (string Path, ITexture2D Texture, bool HasAlphaChannel) _textureOverride;
         private WaitUntilCanceled _fadeWaiter;
+        private WaitUntilCanceled _emojiWaiter;
+        private IGameEntity _emoji;
+        private Coroutine _emojiRoutine;
         private Rigidbody _rigidbody;
 
         internal bool AllowsActorOverlap
@@ -483,6 +486,7 @@ namespace Pal3.Game.Actor.Controllers
         internal virtual void DeActivate()
         {
             DisposeCurrentAction();
+            ClearEmoji();
             _fadeWaiter?.CancelWait();
             _fadeWaiter = null;
             _opacity = 1f;
@@ -627,31 +631,43 @@ namespace Pal3.Game.Actor.Controllers
 
         protected virtual Vector3 GetEmojiAnchor() => new(0f, GetActorHeight(), 0f);
 
+        private void ClearEmoji()
+        {
+            if (_emojiRoutine != null)
+                StopCoroutine(_emojiRoutine);
+            _emojiRoutine = null;
+            _emojiWaiter?.CancelWait();
+            _emojiWaiter = null;
+            _emoji?.Destroy();
+            _emoji = null;
+        }
+
+        private void ShowEmoji(ActorEmojiType emojiType, bool waitForAnimation)
+        {
+            if (!_actor.IsActive || !ActorEmojiConstants.TextureInfo.ContainsKey(emojiType))
+                return;
+
+            ClearEmoji();
+            _emojiRoutine = StartCoroutine(ShowEmojiAnimationAsync(emojiType, waitForAnimation));
+        }
+
         private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
-            if (!_actor.IsActive)
-                yield break;
-
-            // For some reason, there are 12 emoji types exist in the game script,
-            // but only 11 sprite sheet in the data folder (PAL3A has 12 but PAL3 has 11).
-            if (!Enum.IsDefined(typeof(ActorEmojiType), emojiType))
-                yield break;
-
             ISprite[] sprites = _resourceProvider.GetEmojiSprites(emojiType);
 
             IGameEntity emojiGameEntity = GameEntityFactory.Create($"Emoji_{emojiType.ToString()}",
                 GameEntity, worldPositionStays: false);
+            _emoji = emojiGameEntity;
             emojiGameEntity.Transform.LocalScale = new Vector3(1.5f, 1.5f, 1.5f);
             emojiGameEntity.Transform.LocalPosition = GetEmojiAnchor();
 
             AnimatedBillboardRenderer billboardRenderer = emojiGameEntity.AddComponent<AnimatedBillboardRenderer>();
             billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS, followCameraPitch: true);
 
-            WaitUntilCanceled waiter = null;
             if (waitForAnimation)
             {
-                waiter = new WaitUntilCanceled();
-                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+                _emojiWaiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_emojiWaiter));
             }
 
 #if PAL3
@@ -664,9 +680,11 @@ namespace Pal3.Game.Actor.Controllers
 
             yield return billboardRenderer.PlayAnimationAsync(ActorEmojiConstants.AnimationLoopCountInfo[emojiType]);
 
-            billboardRenderer.Destroy();
-            emojiGameEntity.Destroy();
-            waiter?.CancelWait();
+            if (ReferenceEquals(_emoji, emojiGameEntity))
+            {
+                _emojiRoutine = null;
+                ClearEmoji();
+            }
         }
 
         public void Execute(ActorLoadActionCommand command)
@@ -790,12 +808,10 @@ namespace Pal3.Game.Actor.Controllers
             if (GetRigidBody() is { } rigidbody)
             {
                 rigidbody.isKinematic = _isKinematic;
-#if PAL3
                 // A contact deferred during a long cutscene needs a fresh physics
                 // update. Sleeping bodies do not receive OnCollisionStay.
                 if (!_isKinematic && rigidbody.IsSleeping())
                     rigidbody.WakeUp();
-#endif
             }
         }
 
@@ -803,7 +819,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId)
                 return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: true));
+            ShowEmoji((ActorEmojiType)command.EmojiId, waitForAnimation: true);
         }
 
 #if PAL3A
@@ -811,7 +827,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId)
                 return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: false));
+            ShowEmoji((ActorEmojiType)command.EmojiId, waitForAnimation: false);
         }
 #endif
     }
