@@ -113,7 +113,7 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private static ScenePackBundle ProbeBundle(string root, byte[] bytes, Action read = null)
+        private static ScenePackBundle ProbeBundle(string root, byte[] bytes, Action read = null, byte[] resource = null)
         {
             using var zip = new ZipArchive(new MemoryStream(bytes));
             using var reader = new StreamReader(zip.GetEntry("manifest.json").Open());
@@ -135,8 +135,38 @@ namespace Pal3.Game.Tests
             {
                 Assert.AreEqual(hash, key);
                 read?.Invoke();
-                return bytes;
+                return resource ?? bytes;
             }, TestCatalog);
+        }
+
+        [Test]
+        public void ScenePackColdRestoreChecksBuildHashBeforeDecodingAndPublishing()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                int calls = 0;
+                var handler = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) => calls++);
+                var catalog = new SceneCatalog(new[] { handler });
+                var bytes = ProbePackage("official");
+                var target = ScenePackTarget.FromDirectory("official");
+                var mismatch = ProbeBundle(root, bytes, resource: ProbePackage("official", 2));
+                var bad = new ScenePackStore(root, catalog, mismatch);
+                Assert.Throws<InvalidDataException>(() => bad.Read(target));
+                Assert.Zero(calls);
+                Assert.IsFalse(File.Exists(mismatch.PathFor(target.Id)));
+
+                var store = new ScenePackStore(root, catalog, ProbeBundle(root, bytes));
+                var restored = store.Read(target);
+                Assert.AreSame(restored, store.Read(target));
+                Assert.AreEqual(1, calls);
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(restored.InstalledPath));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
         }
 
         [Test]
@@ -580,6 +610,14 @@ namespace Pal3.Game.Tests
                     Assert.IsFalse(editable);
                 }
                 Assert.AreEqual(target.Id, store.Active().Single().Target.Id);
+                byte[] original = File.ReadAllBytes(store.ProfilePath);
+                using (File.Open(store.ProfilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    store.Uninstall(target);
+                    Assert.IsFalse(store.Exists(target));
+                }
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(store.ProfilePath));
+                Assert.IsEmpty(store.Active());
             }
             finally
             {

@@ -74,7 +74,7 @@ namespace Pal3.Game.Scene.Details
         internal string PathFor(string id) => Path.Combine(_cache, id, _hashes[id] + ScenePackTarget.Suffix);
 
         // Only called on the main thread. The preloader can read existing files but never uses Resources.
-        internal void Restore(string id)
+        internal byte[] ReadVerified(string id)
         {
             string hash = _hashes[id];
             byte[] bytes = _read(hash);
@@ -82,7 +82,7 @@ namespace Pal3.Game.Scene.Details
             {
                 throw new InvalidDataException("内置插件缺失或内容不符 " + id);
             }
-            ScenePackStore.WriteAtomic(PathFor(id), bytes);
+            return bytes;
         }
     }
 }

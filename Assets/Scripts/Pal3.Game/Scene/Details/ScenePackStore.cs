@@ -648,21 +648,27 @@ namespace Pal3.Game.Scene.Details
                 return cached.Pack;
             }
             ScenePack pack;
+            byte[] restored = null;
             try
             {
                 pack = ScenePack.ReadRevision(path, hash, _catalog, verified);
             }
             catch (Exception error) when (builtIn && !_preloading && error is IOException or InvalidDataException)
             {
-                // A missing or damaged cache is repaired only from the exact resource in this build.
-                _bundle.Restore(target.Id);
-                file.Refresh();
-                pack = ScenePack.ReadRevision(path, hash, _catalog);
-                CleanDirectory(Path.GetDirectoryName(path), hash);
+                // Decode the exact bytes verified against the build index. Avoid a second
+                // full read and hash on first use. Deferred entries are checked when opened.
+                restored = _bundle.ReadVerified(target.Id);
+                pack = ScenePack.Parse(restored, catalog: _catalog);
             }
             if (pack.Target.Id != target.Id)
             {
                 throw new InvalidDataException("安装位置与场景不匹配");
+            }
+            if (restored != null)
+            {
+                WriteAtomic(path, restored);
+                file.Refresh();
+                CleanDirectory(Path.GetDirectoryName(path), hash);
             }
             pack.InstalledPath = path;
             Remember(target.Id, hash, file, pack);
@@ -744,9 +750,9 @@ namespace Pal3.Game.Scene.Details
             {
                 update = EditProfile(target, true);
             }
-            catch (Exception error) when (error is InvalidDataException or Newtonsoft.Json.JsonException or DecoderFallbackException)
+            catch (Exception error) when (IsProfileReadError(error))
             {
-                Debug.LogWarning("保留无效的插件配置，请手动修正 " + error.Message);
+                Debug.LogWarning("已保留暂时无法读取的插件配置 " + error.Message);
             }
             Commit(write =>
             {
