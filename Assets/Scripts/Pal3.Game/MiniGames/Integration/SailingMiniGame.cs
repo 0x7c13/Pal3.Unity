@@ -27,6 +27,7 @@ namespace Pal3.Game.GameSystems.MiniGames
     using Engine.Services;
     using GamePlay;
     using Rendering.Renderer;
+    using Rendering.Water;
     using Scene;
     using Scene.SceneObjects;
     using Script;
@@ -62,6 +63,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         private readonly MiniGameRandom _random = new(Guid.NewGuid().GetHashCode());
         private SailingMap _navigation;
         private IGameEntity _ship;
+        private GameScene _wakeScene;
         private GameObject _hud;
         private RectTransform _hudRoot;
         private TextMeshProUGUI _status;
@@ -149,6 +151,8 @@ namespace Pal3.Game.GameSystems.MiniGames
                 renderer.Render(_resources.GetGameResourceFile<PolFile>(path),
                     _resources.CreateTextureResourceProvider(@"basedata.cpk\SubGame\Row\q17\q17\"), _resources.GetMaterialManager(), false);
                 _shipSize = renderer.GetRendererBounds().size;
+                _wakeScene = scene;
+                scene.WaterWake = new WaterWake(renderer.transform);
                 // Every native river section shares this upstream origin.
                 _position = new GameBoxVector3(80, 0, 528).ToUnityPosition();
                 if (scene.GetTilemap().TryGetTile(_position, 0, out NavTile tile))
@@ -276,7 +280,13 @@ namespace Pal3.Game.GameSystems.MiniGames
                 Motion = _motion,
             };
             SailingStepResult result = SailingSimulation.Step(ref motion, turn, _shipSize.x, _shipSize.z, 1, _navigation, _random);
+            // Ignore lateral bank corrections and vertical bobbing. Sample the actual
+            // horizontal travel so the foam follows the boat even while shifting gears.
+            Vector2 velocity = motion.Z > _position.z
+                ? new Vector2(motion.X - _position.x, motion.Z - _position.z) * 60f
+                : Vector2.zero;
             _position = new Vector3(motion.X, motion.Y, motion.Z);
+            scene.WaterWake.Advance(_position, velocity, 1f / 60f);
             if (_hp != motion.Health)
             {
                 _hp = motion.Health;
@@ -502,6 +512,11 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         private void ClearShip()
         {
+            if (_wakeScene != null)
+            {
+                _wakeScene.WaterWake = null;
+                _wakeScene = null;
+            }
             if (!_ship.IsNullOrDisposed())
             {
                 _ship.GetComponent<PolyModelRenderer>()?.Dispose();

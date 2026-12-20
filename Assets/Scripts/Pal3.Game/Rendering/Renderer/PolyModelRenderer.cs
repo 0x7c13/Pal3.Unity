@@ -21,6 +21,7 @@ namespace Pal3.Game.Rendering.Renderer
     using Material;
     using UnityEngine;
     using UnityEngine.Rendering;
+    using Water;
     using Color = Core.Primitives.Color;
 
     /// <summary>
@@ -54,7 +55,8 @@ namespace Pal3.Game.Rendering.Renderer
         private Color _tintColor;
         private bool _forceOpaqueWater;
         private PolModelMode _modelMode;
-        private List<(RenderModelOpacity materials, ITexture2D firstFrame)> _waterSurfaces;
+        private List<(RenderModelOpacity materials, ITexture2D firstFrame, WaterSurfaceCandidate candidate)> _waterSurfaces;
+        private List<WaterSurfaceCandidate> _waterCandidates;
         private UnityEngine.Coroutine _waterAnimation;
 
         private bool _suspended;
@@ -74,6 +76,7 @@ namespace Pal3.Game.Rendering.Renderer
         internal void SuspendSceneModel()
         {
             StopWaterAnimation();
+            UnregisterWaterCandidates();
             _suspended = true;
             foreach (StaticMeshRenderer renderer in _meshRenderers)
                 renderer.RetainMeshOnDisable = true;
@@ -88,6 +91,7 @@ namespace Pal3.Game.Rendering.Renderer
             foreach (StaticMeshRenderer renderer in _meshRenderers)
                 renderer.RetainMeshOnDisable = false;
             gameObject.SetActive(true);
+            RegisterWaterCandidates();
             if (_waterSurfaces != null)
                 _waterAnimation = StartCoroutine(AnimateWaterTextures());
         }
@@ -200,13 +204,15 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
+        internal bool IsFullyTransparent => _opacity == 0f;
+
         public void SetOpacity(float opacity)
         {
             _opacity = RenderModelOpacity.Normalize(opacity);
             foreach (RenderModelOpacity materials in _meshMaterials.Values)
                 materials.SetOpacity(_opacity);
             if (_waterSurfaces != null)
-                foreach (var (materials, _) in _waterSurfaces)
+                foreach (var (materials, _, _) in _waterSurfaces)
                     materials.SetOpacity(_opacity);
         }
 
@@ -335,6 +341,8 @@ namespace Pal3.Game.Rendering.Renderer
                 var bakedLightmap = lightmapIndex >= 0 ? textures[lightmapIndex] : default;
 
                 RenderModelOpacity materials;
+                ITexture2D lightweightWaterTexture = null;
+                int waterSurfaceIndex = -1;
                 if (_modelMode == PolModelMode.Game && _materialManager.NativeLighting == null && appearance?.UnlitBackground != true &&
                     mainTexture.name.StartsWith(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, StringComparison.OrdinalIgnoreCase))
                 {
@@ -343,7 +351,13 @@ namespace Pal3.Game.Rendering.Renderer
                         _tintColor, GameBoxBlendFlag.Opaque,
                         waterAlpha: _forceOpaqueWater ? null : mainTexture.texture.GetPixel(0, 0).a);
                     materials.SetOpacity(_opacity);
-                    (_waterSurfaces ??= new()).Add((materials, mainTexture.texture));
+                    _waterSurfaces ??= new();
+                    waterSurfaceIndex = _waterSurfaces.Count;
+                    _waterSurfaces.Add((materials, mainTexture.texture, null));
+                    if (_materialManager.UsesToonRendering)
+                    {
+                        lightweightWaterTexture = mainTexture.texture;
+                    }
                 }
                 else
                 {
@@ -411,7 +425,7 @@ namespace Pal3.Game.Rendering.Renderer
                     opaqueVertexAlpha: regular && blendFlag == GameBoxBlendFlag.Opaque);
                 if (!batchable)
                 {
-                    IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance);
+                    IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance, lightweightWaterTexture, waterSurfaceIndex);
 #if UNITY_EDITOR
                     MaterialInfoPresenter presenter = entity.AddComponent<MaterialInfoPresenter>();
                     presenter.blendFlag = blendFlag;
@@ -431,7 +445,7 @@ namespace Pal3.Game.Rendering.Renderer
             return id;
         }
 
-        private IGameEntity RenderGeometry(string name, PolMeshBatch geometry, RenderModelOpacity materials, Bounds? sourceBounds = null, PolSurfaceAppearance? appearance = null)
+        private IGameEntity RenderGeometry(string name, PolMeshBatch geometry, RenderModelOpacity materials, Bounds? sourceBounds = null, PolSurfaceAppearance? appearance = null, ITexture2D lightweightWaterTexture = null, int waterSurfaceIndex = -1)
         {
             IGameEntity entity = GameEntityFactory.Create(name, GameEntity, worldPositionStays: false);
             entity.IsStatic = _isStaticObject;
@@ -445,6 +459,27 @@ namespace Pal3.Game.Rendering.Renderer
             if (sourceBounds.HasValue)
                 mesh.bounds = sourceBounds.Value;
             materials.Bind(renderer, apply: false, vertexColors: geometry.Colors.Count > 0, environment: _isStaticObject);
+            if (lightweightWaterTexture != null &&
+                materials.Materials is { Length: > 0 } waterMaterials &&
+                waterMaterials[0].NativeObject is UnityEngine.Material originalWaterMaterial &&
+                WaterSurfaceCandidate.TryAnalyzeHorizontalGeometry(geometry.Positions, geometry.Triangles, out WaterGeometryAnalysis analysis))
+            {
+                var candidate = new WaterSurfaceCandidate(
+                    renderer.GetComponent<MeshRenderer>(),
+                    originalWaterMaterial,
+                    lightweightWaterTexture,
+                    analysis,
+                    _isStaticObject,
+                    _forceOpaqueWater);
+                (_waterCandidates ??= new()).Add(candidate);
+                if (waterSurfaceIndex >= 0 && _waterSurfaces != null && waterSurfaceIndex < _waterSurfaces.Count)
+                {
+                    var entry = _waterSurfaces[waterSurfaceIndex];
+                    _waterSurfaces[waterSurfaceIndex] = (entry.materials, entry.firstFrame, candidate);
+                }
+
+                WaterSurfaceRegistry.Shared.Register(candidate);
+            }
             if (appearance?.UnlitBackground == true)
             {
                 // Authored painted backgrounds remain independent of scene lights.
@@ -483,8 +518,13 @@ namespace Pal3.Game.Rendering.Renderer
             object delay = CoroutineYieldInstruction.WaitForGameSeconds(1 / ANIMATED_WATER_ANIMATION_FPS);
             while (true)
             {
-                foreach (var (materials, firstFrame) in _waterSurfaces)
+                foreach (var (materials, firstFrame, candidate) in _waterSurfaces)
                 {
+                    if (candidate is { IsUsingReflectionMaterial: true })
+                    {
+                        continue;
+                    }
+
                     materials.ChangeTexture(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, firstFrame);
                 }
                 yield return delay;
@@ -494,8 +534,13 @@ namespace Pal3.Game.Rendering.Renderer
                     ITexture2D frame = frames[i];
                     if (frame != null)
                     {
-                        foreach (var (materials, _) in _waterSurfaces)
+                        foreach (var (materials, _, candidate) in _waterSurfaces)
                         {
+                            if (candidate is { IsUsingReflectionMaterial: true })
+                            {
+                                continue;
+                            }
+
                             materials.ChangeTexture(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, frame);
                         }
                     }
@@ -514,10 +559,38 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
+        private void RegisterWaterCandidates()
+        {
+            if (_waterCandidates == null)
+            {
+                return;
+            }
+
+            foreach (WaterSurfaceCandidate candidate in _waterCandidates)
+            {
+                WaterSurfaceRegistry.Shared.Register(candidate);
+            }
+        }
+
+        private void UnregisterWaterCandidates()
+        {
+            if (_waterCandidates == null)
+            {
+                return;
+            }
+
+            foreach (WaterSurfaceCandidate candidate in _waterCandidates)
+            {
+                WaterSurfaceRegistry.Shared.Unregister(candidate);
+            }
+        }
+
         public void Dispose()
         {
             _suspended = false;
             StopWaterAnimation();
+            UnregisterWaterCandidates();
+            _waterCandidates = null;
 
             foreach (StaticMeshRenderer meshRenderer in _meshRenderers)
             {
@@ -546,7 +619,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             if (_waterSurfaces != null)
             {
-                foreach (var (materials, _) in _waterSurfaces)
+                foreach (var (materials, _, _) in _waterSurfaces)
                 {
                     materials.Dispose();
                 }

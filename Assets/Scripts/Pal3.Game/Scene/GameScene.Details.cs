@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene
     using System.Collections.Generic;
     using System.Linq;
     using Details;
+    using Rendering.Water;
     using UnityEngine;
 
     public sealed partial class GameScene
@@ -66,6 +67,7 @@ namespace Pal3.Game.Scene
             {
                 DetailLayer.Retire();
                 DetailLayer = null;
+                NotifyWaterSceneGeometryChanged();
             }
         }
 
@@ -118,6 +120,7 @@ namespace Pal3.Game.Scene
                 if (DetailLayer.gameObject.activeSelf != active)
                 {
                     DetailLayer.gameObject.SetActive(active);
+                    NotifyWaterSceneGeometryChanged();
                 }
                 return;
             }
@@ -180,6 +183,7 @@ namespace Pal3.Game.Scene
                 BuildDetails(plan);
                 _showDetails = true;
                 _appliedRevisions = preview == null ? plan.MatchedRevisions : null;
+                NotifyWaterSceneGeometryChanged();
             }
             else
             {
@@ -189,6 +193,14 @@ namespace Pal3.Game.Scene
             IsDetailPreview = preview != null;
 #endif
             return plan;
+        }
+
+        private void NotifyWaterSceneGeometryChanged()
+        {
+            if (_lightingCamera != null && _lightingCamera.TryGetComponent(out WaterReflectionController water))
+            {
+                water.NotifySceneGeometryChanged();
+            }
         }
 
         partial void BuildDetails(ScenePackPlan plan);
