@@ -35,14 +35,13 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
-        public IEnumerator UpscalingCoordinatesLiveBloomAndStoryFiltersWithRenderedCameraData()
+        public IEnumerator UpscalingCoordinatesStoryFiltersWithRenderedCameraData()
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
             var rendering = Get<RenderingSettingsManager>();
             var effects = Get<Effect.PostProcessing.PostProcessManager>();
             var previousMethod = settings.Upscaling;
-            bool previousBloom = settings.BloomEnabled;
             int previousEffect = effects.GetCurrentAppliedEffectMode();
             var camera = UnityEngine.Camera.main;
             var previousTarget = camera.targetTexture;
@@ -56,18 +55,17 @@ namespace Pal3.Game.Tests
                     if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                         continue;
                     settings.Upscaling = method;
-                    foreach (var state in new[] { (Bloom: false, Filter: -1), (Bloom: true, Filter: -1),
-                        (Bloom: false, Filter: 1), (Bloom: false, Filter: -1) })
+                    foreach (int filter in new[] { -1, 1, -1 })
                     {
-                        settings.BloomEnabled = state.Bloom;
-                        Pal3.Instance.Execute(new EffectSetScreenEffectCommand(state.Filter));
+                        Pal3.Instance.Execute(new EffectSetScreenEffectCommand(filter));
                         yield return null;
                         yield return null;
-                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || state.Bloom || state.Filter == 1;
+                        Assert.That(camera.allowHDR, Is.False, method + " main camera HDR");
+                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || filter == 1;
                         Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.EqualTo(expected), method + " live camera flag");
                         Assert.That((bool)Field(rendering.Upscaling, "_postProcessingObserved"), Is.EqualTo(expected), method + " submitted camera data");
                         Assert.That(rendering.Upscaling.Status(), Does.Contain("→"), method.ToString());
-                        Debug.Log($"[UpscalingQA] Post {method} bloom={state.Bloom} filter={state.Filter} submitted={expected}");
+                        Debug.Log($"[UpscalingQA] Post {method} filter={filter} submitted={expected}");
                     }
                 }
             }
@@ -76,7 +74,6 @@ namespace Pal3.Game.Tests
                 camera.targetTexture = previousTarget;
                 UnityEngine.Object.Destroy(target);
                 settings.Upscaling = previousMethod;
-                settings.BloomEnabled = previousBloom;
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(previousEffect));
             }
         }
@@ -681,11 +678,11 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
                 AssertVisibleControlsFit(View(), "视觉效果");
                 yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
-                string[] effects = { "环境光遮蔽", "高级水面", "火光投影", "泛光" };
+                string[] effects = { "环境光遮蔽", "高级水面", "火光投影" };
                 bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
                     .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
                 Assert.That(effects.All(HasEffect), Is.True);
-                Assert.That(HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
+                Assert.That(HasEffect("泛光") || HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
                 yield return Activate(ButtonFor("画面效果：增强版"), "pad");
                 Assert.That(settings.ToonRendering, Is.False);
                 Assert.That(effects.Any(HasEffect), Is.False);
@@ -701,6 +698,7 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Selectables.OfType<Slider>().Count(), Is.EqualTo(2));
                 yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Audio");
                 yield return Activate(ButtonFor("数据与存档"), "mouse");
+                yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Data");
                 yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
                 View().Back();
                 yield return null;

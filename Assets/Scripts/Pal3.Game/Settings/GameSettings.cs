@@ -141,7 +141,6 @@ namespace Pal3.Game.Settings
 
             RegisterVisualOption(nameof(ToonContactShadows), "环境光遮蔽", enabled => ToonContactShadows = enabled);
             RegisterVisualOption(nameof(ToonWaterReflection), "高级水面", enabled => ToonWaterReflection = enabled);
-            RegisterVisualOption(nameof(BloomEnabled), "泛光", enabled => BloomEnabled = enabled);
             RegisterVisualOption(nameof(ToonFireShadows), "火光投影", enabled => ToonFireShadows = enabled);
 
             RegisterVisualOption(nameof(ToonEnvironmentContrast), "环境明暗对比", enabled => ToonEnvironmentContrast = enabled);
@@ -296,7 +295,6 @@ namespace Pal3.Game.Settings
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
             ToonWaterReflection = !SettingsStore.TryGet(nameof(ToonWaterReflection), out bool toonWaterReflection) || toonWaterReflection;
-            LoadBloomSetting(defaultEnabled: true);
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
                 ? fireShadows : true;
 

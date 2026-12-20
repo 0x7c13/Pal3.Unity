@@ -357,7 +357,7 @@ namespace Pal3.Game
             Func<Texture2D> snowTextureSource = null;
 #endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings, snowTextureSource)
+                new PostProcessManager(postProcessProfile, mainCamera, snowTextureSource)
             );
 
             // Bind after post-processing has installed the camera's distortion component.

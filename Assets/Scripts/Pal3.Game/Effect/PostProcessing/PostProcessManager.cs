@@ -14,7 +14,6 @@ namespace Pal3.Game.Effect.PostProcessing
     using Engine.Services;
     using Rendering.ScreenEffects;
     using Scene;
-    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -29,8 +28,7 @@ namespace Pal3.Game.Effect.PostProcessing
         ICommandExecutor<ScenePostLoadingNotification>,
 #endif
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
-        ICommandExecutor<ResetGameStateCommand>,
-        ICommandExecutor<SettingChangedNotification>
+        ICommandExecutor<ResetGameStateCommand>
     {
         private readonly Camera _camera;
         private readonly GameObject _rain;
@@ -51,7 +49,6 @@ namespace Pal3.Game.Effect.PostProcessing
         internal bool IsRainPresentationSuspended => IsRainSuspended();
 
         private readonly UniversalAdditionalCameraData _cameraData;
-        private readonly GameSettings _settings;
         private readonly VolumeFrameworkUpdateMode _originalVolumeUpdateMode;
         private readonly VolumeStack _originalVolumeStack;
         private readonly bool _originalPostProcessing;
@@ -60,7 +57,6 @@ namespace Pal3.Game.Effect.PostProcessing
         private readonly bool _originalScreenEffectsEnabled;
         private readonly bool _originalDistortion;
         private readonly bool _originalSnow;
-        private readonly Bloom _bloom;
         private readonly ColorAdjustments _colorGrading;
         private readonly Vignette _vignette;
         private VolumeStack _volumeStack;
@@ -69,15 +65,13 @@ namespace Pal3.Game.Effect.PostProcessing
         private int _currentAppliedEffectMode = -1;
         private bool _disposed;
 
-        public PostProcessManager(VolumeProfile profile, Camera camera, GameSettings settings,
+        public PostProcessManager(VolumeProfile profile, Camera camera,
             Func<Texture2D> snowTextureSource = null)
         {
             if (profile == null)
                 throw new ArgumentNullException(nameof(profile));
             if (camera == null)
                 throw new ArgumentNullException(nameof(camera));
-            if (settings == null)
-                throw new ArgumentNullException(nameof(settings));
             camera.TryGetComponent(out Pal3ScreenEffects existingEffects);
 #if PAL3
             if (snowTextureSource == null)
@@ -90,7 +84,6 @@ namespace Pal3.Game.Effect.PostProcessing
                 throw new InvalidOperationException("This camera already has an underwater presentation owner.");
 #endif
             _camera = camera;
-            _settings = settings;
             _cameraData = camera.GetUniversalAdditionalCameraData();
             _originalVolumeUpdateMode = camera.GetVolumeFrameworkUpdateMode();
             _originalVolumeStack = _cameraData.volumeStack;
@@ -133,7 +126,6 @@ namespace Pal3.Game.Effect.PostProcessing
                 {
                     _sceneManager.OverworldBattleSuspensionChanged += OnOverworldBattleSuspensionChanged;
                 }
-                profile.TryGet(out _bloom);
                 profile.TryGet(out _colorGrading);
                 profile.TryGet(out _vignette);
 
@@ -142,7 +134,8 @@ namespace Pal3.Game.Effect.PostProcessing
                 _screenEffects.NativeUnderwater = _underwaterEffect;
                 _screenEffects.enabled = true;
 #endif
-                UpdateBloom();
+                _camera.allowHDR = false;
+                UpdateCameraPostProcessing();
                 RenderPipelineManager.beginCameraRendering += RefreshVolumeStack;
                 CommandExecutorRegistry<ICommand>.Instance.Register(this);
             }
@@ -171,21 +164,7 @@ namespace Pal3.Game.Effect.PostProcessing
         }
 #endif
 
-        internal bool RequiresPostProcessing => BloomEnabled || _gradingEnabled;
-
-        private bool BloomEnabled => _bloom != null && _settings.EnhancedGraphicsActive && _settings.BloomEnabled;
-
-        private void UpdateBloom()
-        {
-            _camera.allowHDR = BloomEnabled;
-            _volumeDirty = true;
-            UpdateCameraPostProcessing();
-        }
-
-        public void Execute(SettingChangedNotification command)
-        {
-            if (command.SettingName == nameof(GameSettings.BloomEnabled)) UpdateBloom();
-        }
+        internal bool RequiresPostProcessing => _gradingEnabled;
 
         private void UpdateCameraPostProcessing()
         {
@@ -205,7 +184,6 @@ namespace Pal3.Game.Effect.PostProcessing
             camera.SetVolumeFrameworkUpdateMode(VolumeFrameworkUpdateMode.ViaScripting);
             manager.Update(_volumeStack, null, 0);
 
-            if (BloomEnabled) _bloom.Override(_volumeStack.GetComponent<Bloom>(), 1f);
             if (_gradingEnabled)
             {
                 _colorGrading?.Override(_volumeStack.GetComponent<ColorAdjustments>(), 1f);

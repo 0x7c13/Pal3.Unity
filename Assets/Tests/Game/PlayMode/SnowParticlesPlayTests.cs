@@ -24,7 +24,6 @@ namespace Pal3.Game.Tests
     using Newtonsoft.Json;
     using NUnit.Framework;
     using Rendering.ScreenEffects;
-    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -301,8 +300,6 @@ namespace Pal3.Game.Tests
             AssertMuted();
             GameTimeProvider.Instance.PauseRequested = () => true;
             using var fixture = new SnowFixture();
-            using var settings = new GameSettings(new InMemoryKeyValueStore());
-            settings.BloomEnabled = false;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
             fixture.ReleaseDirectOwner();
             fixture.Owner.Snow = true;
@@ -311,7 +308,7 @@ namespace Pal3.Game.Tests
             PostProcessManager manager = null;
             try
             {
-                manager = new PostProcessManager(profile, fixture.Camera, settings, () => fixture.Resources.Texture("effect\\snow.tga"));
+                manager = new PostProcessManager(profile, fixture.Camera, () => fixture.Resources.Texture("effect\\snow.tga"));
                 SnowRenderer snow = fixture.Owner.ParticleSnow;
                 manager.Execute(new EffectShowSnowCommand(1));
                 yield return TwoFrames();
@@ -345,7 +342,7 @@ namespace Pal3.Game.Tests
                 var updateMode = fixture.Camera.GetVolumeFrameworkUpdateMode();
                 string beforeDuplicate = Snapshot(snow);
                 bool hdr = fixture.Camera.allowHDR, enabled = fixture.Owner.enabled;
-                Assert.Throws<InvalidOperationException>(() => new PostProcessManager(profile, fixture.Camera, settings, () => fixture.Resources.Texture("effect\\snow.tga")));
+                Assert.Throws<InvalidOperationException>(() => new PostProcessManager(profile, fixture.Camera, () => fixture.Resources.Texture("effect\\snow.tga")));
                 Assert.That(fixture.Camera.transform.childCount, Is.EqualTo(childCount));
                 Assert.That(fixture.Owner.ParticleSnow, Is.SameAs(snow));
                 Assert.That(cameraData.volumeStack, Is.SameAs(stack));
