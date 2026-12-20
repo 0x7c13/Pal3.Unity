@@ -23,6 +23,7 @@
     },
     {
       "required": ["items"],
+      "not": {"required": ["formatVersion"]},
       "properties": {"items": {"type": "array", "items": {
         "type": "object", "required": ["id", "version", "games", "url"],
         "anyOf": [{"required": ["title"]}, {"required": ["name"]}],
@@ -32,6 +33,7 @@
     },
     {
       "required": ["game", "packs"],
+      "not": {"required": ["formatVersion"]},
       "properties": {
         "game": {"$ref": "#/$defs/game"},
         "packs": {"type": "array", "items": {
@@ -57,7 +59,7 @@
       "name": {"$ref": "#/$defs/title"},
       "title": {"$ref": "#/$defs/title"},
       "description": {"$ref": "#/$defs/line", "maxLength": 240},
-      "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$"},
+      "version": {"type": "string", "pattern": "^(0|[1-9][0-9]{0,9})[.](0|[1-9][0-9]{0,9})[.](0|[1-9][0-9]{0,9})$"},
       "games": {"$ref": "#/$defs/ids", "minItems": 1}
     }},
     "entry": {
@@ -65,7 +67,7 @@
       "properties": {
         "target": {"type": "string", "pattern": "^[a-z][a-z0-9.-]*:/.+"},
         "mode": {"enum": ["replace", "merge", "add", "disable"]},
-        "source": {"$ref": "#/$defs/text"}, "value": {"type": "object"},
+        "source": {"$ref": "#/$defs/text", "pattern": "\\S", "not": {"const": "manifest.json"}}, "value": {"type": "object"},
         "scope": {
           "type": "object", "minProperties": 1, "additionalProperties": false,
           "properties": {"include": {"$ref": "#/$defs/filters"}, "exclude": {"$ref": "#/$defs/filters"}}

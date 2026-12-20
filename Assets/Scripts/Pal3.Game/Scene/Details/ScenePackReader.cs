@@ -124,7 +124,8 @@ namespace Pal3.Game.Scene.Details
             }).ToArray();
         }
 
-        internal static ScenePack Parse(byte[] bytes, string extension = ScenePackTarget.Suffix, SceneCatalog catalog = null, Action<ScenePackTarget> checkTarget = null)
+        internal static ScenePack Parse(byte[] bytes, string extension = ScenePackTarget.Suffix, SceneCatalog catalog = null,
+            Action<ScenePackTarget> checkTarget = null, bool preview = true)
         {
             if (!string.Equals(extension, ScenePackTarget.Suffix, StringComparison.OrdinalIgnoreCase))
             {
@@ -135,20 +136,22 @@ namespace Pal3.Game.Scene.Details
                 throw new InvalidDataException("场景包超过 64 MiB");
             }
             using var stream = new MemoryStream(bytes, false);
-            return ParseArchive(stream, catalog ?? Catalog, checkTarget);
+            var pack = ParseArchive(stream, catalog ?? Catalog, checkTarget);
+            if (preview && pack.HasSceneFiles)
+            {
+                // The caller can reuse its buffer. Keep a private snapshot only for in-memory previews.
+                pack._previewArchive = (byte[])bytes.Clone();
+            }
+            return pack;
         }
 
         // Hash and decode on the same handle. Large baked tables stay on disk until a scene requests them.
-        internal static ScenePack ReadRevision(string path, string hash, SceneCatalog catalog, ScenePack verified = null)
+        internal static ScenePack ReadRevision(string path, string hash, SceneCatalog catalog)
         {
             using var stream = OpenSnapshot(path);
             if (FileDigest(stream) != hash)
             {
                 throw new InvalidDataException("已安装的增强包校验失败");
-            }
-            if (verified != null)
-            {
-                return verified;
             }
             stream.Position = 0;
             return ParseArchive(stream, catalog);

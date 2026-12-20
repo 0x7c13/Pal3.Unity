@@ -52,6 +52,7 @@ namespace Pal3.Game.Scene.Details
         internal bool HasSceneFiles => _sceneFiles.Count > 0;
 
         internal string InstalledPath;
+        private byte[] _previewArchive;
 
         private static readonly UTF8Encoding Utf8 = new(false, true);
         internal readonly ScenePackTarget Target;
@@ -116,21 +117,22 @@ namespace Pal3.Game.Scene.Details
             new(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
 
         // A single scene build shares archive handles across layers. It owns the returned
-        // bytes and disposes this reader at the end of the build. No payload is kept by the pack.
+        // bytes and disposes this reader at the end of the build. Only previews retain ZIP bytes.
         internal sealed class SceneFiles : IDisposable
         {
-            private readonly Dictionary<string, ZipArchive> _archives = new(StringComparer.Ordinal);
+            private readonly Dictionary<ScenePack, ZipArchive> _archives = new();
 
             internal byte[] Read(ScenePack pack, string name, int limit)
             {
-                string path = pack.InstalledPath;
-                if (string.IsNullOrEmpty(path) || !pack._sceneFiles.TryGetValue(name, out string hash))
+                if (!pack._sceneFiles.TryGetValue(name, out string hash))
                 {
                     return null;
                 }
-                if (!_archives.TryGetValue(path, out var archive))
+                if (!_archives.TryGetValue(pack, out var archive))
                 {
-                    var stream = OpenSnapshot(path);
+                    Stream stream = pack._previewArchive != null
+                        ? new MemoryStream(pack._previewArchive, writable: false)
+                        : OpenSnapshot(pack.InstalledPath);
                     try
                     {
                         archive = new ZipArchive(stream, ZipArchiveMode.Read);
@@ -140,7 +142,7 @@ namespace Pal3.Game.Scene.Details
                         stream.Dispose();
                         throw;
                     }
-                    _archives.Add(path, archive);
+                    _archives.Add(pack, archive);
                 }
                 var entry = archive.GetEntry(name);
                 if (entry == null || entry.Length > Math.Min(limit, SceneFileLimit))

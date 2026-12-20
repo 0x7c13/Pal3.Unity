@@ -293,7 +293,14 @@ namespace Pal3.Game.Tests
                 yield return new UnityEngine.WaitUntil(() => pending.IsCompleted);
                 pending.GetAwaiter().GetResult();
                 Assert.AreEqual(6, store.Installed().Count);
+                ButtonFor("安装").onClick.Invoke();
+                ButtonFor("返回").onClick.Invoke();
+                Assert.AreEqual(6, store.Installed().Count);
+                var retry = (Task)Call(menu, "ConfirmScenePackAsync", path);
+                yield return new UnityEngine.WaitUntil(() => retry.IsCompleted);
+                retry.GetAwaiter().GetResult();
                 yield return Activate(ButtonFor("安装"), "pad");
+                yield return new UnityEngine.WaitUntil(() => store.Installed().Count == 7);
                 Assert.AreEqual("import", store.Installed().Last().Target.Id);
                 ScenePackStore.Current = empty;
                 Call(menu, "ShowNativeSettings");
@@ -667,6 +674,19 @@ namespace Pal3.Game.Tests
             try
             {
                 var store = new ScenePackStore(root, TestCatalog);
+                byte[] snapshot = Package("tiles/");
+                var preview = ScenePack.Parse(snapshot, catalog: TestCatalog);
+                Array.Clear(snapshot, 0, snapshot.Length);
+                using (var reader = new ScenePack.SceneFiles())
+                {
+                    var active = store.Active(preview).Single();
+                    Assert.IsNull(active.InstalledPath);
+                    Assert.Throws<InvalidDataException>(() => reader.Read(active, path, 16));
+                    CollectionAssert.AreEqual(bytes, reader.Read(active, path, bytes.Length));
+                    var invalid = ScenePack.Parse(Package(path, corrupt: true), catalog: TestCatalog);
+                    Assert.Throws<InvalidDataException>(() => reader.Read(invalid, path, bytes.Length));
+                    Assert.IsEmpty(store.Installed());
+                }
                 var pack = store.Install(Package("tiles/"));
                 Assert.Less(pack.ContentBytes, 1024);
                 using var files = new ScenePack.SceneFiles();
@@ -792,6 +812,76 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ScenePackStagingCanBeDiscardedWithoutPublishingOrNotifying()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new ScenePackStore(root, TestCatalog);
+                var current = store.Install(ProbePackage("staged"));
+                byte[] profile = File.ReadAllBytes(store.ProfilePath);
+                int changes = 0;
+                store.Changed += () => changes++;
+                var pending = store.PrepareImport(ProbePackage("staged", 2), ScenePackTarget.Suffix);
+                string[] Temps() => Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories);
+                using (Task.Run(pending.Stage).GetAwaiter().GetResult())
+                {
+                    Assert.AreEqual(1, Temps().Length);
+                    Assert.AreSame(current, store.Read(current.Target));
+                }
+                Assert.IsEmpty(Temps());
+                using (var changed = pending.Stage())
+                {
+                    File.Delete(Temps().Single());
+                    Assert.Throws<InvalidDataException>(() => changed.Apply());
+                }
+                Assert.Zero(changes);
+                CollectionAssert.AreEqual(profile, File.ReadAllBytes(store.ProfilePath));
+                using (var accepted = pending.Stage())
+                {
+                    var installed = accepted.Apply();
+                    Assert.AreSame(installed, store.Read(current.Target));
+                    Assert.Throws<ObjectDisposedException>(() => accepted.Apply());
+                }
+                Assert.AreEqual(1, changes);
+                Assert.IsEmpty(Temps());
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
+        public void ScenePackDisabledSummaryTracksRevisionAndFileChanges()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var writer = new ScenePackStore(root, TestCatalog);
+                var pack = writer.Install(ProbePackage("summary"));
+                writer.SetEnabled(pack.Target, false);
+                var store = new ScenePackStore(root, TestCatalog);
+                var first = store.Inspect(pack.Target);
+                Assert.AreSame(first.Version, store.Inspect(pack.Target).Version);
+                File.SetLastWriteTimeUtc(pack.InstalledPath, DateTime.UtcNow.AddMinutes(-2));
+                Assert.AreNotSame(first.Version, store.Inspect(pack.Target).Version);
+                var next = writer.Install(ProbePackage("summary", 2));
+                var changed = store.Inspect(pack.Target);
+                Assert.AreEqual(2, changed.Version.Build);
+                store.TrimCache();
+                Assert.AreNotSame(changed.Version, store.Inspect(pack.Target).Version);
+                File.WriteAllBytes(next.InstalledPath, new byte[] { 0 });
+                Assert.Throws<InvalidDataException>(() => store.Inspect(pack.Target));
+                Assert.IsEmpty(store.Active());
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [Test]
         public void ScenePackPlatformReplacesOneFileWithoutVersionOrdering()
         {
             byte[] Pack(int version, string target)
@@ -820,7 +910,7 @@ namespace Pal3.Game.Tests
                 var candidate = Pack(2, "probe");
                 var pending = store.PrepareImport(candidate, ScenePackTarget.Suffix);
                 candidate[0] ^= 1;
-                Assert.Throws<InvalidDataException>(() => pending.Apply());
+                Assert.Throws<InvalidDataException>(() => pending.Stage());
                 Assert.AreSame(v1, store.Read(v1.Target));
                 var reader = new ScenePackStore(root, TestCatalog);
                 reader.PreloadAsync(default).GetAwaiter().GetResult();
@@ -828,10 +918,16 @@ namespace Pal3.Game.Tests
                 var pendingLoad = new ScenePackStore(root, TestCatalog);
                 pendingLoad.PreloadAsync(default).GetAwaiter().GetResult();
                 var update = store.PrepareImport(Pack(2, "probe"), ScenePackTarget.Suffix);
-                update.Apply();
+                using (var staged = update.Stage())
+                {
+                    staged.Apply();
+                }
                 Assert.AreEqual(2, pendingLoad.Read(v1.Target).Version.Build);
                 Assert.AreEqual(2, reader.Read(v1.Target).Version.Build);
-                update.Apply();
+                using (var staged = update.Stage())
+                {
+                    staged.Apply();
+                }
                 Assert.Throws<NotSupportedException>(() => store.Install(Pack(3, "unknown")));
                 Assert.AreEqual(2, store.Read(v1.Target).Version.Build);
                 var directory = Path.Combine(root, "ScenePacks", Constants.GameConstants.AppName, v1.Target.Id);

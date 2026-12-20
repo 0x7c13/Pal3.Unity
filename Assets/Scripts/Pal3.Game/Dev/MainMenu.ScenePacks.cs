@@ -158,7 +158,9 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private async Task ConfirmScenePackAsync(string path)
+        private Task ConfirmScenePackAsync(string path) => RunPackImportAsync(path, null);
+
+        private async Task RunPackImportAsync(string path, Func<ScenePackStore.StagedImport> stage)
         {
             var store = ScenePackStore.Current;
             Action<bool> release = null;
@@ -176,11 +178,27 @@ namespace Pal3.Game.Dev
                     ShowNativeSettingsPage();
                 }
             };
-            ShowOriginalImportLoadingDialog("导入插件", "正在读取并检查插件……", () => release(true));
+            string status = stage == null ? "正在读取并检查插件……" : "正在写入并校验插件……";
+            ShowOriginalImportLoadingDialog("导入插件", status, () => release(true));
             _releaseOriginalSaveReadMenu = release;
             _cancelOriginalDocuments = () => release(false);
             try
             {
+                if (stage != null)
+                {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                    using var staged = stage();
+#else
+                    using var staged = await Task.Run(stage);
+#endif
+                    if (OwnsMenu())
+                    {
+                        staged.Apply();
+                        ShowNativeSettingsPage();
+                    }
+                    return;
+                }
+
                 string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
 #if UNITY_ANDROID && !UNITY_EDITOR
                 // Android's document provider uses Unity's Java bridge on the main thread.
@@ -203,7 +221,7 @@ namespace Pal3.Game.Dev
                 string action = replace ? "替换" : "安装";
                 string note = replace ? "原包将被覆盖，不保留旧版。" : "";
                 NativeConfirm($"{action} {pack.Title}（{pack.Version}）？\n{pack.Target.Id}\n{note}", action, ShowNativeSettingsPage,
-                    () => ChangePack(pack.Apply));
+                    () => _ = RunPackImportAsync(path, pack.Stage));
             }
             catch (Exception error)
             {

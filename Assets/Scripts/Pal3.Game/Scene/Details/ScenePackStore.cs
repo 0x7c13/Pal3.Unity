@@ -61,6 +61,7 @@ namespace Pal3.Game.Scene.Details
             _underPressure = true;
             _preload = null;
             _loaded.Clear();
+            _summaries.Clear();
             _recency.Clear();
             _cacheBytes = 0;
             CacheBudget = 16 * 1024 * 1024;
@@ -338,7 +339,7 @@ namespace Pal3.Game.Scene.Details
             Commit(write => write(ProfilePath, ProfileBytes(doc)));
         }
 
-        private delegate void WriteFile(string path, byte[] bytes);
+        private delegate void WriteFile(string path, byte[] bytes, string staged = null);
 
         // A single host operation. Temporary files exist only until the live scene accepts the change.
         private void Commit(Action<WriteFile> change, ScenePackTarget changed = null)
@@ -348,10 +349,14 @@ namespace Pal3.Game.Scene.Details
                 throw new InvalidOperationException("不能在应用插件时再次修改配置");
             }
             var writes = new Stack<(string Path, string Original)>();
-            void Write(string path, byte[] bytes)
+            void Write(string path, byte[] bytes, string staged = null)
             {
                 string original = File.Exists(path) ? path + "." + Guid.NewGuid().ToString("N") + ".tmp" : null;
-                if (bytes != null)
+                if (staged != null)
+                {
+                    Publish(staged, path, original);
+                }
+                else if (bytes != null)
                 {
                     WriteAtomic(path, bytes, original);
                 }
@@ -550,25 +555,42 @@ namespace Pal3.Game.Scene.Details
 
         internal bool Exists(ScenePackTarget target) => IsBuiltIn(target) || File.Exists(Index(target));
 
-        internal static void WriteAtomic(string path, byte[] data, string backup = null)
+        private static string WriteTemporary(string path, byte[] data)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path)));
             string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    file.Write(data, 0, data.Length);
-                    file.Flush(true);
-                }
-                if (File.Exists(path))
-                {
-                    File.Replace(temp, path, backup);
-                }
-                else
-                {
-                    File.Move(temp, path);
-                }
+                using var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                file.Write(data, 0, data.Length);
+                file.Flush(true);
+                return temp;
+            }
+            catch
+            {
+                DeleteUnused(temp);
+                throw;
+            }
+        }
+
+        private static void Publish(string temp, string path, string backup)
+        {
+            if (File.Exists(path))
+            {
+                File.Replace(temp, path, backup);
+            }
+            else
+            {
+                File.Move(temp, path);
+            }
+        }
+
+        internal static void WriteAtomic(string path, byte[] data, string backup = null)
+        {
+            string temp = WriteTemporary(path, data);
+            try
+            {
+                Publish(temp, path, backup);
             }
             finally
             {
@@ -604,6 +626,7 @@ namespace Pal3.Game.Scene.Details
         }
 
         private readonly Dictionary<string, (string Hash, DateTime Stamp, long Length, ScenePack Pack, LinkedListNode<string> Node)> _loaded = new();
+        private readonly Dictionary<string, (string Hash, DateTime Stamp, long Length, ScenePack.Info Info)> _summaries = new();
         private readonly LinkedList<string> _recency = new();
         private int _cacheBytes;
 
@@ -611,6 +634,7 @@ namespace Pal3.Game.Scene.Details
 
         private void Forget(string id)
         {
+            _summaries.Remove(id);
             if (_loaded.Remove(id, out var entry))
             {
                 _cacheBytes -= Charge(entry.Pack);
@@ -634,13 +658,13 @@ namespace Pal3.Game.Scene.Details
             _cacheBytes += bytes;
         }
 
-        private ScenePack Load(ScenePackTarget target, string hash, ScenePack verified = null)
+        private ScenePack Load(ScenePackTarget target, string hash)
         {
             bool builtIn = IsBuiltIn(target);
             var path = builtIn ? _bundle.PathFor(target.Id) : PackagePath(target, hash);
             var file = new FileInfo(path);
             CollectPreload();
-            if (verified == null && _loaded.TryGetValue(target.Id, out var cached) &&
+            if (_loaded.TryGetValue(target.Id, out var cached) &&
                 cached.Hash == hash && file.Exists && file.LastWriteTimeUtc == cached.Stamp && file.Length == cached.Length)
             {
                 _recency.Remove(cached.Node);
@@ -651,14 +675,14 @@ namespace Pal3.Game.Scene.Details
             byte[] restored = null;
             try
             {
-                pack = ScenePack.ReadRevision(path, hash, _catalog, verified);
+                pack = ScenePack.ReadRevision(path, hash, _catalog);
             }
             catch (Exception error) when (builtIn && !_preloading && error is IOException or InvalidDataException)
             {
                 // Decode the exact bytes verified against the build index. Avoid a second
                 // full read and hash on first use. Deferred entries are checked when opened.
                 restored = _bundle.ReadVerified(target.Id);
-                pack = ScenePack.Parse(restored, catalog: _catalog);
+                pack = ScenePack.Parse(restored, catalog: _catalog, preview: false);
             }
             if (pack.Target.Id != target.Id)
             {
@@ -698,31 +722,96 @@ namespace Pal3.Game.Scene.Details
             {
                 return _bundle.Inspect(target.Id);
             }
-            return ScenePack.Inspect(PackagePath(target, hash), target.Id, _catalog);
-        }
-
-        internal (ScenePackTarget Target, string Title, Version Version, Action Apply) PrepareImport(byte[] bytes, string extension)
-        {
-            var pack = ParseUserPack(bytes, extension);
-            string hash = ScenePack.Digest(bytes);
-            return (pack.Target, pack.Rules.title, pack.Version, () =>
+            var revision = new FileInfo(PackagePath(target, hash));
+            if (_summaries.TryGetValue(target.Id, out var summary) && summary.Hash == hash &&
+                revision.Exists && revision.LastWriteTimeUtc == summary.Stamp && revision.Length == summary.Length)
             {
-                if (ScenePack.Digest(bytes) != hash)
-                {
-                    throw new InvalidDataException("待安装的增强包已改变");
-                }
-                InstallParsed(bytes, pack, hash);
+                return summary.Info;
             }
-            );
+            // Keep the menu independent of the decoded content budget, including disabled packs.
+            var info = ScenePack.Inspect(revision.FullName, target.Id, _catalog);
+            if (_summaries.Count >= 128)
+            {
+                _summaries.Clear();
+            }
+            _summaries[target.Id] = (hash, revision.LastWriteTimeUtc, revision.Length, info);
+            return info;
         }
 
-        internal ScenePack Install(byte[] bytes, string extension = ScenePackTarget.Suffix) =>
-            InstallParsed(bytes, ParseUserPack(bytes, extension), ScenePack.Digest(bytes));
+        internal (ScenePackTarget Target, string Title, Version Version, Func<StagedImport> Stage) PrepareImport(byte[] bytes, string extension)
+        {
+            var pack = ScenePack.Parse(bytes, extension, _catalog, RequireUserPack, preview: false);
+            string hash = ScenePack.Digest(bytes);
+            return (pack.Target, pack.Rules.title, pack.Version, () => new StagedImport(this, pack, hash, bytes));
+        }
 
-        private ScenePack ParseUserPack(byte[] bytes, string extension) =>
-            ScenePack.Parse(bytes, extension, _catalog, RequireUserPack);
+        // The worker owns only a unique sibling file. It never edits the active index,
+        // updates the shared cache or invokes scene listeners.
+        internal sealed class StagedImport : IDisposable
+        {
+            private readonly ScenePackStore _store;
+            private readonly ScenePack _pack;
+            private readonly string _hash;
+            private readonly DateTime _stamp;
+            private readonly long _length;
+            private string _temp;
 
-        private ScenePack InstallParsed(byte[] bytes, ScenePack pack, string hash)
+            internal StagedImport(ScenePackStore store, ScenePack pack, string hash, byte[] bytes)
+            {
+                _store = store;
+                _pack = pack;
+                _hash = hash;
+                _temp = WriteTemporary(store.PackagePath(pack.Target, hash), bytes);
+                try
+                {
+                    var file = new FileInfo(_temp);
+                    _stamp = file.LastWriteTimeUtc;
+                    _length = file.Length;
+                    if (ScenePack.FileDigest(_temp) != hash)
+                    {
+                        throw new InvalidDataException("待安装的插件已改变");
+                    }
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            internal ScenePack Apply()
+            {
+                if (_temp == null)
+                {
+                    throw new ObjectDisposedException(nameof(StagedImport));
+                }
+                var file = new FileInfo(_temp);
+                if (!file.Exists || file.Length != _length || file.LastWriteTimeUtc != _stamp)
+                {
+                    throw new InvalidDataException("待安装的插件已改变");
+                }
+                _store.InstallStaged(_temp, _pack, _hash);
+                _temp = null;
+                return _pack;
+            }
+
+            public void Dispose()
+            {
+                if (_temp != null)
+                {
+                    DeleteUnused(_temp);
+                    _temp = null;
+                }
+            }
+        }
+
+        internal ScenePack Install(byte[] bytes, string extension = ScenePackTarget.Suffix)
+        {
+            using var staged = PrepareImport(bytes, extension).Stage();
+            return staged.Apply();
+        }
+
+        private void InstallStaged(string temp, ScenePack pack, string hash)
         {
             var target = pack.Target;
             RequireUserPack(target);
@@ -730,8 +819,9 @@ namespace Pal3.Game.Scene.Details
             var update = EditProfile(target, false);
             Commit(write =>
             {
-                write(path, bytes);
-                Load(target, hash, pack);
+                write(path, null, temp);
+                pack.InstalledPath = path;
+                Remember(target.Id, hash, new FileInfo(path), pack);
                 write(Index(target), Encoding.ASCII.GetBytes(hash));
                 if (update != null)
                 {
@@ -739,7 +829,6 @@ namespace Pal3.Game.Scene.Details
                 }
             }, target);
             CleanDirectory(Path.GetDirectoryName(path), hash);
-            return pack;
         }
 
         internal void Uninstall(ScenePackTarget target)
