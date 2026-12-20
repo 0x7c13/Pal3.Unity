@@ -152,7 +152,7 @@ namespace Pal3.Game.GameSystems.MiniGames
                     _resources.CreateTextureResourceProvider(@"basedata.cpk\SubGame\Row\q17\q17\"), _resources.GetMaterialManager(), false);
                 _shipSize = renderer.GetRendererBounds().size;
                 _wakeScene = scene;
-                scene.WaterWake = new WaterWake();
+                scene.WaterWake = new WaterWake(renderer.transform);
                 // Every native river section shares this upstream origin.
                 _position = new GameBoxVector3(80, 0, 528).ToUnityPosition();
                 if (scene.GetTilemap().TryGetTile(_position, 0, out NavTile tile))

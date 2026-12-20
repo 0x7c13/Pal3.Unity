@@ -40,7 +40,7 @@ namespace Pal3.Game.Rendering.Water
         private const float SmallObjectSqrSizeRatio = 0.0016f;
         private const float CharacterMaxSqrDistance = 3600f;
         private const float CharacterHeightMargin = 10f;
-        private const float MinCharacterAlpha = 0.05f;
+        private const float MinCharacterAlpha = 0.001f;
 
         private const string ToonOpaqueShaderName = "Pal3/ToonOpaque";
         private const string ToonCutoutShaderName = "Pal3/ToonCutout";
@@ -364,9 +364,11 @@ namespace Pal3.Game.Rendering.Water
         {
             public readonly int Submesh;
             public readonly Material ProxyMaterial;
+            public readonly Material DynamicSource;
 
-            public ProxyDraw(int submesh, Material proxyMaterial)
+            public ProxyDraw(int submesh, Material proxyMaterial, Material dynamicSource)
             {
+                DynamicSource = dynamicSource;
                 Submesh = submesh;
                 ProxyMaterial = proxyMaterial;
             }
@@ -753,6 +755,17 @@ namespace Pal3.Game.Rendering.Water
                         continue;
                     }
 
+                    // Animated props can swap their texture in place (e.g. broken chests).
+                    // Only inspect visible dynamic draws, never the static level batches.
+                    if (!group.IsStatic && draw.DynamicSource != null)
+                    {
+                        Texture texture = draw.DynamicSource.GetTexture(MainTexId);
+                        if (texture != draw.ProxyMaterial.GetTexture(MainTexId))
+                        {
+                            draw.ProxyMaterial.SetTexture(MainTexId, texture);
+                        }
+                    }
+
                     _proxyBuffer.DrawMesh(group.Mesh, matrix, draw.ProxyMaterial, draw.Submesh, 0);
                     submitted++;
                 }
@@ -1092,7 +1105,7 @@ namespace Pal3.Game.Rendering.Water
                         _proxyMaterials.Add((source, vertexColor), proxyMaterial);
                     }
 
-                    _proxyDraws.Add(new ProxyDraw(submesh, proxyMaterial));
+                    _proxyDraws.Add(new ProxyDraw(submesh, proxyMaterial, group.IsStatic ? null : source));
                 }
 
                 group.DrawCount = _proxyDraws.Count - group.DrawStart;

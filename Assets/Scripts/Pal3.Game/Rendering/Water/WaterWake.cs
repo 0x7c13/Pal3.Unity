@@ -15,6 +15,16 @@ namespace Pal3.Game.Rendering.Water
         private float _travel;
         private float _strength;
 
+        internal Transform Hull
+        {
+            get;
+        }
+
+        internal WaterWake(Transform hull = null)
+        {
+            Hull = hull;
+        }
+
         internal Vector4 Frame
         {
             get; private set;

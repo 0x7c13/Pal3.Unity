@@ -118,7 +118,7 @@ Shader "Hidden/Pal3WaterReflectionProxy"
                     #endif
                 }
                 half visibility = 1.0 - smoothstep(0.78, 1.0, input.relativeDepth);
-                return half4(color.rgb * _TintColor.rgb * light, visibility);
+                return half4(color.rgb * _TintColor.rgb * light, visibility * saturate(_TintColor.a));
             }
             ENDHLSL
         }

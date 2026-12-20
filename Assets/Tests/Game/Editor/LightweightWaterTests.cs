@@ -418,6 +418,75 @@ namespace Pal3.Game.Tests
             Assert.That(wake.Frame.w, Is.EqualTo(1f));
         }
 
+        private static Color ReadMirrorPixel(WaterReflectionRenderer mirror, Texture2D pixel)
+        {
+            mirror.BindGlobals(0);
+            var target = (RenderTexture)Shader.GetGlobalTexture("_Pal3WaterReflectionTex");
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                RenderTexture.active = target;
+                pixel.ReadPixels(new Rect(target.width / 2, target.height / 2, 1, 1), 0, 0);
+                return pixel.GetPixel(0, 0);
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+            }
+        }
+
+        [Test]
+        public void MirrorTracksActorFadeWithoutChangingTheTextureCutout()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Reading reflection pixels requires a graphics device.");
+            }
+
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Mirror fade test");
+            var material = new Material(Shader.Find("Pal3/ToonCutout"));
+            var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.aspect = 1f;
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -5, 10)));
+                var prop = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                prop.transform.SetParent(root.transform);
+                prop.transform.position = Vector3.up;
+                prop.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var parent = new GameObject("Inactive scene");
+                parent.transform.SetParent(root.transform);
+                parent.SetActive(false);
+                var scene = parent.AddComponent<Scene.GameScene>();
+                scene.GetAllActorGameEntities().Add(1, new Engine.Core.Implementation.GameEntity(prop));
+                material.SetFloat("_IsCharacter", 1f);
+                material.SetTexture("_MainTex", Texture2D.whiteTexture);
+                foreach (float opacity in new[] { 1f, .5f, .06f, .05f, 0f, .25f })
+                {
+                    material.SetColor("_TintColor", new Color(1, 1, 1, opacity));
+                    Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
+                    Assert.AreEqual(opacity > 0 ? 1 : 0, mirror.LastCharacterDrawCount);
+                    Assert.That(ReadMirrorPixel(mirror, pixel).a, Is.EqualTo(opacity).Within(.01f));
+                }
+
+                pixel.SetPixel(0, 0, Color.clear);
+                pixel.Apply();
+                material.SetTexture("_MainTex", pixel);
+                Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
+                Assert.That(ReadMirrorPixel(mirror, pixel).a, Is.LessThan(.01f));
+                scene.GetAllActorGameEntities().Clear();
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(pixel);
+            }
+        }
+
         [Test]
         public void MirrorAppliesVertexColorAndAlphaOnlyToOptedInRenderersSharingAMaterial()
         {
@@ -460,19 +529,7 @@ namespace Pal3.Game.Tests
                     plain.SetActive(!showColor);
                     Assert.IsTrue(mirror.Render(camera, root.transform, null, style, 0, null));
                     Assert.AreEqual(1, mirror.LastProxyDrawCount);
-                    mirror.BindGlobals(0);
-                    var target = (RenderTexture)Shader.GetGlobalTexture("_Pal3WaterReflectionTex");
-                    RenderTexture previous = RenderTexture.active;
-                    try
-                    {
-                        RenderTexture.active = target;
-                        pixel.ReadPixels(new Rect(target.width / 2, target.height / 2, 1, 1), 0, 0);
-                        return pixel.GetPixel(0, 0);
-                    }
-                    finally
-                    {
-                        RenderTexture.active = previous;
-                    }
+                    return ReadMirrorPixel(mirror, pixel);
                 }
 
                 Color red = Sample(true);
@@ -481,6 +538,21 @@ namespace Pal3.Game.Tests
                 Color white = Sample(false);
                 Assert.That(Mathf.Min(white.r, white.g, white.b), Is.GreaterThan(.9f));
                 Assert.AreEqual(2, mirror.CachedSceneMaterialCount);
+
+                // Replace the texture on the same source without invalidating either proxy.
+                int culls = mirror.StaticCullCount;
+                pixel.SetPixel(0, 0, Color.blue);
+                pixel.Apply();
+                material.SetTexture("_MainTex", pixel);
+                Color blue = Sample(false);
+                Assert.That(blue.b, Is.GreaterThan(.9f));
+                Assert.That(blue.r + blue.g, Is.LessThan(.1f));
+                Assert.That(Sample(true).r, Is.LessThan(.1f));
+                material.SetTexture("_MainTex", Texture2D.whiteTexture);
+                Assert.That(Sample(true).r, Is.GreaterThan(.9f));
+                Assert.That(mirror.StaticCullCount, Is.EqualTo(culls));
+                Assert.AreEqual(2, mirror.CachedSceneMaterialCount);
+
                 Array.Fill(colors, new Color32(255, 0, 0, 0));
                 mesh.colors32 = colors;
                 Assert.That(Sample(true).a, Is.LessThan(.01f));

@@ -266,7 +266,7 @@ namespace Pal3.Game.Rendering.Water
             }
 
             Transform sceneRoot = ResolveSceneRoot(out GameScene currentScene);
-            CollectSceneCandidates(sceneRoot, currentScene != null && currentScene.WaterStyle.IsSailingCourse);
+            CollectSceneCandidates(sceneRoot, currentScene);
 
             if (_sceneCandidates.Count == 0)
             {
@@ -356,8 +356,11 @@ namespace Pal3.Game.Rendering.Water
             return _sceneManager.GetSceneRootGameEntity()?.NativeObject is GameObject root ? root.transform : null;
         }
 
-        private void CollectSceneCandidates(Transform sceneRoot, bool opaqueCourse)
+        private void CollectSceneCandidates(Transform sceneRoot, GameScene scene)
         {
+            bool opaqueCourse = scene != null && scene.WaterStyle.IsSailingCourse;
+            Transform hull = opaqueCourse ? scene.WaterWake?.Hull : null;
+            Vector3? hullPosition = hull != null ? hull.position : null;
             _sceneCandidates.Clear();
             _snapshots.Clear();
 
@@ -371,7 +374,7 @@ namespace Pal3.Game.Rendering.Water
                     continue;
                 }
 
-                if (candidate.TryReadWorldState(opaqueCourse, out WaterCandidateSnapshot snapshot) &&
+                if (candidate.TryReadWorldState(opaqueCourse, hullPosition, out WaterCandidateSnapshot snapshot) &&
                     (mask & (1 << candidate.Renderer.gameObject.layer)) != 0)
                 {
                     _sceneCandidates.Add(candidate);

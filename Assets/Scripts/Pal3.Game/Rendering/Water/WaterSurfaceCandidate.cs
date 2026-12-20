@@ -142,6 +142,9 @@ namespace Pal3.Game.Rendering.Water
         private Material _reflectionMaterial;
         private bool _isSwapped;
         private bool _hasWake;
+        private Vector3[] _courseVertices;
+        private int[] _courseTriangles;
+        private int _courseTriangle;
         private Vector4 _normalWaves;
         private float _appliedWeight = -1f;
         private float _appliedAlpha = float.NaN;
@@ -238,7 +241,7 @@ namespace Pal3.Game.Rendering.Water
             return isHorizontal;
         }
 
-        internal bool TryReadWorldState(bool opaqueCourse, out WaterCandidateSnapshot snapshot)
+        internal bool TryReadWorldState(bool opaqueCourse, Vector3? hullPosition, out WaterCandidateSnapshot snapshot)
         {
             if (!IsRenderable || !Geometry.IsHorizontal)
             {
@@ -253,17 +256,73 @@ namespace Pal3.Game.Rendering.Water
                 return false;
             }
 
-            Vector3 worldCentroid = Transform.TransformPoint(Geometry.LocalCentroid);
+            Bounds bounds = Renderer.bounds;
+            float planeY = Transform.TransformPoint(Geometry.LocalCentroid).y;
+            if (hullPosition.HasValue && bounds.size.y > 0.01f)
+            {
+                planeY = CourseHeight(hullPosition.Value, planeY);
+            }
+
             Vector3 lossyScale = Transform.lossyScale;
             float areaScale = Mathf.Abs(lossyScale.x * lossyScale.z);
             snapshot = new WaterCandidateSnapshot(
                 Id,
-                worldCentroid.y,
-                Renderer.bounds,
+                planeY,
+                bounds,
                 Geometry.HorizontalArea * areaScale,
                 IsStatic,
                 IsOpaque || opaqueCourse);
             return true;
+        }
+
+        // The river POL spans multiple levels. Keep a single mirror at the water
+        // under the hull, including on ramps where the navigation height is stepped.
+        private float CourseHeight(Vector3 hull, float fallback)
+        {
+            if (_courseTriangles == null)
+            {
+                Mesh mesh = Renderer.GetComponent<MeshFilter>()?.sharedMesh;
+                if (mesh == null || !mesh.isReadable)
+                {
+                    _courseTriangles = System.Array.Empty<int>();
+                    return fallback;
+                }
+
+                _courseVertices = mesh.vertices;
+                _courseTriangles = mesh.triangles;
+            }
+
+            // Start on the last hit. Most frames only need one XZ triangle test.
+            Matrix4x4 world = Transform.localToWorldMatrix;
+            int index = _courseTriangle;
+            for (int remaining = _courseTriangles.Length; remaining >= 3; remaining -= 3)
+            {
+                Vector3 origin = world.MultiplyPoint3x4(_courseVertices[_courseTriangles[index]]);
+                Vector3 a = world.MultiplyPoint3x4(_courseVertices[_courseTriangles[index + 1]]) - origin;
+                Vector3 b = world.MultiplyPoint3x4(_courseVertices[_courseTriangles[index + 2]]) - origin;
+                Vector3 normal = Vector3.Cross(a, b);
+                if (Mathf.Abs(normal.y) > 1e-6f &&
+                    normal.y * normal.y >= MinHorizontalNormalY * MinHorizontalNormalY * normal.sqrMagnitude)
+                {
+                    Vector3 offset = hull - origin;
+                    float u = (offset.z * b.x - offset.x * b.z) / normal.y;
+                    float v = (a.z * offset.x - a.x * offset.z) / normal.y;
+                    const float tolerance = 1e-5f;
+                    if (u >= -tolerance && v >= -tolerance && u + v <= 1f + tolerance)
+                    {
+                        _courseTriangle = index;
+                        return origin.y + u * a.y + v * b.y;
+                    }
+                }
+
+                index += 3;
+                if (index == _courseTriangles.Length)
+                {
+                    index = 0;
+                }
+            }
+
+            return fallback;
         }
 
         internal bool ApplyReflectionMaterial(WaterMaterialStyle style, float reflectionWeight, WaterWake wake = null)
