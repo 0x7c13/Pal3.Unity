@@ -24,6 +24,7 @@ namespace Pal3.Game.Tests
             store.Set(nameof(GameSettings.ToonRendering), false);
             store.Set("ToonCharacterLighting", false);
             store.Set("ToonNightFireLighting", false);
+            store.Set("BloomEnabled", false);
             using (var settings = new GameSettings(store))
             {
                 settings.InitOrLoadSettings();
@@ -33,7 +34,6 @@ namespace Pal3.Game.Tests
                 settings.ToonFireShadows = false;
                 Assert.That(settings.ToonWaterReflection, Is.True);
                 Assert.That(settings.ToonSceneDetails, Is.True);
-                settings.BloomEnabled = false;
                 settings.SaveSettings();
                 Assert.That(settings.EnhancedGraphicsActive, Is.False);
             }
@@ -52,8 +52,9 @@ namespace Pal3.Game.Tests
             original.InitOrLoadSettings();
             Assert.That(original.EnhancedGraphicsActive, Is.False);
             Assert.That(original.ToonWaterReflection, Is.True);
-            Assert.That(original.ToonContactShadows || original.ToonFireShadows || original.BloomEnabled, Is.False);
+            Assert.That(original.ToonContactShadows || original.ToonFireShadows, Is.False);
             original.ResetSettings();
+            Assert.That(store.TryGet<bool>("BloomEnabled", out _), Is.False);
             Assert.That(original.ToonRendering, Is.True);
             Assert.That(original.EnhancedGraphicsActive, Is.False);
         }
@@ -169,7 +170,7 @@ namespace Pal3.Game.Tests
                     Assert.That(settings.ToonRealtimeShadows && settings.ToonBakedShadows && settings.ToonFireLighting, Is.True);
                     Assert.That(settings.ToonEnvironmentContrast, Is.True);
                     Assert.That(settings.ToonContactShadows && settings.ToonCharacterLightingStrength > 0f &&
-                        settings.ToonFireShadows && settings.BloomEnabled && settings.ToonRendering, Is.True);
+                        settings.ToonFireShadows && settings.ToonRendering, Is.True);
                     settings.SaveSettings();
                     Assert.That(store.TryGet(nameof(GameSettings.TargetFrameRate), out int _), Is.False,
                         "First-run default must stay unselected instead of persisting a platform-specific rate.");
@@ -189,7 +190,6 @@ namespace Pal3.Game.Tests
                     stillDefault.ToonContactShadows = false;
                     stillDefault.ToonSceneDetails = false;
                     stillDefault.ToonWaterReflection = false;
-                    stillDefault.BloomEnabled = false;
                     store.Set(nameof(GameSettings.IsVoiceOverEnabled), true);
                     stillDefault.ResolutionScale = .5f;
                     stillDefault.SaveSettings();
@@ -204,7 +204,6 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.ToonContactShadows, Is.False);
                 Assert.That(reloaded.ToonSceneDetails, Is.False);
                 Assert.That(reloaded.ToonWaterReflection, Is.False);
-                Assert.That(reloaded.BloomEnabled, Is.False);
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.True, "The reserved voice preference must persist even while its UI is hidden.");
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
 

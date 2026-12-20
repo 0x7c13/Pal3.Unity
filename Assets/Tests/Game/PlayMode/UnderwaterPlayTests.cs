@@ -17,7 +17,6 @@ namespace Pal3.Game.Tests
     using Engine.Services;
     using NUnit.Framework;
     using Rendering.ScreenEffects;
-    using Settings;
     using UnityEngine;
     using UnityEngine.Experimental.Rendering;
     using UnityEngine.Rendering;
@@ -195,7 +194,7 @@ namespace Pal3.Game.Tests
             Assert.That(a.Effect.Time, Is.EqualTo(timeA));
             Assert.That(b.Effect.Time, Is.EqualTo(timeB));
             int children = a.Camera.transform.childCount;
-            Assert.Throws<InvalidOperationException>(() => new PostProcessManager(a.Profile, a.Camera, a.Settings,
+            Assert.Throws<InvalidOperationException>(() => new PostProcessManager(a.Profile, a.Camera,
                 () => a.SnowResources.Texture("effect\\snow.tga")));
             Assert.That(a.Camera.transform.childCount, Is.EqualTo(children));
             Assert.That(a.Owner.NativeUnderwater, Is.SameAs(a.Effect));
@@ -229,7 +228,6 @@ namespace Pal3.Game.Tests
             var stack = cameraData.volumeStack;
             bool postProcessing = cameraData.renderPostProcessing;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
-            using var settings = new GameSettings(new InMemoryKeyValueStore());
             Material[] oldMaterials = Resources.FindObjectsOfTypeAll<Material>();
             Texture2D[] oldTextures = Resources.FindObjectsOfTypeAll<Texture2D>();
             Material[] createdMaterials = Array.Empty<Material>();
@@ -238,7 +236,7 @@ namespace Pal3.Game.Tests
             int factoryCalls = 0;
             try
             {
-                var failure = Assert.Throws<InvalidOperationException>(() => unexpected = new PostProcessManager(profile, camera, settings, () =>
+                var failure = Assert.Throws<InvalidOperationException>(() => unexpected = new PostProcessManager(profile, camera, () =>
                 {
                     factoryCalls++;
                     // This actual factory executes after native generation,
@@ -326,7 +324,6 @@ namespace Pal3.Game.Tests
             internal UnderwaterEffect Effect;
             internal readonly PostProcessManager Manager;
             internal readonly VolumeProfile Profile;
-            internal readonly GameSettings Settings;
             internal readonly EffectResources SnowResources;
             private readonly GameObject _surface;
             private readonly Texture2D _pattern;
@@ -366,11 +363,9 @@ namespace Pal3.Game.Tests
                     _surface.GetComponent<MeshRenderer>().sharedMaterial = _sourceMaterial;
                     if (manager)
                     {
-                        Settings = new GameSettings(new InMemoryKeyValueStore());
-                        Settings.BloomEnabled = false;
                         Profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
                         SnowResources = SnowParticlesPlayTests.OpenResources();
-                        Manager = new PostProcessManager(Profile, Camera, Settings, () => SnowResources.Texture("effect\\snow.tga"));
+                        Manager = new PostProcessManager(Profile, Camera, () => SnowResources.Texture("effect\\snow.tga"));
                         Effect = Owner.NativeUnderwater;
                     }
                     else
@@ -466,7 +461,6 @@ namespace Pal3.Game.Tests
                 if (Profile != null)
                     UnityEngine.Object.Destroy(Profile);
                 SnowResources?.Dispose();
-                Settings?.Dispose();
             }
         }
     }

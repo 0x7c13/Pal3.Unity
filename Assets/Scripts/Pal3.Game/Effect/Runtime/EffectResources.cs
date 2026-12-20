@@ -280,7 +280,7 @@ namespace Pal3.Game.Effect.Runtime
             RenderMaterial(texture, alphaMode == 1 ? BlendMode.One : BlendMode.SrcAlpha,
                 additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha, noZ, alphaMode, CullMode.Off);
 
-        // Screen blending bounds repeated light contributions before HDR bloom.
+        // Screen blending bounds repeated light contributions.
         // Keep the original blend for non-additive geometry, battle and classic art.
         internal Material ScreenMaterial(string path, bool noZ, int alphaMode, float weight) =>
             RenderMaterial(path, BlendMode.One, BlendMode.OneMinusSrcColor, noZ, alphaMode, CullMode.Off, weight);

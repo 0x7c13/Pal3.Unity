@@ -200,10 +200,11 @@ namespace Pal3.Game.Dev
         private float SettingsRow(string title, string hint)
         {
             float y = _settingsRow;
-            _settingsRow += 52;
+            const float rowHeight = 52;
+            _settingsRow += rowHeight;
             SettingsText(title + " label", title, new Rect(236, y + 6, 300, 22), 16);
             SettingsText(title + " hint", hint, new Rect(236, y + 30, 300, 16), 11, SettingsMuted);
-            SettingsFill(title + " separator", new Rect(236, y + 51, 512, 1), SettingsSeparator);
+            SettingsFill(title + " separator", new Rect(236, y + rowHeight - 1, 512, 1), SettingsSeparator);
             return y;
         }
 
@@ -295,7 +296,6 @@ namespace Pal3.Game.Dev
                     SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
                     SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
                     SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
-                    SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
                 }
 
                 return;
@@ -526,7 +526,7 @@ namespace Pal3.Game.Dev
                 _settingsSaveBrowser = true;
                 ShowNativeSaveSlots(load: true);
             });
-            SettingsText("Data separation", "资源目录与存档读取相互独立，不会清除已有存档。", new Rect(236, 486, 512, 36), 12, SettingsMuted);
+            SettingsText("Data separation", "资源目录、存档与插件各自独立。", new Rect(236, 517, 512, 30), 12, SettingsMuted);
         }
     }
 }
