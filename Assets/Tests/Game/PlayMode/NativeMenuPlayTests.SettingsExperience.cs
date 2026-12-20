@@ -681,7 +681,7 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
                 AssertVisibleControlsFit(View(), "视觉效果");
                 yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
-                string[] effects = { "环境光遮蔽", "火光投影", "泛光" };
+                string[] effects = { "环境光遮蔽", "高级水面", "火光投影", "泛光" };
                 bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
                     .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
                 Assert.That(effects.All(HasEffect), Is.True);

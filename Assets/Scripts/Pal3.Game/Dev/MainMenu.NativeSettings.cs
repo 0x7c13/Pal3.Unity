@@ -293,6 +293,7 @@ namespace Pal3.Game.Dev
                 if (_gameSettings.ToonRendering)
                 {
                     SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
+                    SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
                     SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
                     SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
                 }

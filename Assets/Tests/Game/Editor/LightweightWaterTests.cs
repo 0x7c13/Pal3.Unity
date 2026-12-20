@@ -1,0 +1,998 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.Game.Tests
+{
+    using System;
+    using System.Collections.Generic;
+    using Core.Utilities;
+    using Engine.Core.Abstraction;
+    using NUnit.Framework;
+    using Rendering.Water;
+    using Settings;
+    using UnityEditor;
+    using UnityEngine;
+
+    public sealed class LightweightWaterTests
+    {
+        private sealed class FakeTexture2D : ITexture2D
+        {
+            private readonly Func<int, int, (float r, float g, float b, float a)> _sampler;
+
+            public object NativeObject => null;
+
+            public bool IsNativeObjectDisposed
+            {
+                get; set;
+            }
+
+            public int Width
+            {
+                get;
+            }
+
+            public int Height
+            {
+                get;
+            }
+
+            public FakeTexture2D(int width, int height, Func<int, int, (float r, float g, float b, float a)> sampler)
+            {
+                Width = width;
+                Height = height;
+                _sampler = sampler;
+            }
+
+            public void SetWrapMode(Engine.Core.Abstraction.WrapMode wrapMode)
+            {
+            }
+
+            public (float r, float g, float b, float a) GetPixel(int x, int y) => _sampler(x, y);
+
+            public ISprite CreateSprite(float x, float y, float width, float height, float pivotX, float pivotY) => null;
+
+            public void Destroy()
+            {
+                IsNativeObjectDisposed = true;
+            }
+        }
+
+        private static WaterCameraSnapshot BuildCamera(Vector3 position, Vector3 lookTarget, float aspect = 16f / 9f, float fov = 45f)
+        {
+            Quaternion rotation = Quaternion.LookRotation((lookTarget - position).normalized, Vector3.up);
+            Matrix4x4 view = Matrix4x4.TRS(position, rotation, Vector3.one).inverse;
+            // Unity camera view space looks along -Z.
+            view = Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * view;
+            Matrix4x4 projection = Matrix4x4.Perspective(fov, aspect, 0.1f, 200f);
+            Matrix4x4 vp = projection * view;
+            Plane[] planes = GeometryUtility.CalculateFrustumPlanes(vp);
+            return new WaterCameraSnapshot(position, rotation, vp, planes, aspect, fov);
+        }
+
+        [Test]
+        public void WaterLookRespectsLocationTimeAndSeparatePools()
+        {
+#if PAL3
+            var garden = WaterSceneStyle.Resolve(("q05", "q05"), Color.white, false, false);
+            var forest = WaterSceneStyle.Resolve(("m10", "3"), Color.white, false, false);
+            var ocean = WaterSceneStyle.Resolve(("m05", "2"), Color.white, false, false);
+            var sea = ocean.ForSurface(Color.cyan, 60000f);
+            Assert.That(sea.Kind, Is.EqualTo(WaterSceneStyle.Body.Sea));
+            Assert.That(sea.Waves.w, Is.GreaterThan(1f));
+            Assert.That(sea.Bow, Is.EqualTo(Vector4.zero));
+
+            var ship = WaterSceneStyle.Resolve(("Q17", "Q17"), Color.white, false, false)
+                .ForSurface(Color.cyan, 60000f, opaque: true);
+            Assert.That(ship.Kind, Is.EqualTo(WaterSceneStyle.Body.Sea));
+            Assert.That(ship.Bow, Is.EqualTo(new Vector4(23f, -0.58f, 1f, 0f)));
+            Assert.That(ship.Waves.w, Is.GreaterThan(sea.Waves.w));
+#elif PAL3A
+            var garden = WaterSceneStyle.Resolve(("q01", "q01"), Color.white, false, false);
+            var forest = WaterSceneStyle.Resolve(("m03", "1"), Color.white, false, false);
+#endif
+            var inner = garden.ForSurface(WaterMaterialStyle.DefaultPalette, 1315f);
+            var outer = garden.ForSurface(WaterMaterialStyle.DefaultPalette, 25275f);
+            var brook = forest.ForSurface(Color.cyan, 18905f);
+            Assert.That(inner.Kind, Is.EqualTo(WaterSceneStyle.Body.Pond));
+            Assert.That(outer.Kind, Is.EqualTo(WaterSceneStyle.Body.River));
+            Assert.That(brook.Kind, Is.EqualTo(WaterSceneStyle.Body.Stream));
+            Assert.That(inner.Water, Is.Not.EqualTo(outer.Water));
+            Assert.That(inner.Water.b, Is.GreaterThan(inner.Water.g));
+            Assert.That(inner.Water.b - inner.Water.r, Is.GreaterThan(0.35f));
+            Assert.That(inner.Sky.b, Is.GreaterThan(inner.Water.b + 0.2f));
+            Assert.That(inner.Effects.y, Is.GreaterThan(0.75f));
+            Assert.That(inner.Waves.y, Is.LessThan(outer.Waves.y));
+            Assert.That(inner.Waves.z, Is.LessThan(outer.Waves.z));
+            Assert.That(brook.Effects.x, Is.GreaterThan(inner.Effects.x));
+
+            var day = WaterSceneStyle.Resolve(("q01", "b"), Color.white, false, false).ForSurface(Color.cyan, 25000f);
+            var night = WaterSceneStyle.Resolve(("q01", "b"), Color.white, true, false).ForSurface(Color.cyan, 25000f);
+            Assert.That(night.Water.grayscale, Is.LessThan(day.Water.grayscale));
+            Assert.That(night.Waves.y, Is.LessThan(day.Waves.y));
+            Assert.That(night.Effects.y, Is.LessThan(day.Effects.y));
+        }
+
+#if PAL3
+        [TestCase("M04", "1")]
+        [TestCase("m04", "2")]
+        [TestCase("M05", "1")]
+        [TestCase("m05", "2")]
+        [TestCase("m05", "3")]
+        public void SailingChannelsHideAbruptBedEdges(string city, string room)
+        {
+            var style = WaterSceneStyle.Resolve((city, room), Color.white, false, false);
+            var look = style.ForSurface(Color.cyan, 25000f);
+            Assert.That(look.Sailing, Is.True);
+            Assert.That(look.Opaque, Is.True);
+            Assert.That(look.Water.g > look.Water.b, Is.EqualTo(city.ToLowerInvariant() == "m04"));
+            Assert.That(style.ForSurface(Color.red, 32f).Water, Is.EqualTo(look.Water));
+        }
+#endif
+
+        [TestCase("m03")]
+        [TestCase("q17")]
+        [TestCase("m01")]
+#if PAL3A
+        [TestCase("m04")]
+        [TestCase("m05")]
+#endif
+        public void OrdinaryWaterKeepsItsBottomVisible(string city)
+        {
+            var style = WaterSceneStyle.Resolve((city, city == "q17" ? city : "1"), Color.white, false, false);
+            Assert.That(style.ForSurface(Color.cyan, 25000f).Sailing, Is.False);
+        }
+
+#if PAL3
+        [TestCase("1", 96469f)]
+        [TestCase("2", 45449f)]
+        [TestCase("3", 24039f)]
+        public void PilitangChannelsStayDeepBlueUnderWarmLight(string room, float area)
+        {
+            var torch = new Color32(255, 202, 149, 255);
+            var style = WaterSceneStyle.Resolve(("M09", room), torch, false, true);
+            var look = style.ForSurface(WaterMaterialStyle.DefaultPalette, area);
+
+            Assert.That(look.Water.g, Is.LessThan(0.2f));
+            Assert.That(look.Water.b, Is.GreaterThan(look.Water.g + 0.25f));
+            Assert.That(look.Sky.b, Is.GreaterThan(look.Sky.g + 0.2f));
+            Assert.That(look.Sky.grayscale, Is.LessThan(0.3f));
+        }
+
+#endif
+        [Test]
+        public void ToonWaterReflectionDefaultsOffPersistsAndResets()
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.ToonWaterReflection, Is.False);
+                settings.ToonWaterReflection = true;
+                settings.SaveSettings();
+            }
+
+            using var reloaded = new GameSettings(store);
+            reloaded.InitOrLoadSettings();
+            Assert.That(reloaded.ToonWaterReflection, Is.True);
+            reloaded.ResetSettings();
+            Assert.That(reloaded.ToonWaterReflection, Is.False);
+        }
+
+        [Test]
+        public void WaterShadersLoadAndCompileWithoutErrors()
+        {
+            Shader reflection = Resources.Load<Shader>(WaterMaterialStyle.ReflectionShaderResourceName);
+            Shader proxy = Resources.Load<Shader>(WaterMaterialStyle.ProxyShaderResourceName);
+
+            Assert.That(reflection, Is.Not.Null, "Pal3ToonWaterReflection shader must be loadable from Resources.");
+            Assert.That(proxy, Is.Not.Null, "Pal3WaterReflectionProxy shader must be loadable from Resources.");
+            Assert.That(ShaderUtil.ShaderHasError(reflection), Is.False, "Pal3ToonWaterReflection must compile without errors.");
+            Assert.That(ShaderUtil.ShaderHasError(proxy), Is.False, "Pal3WaterReflectionProxy must compile without errors.");
+        }
+
+        [Test]
+        public void GeometryAnalyzerAcceptsHorizontalQuadAndRejectsVerticalWaterfall()
+        {
+            var flatPositions = new List<Vector3>
+            {
+                new(0f, 3.5f, 0f),
+                new(0f, 3.5f, 10f),
+                new(10f, 3.5f, 10f),
+                new(10f, 3.5f, 0f),
+            };
+            var triangles = new List<int> { 0, 1, 2, 0, 2, 3 };
+
+            Assert.That(WaterSurfaceCandidate.TryAnalyzeHorizontalGeometry(flatPositions, triangles, out WaterGeometryAnalysis flat), Is.True);
+            Assert.That(flat.IsHorizontal, Is.True);
+            Assert.That(flat.LocalCentroid.y, Is.EqualTo(3.5f).Within(1e-4f));
+            Assert.That(flat.HorizontalArea, Is.EqualTo(100f).Within(1e-3f));
+
+            var waterfallPositions = new List<Vector3>
+            {
+                new(0f, 0f, 0f),
+                new(0f, 10f, 0f),
+                new(4f, 10f, 0f),
+                new(4f, 0f, 0f),
+            };
+            Assert.That(WaterSurfaceCandidate.TryAnalyzeHorizontalGeometry(waterfallPositions, triangles, out WaterGeometryAnalysis waterfall), Is.False);
+            Assert.That(waterfall.IsHorizontal, Is.False);
+        }
+
+        [Test]
+        public void CpuPaletteSamplerComputesMeanAndFallsBackSafelyOnException()
+        {
+            var texture = new FakeTexture2D(16, 16, (x, y) => x < 8 ? (0.2f, 0.4f, 0.6f, 0.5f) : (0.4f, 0.8f, 0.2f, 0.5f));
+            Color sampled = WaterMaterialStyle.SamplePaletteCpu(texture);
+            Assert.That(sampled.r, Is.EqualTo(0.3f).Within(0.02f));
+            Assert.That(sampled.g, Is.EqualTo(0.6f).Within(0.02f));
+            Assert.That(sampled.b, Is.EqualTo(0.4f).Within(0.02f));
+            Assert.That(sampled.a, Is.EqualTo(1f));
+
+            var unreadable = new FakeTexture2D(16, 16, (_, _) => throw new InvalidOperationException("Not readable"));
+            Assert.That(WaterMaterialStyle.SamplePaletteCpu(unreadable), Is.EqualTo(WaterMaterialStyle.DefaultPalette));
+            Assert.That(WaterMaterialStyle.SamplePaletteCpu(null), Is.EqualTo(WaterMaterialStyle.DefaultPalette));
+        }
+
+        [Test]
+        public void PlaneSelectorGroupsByHeightChoosesLargestVisibleAreaAndIsolatesOtherLayers()
+        {
+            var selector = new WaterPlaneSelector();
+            WaterCameraSnapshot camera = BuildCamera(new Vector3(0f, 18f, -25f), new Vector3(0f, 5f, 10f));
+
+            var lowerA = new WaterCandidateSnapshot(1, 5.0f, new Bounds(new Vector3(-6f, 5.0f, 5f), new Vector3(14f, 0.05f, 14f)), 196f, true);
+            var lowerB = new WaterCandidateSnapshot(2, 5.1f, new Bounds(new Vector3(6f, 5.1f, 5f), new Vector3(14f, 0.05f, 14f)), 196f, true);
+            var upperSmall = new WaterCandidateSnapshot(3, 10.5f, new Bounds(new Vector3(0f, 10.5f, 16f), new Vector3(4f, 0.05f, 4f)), 16f, true);
+            var candidates = new[] { lowerA, lowerB, upperSmall };
+
+            WaterPlaneSelection selection = selector.Select(candidates, camera, 0.016f, forceImmediate: true);
+            Assert.That(selection.HasActivePlane, Is.True);
+            Assert.That(selection.TotalGroupCount, Is.EqualTo(2));
+            Assert.That(selection.ActivePlaneY, Is.EqualTo(5.05f).Within(0.05f));
+            Assert.That(selection.ActiveWeight, Is.EqualTo(1f));
+
+            // Both meshes in the lower group receive reflection; upper layer strictly gets zero.
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(lowerA, selection, selection.ActivePlaneY, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(lowerB, selection, selection.ActivePlaneY, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(upperSmall, selection, selection.ActivePlaneY, true), Is.EqualTo(0f));
+
+            // Even a candidate in the active group must get zero if the rendered reflection plane Y is stale.
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(lowerA, selection, renderedPlaneY: 10.5f, true), Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void PlaneSelectorHandlesLargeWaterPlaneCrossingNearPlaneAtNarrowFov()
+        {
+            var selector = new WaterPlaneSelector();
+            // Matches PAL3/PAL3A narrow-FOV camera looking down at a large 80m x 80m water surface
+            // whose near corners lie behind the camera and far corners lie above the top frustum plane.
+            WaterCameraSnapshot camera = BuildCamera(
+                new Vector3(-94.38f, 12.39f, 112.29f),
+                new Vector3(-94.38f, -1.38f, 92.63f),
+                aspect: 16f / 9f,
+                fov: 18f);
+
+            var largePlane = new WaterCandidateSnapshot(
+                1,
+                -1.38f,
+                new Bounds(new Vector3(-94.38f, -1.38f, 92.63f), new Vector3(83.5f, 0f, 79.5f)),
+                6600f,
+                isStatic: false);
+
+            WaterPlaneSelection selection = selector.Select(new[] { largePlane }, camera, 0.016f, forceImmediate: true);
+            Assert.That(selection.HasActivePlane, Is.True);
+            Assert.That(selection.ActivePlaneY, Is.EqualTo(-1.38f).Within(0.01f));
+            Assert.That(WaterPlaneSelector.EstimateScreenArea(largePlane.WorldBounds, camera.ViewProjection), Is.GreaterThan(0.9f));
+        }
+
+        [Test]
+        public void PlaneSelectorAppliesHysteresisAndFadesOutBeforeSwitchingPlanes()
+        {
+            var selector = new WaterPlaneSelector();
+            WaterCameraSnapshot lookAtA = BuildCamera(new Vector3(-12f, 12f, -15f), new Vector3(-10f, 2f, 0f));
+            WaterCameraSnapshot lookAtB = BuildCamera(new Vector3(12f, 16f, -15f), new Vector3(10f, 8f, 0f));
+
+            var planeA = new WaterCandidateSnapshot(10, 2.0f, new Bounds(new Vector3(-10f, 2.0f, 0f), new Vector3(16f, 0.05f, 16f)), 256f, true);
+            var planeB = new WaterCandidateSnapshot(20, 8.0f, new Bounds(new Vector3(10f, 8.0f, 0f), new Vector3(16f, 0.05f, 16f)), 256f, true);
+            var candidates = new[] { planeA, planeB };
+
+            WaterPlaneSelection initial = selector.Select(candidates, lookAtA, 0.016f, forceImmediate: true);
+            Assert.That(initial.ActivePlaneY, Is.EqualTo(2.0f).Within(0.01f));
+
+            // Brief frame looking at B (below SwitchHoldSeconds) must not switch yet.
+            WaterPlaneSelection held = selector.Select(candidates, lookAtB, 0.10f);
+            Assert.That(held.ActivePlaneY, Is.EqualTo(2.0f).Within(0.01f));
+            Assert.That(held.PlaneSwitched, Is.False);
+
+            // Once hold duration passes, A fades out first before switching to B.
+            bool switched = false;
+            float previousWeight = held.ActiveWeight;
+            bool observedFadeOut = false;
+            for (int step = 0; step < 30 && !switched; step++)
+            {
+                WaterPlaneSelection next = selector.Select(candidates, lookAtB, 0.05f);
+                if (!next.PlaneSwitched && next.ActiveWeight < previousWeight)
+                {
+                    observedFadeOut = true;
+                }
+
+                previousWeight = next.ActiveWeight;
+                switched = next.PlaneSwitched;
+                if (switched)
+                {
+                    Assert.That(next.ActivePlaneY, Is.EqualTo(8.0f).Within(0.01f));
+                    Assert.That(next.ActiveWeight, Is.EqualTo(0f).Within(0.001f));
+                }
+            }
+
+            Assert.That(observedFadeOut, Is.True, "Old plane must fade down before switching to new plane.");
+            Assert.That(switched, Is.True, "Selector must eventually switch to dominant plane B.");
+
+            // Subsequent frames fade B smoothly up to 1.
+            WaterPlaneSelection fadedIn = selector.Select(candidates, lookAtB, 0.5f);
+            Assert.That(fadedIn.ActivePlaneY, Is.EqualTo(8.0f).Within(0.01f));
+            Assert.That(fadedIn.ActiveWeight, Is.EqualTo(1f).Within(0.001f));
+        }
+
+        [Test]
+        public void PlaneSelectorTracksElevatingPlaneAndRecoversOnDisappearance()
+        {
+            var selector = new WaterPlaneSelector();
+            WaterCameraSnapshot camera = BuildCamera(new Vector3(0f, 16f, -18f), new Vector3(0f, 6f, 0f));
+
+            var moving = new WaterCandidateSnapshot(1, 7.5f, new Bounds(new Vector3(0f, 7.5f, 0f), new Vector3(12f, 0.05f, 12f)), 144f, false);
+            var fallback = new WaterCandidateSnapshot(2, 5.0f, new Bounds(new Vector3(0f, 5.0f, 12f), new Vector3(6f, 0.05f, 6f)), 36f, true);
+
+            WaterPlaneSelection start = selector.Select(new[] { moving, fallback }, camera, 0.016f, forceImmediate: true);
+            Assert.That(start.ActivePlaneY, Is.EqualTo(7.5f).Within(0.01f));
+
+            // Water drains downward step by step; selector tracks its changing Y without losing lock.
+            for (int i = 1; i <= 10; i++)
+            {
+                float y = 7.5f - i * 0.15f;
+                var drained = new WaterCandidateSnapshot(1, y, new Bounds(new Vector3(0f, y, 0f), new Vector3(12f, 0.05f, 12f)), 144f, false);
+                WaterPlaneSelection step = selector.Select(new[] { drained, fallback }, camera, 0.05f);
+                Assert.That(step.ActivePlaneY, Is.EqualTo(y).Within(0.01f));
+            }
+
+            // Moving plane deactivates and disappears; selector immediately switches to fallback plane.
+            WaterPlaneSelection afterDeactivate = selector.Select(new[] { fallback }, camera, 0.05f);
+            Assert.That(afterDeactivate.HasActivePlane, Is.True);
+            Assert.That(afterDeactivate.PlaneSwitched, Is.True);
+            Assert.That(afterDeactivate.ActivePlaneY, Is.EqualTo(5.0f).Within(0.01f));
+        }
+
+        private static GameObject CreateTestWaterQuad(string name, Vector3 center, float size, Material material, out Mesh mesh)
+        {
+            float half = size * 0.5f;
+            mesh = new Mesh
+            {
+                name = name + " Mesh",
+                vertices = new[]
+                {
+                    new Vector3(-half, 0f, -half),
+                    new Vector3(-half, 0f, half),
+                    new Vector3(half, 0f, half),
+                    new Vector3(half, 0f, -half),
+                },
+                triangles = new[] { 0, 1, 2, 0, 2, 3 },
+            };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            var go = new GameObject(name);
+            go.transform.position = center;
+            MeshFilter filter = go.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            MeshRenderer renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            return go;
+        }
+
+        [TestCase("Pal3/ToonCutout", false)]
+        [TestCase("Pal3/ToonTransparent", false)]
+        [TestCase("Pal3/ToonOpaque", true)]
+        public void MirrorPreservesAlphaForGeometryQueueMaterials(string shader, bool opaque)
+        {
+            var source = new Material(Shader.Find(shader)) { renderQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry };
+            try
+            {
+                Assert.That(WaterReflectionRenderer.IsOpaqueSurface(source), Is.EqualTo(opaque));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
+        public void StoppingAfterTurnKeepsWakeOrientation()
+        {
+            var wake = new WaterWake();
+            wake.Advance(Vector3.zero, Vector2.right * 6f, .3f);
+            wake.Advance(Vector3.zero, Vector2.up * 6f, .1f);
+            wake.Advance(Vector3.zero, Vector2.zero, .05f);
+            Assert.That(wake.Motion.x, Is.Positive);
+            Assert.That(wake.Frame.z, Is.Zero);
+            Assert.That(wake.Frame.w, Is.EqualTo(1f));
+        }
+
+        [Test]
+        public void MirrorAppliesVertexColorAndAlphaOnlyToOptedInRenderersSharingAMaterial()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Reading reflection pixels requires a graphics device.");
+            }
+
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Vertex color mirror test");
+            var material = new Material(Shader.Find("Pal3/ToonCutout"));
+            var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
+            Mesh mesh = null;
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.aspect = 1f;
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -5, 10)));
+                var colored = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                colored.transform.SetParent(root.transform);
+                colored.transform.position = Vector3.up;
+                var filter = colored.GetComponent<MeshFilter>();
+                mesh = UnityEngine.Object.Instantiate(filter.sharedMesh);
+                filter.sharedMesh = mesh;
+                var colors = new Color32[mesh.vertexCount];
+                Array.Fill(colors, new Color32(255, 0, 0, 255));
+                mesh.colors32 = colors;
+                material.SetTexture("_MainTex", Texture2D.whiteTexture);
+                var renderer = colored.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                var plain = UnityEngine.Object.Instantiate(colored, root.transform);
+                var properties = new MaterialPropertyBlock();
+                properties.SetFloat("_GbVertexColor", 1f);
+                renderer.SetPropertyBlock(properties);
+
+                Color Sample(bool showColor)
+                {
+                    colored.SetActive(showColor);
+                    plain.SetActive(!showColor);
+                    Assert.IsTrue(mirror.Render(camera, root.transform, null, style, 0, null));
+                    Assert.AreEqual(1, mirror.LastProxyDrawCount);
+                    mirror.BindGlobals(0);
+                    var target = (RenderTexture)Shader.GetGlobalTexture("_Pal3WaterReflectionTex");
+                    RenderTexture previous = RenderTexture.active;
+                    try
+                    {
+                        RenderTexture.active = target;
+                        pixel.ReadPixels(new Rect(target.width / 2, target.height / 2, 1, 1), 0, 0);
+                        return pixel.GetPixel(0, 0);
+                    }
+                    finally
+                    {
+                        RenderTexture.active = previous;
+                    }
+                }
+
+                Color red = Sample(true);
+                Assert.That(red.r, Is.GreaterThan(.9f));
+                Assert.That(red.g + red.b, Is.LessThan(.1f));
+                Color white = Sample(false);
+                Assert.That(Mathf.Min(white.r, white.g, white.b), Is.GreaterThan(.9f));
+                Assert.AreEqual(2, mirror.CachedSceneMaterialCount);
+                Array.Fill(colors, new Color32(255, 0, 0, 0));
+                mesh.colors32 = colors;
+                Assert.That(Sample(true).a, Is.LessThan(.01f));
+                Assert.That(Sample(false).a, Is.GreaterThan(.9f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(pixel);
+            }
+        }
+
+        [Test]
+        public void MirrorIncludesPropsReactivatedAfterTheInitialScan()
+        {
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Mirror test");
+            var material = new Material(Shader.Find("Pal3/ToonOpaque"));
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -4, 10)));
+                var model = root.AddComponent<Rendering.Renderer.PolyModelRenderer>();
+                var prop = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                prop.transform.SetParent(root.transform, false);
+                prop.transform.position = Vector3.up;
+                var renderer = prop.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                prop.SetActive(false);
+                var sceneRoot = new GameObject("Inactive scene");
+                sceneRoot.transform.SetParent(root.transform);
+                sceneRoot.SetActive(false);
+                var scene = sceneRoot.AddComponent<Scene.GameScene>();
+                var layer = root.AddComponent<Scene.Details.SceneDetailLayer>();
+                typeof(Scene.GameScene).GetProperty(nameof(scene.DetailLayer)).SetValue(scene, layer);
+                void CheckDraws(int count)
+                {
+                    Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
+                    Assert.AreEqual(count, mirror.LastProxyDrawCount);
+                }
+                CheckDraws(0);
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
+                prop.transform.position = new Vector3(0, 1, -100);
+                prop.SetActive(true);
+                CheckDraws(0);
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
+                prop.transform.position = Vector3.up;
+                model.SetOpacity(0f);
+                CheckDraws(0);
+                model.SetOpacity(1f);
+                CheckDraws(1);
+                model.SetOpacity(0f);
+                CheckDraws(0);
+                model.SetOpacity(1f);
+                Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                renderer.forceRenderingOff = true;
+                layer.SetReflectionSource(renderer, true);
+                CheckDraws(0);
+                layer.SetReflectionSource(renderer, false);
+                Assert.IsTrue(renderer.forceRenderingOff);
+                renderer.forceRenderingOff = false;
+                layer.SetReflectionSource(renderer, true);
+                Assert.IsTrue(renderer.forceRenderingOff);
+                CheckDraws(1);
+                renderer.enabled = false;
+                CheckDraws(0);
+                renderer.enabled = true;
+                prop.SetActive(false);
+                CheckDraws(0);
+                prop.SetActive(true);
+                layer.SetReflectionSource(renderer, false);
+                Assert.IsFalse(renderer.forceRenderingOff);
+                CheckDraws(1);
+                Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                mirror.ReleaseProxyCache();
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
+                CheckDraws(1);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void ControllerRendersEveryVisibleFrameWhenStillMovingOrChangingWaterHeightAndSkipsOffscreen()
+        {
+            var store = new InMemoryKeyValueStore();
+            using var settings = new GameSettings(store);
+            settings.InitOrLoadSettings();
+            settings.ToonRendering = true;
+            settings.ToonWaterReflection = true;
+
+            var registry = new WaterSurfaceRegistry();
+            var camObj = new GameObject("TestRealtimeWaterCamera");
+            Material originalMat = new(Shader.Find("Hidden/InternalErrorShader"));
+            GameObject waterObj = null;
+            Mesh waterMesh = null;
+            try
+            {
+                Camera cam = camObj.AddComponent<Camera>();
+                cam.fieldOfView = 45f;
+                cam.aspect = 16f / 9f;
+                Vector3 pos = new(0f, 12f, -14f);
+                Quaternion rot = Quaternion.LookRotation((new Vector3(0f, 5f, 0f) - pos).normalized, Vector3.up);
+                cam.transform.SetPositionAndRotation(pos, rot);
+
+                WaterReflectionController controller = camObj.AddComponent<WaterReflectionController>();
+                controller.Bind(settings, registry);
+                Assert.That(controller.IsFeatureEnabled, Is.True);
+
+                waterObj = CreateTestWaterQuad("RealtimeWaterQuad", new Vector3(0f, 5f, 0f), 16f, originalMat, out waterMesh);
+                MeshRenderer renderer = waterObj.GetComponent<MeshRenderer>();
+                var candidate = new WaterSurfaceCandidate(
+                    renderer,
+                    originalMat,
+                    null,
+                    new WaterGeometryAnalysis(true, Vector3.zero, 256f, 1f),
+                    isStatic: false);
+                registry.Register(candidate);
+
+                float t = 1f;
+                controller.ResetCounters();
+
+                // Frame 0: initial realtime reflection render.
+                controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f, forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(1));
+                Assert.That(controller.Renderer.HasReflectionTexture, Is.True);
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(5f).Within(1e-3f));
+
+                // 5 stationary frames: every single frame must render fresh without cache reuse.
+                for (int i = 1; i <= 5; i++)
+                {
+                    t += 1f / 60f;
+                    controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                }
+
+                Assert.That(controller.RenderCount, Is.EqualTo(6), "Stationary frames must render every frame without reuse.");
+
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(1), "Only the static bounds tests may be reused.");
+
+                // 5 slow camera movement frames: every frame renders (no 15Hz throttling).
+                for (int i = 1; i <= 5; i++)
+                {
+                    t += 1f / 60f;
+                    Quaternion slowRot = Quaternion.Euler(rot.eulerAngles.x, rot.eulerAngles.y + i * 0.2f, 0f);
+                    cam.transform.SetPositionAndRotation(pos + new Vector3(i * 0.05f, 0f, 0f), slowRot);
+                    controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                }
+
+                Assert.That(controller.RenderCount, Is.EqualTo(11), "Slow camera motion must render every frame.");
+
+                // 5 fast camera movement frames: every frame renders.
+                for (int i = 1; i <= 5; i++)
+                {
+                    t += 1f / 60f;
+                    Vector3 fastPos = new(i * 1.5f, 12f, -14f);
+                    Quaternion fastRot = Quaternion.LookRotation((new Vector3(0f, 5f, 0f) - fastPos).normalized, Vector3.up);
+                    cam.transform.SetPositionAndRotation(fastPos, fastRot);
+                    controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                }
+
+                Assert.That(controller.RenderCount, Is.EqualTo(16), "Fast camera motion must render every frame.");
+
+                // 5 water elevation change frames while camera is still: every frame renders at the new height.
+                cam.transform.SetPositionAndRotation(pos, rot);
+                for (int i = 1; i <= 5; i++)
+                {
+                    t += 1f / 60f;
+                    float y = 5f + i * 0.12f;
+                    waterObj.transform.position = new Vector3(0f, y, 0f);
+                    controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                    Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(y).Within(1e-3f));
+                }
+
+                Assert.That(controller.RenderCount, Is.EqualTo(21), "Water height changes must render every frame.");
+
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(16), "Camera motion and water height must invalidate visibility.");
+                controller.NotifySceneGeometryChanged();
+                controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(17), "Rebuilt proxies must be culled again.");
+
+                // Look away from water: must NOT render while no primary water plane is visible.
+                int countBeforeOffscreen = controller.RenderCount;
+                int skippedBeforeOffscreen = controller.SkippedRenderCount;
+                cam.transform.SetPositionAndRotation(pos, Quaternion.Euler(-75f, 180f, 0f));
+                for (int i = 1; i <= 3; i++)
+                {
+                    t += 1f / 60f;
+                    controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
+                    Assert.That(controller.LastSelection.HasActivePlane, Is.False);
+                }
+
+                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen), "Off-screen water must not trigger reflection draws.");
+                Assert.That(controller.SkippedRenderCount, Is.EqualTo(skippedBeforeOffscreen + 3));
+                controller.HandleLowMemory();
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+
+                cam.transform.SetPositionAndRotation(pos, rot);
+                renderer.forceRenderingOff = true;
+                controller.RefreshNow(forceImmediateSelection: true);
+                Assert.That(controller.ActiveCandidateCount, Is.Zero);
+                Assert.That(renderer.sharedMaterial, Is.SameAs(originalMat));
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+
+                renderer.forceRenderingOff = false;
+                cam.cullingMask = 0;
+                controller.RefreshNow(forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen));
+                cam.cullingMask = ~0;
+                controller.RefreshNow(forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen + 1));
+
+                controller.Detach();
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+            }
+            finally
+            {
+                if (waterObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(waterObj);
+                }
+
+                if (waterMesh != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(waterMesh);
+                }
+
+                if (camObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(camObj);
+                }
+
+                if (originalMat != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(originalMat);
+                }
+            }
+        }
+
+        [Test]
+        public void PlaneSelectorPrefersHigherCentralStreamOverBuriedMapWideLowerPlane()
+        {
+            var selector = new WaterPlaneSelector();
+            Vector3 pivot = new(-24f, 4.924f, -12f);
+            Quaternion rot = Quaternion.Euler(29f, 168f, 0f);
+            Vector3 camPos = pivot - rot * Vector3.forward * 22f;
+            WaterCameraSnapshot camera = BuildCamera(camPos, pivot, aspect: 16f / 9f, fov: 45f);
+
+            var buriedLower = new WaterCandidateSnapshot(
+                1,
+                -0.825f,
+                new Bounds(new Vector3(0f, -0.825f, 0f), new Vector3(140f, 0.05f, 140f)),
+                19600f,
+                isStatic: true);
+            var centralStream = new WaterCandidateSnapshot(
+                2,
+                4.924f,
+                new Bounds(new Vector3(-24f, 4.924f, -12f), new Vector3(22f, 0.05f, 22f)),
+                180f,
+                isStatic: true);
+
+            WaterPlaneSelection selection = selector.Select(new[] { buriedLower, centralStream }, camera, 0.016f, forceImmediate: true);
+            Assert.That(selection.HasActivePlane, Is.True);
+            Assert.That(selection.ActivePlaneY, Is.EqualTo(4.924f).Within(0.02f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(centralStream, selection, selection.ActivePlaneY, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(buriedLower, selection, selection.ActivePlaneY, true), Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void PlaneSelectorPrefersCentralDrainingPoolOverSaturatedLowerAndFarUpperLayers()
+        {
+            var selector = new WaterPlaneSelector();
+            Vector3 pivot = new(0f, 7.545f, 0f);
+            Quaternion rot = Quaternion.Euler(34f, 146f, 0f);
+            Vector3 camPos = pivot - rot * Vector3.forward * 30f;
+            WaterCameraSnapshot camera = BuildCamera(camPos, pivot, aspect: 16f / 9f, fov: 45f);
+
+            var lowerMapWide = new WaterCandidateSnapshot(
+                1,
+                5.167f,
+                new Bounds(new Vector3(0f, 5.167f, 0f), new Vector3(140f, 0.05f, 140f)),
+                19600f,
+                isStatic: true);
+            var upperCornerPool = new WaterCandidateSnapshot(
+                2,
+                10.569f,
+                new Bounds(pivot + rot * Vector3.forward * 20f + rot * Vector3.left * 14f + new Vector3(0f, 3.024f, 0f), new Vector3(6f, 0.05f, 6f)),
+                36f,
+                isStatic: true);
+            var centralMoat = new WaterCandidateSnapshot(
+                3,
+                7.545f,
+                new Bounds(new Vector3(0f, 7.545f, 0f), new Vector3(18f, 0.05f, 18f)),
+                260f,
+                isStatic: false);
+
+            WaterPlaneSelection initial = selector.Select(new[] { lowerMapWide, upperCornerPool, centralMoat }, camera, 0.016f, forceImmediate: true);
+            Assert.That(initial.HasActivePlane, Is.True);
+            Assert.That(initial.ActivePlaneY, Is.EqualTo(7.545f).Within(0.02f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(centralMoat, initial, initial.ActivePlaneY, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(lowerMapWide, initial, initial.ActivePlaneY, true), Is.EqualTo(0f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(upperCornerPool, initial, initial.ActivePlaneY, true), Is.EqualTo(0f));
+
+            // Draining moat tracks smoothly; stale rendered reflection height must explicitly degrade to 0.
+            var midMoat = new WaterCandidateSnapshot(3, 6.316f, new Bounds(new Vector3(0f, 6.316f, 0f), new Vector3(18f, 0.05f, 18f)), 260f, isStatic: false);
+            WaterPlaneSelection mid = selector.Select(new[] { lowerMapWide, upperCornerPool, midMoat }, camera, 0.05f);
+            Assert.That(mid.ActivePlaneY, Is.EqualTo(6.316f).Within(0.02f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(midMoat, mid, renderedPlaneY: 6.316f, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(midMoat, mid, renderedPlaneY: 5.167f, true), Is.EqualTo(0f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(lowerMapWide, mid, renderedPlaneY: 6.316f, true), Is.EqualTo(0f));
+
+            // Once central moat deactivates, selector switches cleanly to lower river instead of small far upper pool.
+            WaterPlaneSelection afterDeactivate = selector.Select(new[] { lowerMapWide, upperCornerPool }, camera, 0.05f);
+            Assert.That(afterDeactivate.HasActivePlane, Is.True);
+            Assert.That(afterDeactivate.PlaneSwitched, Is.True);
+            Assert.That(afterDeactivate.ActivePlaneY, Is.EqualTo(5.167f).Within(0.02f));
+        }
+
+        [Test]
+        public void PlaneSelectorKeepsDominantLowerLakeOverSmallHigherPuddle()
+        {
+            var selector = new WaterPlaneSelector();
+            WaterCameraSnapshot camera = BuildCamera(new Vector3(0f, 20f, -24f), new Vector3(0f, 0f, 0f), aspect: 16f / 9f, fov: 45f);
+
+            var largeLowerLake = new WaterCandidateSnapshot(
+                1,
+                0f,
+                new Bounds(new Vector3(0f, 0f, 0f), new Vector3(70f, 0.05f, 70f)),
+                4900f,
+                isStatic: true);
+            var tinyUpperPuddle = new WaterCandidateSnapshot(
+                2,
+                4f,
+                new Bounds(new Vector3(0f, 4f, -4f), new Vector3(3f, 0.05f, 3f)),
+                9f,
+                isStatic: true);
+
+            WaterPlaneSelection selection = selector.Select(new[] { largeLowerLake, tinyUpperPuddle }, camera, 0.016f, forceImmediate: true);
+            Assert.That(selection.HasActivePlane, Is.True);
+            Assert.That(selection.ActivePlaneY, Is.EqualTo(0f).Within(0.02f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(largeLowerLake, selection, selection.ActivePlaneY, true), Is.EqualTo(1f));
+            Assert.That(WaterPlaneSelector.GetCandidateWeight(tinyUpperPuddle, selection, selection.ActivePlaneY, true), Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void ControllerRendersImmediatelyAtNewHeightWhenStationaryPlaneSwitches()
+        {
+            var store = new InMemoryKeyValueStore();
+            using var settings = new GameSettings(store);
+            settings.InitOrLoadSettings();
+            settings.ToonRendering = true;
+            settings.ToonWaterReflection = true;
+
+            var registry = new WaterSurfaceRegistry();
+            var camObj = new GameObject("TestPlaneSwitchCamera");
+            Material originalMat = new(Shader.Find("Hidden/InternalErrorShader"));
+            GameObject upperObj = null;
+            GameObject lowerObj = null;
+            Mesh upperMesh = null;
+            Mesh lowerMesh = null;
+            try
+            {
+                Camera cam = camObj.AddComponent<Camera>();
+                cam.fieldOfView = 45f;
+                cam.aspect = 16f / 9f;
+                Vector3 pos = new(0f, 18f, -20f);
+                Quaternion rot = Quaternion.LookRotation((new Vector3(0f, 6.3f, 0f) - pos).normalized, Vector3.up);
+                cam.transform.SetPositionAndRotation(pos, rot);
+
+                WaterReflectionController controller = camObj.AddComponent<WaterReflectionController>();
+                controller.Bind(settings, registry);
+
+                upperObj = CreateTestWaterQuad("UpperMoat", new Vector3(0f, 6.3f, 0f), 18f, originalMat, out upperMesh);
+                lowerObj = CreateTestWaterQuad("LowerRiver", new Vector3(0f, 3.0f, 0f), 40f, originalMat, out lowerMesh);
+
+                var upper = new WaterSurfaceCandidate(
+                    upperObj.GetComponent<MeshRenderer>(),
+                    originalMat,
+                    null,
+                    new WaterGeometryAnalysis(true, Vector3.zero, 324f, 1f),
+                    isStatic: false);
+                var lower = new WaterSurfaceCandidate(
+                    lowerObj.GetComponent<MeshRenderer>(),
+                    originalMat,
+                    null,
+                    new WaterGeometryAnalysis(true, Vector3.zero, 1600f, 1f),
+                    isStatic: true);
+                registry.Register(lower);
+                registry.Register(upper);
+
+                controller.ResetCounters();
+                controller.RefreshNow(explicitTime: 1f, explicitDeltaTime: 1f / 60f, forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(1));
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(6.3f).Within(0.05f));
+                Assert.That(upper.AppliedWeight, Is.EqualTo(1f));
+                Assert.That(lower.AppliedWeight, Is.EqualTo(0f));
+
+                // Upper plane deactivates while camera stays completely stationary: must immediately render at lower height.
+                upperObj.SetActive(false);
+                controller.RefreshNow(explicitTime: 1.05f, explicitDeltaTime: 0.05f);
+                Assert.That(controller.RenderCount, Is.EqualTo(2));
+                Assert.That(controller.LastSelection.HasActivePlane, Is.True);
+                Assert.That(controller.LastSelection.PlaneSwitched, Is.True);
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(3.0f).Within(0.05f));
+
+                controller.Detach();
+            }
+            finally
+            {
+                if (upperObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(upperObj);
+                }
+
+                if (lowerObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(lowerObj);
+                }
+
+                if (upperMesh != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(upperMesh);
+                }
+
+                if (lowerMesh != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(lowerMesh);
+                }
+
+                if (camObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(camObj);
+                }
+
+                if (originalMat != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(originalMat);
+                }
+            }
+        }
+
+        [Test]
+        public void ControllerStaysDisabledWhenSettingOffAndPrunesDestroyedCandidatesCleanly()
+        {
+            var store = new InMemoryKeyValueStore();
+            using var settings = new GameSettings(store);
+            settings.InitOrLoadSettings();
+            settings.ToonRendering = true;
+            settings.ToonWaterReflection = false;
+
+            var registry = new WaterSurfaceRegistry();
+            var camObj = new GameObject("TestWaterCamera");
+            var waterObj = new GameObject("TestWaterMesh");
+            Material originalMat = new(Shader.Find("Hidden/InternalErrorShader"));
+            try
+            {
+                Camera cam = camObj.AddComponent<Camera>();
+                WaterReflectionController controller = camObj.AddComponent<WaterReflectionController>();
+                controller.Bind(settings, registry);
+
+                Assert.That(controller.enabled, Is.False, "Controller must stay disabled when ToonWaterReflection is off.");
+                Assert.That(controller.IsActive, Is.False);
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+
+                MeshRenderer renderer = waterObj.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = originalMat;
+                var candidate = new WaterSurfaceCandidate(
+                    renderer,
+                    originalMat,
+                    null,
+                    new WaterGeometryAnalysis(true, Vector3.zero, 25f, 1f),
+                    isStatic: true);
+                registry.Register(candidate);
+                Assert.That(registry.Count, Is.EqualTo(1));
+
+                // Toggle setting ON wakes component; toggle OFF disables and releases cleanly.
+                settings.ToonWaterReflection = true;
+                Assert.That(controller.enabled, Is.True);
+                settings.ToonWaterReflection = false;
+                Assert.That(controller.enabled, Is.False);
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+
+                // Destroying renderer unexpectedly must prune without throwing.
+                UnityEngine.Object.DestroyImmediate(waterObj);
+                waterObj = null;
+                Assert.DoesNotThrow(() => registry.PruneDestroyed());
+                Assert.That(registry.Count, Is.EqualTo(0));
+
+                Assert.DoesNotThrow(() => controller.Detach());
+            }
+            finally
+            {
+                if (waterObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(waterObj);
+                }
+
+                if (camObj != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(camObj);
+                }
+
+                if (originalMat != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(originalMat);
+                }
+            }
+        }
+    }
+}

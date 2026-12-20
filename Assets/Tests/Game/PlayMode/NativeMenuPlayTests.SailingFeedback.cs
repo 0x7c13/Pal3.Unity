@@ -35,6 +35,58 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator SailingWakeFollowsTheHullAndClearsOnStop()
+        {
+            yield return BootAndEnter();
+            var sailing = Get<SailingMiniGame>();
+            var scripts = Get<ScriptManager>();
+            var settings = Get<GameSettings>();
+            bool previousWater = settings.ToonWaterReflection;
+            try
+            {
+                settings.ToonWaterReflection = true;
+                var controller = Camera.main.GetComponent<Rendering.Water.WaterReflectionController>();
+                foreach (var route in new[] { 0, 1 })
+                {
+                    sailing.Execute(new MiniGameStartSailingCommand(route, 0));
+                    Call(scripts, "ClearScripts");
+                    var scene = Get<Scene.SceneManager>().GetCurrentScene();
+                    Assert.That(scene.WaterWake.Motion, Is.EqualTo(Vector4.zero));
+                    sailing.Update(0);
+                    typeof(SailingMiniGame).GetField("_heldTurn", Members).SetValue(sailing, 1f);
+                    sailing.Update(0.15f);
+                    controller.RefreshNow(forceImmediateSelection: true);
+                    var surface = FindSceneWaterRenderers(scene, Rendering.Water.WaterMaterialStyle.ReflectionShaderName).First();
+                    var material = surface.sharedMaterial;
+                    var frame = material.GetVector("_WakeFrame");
+                    var miniWaves = material.GetVector("_WaterWaves");
+                    var position = (Vector3)Field(sailing, "_position");
+                    Assert.That(frame.x, Is.EqualTo(position.x).Within(0.001f));
+                    Assert.That(frame.y, Is.EqualTo(position.z).Within(0.001f));
+                    Assert.That(frame.z, Is.Positive);
+                    Assert.That(frame.w, Is.Positive);
+                    Assert.That(material.GetVector("_WakeMotion").x, Is.Positive);
+                    Assert.That(material.GetVector("_WakeMotion").y, Is.Positive);
+
+                    Call(sailing, "Stop");
+                    controller.RefreshNow(forceImmediateSelection: true);
+                    Assert.That(scene.WaterWake, Is.Null);
+                    Assert.That(material.GetVector("_WakeMotion"), Is.EqualTo(Vector4.zero));
+                    var normalWaves = material.GetVector("_WaterWaves");
+                    Assert.That(miniWaves.x, Is.GreaterThan(normalWaves.x));
+                    Assert.That(miniWaves.z, Is.LessThan(normalWaves.z));
+                }
+            }
+            finally
+            {
+                Call(sailing, "Stop");
+                Call(scripts, "ClearScripts");
+                settings.ToonWaterReflection = previousWater;
+                settings.SaveSettings();
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SailingFeedbackCameraAppliesBeforeReadyAndRestoresGameplayFollowAcrossRooms()
         {

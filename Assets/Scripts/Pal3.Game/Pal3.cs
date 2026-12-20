@@ -45,6 +45,7 @@ namespace Pal3.Game
     using Input;
     using IngameDebugConsole;
     using Rendering.Toon;
+    using Rendering.Water;
     using Scene;
     using Script;
     using Script.Patcher;
@@ -190,6 +191,7 @@ namespace Pal3.Game
 
         private IDisposable[] _allDisposableServices;
         private ToonCameraLighting _toonCameraLighting;
+        private WaterReflectionController _waterReflectionController;
         private bool _wasCameraSuspendedByPause;
 
         private void OnEnable()
@@ -357,6 +359,13 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(_postProcessManager =
                 new PostProcessManager(postProcessProfile, mainCamera, _gameSettings, snowTextureSource)
             );
+
+            // Bind after post-processing has installed the camera's distortion component.
+            if (_toonCameraLighting != null)
+            {
+                _waterReflectionController = WaterReflectionController.Attach(mainCamera, _gameSettings);
+                _waterReflectionController.BindSceneManager(_sceneManager);
+            }
 
             ServiceLocator.Instance.Register(_effectManager =
                 new EffectManager(_gameResourceProvider, _sceneManager)
@@ -981,6 +990,7 @@ namespace Pal3.Game
         private void OnLowMemory()
         {
             _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
+            _waterReflectionController?.HandleLowMemory();
             _battleManager?.ReleaseScenePreloads();
             Scene.Details.ScenePackStore.TrimCurrent();
             _gameResourceProvider?.ReleaseReloadableCaches();
@@ -1007,6 +1017,11 @@ namespace Pal3.Game
                     _playerActorManager.LeaderSelected -= OnLeaderSelected;
                 if (_toonCameraLighting != null)
                     _toonCameraLighting.Detach();
+                if (_waterReflectionController != null)
+                {
+                    _waterReflectionController.Detach();
+                    _waterReflectionController = null;
+                }
                 if (_gameSettings != null)
                 {
                     _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;

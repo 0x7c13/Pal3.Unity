@@ -38,6 +38,7 @@ namespace Pal3.Game.Scene
     using Engine.Services;
     using Engine.Utilities;
     using Rendering.Toon;
+    using Rendering.Water;
     using Rendering.Material;
     using Rendering.Renderer;
     using SceneObjects;
@@ -85,6 +86,19 @@ namespace Pal3.Game.Scene
         private readonly Light[] _shadowCandidates = new Light[SettingsBase.MaximumFireShadowBudget];
         private readonly float[] _shadowCandidateScores = new float[SettingsBase.MaximumFireShadowBudget];
         private float _mainLightIntensity;
+
+        internal Transform StaticSceneModelRoot => _sceneModel != null ? _sceneModel.transform : null;
+
+        internal WaterSceneStyle WaterStyle
+        {
+            get; private set;
+        }
+
+        internal WaterWake WaterWake
+        {
+            get; set;
+        }
+
         private GameSettings _lightingSettings;
         private UnityEngine.Camera _lightingCamera;
         private ToonCameraLighting _cameraLighting;
@@ -614,6 +628,7 @@ namespace Pal3.Game.Scene
         private void SetupEnvironmentLighting((string City, string Scene) address)
         {
             var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
+            WaterStyle = WaterSceneStyle.Resolve(address, color.ToUnityColor(), _isNight, _isIndoors);
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
@@ -1090,6 +1105,11 @@ namespace Pal3.Game.Scene
 
             if (_usesToonRendering)
             {
+                if (_lightingSettings.ToonWaterReflection &&
+                    (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null))
+                {
+                    NotifyWaterSceneGeometryChanged();
+                }
                 if (sceneObject.GraphicsEffectType == GraphicsEffectType.Fire &&
                     sceneObjectGameEntity.GetComponent<FireEffect>() is { } fireEffect &&
                     !fireEffect.EffectGameEntity.IsNullOrDisposed())
