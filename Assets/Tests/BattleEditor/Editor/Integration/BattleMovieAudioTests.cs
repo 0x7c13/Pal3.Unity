@@ -608,6 +608,44 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(checkedClips, Is.EqualTo(last - first + 1));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReplayPreservesTheFirstModalBoundaryForAMissingMovie(bool pending)
+        {
+            const string name = @"2DEFFECT\missing.bik";
+            using var original = new BattleMoviePlayer(_data, _preview);
+            if (!pending)
+                PrepareMovie(original, name);
+
+            // Hold the archive lock to keep a new lookup pending independently of disk speed.
+            object ArchiveLock(BattleMoviePlayer player) => typeof(BattleMoviePlayer).GetField("_archives", Members).GetValue(player);
+
+            lock (ArchiveLock(original))
+            {
+                original.Play(name);
+                Assert.That(original.BlocksBattleTime, Is.EqualTo(pending));
+            }
+            PrepareMovie(original, name);
+            original.Advance(0);
+            Assert.That(original.BlocksBattleTime, Is.False);
+
+            using var replay = new BattleMoviePlayer(_data, _preview);
+            replay.ReusePreparedMovies(original);
+            original.Dispose();
+            lock (ArchiveLock(replay))
+            {
+                replay.Preload(name);
+                using var first = replay.Play(name);
+                Assert.That(replay.IsPreparingPlayback, Is.False);
+                Assert.That(replay.BlocksBattleTime, Is.EqualTo(pending));
+                replay.Advance(0);
+                Assert.That(first.Finished, Is.True);
+                using var repeated = replay.Play(name);
+                Assert.That(repeated.Finished, Is.True);
+                Assert.That(replay.MissingMovies, Is.EquivalentTo(new[] { name }));
+            }
+        }
+
         [Test]
         public void FailedPreloadReportsActualSkipOnlyWhenPlaybackIsRequested()
         {

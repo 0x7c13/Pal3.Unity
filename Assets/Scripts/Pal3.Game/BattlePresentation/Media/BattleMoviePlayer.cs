@@ -326,6 +326,8 @@ namespace Pal3.BattleEditor
         private readonly Dictionary<string, Task<Preparation>> _prepared = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, CpkArchive> _archives = new(1, 2);
         private readonly Dictionary<string, (string Error, int PreloadIndex)> _reportedFailures = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, bool> _firstPlayBlocked = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _deferFirstFailure = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Movie> _movies = new();
         private readonly Vector3[] _screenVertices = new Vector3[8];
         private Material _frameMaterial;
@@ -392,6 +394,7 @@ namespace Pal3.BattleEditor
                 return;
             string configured = Environment.GetEnvironmentVariable("PAL3_BATTLE_MOVIE_ROOT");
             CancellationToken cancellation = _shutdown.Token;
+            _firstPlayBlocked.Remove(original);
             _prepared[original] = Task.Run(() => Prepare(original, configured, cancellation), cancellation);
             _hasPendingPreloads = true;
         }
@@ -400,13 +403,23 @@ namespace Pal3.BattleEditor
         {
             foreach (var (name, task) in previous._prepared)
             {
-                if (!task.IsCompletedSuccessfully || task.Result.Open == null || !_prepared.TryAdd(name, task))
+                if (!task.IsCompletedSuccessfully)
                     continue;
 
-                // Keep just the indexes backing successful lookups. A failed search
-                // can scan several unrelated archives, including the installation.
                 Preparation source = task.Result;
-                if (source.Archive != null)
+                if (source.Open == null)
+                {
+                    // Replay cannot wait for a new archive search. Preserve the first modal
+                    // boundary only for a permanent failure actually encountered in Play.
+                    if (source.RetryOnNextRequest || !previous._firstPlayBlocked.TryGetValue(name, out bool blocked))
+                        continue;
+                    if (_prepared.TryAdd(name, task) && blocked)
+                        _deferFirstFailure.Add(name);
+                    continue;
+                }
+
+                // Keep only the indexes backing successful lookups.
+                if (_prepared.TryAdd(name, task) && source.Archive != null)
                     _archives.TryAdd(source.ArchivePath, source.Archive);
             }
         }
@@ -416,8 +429,10 @@ namespace Pal3.BattleEditor
             Preload(original);
             Task<Preparation> preparation = _prepared[original];
             var movie = new Movie(this, original, preparation);
-            // A known failure must not suspend the current battle effect for one tick.
-            if (preparation.IsCompleted && (!preparation.IsCompletedSuccessfully || preparation.Result.Open == null))
+            bool failed = preparation.IsCompleted && (!preparation.IsCompletedSuccessfully || preparation.Result.Open == null);
+            bool blocked = !failed || _deferFirstFailure.Remove(original);
+            _firstPlayBlocked.TryAdd(original, blocked);
+            if (!blocked)
             {
                 ReportFailure(original, CompletedPreparation(preparation));
                 movie.Dispose();
