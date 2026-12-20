@@ -435,8 +435,10 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [Test]
-        public void MirrorTracksActorFadeWithoutChangingTheTextureCutout()
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public void MirrorCompositesActorFadeOverTheExistingBackground(bool wall, bool secondActor)
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
             {
@@ -447,6 +449,7 @@ namespace Pal3.Game.Tests
             using var style = new WaterMaterialStyle();
             var root = new GameObject("Mirror fade test");
             var material = new Material(Shader.Find("Pal3/ToonCutout"));
+            var bank = new Material(Shader.Find("Pal3/ToonOpaque"));
             var pixel = new Texture2D(1, 1, TextureFormat.RGBA32, false, true);
             try
             {
@@ -464,25 +467,59 @@ namespace Pal3.Game.Tests
                 scene.GetAllActorGameEntities().Add(1, new Engine.Core.Implementation.GameEntity(prop));
                 material.SetFloat("_IsCharacter", 1f);
                 material.SetTexture("_MainTex", Texture2D.whiteTexture);
-                foreach (float opacity in new[] { 1f, .5f, .06f, .05f, 0f, .25f })
+                Color background = Color.clear;
+                if (wall)
+                {
+                    var behind = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    behind.transform.SetParent(root.transform);
+                    behind.transform.position = new Vector3(0, 2, 2);
+                    behind.transform.localScale = new Vector3(4, 3, 1);
+                    behind.GetComponent<MeshRenderer>().sharedMaterial = bank;
+                    bank.SetTexture("_MainTex", Texture2D.whiteTexture);
+                    background = Color.red;
+                    if (secondActor)
+                    {
+                        // Register the distant actor last to exercise back-to-front ordering.
+                        scene.GetAllActorGameEntities().Add(2, new Engine.Core.Implementation.GameEntity(behind));
+                        bank.SetFloat("_IsCharacter", 1f);
+                        background = new Color(.5f, 0, 0, .5f);
+                    }
+
+                    bank.SetColor("_TintColor", new Color(1, 0, 0, background.a));
+                }
+
+                void CheckPixel(float opacity)
+                {
+                    int renders = mirror.RenderCount;
+                    Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
+                    Assert.AreEqual(renders + 1, mirror.RenderCount);
+                    Color actual = ReadMirrorPixel(mirror, pixel);
+                    Color expected = Color.Lerp(background, Color.white, opacity);
+                    Assert.That(actual.r, Is.EqualTo(expected.r).Within(.01f));
+                    Assert.That(actual.g, Is.EqualTo(expected.g).Within(.01f));
+                    Assert.That(actual.b, Is.EqualTo(expected.b).Within(.01f));
+                    Assert.That(actual.a, Is.EqualTo(expected.a).Within(.01f));
+                }
+
+                foreach (float opacity in new[] { 1f, .5f, .06f, .05f, .01f, .002f, 0f, .25f })
                 {
                     material.SetColor("_TintColor", new Color(1, 1, 1, opacity));
-                    Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
-                    Assert.AreEqual(opacity > 0 ? 1 : 0, mirror.LastCharacterDrawCount);
-                    Assert.That(ReadMirrorPixel(mirror, pixel).a, Is.EqualTo(opacity).Within(.01f));
+                    CheckPixel(opacity);
+                    int draws = opacity == 0f ? 0 : opacity == 1f ? 1 : 2;
+                    Assert.AreEqual(draws + (secondActor ? 2 : 0), mirror.LastCharacterDrawCount);
                 }
 
                 pixel.SetPixel(0, 0, Color.clear);
                 pixel.Apply();
                 material.SetTexture("_MainTex", pixel);
-                Assert.IsTrue(mirror.Render(camera, root.transform, scene, style, 0, null));
-                Assert.That(ReadMirrorPixel(mirror, pixel).a, Is.LessThan(.01f));
+                CheckPixel(0f);
                 scene.GetAllActorGameEntities().Clear();
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(root);
                 UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(bank);
                 UnityEngine.Object.DestroyImmediate(pixel);
             }
         }

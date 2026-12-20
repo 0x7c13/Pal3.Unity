@@ -260,7 +260,8 @@ Shader "Pal3/ToonWaterReflection"
                     float2 rippleOffset = viewShift * float2(0.057, 0.108) + (n - 0.5) * _WaterWaves.z * float2(0.002, 0.006);
                     float2 coord = clipPos.xy / max(clipPos.w, 0.001) * 0.5 + 0.5 + rippleOffset;
                     half4 mirror = SAMPLE_TEXTURE2D(_Pal3WaterReflectionTex, sampler_Pal3WaterReflectionTex, coord);
-                    half3 reflected = lerp(sky * 0.83, mirror.rgb, mirror.a);
+                    // The mirror stores premultiplied color. Only uncovered pixels need sky.
+                    half3 reflected = mirror.rgb + sky * (0.83h * (1.0h - mirror.a));
                     half validClip = step(0.001, clipPos.w);
                     half edgeFade = validClip * saturate(16.0 * min(min(coord.x, coord.y), min(1.0 - coord.x, 1.0 - coord.y)));
                     color = lerp(color, reflected / max(0.68, lighting), refl * edgeFade * (0.25 + 0.34 * fresnel));

@@ -41,6 +41,8 @@ namespace Pal3.Game.Rendering.Water
         private const float CharacterMaxSqrDistance = 3600f;
         private const float CharacterHeightMargin = 10f;
         private const float MinCharacterAlpha = 0.001f;
+        private const int FadeDepthPass = 1;
+        private const int FadeColorPass = 2;
 
         private const string ToonOpaqueShaderName = "Pal3/ToonOpaque";
         private const string ToonCutoutShaderName = "Pal3/ToonCutout";
@@ -387,6 +389,9 @@ namespace Pal3.Game.Rendering.Water
         private readonly List<MeshRenderer> _rendererBuffer = new();
         private readonly List<MeshRenderer> _actorRendererBuffer = new();
         private readonly List<Material> _materialBuffer = new();
+        private readonly List<(Mesh Mesh, Matrix4x4 Matrix, Material Proxy, int Submesh, MaterialPropertyBlock Properties)> _fadeDraws = new();
+        private readonly List<(float ViewZ, int Start, int End)> _fadeActors = new();
+        private readonly List<MaterialPropertyBlock> _fadeProperties = new();
         private readonly Plane[] _frustumPlanes = new Plane[6];
 
         private RenderTexture _mirror;
@@ -495,7 +500,7 @@ namespace Pal3.Game.Rendering.Water
                 _proxyBuffer.SetGlobalFloat(ProxyFadeId, 1f / reach);
                 int sceneDraws = SubmitSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
                 int characterDraws = currentScene != null
-                    ? SubmitCharacterProxies(currentScene, planeY, eye)
+                    ? SubmitCharacterProxies(currentScene, planeY, eye, view)
                     : 0;
 
                 Graphics.ExecuteCommandBuffer(_proxyBuffer);
@@ -579,6 +584,7 @@ namespace Pal3.Game.Rendering.Water
             ReleaseProxyCache();
             ResetBoundGlobals();
 
+            _fadeProperties.Clear();
             if (_coloredCharacterProxyMaterial != null)
             {
                 _coloredCharacterProxyMaterial.Destroy();
@@ -796,7 +802,7 @@ namespace Pal3.Game.Rendering.Water
                 GeometryUtility.TestPlanesAABB(_frustumPlanes, bounds);
         }
 
-        private int SubmitCharacterProxies(GameScene currentScene, float planeY, Vector3 eye)
+        private int SubmitCharacterProxies(GameScene currentScene, float planeY, Vector3 eye, in Matrix4x4 view)
         {
             if (_characterProxyMaterial == null)
             {
@@ -829,6 +835,7 @@ namespace Pal3.Game.Rendering.Water
                         continue;
                     }
 
+                    int fadeStart = _fadeDraws.Count;
                     _actorRendererBuffer.Clear();
                     actorGo.GetComponentsInChildren(includeInactive: false, _actorRendererBuffer);
 
@@ -929,12 +936,55 @@ namespace Pal3.Game.Rendering.Water
                             Vector2 scale = source.GetTextureScale(MainTexId);
                             Vector2 offset = source.GetTextureOffset(MainTexId);
 
-                            _proxyProperties.Clear();
-                            _proxyProperties.SetTexture(MainTexId, mainTex);
-                            _proxyProperties.SetVector(MainTexStId, new Vector4(scale.x, scale.y, offset.x, offset.y));
-                            _proxyProperties.SetColor(TintColorId, tint);
-                            _proxyProperties.SetFloat(CutId, cutoff);
-                            _proxyBuffer.DrawMesh(mesh, localToWorld, characterProxy, submesh, 0, _proxyProperties);
+                            MaterialPropertyBlock properties = _proxyProperties;
+                            if (tint.a < 1f)
+                            {
+                                if (_fadeDraws.Count == _fadeProperties.Count)
+                                {
+                                    _fadeProperties.Add(new MaterialPropertyBlock());
+                                }
+
+                                properties = _fadeProperties[_fadeDraws.Count];
+                                _fadeDraws.Add((mesh, localToWorld, characterProxy, submesh, properties));
+                            }
+
+                            properties.Clear();
+                            properties.SetTexture(MainTexId, mainTex);
+                            properties.SetVector(MainTexStId, new Vector4(scale.x, scale.y, offset.x, offset.y));
+                            properties.SetColor(TintColorId, tint);
+                            properties.SetFloat(CutId, cutoff);
+                            if (tint.a >= 1f)
+                            {
+                                _proxyBuffer.DrawMesh(mesh, localToWorld, characterProxy, submesh, 0, properties);
+                                submitted++;
+                            }
+                        }
+                    }
+
+                    if (_fadeDraws.Count > fadeStart)
+                    {
+                        // The reflected camera looks down -Z. Composite distant actors first.
+                        float z = view.MultiplyPoint3x4(actorPos).z;
+                        int index = _fadeActors.Count;
+                        while (index > 0 && _fadeActors[index - 1].ViewZ > z)
+                        {
+                            index--;
+                        }
+
+                        _fadeActors.Insert(index, (z, fadeStart, _fadeDraws.Count));
+                    }
+                }
+
+                // Finish opaque geometry before fading. Resolve each actor's depth across
+                // all its parts so hidden faces do not accumulate opacity.
+                foreach (var actor in _fadeActors)
+                {
+                    for (int pass = FadeDepthPass; pass <= FadeColorPass; pass++)
+                    {
+                        for (int i = actor.Start; i < actor.End; i++)
+                        {
+                            var draw = _fadeDraws[i];
+                            _proxyBuffer.DrawMesh(draw.Mesh, draw.Matrix, draw.Proxy, draw.Submesh, pass, draw.Properties);
                             submitted++;
                         }
                     }
@@ -942,6 +992,8 @@ namespace Pal3.Game.Rendering.Water
             }
             finally
             {
+                _fadeDraws.Clear();
+                _fadeActors.Clear();
                 _actorRendererBuffer.Clear();
                 _materialBuffer.Clear();
             }

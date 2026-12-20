@@ -19,17 +19,9 @@ Shader "Hidden/Pal3WaterReflectionProxy"
     {
         Tags { "RenderPipeline" = "UniversalPipeline" }
 
-        Pass
-        {
-            Cull Off
-            ZWrite On
+        Cull Off
 
-            HLSLPROGRAM
-            #pragma target 3.0
-            #pragma multi_compile_local _ PAL3_PROXY_ARRAY PAL3_PROXY_VERTEX_COLOR
-            #pragma require 2darray : PAL3_PROXY_ARRAY
-            #pragma vertex ProxyVertex
-            #pragma fragment ProxyFragment
+        HLSLINCLUDE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
             float4x4 _Pal3WaterProxyVP;
@@ -95,7 +87,7 @@ Shader "Hidden/Pal3WaterReflectionProxy"
                 return output;
             }
 
-            half4 ProxyFragment(Varyings input) : SV_Target
+            half4 SampleProxy(Varyings input)
             {
                 clip(input.height);
                 half4 color = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, input.uv.xy);
@@ -107,6 +99,18 @@ Shader "Hidden/Pal3WaterReflectionProxy"
                 {
                     clip(color.a - _Cut);
                 }
+                return color;
+            }
+
+            half4 ProxyDepth(Varyings input) : SV_Target
+            {
+                SampleProxy(input);
+                return 0;
+            }
+
+            half4 ProxyFragment(Varyings input) : SV_Target
+            {
+                half4 color = SampleProxy(input);
                 half3 light = 1.0;
                 UNITY_BRANCH
                 if (_HasShadowTex > 0.5)
@@ -118,8 +122,52 @@ Shader "Hidden/Pal3WaterReflectionProxy"
                     #endif
                 }
                 half visibility = 1.0 - smoothstep(0.78, 1.0, input.relativeDepth);
-                return half4(color.rgb * _TintColor.rgb * light, visibility * saturate(_TintColor.a));
+                half coverage = visibility * saturate(_TintColor.a);
+                return half4(color.rgb * _TintColor.rgb * light * coverage, coverage);
             }
+        ENDHLSL
+
+        Pass
+        {
+            Name "Opaque"
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma multi_compile_local _ PAL3_PROXY_ARRAY PAL3_PROXY_VERTEX_COLOR
+            #pragma require 2darray : PAL3_PROXY_ARRAY
+            #pragma vertex ProxyVertex
+            #pragma fragment ProxyFragment
+            ENDHLSL
+        }
+
+        // Only fading characters need the nearest visible layer of their two-sided meshes.
+        Pass
+        {
+            Name "FadeDepth"
+            ColorMask 0
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma multi_compile_local _ PAL3_PROXY_VERTEX_COLOR
+            #pragma vertex ProxyVertex
+            #pragma fragment ProxyDepth
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "FadeColor"
+            ZWrite Off
+            ZTest Equal
+            Blend One OneMinusSrcAlpha
+
+            HLSLPROGRAM
+            #pragma target 3.0
+            #pragma multi_compile_local _ PAL3_PROXY_VERTEX_COLOR
+            #pragma vertex ProxyVertex
+            #pragma fragment ProxyFragment
             ENDHLSL
         }
     }
