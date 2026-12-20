@@ -21,7 +21,7 @@ namespace Pal3.Game.Scene
     using Vector2Int = UnityEngine.Vector2Int;
     using Vector3 = UnityEngine.Vector3;
 
-    public sealed class Tilemap
+    public sealed partial class Tilemap
     {
         // GameBox Tile size to Unity unit size ratio
         private const float NAV_TILE_SIZE = 12f;
@@ -40,11 +40,13 @@ namespace Pal3.Game.Scene
         };
 
         private readonly NavLayer[] _layers;
+        private readonly NavMeshData[] _meshData;
 
         public Tilemap(NavFile navFile)
         {
             // Scene mechanisms replace tile arrays without modifying the cached NAV resource.
             _layers = (NavLayer[])navFile.Layers.Clone();
+            _meshData = navFile.MeshData;
         }
 
         // These sets belong to this scene, never to the cached NAV resource.
@@ -102,6 +104,8 @@ namespace Pal3.Game.Scene
             _monsterObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
+#endif
+
         private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
         private readonly Dictionary<int, PlayerObstacles> _playerObstacles = new();
 
@@ -111,21 +115,24 @@ namespace Pal3.Game.Scene
             internal readonly HashSet<Vector2Int> Solid = new();
             internal readonly HashSet<Vector2Int> RockTriggers = new();
             internal int? FlowerCenterRow;
+            internal HashSet<Vector2Int> Scenery;
             internal Dictionary<Vector2Int, int> ExitDistances;
         }
 
+#if PAL3
         private static bool IsJiulongFourTimberRow(SceneObjects.SceneObject obstacle) =>
             obstacle is SceneObjects.SpecialSwitchObject && obstacle.SceneInfo.Is("m02", "1") &&
             obstacle.ObjectInfo.Id is 6 or 8 or 9 or 11 && obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing;
+
+#endif
 
         internal void SetPlayerBarrier(SceneObjects.SceneObject obstacle, bool active)
         {
             if (active)
             {
-                // M16-2 script 1502 swaps two type-25 models. Unlike the standable
-                // type-37 flowers, both block their own footprint (param[0] == 0).
-                bool blocks = obstacle switch
+                active = obstacle switch
                 {
+#if PAL3
                     SceneObjects.FallableObstacleObject => obstacle.SceneInfo.Is("m18", "2"),
                     // Only seal the two known crossings. Other timbers guard dead ends
                     // where an old save could otherwise be stranded without Chang Qing.
@@ -134,22 +141,27 @@ namespace Pal3.Game.Scene
                         obstacle.ObjectInfo.Id is 19 or 20 && obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing,
                     SceneObjects.SpecialSwitchObject => obstacle.SceneInfo.Is("m16", "1") &&
                         obstacle.GraphicsEffectType == GraphicsEffectType.PoisonFog,
-                    SceneObjects.GeneralSceneObject => obstacle.SceneInfo.Is("m16", "2") &&
-                        obstacle.ObjectInfo.Id is 6 or 27 && obstacle.ObjectInfo.Parameters[0] == 0,
+                    // Script 1502 swaps the two type-25 flower models.
+                    SceneObjects.GeneralSceneObject { IsDivineTreeFlower: true } => true,
+#endif
+                    SceneObjects.GeneralSceneObject general => general.UsesNavigationBarrier,
                     _ => false
                 };
-                if (blocks)
-                    _playerBarriers.Add(obstacle);
-                else if (!_playerBarriers.Remove(obstacle))
-                    return;
             }
-            else if (!_playerBarriers.Remove(obstacle))
+            if (active)
+            {
+                if (_playerBarriers.Add(obstacle) && obstacle is SceneObjects.GeneralSceneObject)
+                    obstacle.NativeMapChanged += _playerObstacles.Clear;
+            }
+            else if (_playerBarriers.Remove(obstacle))
+                obstacle.NativeMapChanged -= _playerObstacles.Clear;
+            else
                 return;
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
         internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
-            Func<Vector3, bool> hasGround = null, bool playerControlled = false)
+            Func<Vector3, bool> hasGround = null, bool playerControlled = false, SceneryExitPlan pointerExit = null)
         {
             destination = end;
             if (_playerBarriers.Count == 0)
@@ -186,10 +198,11 @@ namespace Pal3.Game.Scene
                     return false;
                 if (!cells.Contains(to))
                     return true;
-                obstacles.ExitDistances ??= BuildExitDistances(layer, obstacles);
-                return obstacles.ExitDistances.GetValueOrDefault(to, int.MaxValue) <
-                    obstacles.ExitDistances.GetValueOrDefault(from, int.MaxValue);
-
+                if (pointerExit != null && ReferenceEquals(pointerExit.Footprint, obstacles.Scenery) && obstacles.Scenery.Contains(from))
+                    return CanLeaveScenery(pointerExit.Distances, from, to);
+                obstacles.ExitDistances ??= BuildExitDistances(layer, obstacles, cells);
+                return obstacles.Scenery?.Contains(from) == obstacles.Scenery?.Contains(to) &&
+                    obstacles.ExitDistances.GetValueOrDefault(to, int.MaxValue) < obstacles.ExitDistances.GetValueOrDefault(from, int.MaxValue);
             }
 
             // A slow frame can skip the void beside a barrier or land on a
@@ -203,11 +216,32 @@ namespace Pal3.Game.Scene
             if (!_playerObstacles.TryGetValue(layer, out var obstacles))
             {
                 obstacles = new PlayerObstacles();
+                HashSet<Vector2Int> scenery = null;
                 foreach (var obstacle in _playerBarriers)
                 {
                     if (obstacle.ObjectInfo.LayerIndex != layer || !obstacle.IsActivated)
                         continue;
-                    if (obstacle is SceneObjects.FallableObstacleObject && obstacle.ObjectInfo.Times != 0)
+                    if (obstacle is SceneObjects.GeneralSceneObject general)
+                    {
+                        if (general.GetPolyModelRenderer() is not { } renderer)
+                            continue;
+                        var pose = general.GetGameEntity().Transform;
+#if PAL3
+                        if (general.IsDivineTreeFlower)
+                        {
+                            var transform = (UnityEngine.Transform)pose.NativeObject;
+                            AddBarrierCells(obstacles.Cells, layer, transform, renderer.GetMeshBounds(), pad: true, sealEdges: true);
+                            if (general.ObjectInfo.Id == 6)
+                                obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
+                            continue;
+                        }
+#endif
+                        if (general.UsesNavigationBarrier)
+                            CollectGeneralBarrierCells(layer, pose.Position, pose.Rotation, renderer.GetMeshBounds(),
+                                scenery ??= new(), general.NavigationOpening);
+                    }
+#if PAL3
+                    else if (obstacle is SceneObjects.FallableObstacleObject && obstacle.ObjectInfo.Times != 0)
                     {
                         var rect = obstacle.ObjectInfo.TileMapTriggerRect;
                         for (int x = rect.Left; x <= rect.Right; x++)
@@ -215,14 +249,6 @@ namespace Pal3.Game.Scene
                             for (int y = rect.Top; y <= rect.Bottom; y++)
                                 obstacles.RockTriggers.Add(new Vector2Int(x, y));
                         }
-                    }
-                    else if (obstacle is SceneObjects.GeneralSceneObject && obstacle.GetPolyModelRenderer() is { } model)
-                    {
-                        var transform = (UnityEngine.Transform)obstacle.GetGameEntity().Transform.NativeObject;
-                        AddBarrierCells(obstacles.Cells, layer, transform, model.GetMeshBounds(),
-                            pad: true, sealEdges: true);
-                        if (obstacle.ObjectInfo.Id == 6)
-                            obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
                     }
                     else
                     {
@@ -235,6 +261,12 @@ namespace Pal3.Game.Scene
                         AddBarrierCells(obstacles.Cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
                             pad: true, sealEdges: true, solid: IsJiulongFourTimberRow(obstacle) ? null : obstacles.Solid);
                     }
+#endif
+                }
+                if (scenery?.Count > 0)
+                {
+                    obstacles.Scenery = AddConnectedBarriers(layer, scenery, obstacles.Cells);
+                    obstacles.Cells.UnionWith(obstacles.Scenery);
                 }
                 _playerObstacles.Add(layer, obstacles);
             }
@@ -242,19 +274,22 @@ namespace Pal3.Game.Scene
             return obstacles;
         }
 
-        private Dictionary<Vector2Int, int> BuildExitDistances(int layer, PlayerObstacles obstacles)
+        private Dictionary<Vector2Int, int> BuildExitDistances(int layer, PlayerObstacles obstacles,
+            HashSet<Vector2Int> cells, HashSet<Vector2Int> occupied = null, Vector2Int start = default)
         {
+            bool Occupied(Vector2Int tile) => tile != start && occupied?.Contains(tile) == true;
+
             // Flood inwards from every walkable exit once, only for legacy positions.
             var distances = new Dictionary<Vector2Int, int>();
             var queue = new Queue<Vector2Int>();
-            foreach (Vector2Int tile in obstacles.Cells)
+            foreach (Vector2Int tile in cells)
             {
-                if (!CanExitThrough(layer, obstacles, tile))
+                if (Occupied(tile) || !CanExitThrough(layer, obstacles, tile))
                     continue;
                 foreach (Vector2Int step in CardinalSteps)
                 {
                     Vector2Int next = tile + step;
-                    if (obstacles.Cells.Contains(next) || !CanExitThrough(layer, obstacles, next))
+                    if (Occupied(next) || obstacles.Cells.Contains(next) || obstacles.Solid.Contains(next) || !CanWalkBetween(layer, tile, next))
                         continue;
                     distances.Add(tile, 1);
                     queue.Enqueue(tile);
@@ -268,7 +303,10 @@ namespace Pal3.Game.Scene
                 foreach (Vector2Int step in CardinalSteps)
                 {
                     Vector2Int next = tile + step;
-                    if (!obstacles.Cells.Contains(next) || distances.ContainsKey(next) || !CanExitThrough(layer, obstacles, next))
+                    // A legacy exit through scenery must not depend on cutting
+                    // through an adjacent gate or a one-way flower.
+                    if (!cells.Contains(next) || distances.ContainsKey(next) || Occupied(next) || obstacles.Solid.Contains(next) ||
+                        obstacles.Scenery?.Contains(tile) != obstacles.Scenery?.Contains(next) || !CanWalkBetween(layer, tile, next))
                         continue;
                     distances.Add(next, distances[tile] + 1);
                     queue.Enqueue(next);
@@ -280,6 +318,7 @@ namespace Pal3.Game.Scene
         private bool CanExitThrough(int layer, PlayerObstacles obstacles, Vector2Int tile) =>
             !obstacles.Solid.Contains(tile) && TryGetTile(tile, layer, out var floor) && floor.IsWalkable();
 
+#if PAL3
         private void AddBarrierCells(HashSet<Vector2Int> cells, int layer, UnityEngine.Transform transform, UnityEngine.Bounds box,
             bool pad, bool sealEdges = false, HashSet<Vector2Int> solid = null)
         {
@@ -538,7 +577,10 @@ namespace Pal3.Game.Scene
         // Some sloping paths have a single line of tile centres running
         // diagonally. Both side cells must be supported wall margins, never
         // a cliff, a single inside corner, a mechanism or empty terrain.
-        internal bool IsNarrowStep(int layer, Vector2Int from, Vector2Int to, HashSet<Vector2Int> blocked = null)
+        internal bool IsNarrowStep(int layer, Vector2Int from, Vector2Int to, HashSet<Vector2Int> blocked = null) =>
+            HasNarrowGround(layer, from, to, blocked, checkBarriers: true);
+
+        private bool HasNarrowGround(int layer, Vector2Int from, Vector2Int to, HashSet<Vector2Int> blocked, bool checkBarriers)
         {
             if ((to - from).sqrMagnitude != 2 ||
                 !TryGetTile(from, layer, out var start) || start.DistanceToNearestObstacle != 2 || !start.HasGround() ||
@@ -551,7 +593,7 @@ namespace Pal3.Game.Scene
             var right = GetTile(b, layer);
             if (left.DistanceToNearestObstacle != 1 || right.DistanceToNearestObstacle != 1 ||
                 !left.HasGround() || !right.HasGround() ||
-                !Clear(from, start) || !Clear(to, end) || !Clear(a, left) || !Clear(b, right))
+                checkBarriers && (!Clear(from, start) || !Clear(to, end) || !Clear(a, left) || !Clear(b, right)))
                 return false;
             float low = MathF.Min(MathF.Min(left.GameBoxYPosition, right.GameBoxYPosition),
                 MathF.Min(start.GameBoxYPosition, end.GameBoxYPosition));
@@ -561,10 +603,9 @@ namespace Pal3.Game.Scene
 
             bool Clear(Vector2Int cell, NavTile floor)
             {
-#if PAL3
                 if (_playerBarriers.Count > 0 && GetPlayerObstacles(layer).Cells.Contains(cell))
                     return false;
-#elif PAL3A
+#if PAL3A
                 if (HasPointerSurfaces(layer) && _pointerHeights.ContainsKey(cell) ||
                     GroundOwners?.GetSurfacePassability(layer, cell.x, cell.y, floor.DistanceToNearestObstacle) != null)
                     return false;
@@ -757,6 +798,51 @@ namespace Pal3.Game.Scene
         public Vector2Int GetTilePosition(Vector3 position, int layerIndex) =>
             GridCell(ToGridPosition(position, layerIndex));
 
+        // An inaccessible bank or the space behind a counter can still support a
+        // stationary NPC. Sample the NAV face at the exact authored XZ, including
+        // on handhelds where the scene has no navigation mesh colliders.
+        internal float StationaryNpcHeight(int layer, GameBoxVector3 position, float tileHeight)
+        {
+            if (_meshData == null || (uint)layer >= (uint)_meshData.Length)
+                return position.Y;
+
+            var vertices = _meshData[layer].GameBoxVertices;
+            var indices = _meshData[layer].GameBoxTriangles;
+            if (vertices == null || indices == null)
+                return position.Y;
+
+            // A zero SCN height can be a placeholder. The blocked tile still
+            // identifies the raised floor at the Shidong inn, above a second slab.
+            float referenceHeight = position.Y == 0f ? tileHeight : position.Y;
+            float height = position.Y;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i + 2 < indices.Length; i += 3)
+            {
+                var a = vertices[indices[i]];
+                var ab = vertices[indices[i + 1]] - a;
+                var ac = vertices[indices[i + 2]] - a;
+                float area = ab.X * ac.Z - ab.Z * ac.X;
+                if (MathF.Abs(area) < .0001f)
+                    continue;
+
+                var offset = position - a;
+                float u = (offset.X * ac.Z - offset.Z * ac.X) / area;
+                float v = (ab.X * offset.Z - ab.Z * offset.X) / area;
+                if (u < 0 || v < 0 || u + v > 1)
+                    continue;
+
+                // At the Zhenjiang bank a second NAV face lies on the riverbed.
+                float y = a.Y + ab.Y * u + ac.Y * v;
+                float distance = MathF.Abs(y - referenceHeight);
+                if (distance < nearest)
+                {
+                    height = y;
+                    nearest = distance;
+                }
+            }
+            return height;
+        }
+
         internal int GetStaticObjectLayer(Vector3 position, int authoredLayer)
         {
             // Some SCN objects retain a layer from a different room layout.
@@ -918,10 +1004,8 @@ namespace Pal3.Game.Scene
                 Math.Clamp(projected.y, rect.Top, rect.Bottom));
             if (!TryGetTile(tile, other, out var floor) || !IsOpenFloor(other, tile, floor))
                 return false;
-#if PAL3
             if (_playerBarriers.Count != 0 && GetPlayerObstacles(other).Cells.Contains(tile))
                 return false;
-#endif
             landing = RoutePosition(tile, other);
             const float maxDistance = 6f * NAV_TILE_SIZE / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             return (landing - position).sqrMagnitude < maxDistance * maxDistance;
@@ -997,23 +1081,24 @@ namespace Pal3.Game.Scene
 
         internal bool AppendStairRoute(int layer, Vector3 from, Vector3 to, float stepHeight, List<Vector3> path)
         {
-            HashSet<Vector2Int> blocked = null;
-#if PAL3
-            if (_playerBarriers.Count != 0)
-                blocked = GetPlayerObstacles(layer).Cells;
-#endif
-            return AppendGroundRoute(layer, from, to, stepHeight, blocked, path);
+            var obstacles = _playerBarriers.Count == 0 ? null : GetPlayerObstacles(layer);
+            var exits = SceneryExitDistances(layer, GetTilePosition(from, layer), obstacles);
+            return AppendGroundRoute(layer, from, to, stepHeight, obstacles?.Cells, path, exits: exits);
         }
 
         // Capture only immutable NAV arrays and the current blockers. The
         // worker owns its search buffers and never reads live scene objects.
-        internal Tilemap CapturePointerMap(int layer, HashSet<Vector2Int> obstacles)
+        internal Tilemap CapturePointerMap(int layer, HashSet<Vector2Int> obstacles, Vector2Int? start = null)
         {
             var snapshot = new Tilemap(new NavFile(_layers, null));
-#if PAL3
             if (_playerBarriers.Count != 0)
-                obstacles.UnionWith(GetPlayerObstacles(layer).Cells);
-#elif PAL3A
+            {
+                var barriers = GetPlayerObstacles(layer);
+                if (start.HasValue && SceneryExitDistances(layer, start.Value, barriers, obstacles) is { } distances)
+                    snapshot.PointerExit = new SceneryExitPlan(barriers.Scenery, distances);
+                obstacles.UnionWith(barriers.Cells);
+            }
+#if PAL3A
             snapshot._pointerLayer = layer;
             snapshot._pointerHeights = GroundOwners?.CaptureSurfaceHeights(layer, _layers[layer]);
 #endif
@@ -1040,10 +1125,12 @@ namespace Pal3.Game.Scene
             if (cancellationToken.IsCancellationRequested || obstacles.Contains(to) ||
                 !IsTilePositionInsideTileMap(from, layer) || !IsTilePositionInsideTileMap(to, layer))
                 return Array.Empty<Vector2Int>();
-            // Static line smoothing cannot see a raised deck or its edge.
+            // Static line smoothing cannot follow a one-way exit or see a raised deck.
+            bool smooth = PointerExit == null;
 #if PAL3A
-            if (!HasPointerSurfaces(layer))
+            smooth &= !HasPointerSurfaces(layer);
 #endif
+            if (smooth)
             {
                 var path = FindPathToTilePositionThreadSafe(from, to, layer, obstacles, requireReachable: true);
                 if (cancellationToken.IsCancellationRequested)
@@ -1071,8 +1158,10 @@ namespace Pal3.Game.Scene
             // Strict Theta* cannot connect two banks joined only by supported
             // diagonal steps. Use the same ground edges as a tap on the floor.
             var bends = new List<Vector3>();
-            if (!AppendGroundRoute(layer, RoutePosition(from, layer), RoutePosition(to, layer),
-                SceneBase.DefaultWalkingStep, obstacles, bends, cancellationToken, alternatives))
+            bool TryRoute() => AppendGroundRoute(layer, RoutePosition(from, layer), RoutePosition(to, layer),
+                SceneBase.DefaultWalkingStep, obstacles, bends, cancellationToken, alternatives, PointerExit?.Distances);
+
+            if (!TryRoute() && (cancellationToken.IsCancellationRequested || !TryAlternateSceneryExit(layer, from) || !TryRoute()))
                 return Array.Empty<Vector2Int>();
             var result = new Vector2Int[bends.Count];
             for (int i = 0; i < result.Length; i++)
@@ -1085,7 +1174,7 @@ namespace Pal3.Game.Scene
 
         private bool AppendGroundRoute(int layer, Vector3 from, Vector3 to, float stepHeight,
             HashSet<Vector2Int> blocked, List<Vector3> path, CancellationToken cancellationToken = default,
-            List<Vector2Int> alternatives = null)
+            List<Vector2Int> alternatives = null, Dictionary<Vector2Int, int> exits = null)
         {
             var start = GetTilePosition(from, layer);
             var end = GetTilePosition(to, layer);
@@ -1143,7 +1232,7 @@ namespace Pal3.Game.Scene
                 {
                     var adjacent = cell + GroundStep(i);
                     if (!IsTilePositionInsideTileMap(adjacent, layer) || _groundSteps[Index(adjacent)] != 0 ||
-                        blocked?.Contains(adjacent) == true)
+                        blocked?.Contains(adjacent) == true && !CanLeaveScenery(exits, cell, adjacent))
                         continue;
                     var floor = nav.Tiles[Index(adjacent)];
                     if (!TryGetRouteHeight(layer, adjacent, floor, out float nextY) || MathF.Abs(nextY - y) > stepHeight ||
@@ -1161,7 +1250,7 @@ namespace Pal3.Game.Scene
             for (var cell = end; cell != start;)
             {
                 var step = GroundStep(_groundSteps[Index(cell)] - 1);
-                if (step != direction)
+                if (step != direction || exits?.ContainsKey(cell - step) == true)
                     path.Add(RoutePosition(cell, layer));
                 direction = step;
                 cell -= step;
@@ -1304,7 +1393,8 @@ namespace Pal3.Game.Scene
                 {
                     Vector2Int next = tile + GroundStep(i);
                     if (Math.Abs(next.x - center.x) > radius || Math.Abs(next.y - center.y) > radius ||
-                        obstacles.Contains(next) || reachable.Contains(next) || !TryGetTile(next, layer, out NavTile nextTile) ||
+                        reachable.Contains(next) || obstacles.Contains(next) && !CanExploreSceneryExit(layer, tile, next) ||
+                        !TryGetTile(next, layer, out NavTile nextTile) ||
                         !CanVisit(next, nextTile, previousY) ||
                         i >= CardinalSteps.Length && !IsNarrowStep(layer, tile, next, obstacles))
                         continue;
@@ -1314,6 +1404,9 @@ namespace Pal3.Game.Scene
                 }
             }
 
+            if (PointerExit != null)
+                // A completely enclosed start has no distance entry either.
+                reachable.ExceptWith(PointerExit.Footprint);
             return reachable;
         }
 
@@ -1334,15 +1427,11 @@ namespace Pal3.Game.Scene
             var origin = GetTilePosition(position, layer);
             bool inside = IsTilePositionInsideTileMap(origin, layer);
 
-#if PAL3
             var barriers = _playerBarriers.Count == 0 ? null : GetPlayerObstacles(layer).Cells;
-#endif
             bool Passable(Vector2Int cell, float height, float tolerance)
             {
-#if PAL3
                 if (barriers?.Contains(cell) == true)
                     return false;
-#endif
                 return TryGetTile(cell, layer, out var tile) && tile.IsWalkable() &&
                     MathF.Abs(tile.GameBoxYPosition.ToUnityYPosition() - height) <= tolerance;
             }
@@ -1493,7 +1582,10 @@ namespace Pal3.Game.Scene
             // along the wall and step just inside the adjacent tile to avoid rounding.
             float halfTile = NAV_TILE_SIZE.ToUnityDistance() * 0.5f;
             float inset = halfTile - 0.01f;
-            float bestSquared = halfTile * halfTile;
+            float limitSquared = halfTile * halfTile;
+            float bestSquared = limitSquared;
+            var barriers = _playerBarriers.Count == 0 ? null : GetPlayerObstacles(layerIndex).Cells;
+            bool bestBlocked = false;
             Vector2Int origin = GetTilePosition(position, layerIndex);
             recovered = position;
             bool found = false;
@@ -1514,9 +1606,16 @@ namespace Pal3.Game.Scene
                         center.y,
                         Math.Clamp(position.z, center.z - inset, center.z + inset));
                     float squared = (candidate - position).sqrMagnitude;
-                    if (squared >= bestSquared)
+                    if (squared >= limitSquared)
                         continue;
 
+                    // Prefer an open foothold, but keep the nearest covered tile
+                    // as a fallback for old saves with no other way back onto NAV.
+                    bool blocked = barriers?.Contains(neighbor) == true;
+                    if (found && (blocked == bestBlocked ? squared >= bestSquared : blocked))
+                        continue;
+
+                    bestBlocked = blocked;
                     recovered = candidate;
                     bestSquared = squared;
                     found = true;

@@ -20,7 +20,7 @@ namespace Pal3.Game.State
         private static readonly HashSet<int> ExcludedItems = new()
         {
             6119, 8152, 6120, 8153, 6121, 8154, 6122, 8155, 6123, 8156,
-            6427, 6124, 8157, 6646, 8158, 6409, 6410, 6411, 6412, 6413, 8159,
+            6427, 6124, 8157, 6646, 8158, 6409, 6410, 6411, 6412, 6413,
         };
 
         [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Items = new();
@@ -48,11 +48,20 @@ namespace Pal3.Game.State
         {
             if (!IsValid())
                 throw new ArgumentException("Invalid new-game inheritance.");
-            return Items.Where(item => !ExcludedItems.Contains(item.Key) &&
-                (itemType(item.Key) == ItemType.Plot ? item.Key is >= 6601 and <= 6638
-                    : (int)itemType(item.Key) is >= 7 and <= 11))
+            return Items.Where(item => !ExcludedItems.Contains(item.Key) && CanInherit(item.Key, itemType(item.Key)))
                 .ToDictionary(item => item.Key, item => item.Value);
         }
+
+        private static bool CanInherit(int id, ItemType type) => type switch
+        {
+            ItemType.Plot => id is >= 6601 and <= 6638,
+            // LoadFinish skips removal of the staff card. Advance past it like
+            // any other retained item, even if the native loop would stall.
+            ItemType.Wearable => id == TitleAchievementRules.CollectionReward,
+            ItemType.Healing or ItemType.Throwable or ItemType.Treasure or ItemType.Antique or
+                ItemType.Ore or ItemType.Corpse or ItemType.Blueprint => true,
+            _ => false
+        };
     }
 
     [Preserve]

@@ -7,8 +7,9 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using Battle;
+    using Core.Contract.Constants;
+    using Core.Contract.Enums;
     using Core.DataReader.Pol;
     using Game.Rendering.Renderer;
     using UnityEngine;
@@ -21,6 +22,7 @@ namespace Pal3.BattleEditor
             internal int Item;
             internal GameObject Object;
             internal WeaponBlade Blade;
+            internal Renderer[] Renderers;
             internal double Clock;
             internal BattlePoseHistory Frames;
             internal bool Active;
@@ -29,7 +31,9 @@ namespace Pal3.BattleEditor
 #endif
         }
 
-        private readonly Dictionary<string, ThrownWeaponView> _thrownWeapons = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Actor, bool Equipment), ThrownWeaponView> _thrownWeapons = new();
+        private readonly List<(string Actor, bool Equipment)> _retiredProjectiles = new();
+        private readonly List<BattleThrownWeaponSnapshot> _projectiles = new();
         private Material _thrownBladeMaterial;
 
         // Native stack: Translate, RotateY, RotateX, RotateZ. Mirroring X at the
@@ -38,49 +42,58 @@ namespace Pal3.BattleEditor
             Quaternion.AngleAxis(-degrees.Y, Vector3.up) * Quaternion.AngleAxis(degrees.X, Vector3.right) *
             Quaternion.AngleAxis(-degrees.Z, Vector3.forward);
 
-        private void ApplyThrownWeapons(BattleSession combat, IReadOnlyList<BattleActorSnapshot> actors)
+        private void ApplyThrownWeapons(BattleSession combat)
         {
-            var retained = new HashSet<string>(StringComparer.Ordinal);
-            foreach (BattleThrownWeaponSnapshot projectile in combat.ThrownWeapons)
+            combat.CopyThrownWeapons(_projectiles);
+            if (_projectiles.Count == 0 && _thrownWeapons.Count == 0)
+                return;
+
+            _retiredProjectiles.Clear();
+            foreach (var key in _thrownWeapons.Keys)
+                _retiredProjectiles.Add(key);
+            foreach (BattleThrownWeaponSnapshot projectile in _projectiles)
             {
-                retained.Add(projectile.Actor);
-                BattleActorSnapshot source = actors.First(actor => actor.Id == projectile.Actor);
-                BattleParticipant participant = combat.CaptureParticipant(projectile.Actor);
-                int weapon = participant.Equipment[0];
-                if (_thrownWeapons.TryGetValue(projectile.Actor, out ThrownWeaponView view) && view.Item != weapon)
+                bool equipment = projectile.ThrownItemId != 0;
+                var key = (projectile.Actor, equipment);
+                _retiredProjectiles.Remove(key);
+                int weapon = equipment ? projectile.ThrownItemId : _actors[projectile.Actor].Actor.Equipment[0];
+                double clock = projectile.PresentationTick * BattleSession.StepSeconds;
+                if (_thrownWeapons.TryGetValue(key, out ThrownWeaponView view) && view.Item != weapon)
                 {
                     ReleaseThrownWeapon(view);
-                    _thrownWeapons.Remove(projectile.Actor);
+                    _thrownWeapons.Remove(key);
                     view = null;
                 }
                 if (view == null)
                 {
                     var item = _data.Database.GameItemInfos[weapon];
-                    string path = $"basedata.cpk\\item\\{item.ModelName}\\{item.ModelName}.pol";
-                    PolFile model = _data.Read(path, new PolFileReader());
+                    string path = equipment && item.Type == ItemType.Weapon
+                        ? FileConstants.GetWeaponModelFileVirtualPath(item.ModelName)
+                        : FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                    PolFile model = ReadWeaponModel(path);
                     var candidate = new ThrownWeaponView
                     {
                         Item = weapon,
-                        Object = View.CreateObject("Thrown weapon " + projectile.Actor),
-                        Blade = new WeaponBlade(model.TagNodes),
-                        Clock = source.NativePresentationTick * BattleSession.StepSeconds
+                        Object = View.CreateObject((equipment ? "Thrown equipment " : "Thrown weapon ") + projectile.Actor),
+                        Blade = equipment ? null : new WeaponBlade(model.TagNodes),
+                        Clock = clock
                     };
                     try
                     {
                         View.AddPolyModel(candidate.Object, path, model, item.ModelName + item.ImageId + ".tga");
+                        candidate.Renderers = candidate.Object.GetComponentsInChildren<Renderer>(true);
                     }
                     catch
                     {
                         ReleaseThrownWeapon(candidate);
                         throw;
                     }
-                    _thrownWeapons.Add(projectile.Actor, view = candidate);
+                    _thrownWeapons.Add(key, view = candidate);
                 }
                 view.Object.transform.SetPositionAndRotation(BattleAnimationCatalog.UnityPosition(projectile.Position),
                     ThrownWeaponRotation(projectile.RotationDegrees));
-                foreach (UnityEngine.Renderer renderer in view.Object.GetComponentsInChildren<UnityEngine.Renderer>(true))
+                foreach (Renderer renderer in view.Renderers)
                     renderer.enabled = projectile.Active;
-                double clock = source.NativePresentationTick * BattleSession.StepSeconds;
                 // The secondary POL retains BladeRecord's default time scale 1.
                 if (_interpolate)
                 {
@@ -89,11 +102,11 @@ namespace Pal3.BattleEditor
                 }
                 view.Active = projectile.Active;
 #if PAL3A
-                view.Blade.Sample(view.Object.transform, projectile.Active, (float)Math.Max(0, clock - view.Clock), 1, .12f);
+                view.Blade?.Sample(view.Object.transform, projectile.Active, (float)Math.Max(0, clock - view.Clock), 1, .12f);
 #endif
                 view.Clock = clock;
             }
-            foreach (string id in _thrownWeapons.Keys.Where(id => !retained.Contains(id)).ToArray())
+            foreach (var id in _retiredProjectiles)
             {
                 ReleaseThrownWeapon(_thrownWeapons[id]);
                 _thrownWeapons.Remove(id);
@@ -104,9 +117,11 @@ namespace Pal3.BattleEditor
         {
             if (_thrownWeapons.Count == 0)
                 return;
-            _thrownBladeMaterial ??= WeaponBlade.CreateMaterial();
             foreach (ThrownWeaponView view in _thrownWeapons.Values)
             {
+                if (view.Blade == null)
+                    continue;
+                _thrownBladeMaterial ??= WeaponBlade.CreateMaterial();
 #if PAL3
                 bool update = newFrame || !view.HasNativeFlush;
                 if (update)
@@ -126,7 +141,7 @@ namespace Pal3.BattleEditor
 
         private void ReleaseThrownWeapon(ThrownWeaponView view)
         {
-            view.Blade.Dispose();
+            view.Blade?.Dispose();
             View.ReleaseCompositeObject(view.Object);
         }
 

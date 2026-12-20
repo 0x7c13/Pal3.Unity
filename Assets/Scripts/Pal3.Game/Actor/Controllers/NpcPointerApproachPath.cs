@@ -27,10 +27,8 @@ namespace Pal3.Game.Actor.Controllers
                 await SearchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 try
                 {
-                    return await Task.Run(() => doorTiles != null
-                        ? map.FindDoorRoute(from, doorTiles, layer, obstacles, cancellationToken)
-                        : FindPath(map, layer, from, target, maxDistance, obstacles, cancellationToken, landing),
-                        cancellationToken).ConfigureAwait(false);
+                    return await Task.Run(() => FindPath(map, layer, from, target, maxDistance, obstacles,
+                        cancellationToken, landing, doorTiles), cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -60,11 +58,20 @@ namespace Pal3.Game.Actor.Controllers
 
         internal static Vector2Int[] FindPath(Tilemap map, int layer, Vector2Int from, Vector3 target,
             float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken = default,
-            Bounds? landing = null)
+            Bounds? landing = null, List<Vector2Int> doorTiles = null)
         {
             if (cancellationToken.IsCancellationRequested || layer < 0 || layer >= map.GetLayerCount() ||
-                !float.IsFinite(maxDistance) || maxDistance < 0)
+                doorTiles == null && (!float.IsFinite(maxDistance) || maxDistance < 0))
                 return Array.Empty<Vector2Int>();
+
+            return doorTiles != null
+                ? map.FindDoorRoute(from, doorTiles, layer, obstacles, cancellationToken)
+                : FindApproach(map, layer, from, target, maxDistance, obstacles, cancellationToken, landing);
+        }
+
+        private static Vector2Int[] FindApproach(Tilemap map, int layer, Vector2Int from, Vector3 target,
+            float maxDistance, HashSet<Vector2Int> obstacles, CancellationToken cancellationToken, Bounds? landing)
+        {
             var nav = map.GetLayer(layer);
             Vector3 step = map.GetWorldPosition(Vector2Int.right, layer) - map.GetWorldPosition(Vector2Int.zero, layer);
             step.y = 0;

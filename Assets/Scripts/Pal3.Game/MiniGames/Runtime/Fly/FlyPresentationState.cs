@@ -12,6 +12,7 @@ namespace Pal3.Game.MiniGames
     // Owner-local presentation time. No movement, input sampling, RNG or economy.
     internal sealed class FlyPresentationState
     {
+        internal const float FlySize = 48;
         internal const float HalfWidth = 400;
         internal const float HalfHeight = 300;
         internal const float EdgeX = 372;

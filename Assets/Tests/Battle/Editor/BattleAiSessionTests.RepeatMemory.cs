@@ -7,6 +7,7 @@ namespace Pal3.BattleEditor.Tests
 {
     using System;
     using System.Linq;
+    using System.Reflection;
     using Battle;
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;
@@ -14,6 +15,124 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed partial class BattleAiSessionTests
     {
+        private static BattleAbilityDefinition WoodenSwordThrow() => new(new BattleAbilityData
+        {
+            Id = 82101,
+            Name = "木剑",
+            IsItem = true,
+            ItemType = 11,
+            Range = BattleTargetRange.OpponentSingle,
+            EquipmentThrowHpDelta = -30
+        });
+
+        [Test]
+        public void EquipmentThrowReservesTheLastPieceAndDoesNotSupplyAutomaticItems()
+        {
+            var gear = WoodenSwordThrow();
+            var scenario = Scenario("PAL3A");
+            scenario.Participants.Add(Actor("B", BattleSide.Ally, BattleSlot.Fire));
+            scenario.Items.Add(new BattleItem { Id = gear.Id, Count = 1 });
+            var session = Create(scenario, new[] { gear }, true, false).Session;
+            session.SetAutomatic(BattleSide.Enemy, false);
+            var ai = (BattleAi)typeof(BattleSession).GetField("_ai", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            Assert.That(ai.Items, Is.Empty);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", gear.Id)), Is.True);
+            Assert.That(session.CanChooseAction("B", BattleAction.Item, gear.Id), Does.Contain("No item remains"));
+            session.Abort();
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(1));
+            Assert.That(Snapshot(session, "E").Hp, Is.EqualTo(1000));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EquipmentThrowsStraddlingDeathRespectTheSeparateDataAndModelFlags(bool delaySecondThrow)
+        {
+            var gear = WoodenSwordThrow();
+            var scenario = Scenario("PAL3A");
+            scenario.Participants[1].Vitals[0] = 30;
+            scenario.Participants.Add(Actor("B", BattleSide.Ally, BattleSlot.Fire));
+            scenario.Items.Add(new BattleItem { Id = gear.Id, Count = 2 });
+            var fixture = Create(scenario, new[] { gear }, true, false);
+            BattleSession session = fixture.Session;
+            session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", gear.Id)), Is.True);
+            if (delaySecondThrow)
+                session.Step();
+            Assert.That(session.Submit(new BattleCommand("B", BattleAction.Item, "E", gear.Id)), Is.True);
+
+            if (delaySecondThrow)
+            {
+                AdvanceUntil(session, () => session.Inventory.Single().Count == 1);
+                Assert.That(Snapshot(session, "E").ModelAliveFlag, Is.True);
+            }
+            AdvanceUntil(session, () => session.Inventory.Count == 0);
+            // Native HP writes still run until FixNativeState clears the alive flag.
+            var deaths = session.Events.Where(e => e.Kind == BattleEventKind.Death && e.Target == "E").Select(e => e.Source);
+            Assert.That(deaths, Is.EqualTo(delaySecondThrow ? new[] { "A" } : new[] { "A", "B" }));
+            Assert.That(session.Events.Any(e => e.Kind == BattleEventKind.Miss), Is.False);
+            Assert.That(session.Events.Single(e => e.Kind == BattleEventKind.Hit && e.Target == "E").ActualDelta, Is.EqualTo(-30));
+            Replay(fixture);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ForbiddenBlocksManualItemsButOnlyEquipmentCanRepeat(bool equipment)
+        {
+            var item = equipment ? WoodenSwordThrow() : Ability(9001, -30, false, BattleTargetRange.OpponentSingle, item: true);
+            var scenario = Scenario("PAL3A");
+            scenario.Items.Add(new BattleItem { Id = item.Id, Count = 1 });
+            scenario.RepeatCommands.Add(new BattleRepeatCommand { ActorIdentity = 0, Kind = 0x106, AbilityId = item.Id });
+            scenario.Participants[0].Statuses.Add(new BattleStatus { Id = (int)BattleState.Forbidden, Rounds = 5 });
+            var fixture = Create(scenario, new[] { item }, true, false);
+            BattleSession session = fixture.Session;
+            session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(session.CanChooseAction("A", BattleAction.Item, item.Id), Does.Contain("禁"));
+            Assert.That(session.RequestAiRepeat("A"), Is.True);
+            Assert.That(session.Inputs.Last(input => input.Kind == BattleInputKind.Command).Action,
+                Is.EqualTo(equipment ? BattleAction.Item : BattleAction.Attack));
+            if (equipment)
+                AdvanceUntil(session, () => session.Inventory.Count == 0);
+            Replay(fixture);
+        }
+
+        [TestCase(0x106)]
+        [TestCase(0x10f)]
+        public void EquipmentThrowConsumesAtImpactAndRepeatsOnlyFromTheBag(int savedKind)
+        {
+            var gear = WoodenSwordThrow();
+            var scenario = Scenario("PAL3A");
+            scenario.Items.Add(new BattleItem { Id = gear.Id, Count = 1 });
+            var first = Create(scenario, new[] { gear }, true, false);
+            BattleSession session = first.Session;
+            session.SetAutomatic(BattleSide.Enemy, false);
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", gear.Id)), Is.True);
+            session.Step();
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(1));
+            AdvanceUntil(session, () => session.Inventory.Count == 0);
+            Assert.That(Snapshot(session, "E").Hp, Is.EqualTo(970));
+            Replay(first);
+
+            scenario.RepeatCommands.AddRange(session.CaptureRepeatCommands());
+            Assert.That(scenario.RepeatCommands.Single().Kind, Is.EqualTo(0x10f));
+            Assert.That(scenario.RepeatCommands.Single().AbilityId, Is.EqualTo(gear.Id));
+            scenario.RepeatCommands.Single().Kind = savedKind;
+            scenario.Participants[1].InstanceId = "next";
+            var second = Create(scenario, new[] { gear }, true, false);
+            second.Session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(second.Session.CaptureRepeatCommands().Single().Kind, Is.EqualTo(0x10f));
+            Assert.That(second.Session.RequestAiRepeat("A"), Is.True);
+            AdvanceUntil(second.Session, () => second.Session.Inventory.Count == 0);
+            Assert.That(Snapshot(second.Session, "next").Hp, Is.EqualTo(970));
+            Replay(second);
+
+            scenario.Items.Clear();
+            var empty = Create(scenario, new[] { gear }, true, false);
+            empty.Session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(empty.Session.RequestAiRepeat("A"), Is.True);
+            Assert.That(empty.Session.Inputs.Last(input => input.Kind == BattleInputKind.Command).Action, Is.EqualTo(BattleAction.Attack));
+        }
+
         [TestCase("PAL3", false)]
         [TestCase("PAL3A", false)]
         [TestCase("PAL3", true)]

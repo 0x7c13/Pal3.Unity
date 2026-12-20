@@ -25,6 +25,16 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(BattleHudText.Description(original), Is.EqualTo(expected));
 
         [Test]
+        public void EquipmentThrowDescriptionFitsTheAttackItemStrip()
+        {
+            string text = BattleHudText.EquipmentThrowDescription(-2500);
+            Rect bounds = BattleHudText.DescriptionBounds(BattleHudPage.Items, true);
+            Assert.That(text, Is.EqualTo("耗1件，单体基础伤害2500"));
+            Assert.That(string.Concat(BattleHudText.Layout(text, (int)bounds.width, (int)bounds.height,
+                BattleHudText.DescriptionFontSize).Select(glyph => glyph.Text)), Is.EqualTo(text));
+        }
+
+        [Test]
         public void NativeCellsWrapPerGlyphAndStopAtTheBottom()
         {
             var glyphs = BattleHudText.Layout("AB中文C", 32, 32, 16);

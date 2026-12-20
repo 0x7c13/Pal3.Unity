@@ -283,7 +283,13 @@ namespace Pal3.BattleEditor.Tests
             var layout = new BattleHudLayout(BattleData.Variant);
             var paths = new List<string> { "state/StatePanel", "state/ProgBar", "state/ProgBar_HP", "state/ProgBar_GP", "state/ProgBar_MP",
                 "AttackSequen/Back", "control/back", "control/ItemList/ItemPanel", "control/MagicList/MagicPanel", "control/SkillList/SkillPanel",
-                "control/Lineup/back", "control/AI/back", "control/Protect/back" };
+                "control/Lineup/back", "control/AI/back", "control/Protect/back", "control/Protect/ProgressBar", "control/Protect/Progress",
+                "control/Protect/Ball", "control/Protect/ok0", "control/Protect/ok1" };
+            for (int identity = 1; identity <= (layout.IsPal3A ? 2 : 3); identity++)
+            {
+                string face = layout.ProtectionFace(identity);
+                paths.AddRange(new[] { face + "0", face + "1", face + "3" });
+            }
             if (!layout.IsPal3A)
                 paths.AddRange(new[] { "state/StatePanel0", "state/sword", "state/swordbar", "control/mj0", "control/mj1" });
             else

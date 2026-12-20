@@ -13,20 +13,20 @@ namespace Pal3.Game.Tests
     public sealed class FlySwatterStateTests
     {
         // Vectors are FLY CENTER relative to AIM, not the reverse. Independent
-        // literal face [-32,13]x[-16,29], fly [-16,16]x[-16,16], up-Y.
-        [TestCase(35f, 0f, false)]
+        // literal face [-32,13]x[-16,29], fly [-24,24]x[-24,24], up-Y.
+        [TestCase(35f, 0f, true)]
         [TestCase(-45f, 0f, true)]
-        [TestCase(0f, -35f, false)]
+        [TestCase(0f, -35f, true)]
         [TestCase(0f, 40f, true)]
-        [TestCase(-10f, 7f, true)] // Deliberate modern full-containment correction.
-        [TestCase(29f, 0f, false)]
-        [TestCase(-48f, 0f, false)]
-        [TestCase(0f, 45f, false)]
-        [TestCase(0f, -32f, false)]
-        [TestCase(28.75f, 0f, true)]
-        [TestCase(-47.75f, 0f, true)]
-        [TestCase(0f, 44.75f, true)]
-        [TestCase(0f, -31.75f, true)]
+        [TestCase(-10f, 7f, true)]
+        [TestCase(37f, 0f, false)]
+        [TestCase(-56f, 0f, false)]
+        [TestCase(0f, 53f, false)]
+        [TestCase(0f, -40f, false)]
+        [TestCase(36.75f, 0f, true)]
+        [TestCase(-55.75f, 0f, true)]
+        [TestCase(0f, 52.75f, true)]
+        [TestCase(0f, -39.75f, true)]
         public void LiteralOffsetFacesUseUpYPositiveAreaAndDoNotScaleWithTheBoard(float x, float y, bool expected)
         {
             Vector2 relative = new(x, y);

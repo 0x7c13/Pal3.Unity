@@ -22,6 +22,8 @@ namespace Pal3.Game.Video
         {
             private readonly BinkAudioOutputBridge _bridge = new();
 
+            public void SetVolume(float volume) => _bridge.Volume = volume;
+
             public long RealFramesConsumed => _bridge.RealFramesConsumed;
             public long UnderrunFrames => _bridge.UnderrunFrames;
 
@@ -69,7 +71,6 @@ namespace Pal3.Game.Video
         private BinkAudioFilterOutput _audioFilter;
         private BinkPlaybackClock _clock;
         private int _outputSampleRate;
-        private float _volume = 1f;
         private volatile bool _audioConfigResetPending;
         private volatile bool _silentClipNeedsRebuild;
 
@@ -146,7 +147,6 @@ namespace Pal3.Game.Video
             _targetTexture = targetTexture;
             _onCompleted = onCompleted;
             _onError = onError;
-            _volume = Mathf.Clamp01(volume);
             _audioConfigResetPending = false;
             _audioOutputEnabled = audioEnabled;
             _onVideoSize = onVideoSize;
@@ -162,7 +162,7 @@ namespace Pal3.Game.Video
                 EnsureMaterial();
                 AllocatePlaneTextures(_player.Video);
                 if (audioEnabled)
-                    SetupAudio(_player, _volume);
+                    SetupAudio(_player, volume);
 
                 // Decode frame 0 immediately so the first frame is ready on start
                 if (_player.DecodeNextFrame())
@@ -408,6 +408,12 @@ namespace Pal3.Game.Video
             };
         }
 
+        internal void SetVolume(float volume)
+        {
+            if (_audioFilter != null)
+                _audioFilter.SetVolume(volume);
+        }
+
         private void SetupAudio(BinkMediaPlayer player, float volume)
         {
             if (!player.HasAudio)
@@ -436,7 +442,10 @@ namespace Pal3.Game.Video
 
             _audioSource.clip = _silentClip;
             _audioSource.loop = true;
-            _audioSource.volume = Mathf.Clamp01(volume);
+            // Keep the callback running at zero gain. Its PCM consumption
+            // drives video timing, including when sound is turned off.
+            _audioSource.volume = 1f;
+            SetVolume(volume);
             _audioFilter.Bind(player);
         }
 
@@ -480,7 +489,6 @@ namespace Pal3.Game.Video
             RebuildSilentClip(_outputSampleRate);
             _audioSource.clip = _silentClip;
             _audioSource.loop = true;
-            _audioSource.volume = _volume;
             _audioSource.Play();
         }
 

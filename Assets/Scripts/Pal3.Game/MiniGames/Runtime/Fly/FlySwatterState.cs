@@ -76,15 +76,16 @@ namespace Pal3.Game.MiniGames
         {
             // Native45x45 face, independent of the visible64x58 hotspot
             // window and64.5x57.5 emitted art. The original down-Y top-left
-            // offset becomes this up-Y rectangle, not a centered77px test.
+            // offset becomes this up-Y rectangle, independent of the fly size.
             float left = aim.x - 32;
             float right = aim.x + 13;
             float bottom = aim.y - 16;
             float top = aim.y + 29;
             // Explicit modern correction: full containment hits. The native
             // strict edge predicate missed it; pure boundary contact still misses.
-            return left < flyCenter.x + 16 && right > flyCenter.x - 16 &&
-                bottom < flyCenter.y + 16 && top > flyCenter.y - 16;
+            const float halfSize = FlyPresentationState.FlySize / 2;
+            return left < flyCenter.x + halfSize && right > flyCenter.x - halfSize &&
+                bottom < flyCenter.y + halfSize && top > flyCenter.y - halfSize;
         }
     }
 }

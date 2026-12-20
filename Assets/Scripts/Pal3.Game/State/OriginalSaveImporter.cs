@@ -934,10 +934,10 @@ namespace Pal3.Game.State
                     {
                         ActorIdentity = identity,
                         Kind = kind,
-                        AbilityId = kind is 0x104 or 0x105 or 0x106 ? Int32(data, offset + 4) : 0,
+                        AbilityId = kind is 0x104 or 0x105 or 0x106 or 0x10f ? Int32(data, offset + 4) : 0,
                     };
-                    if (command.IsValid())
-                        player.Repeat = command;
+                    if (command.IsValid() && (kind != 0x10f || GameSaveSnapshot.CurrentGame == "PAL3A"))
+                        player.SetRepeat(command);
                 }
                 // SetNewRole makes the next battle choose targets again. The
                 // previous battle's target indices and mask are transient.

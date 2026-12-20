@@ -19,6 +19,11 @@ namespace Pal3.Game.Tests
                 get; set;
             }
 
+            public float Volume
+            {
+                get; set;
+            }
+
             public bool HasClip { get; set; } = true;
 
             public bool Enabled { get; set; } = true;
@@ -52,6 +57,32 @@ namespace Pal3.Game.Tests
             {
                 UnPauseCount++;
             }
+        }
+
+        [Test]
+        public void VolumeTracksReusedLoopsAndPlayingOneShotsAcrossSuspension()
+        {
+            var controller = new WorldSfxMuteController();
+            var movement = new FakeWorldSfxSource();
+            var oneShot = new FakeWorldSfxSource();
+            controller.SetVolume(.5f);
+            controller.StartLoop(movement, movement, .8f);
+            controller.Register(oneShot, oneShot);
+            Assert.That(movement.Volume, Is.EqualTo(.4f));
+            Assert.That(oneShot.Volume, Is.EqualTo(.5f));
+            controller.StartLoop(movement, movement, .4f);
+            Assert.That(movement.Volume, Is.EqualTo(.2f));
+            controller.SetReason(WorldSfxMuteReasons.Video, true);
+            controller.SetVolume(0f);
+            Assert.That(movement.Volume, Is.Zero);
+            Assert.That(oneShot.Volume, Is.Zero);
+            controller.SetVolume(.75f);
+            Assert.That(movement.Mute, Is.True);
+            controller.SetReason(WorldSfxMuteReasons.Video, false);
+            Assert.That(movement.Volume, Is.EqualTo(.3f));
+            Assert.That(oneShot.Volume, Is.EqualTo(.75f));
+            Assert.That(movement.PlayCount, Is.EqualTo(2));
+            Assert.That(movement.UnPauseCount, Is.EqualTo(1));
         }
 
         [Test]

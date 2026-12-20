@@ -210,13 +210,58 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void EquipmentThrowMatchesOriginalInventoryAndUsesTheAttackItemBody()
+        {
+            BattleScenario scenario = Scenario();
+            var setup = new BattleSetup(scenario);
+            BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
+            BattleAbilityDefinition[] equipment = definitions.Items.Values.Where(item => item.IsEquipmentThrow).ToArray();
+#if PAL3
+            Assert.That(equipment, Is.Empty);
+#elif PAL3A
+            var catalog = new BattleAnimationCatalog(_data, setup, definitions);
+            string actor = scenario.Participants[0].InstanceId;
+            Assert.That(equipment.GroupBy(item => item.ItemType).OrderBy(group => group.Key).Select(group => group.Count()),
+                Is.EqualTo(new[] { 47, 34, 39, 51, 70 }));
+            Assert.That(definitions.Items[82101].EquipmentThrowHpDelta, Is.EqualTo(-30));
+            Assert.That(definitions.Items[80001].EquipmentThrowHpDelta, Is.EqualTo(-10));
+            Assert.That(definitions.Items[82101].EquipmentThrowSound, Is.EqualTo("wd055"));
+            Assert.That(definitions.Items[80001].EquipmentThrowSound, Is.EqualTo("wd053"));
+            Assert.That(equipment.Where(item => item.EquipmentThrowSound == null).Select(item => item.Id),
+                Is.EquivalentTo(new[] { 82409, 82411, 82412, 82413, 82414, 82415 }));
+            foreach (int id in Enumerable.Range(8152, 8).Append(82116))
+                Assert.That(definitions.Items[id].IsEquipmentThrow, Is.False);
+            BattleAbilityStageProfile throwStage = catalog.AbilityStage(actor, definitions.Items[82101]);
+            AttackTiming throwTiming = catalog.Ability(actor, definitions.Items[82101]);
+            Assert.That(throwStage.WorkSeconds, Is.GreaterThan(throwStage.First.WaitSeconds));
+            foreach (BattleAbilityDefinition item in equipment)
+            {
+                Assert.That(item.BattleUsable && item.Supported, Is.True, item.Name);
+                Assert.That(item.Range, Is.EqualTo(BattleTargetRange.OpponentSingle));
+                Assert.That(item.Attributes, Is.Empty);
+                Assert.That(item.States, Is.Empty);
+                Assert.That(catalog.AbilityNativeAction(actor, item), Is.EqualTo(39));
+                Assert.That(catalog.AbilityStage(actor, item), Is.SameAs(throwStage));
+                Assert.That(catalog.Ability(actor, item), Is.SameAs(throwTiming));
+                var info = _data.Database.GameItemInfos[item.Id];
+                string name = info.ModelName;
+                string path = item.ItemType == 11 ? FileConstants.GetWeaponModelFileVirtualPath(name) :
+                    FileConstants.GetGameItemModelFileVirtualPath(name);
+                Assert.That(_data.Resources.Find(path), Is.Not.Null, item.Name + " " + path);
+                string texture = ResourceModelPreview.CombinePath(ResourceModelPreview.DirectoryOf(path), name + info.ImageId + ".tga");
+                Assert.That(PreparedEnvironment.FindTexture(_data.Resources, texture), Is.Not.Null, item.Name + " " + texture);
+            }
+#endif
+        }
+
+        [Test]
         public void InventoryWithoutEffectLinkersKeepsDiagnosticsAndRejectsExplicitUse()
         {
             BattleScenario scenario = Scenario();
             BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, new BattleSetup(scenario));
             EffectLinkerFile linkers = _data.Read("basedata.cpk\\cbdata\\efflinker.dat", new EffectLinkerFileReader());
             BattleAbilityDefinition item = definitions.Items.Values.First(entry =>
-                !linkers.SkillIdToEffectGroupMap.ContainsKey(entry.Id));
+                !entry.IsEquipmentThrow && !linkers.SkillIdToEffectGroupMap.ContainsKey(entry.Id));
             scenario.Items.Add(new BattleItem { Id = item.Id, Count = 1 });
             var catalog = new BattleAnimationCatalog(_data, new BattleSetup(scenario), definitions);
             string reason = $"Ability {item.Id} has no original two-group effect linker.";

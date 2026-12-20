@@ -248,10 +248,10 @@ namespace Pal3.Game.Tests
             Assert.That(((IEnumerable<PalScriptRunner>)Field(Get<ScriptManager>(), "_pendingScripts"))
                 .Any(runner => runner.ScriptId == ScriptConstants.InitScriptId), Is.True);
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(43210));
-            Assert.That(Get<InventoryManager>().GetQuantity(82101), Is.EqualTo(2));
+            Assert.That(Get<InventoryManager>().GetQuantity(82101), Is.Zero);
+            Assert.That(Get<InventoryManager>().GetQuantity(6201), Is.EqualTo(3));
+            Assert.That(Get<InventoryManager>().GetQuantity(6205), Is.EqualTo(3));
             Assert.That(Get<InventoryManager>().GetQuantity(6601), Is.EqualTo(1));
-            Assert.That(Get<InventoryManager>().GetQuantity(6201), Is.Zero,
-                "Actual partial inheritance/filtering ran; this is not merely closing the title page with the old state.");
             NativeWaterProcessAssertSameOwner(states, counter, 7);
             AssertQaAudioMuted();
         }

@@ -72,9 +72,7 @@ namespace Pal3.Game.Actor.Controllers
 
         private GameActor _actor;
         private Tilemap _tilemap;
-#if PAL3
         private Func<Vector3, bool> _hasIntermediateGround;
-#endif
         private ActorActionController _actionController;
         private int _currentLayerIndex = 0;
 
@@ -147,10 +145,12 @@ namespace Pal3.Game.Actor.Controllers
             _movementMaxYDifferentialCrossPlatform = movementMaxYDifferentialCrossPlatform;
             _getAllActiveActorBlockingTilePositions = getAllActiveActorBlockingTilePositions;
 
-            Vector3 initPosition = new GameBoxVector3(
+            var authored = new GameBoxVector3(
                 actor.Info.GameBoxXPosition,
                 actor.Info.GameBoxYPosition,
-                actor.Info.GameBoxZPosition).ToUnityPosition();
+                actor.Info.GameBoxZPosition);
+            Vector3 initPosition = authored.ToUnityPosition();
+            _legacyNpcHeight = null;
 
             // Setup actor's initial position
             if (actor.Info.InitBehaviour != ActorBehaviourType.Hold &&
@@ -175,7 +175,17 @@ namespace Pal3.Game.Actor.Controllers
                         Transform.Position = _tilemap.GetWorldPosition(nearestTile, _currentLayerIndex);
                     else
                     {
-                        if (!tile.HasGround() && TryResolvePatrolLayer(initPosition, out var floor))
+                        if (actor.Info.InitBehaviour == ActorBehaviourType.None &&
+                            actor.Info.Type is not (ActorType.MainActor or ActorType.CombatNpc))
+                        {
+                            float ground = _tilemap.StationaryNpcHeight(_currentLayerIndex, authored, tile.GameBoxYPosition).ToUnityYPosition();
+                            if (ground != initPosition.y)
+                            {
+                                _legacyNpcHeight = initPosition.y;
+                                initPosition.y = ground;
+                            }
+                        }
+                        else if (!tile.HasGround() && TryResolvePatrolLayer(initPosition, out var floor))
                         {
                             SetNavLayer(1 - _currentLayerIndex);
                             initPosition.y = floor.GameBoxYPosition.ToUnityYPosition();
@@ -196,6 +206,7 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         private int _spawnLayer;
+        private float? _legacyNpcHeight;
 
         // Only infer another floor when the authored spawn and its neighbours
         // are unusable, and every patrol point independently identifies it.
@@ -355,6 +366,7 @@ namespace Pal3.Game.Actor.Controllers
             _patrolApproach?.Clear();
             _retryPatrolAt = 0f;
             _pointerMovementOwner = null;
+            _pointerExit = null;
             _doorMovementMode = null;
             _waitingForPointerTalk = false;
             _savingPointMovementOwner = null;
@@ -1132,16 +1144,15 @@ namespace Pal3.Game.Actor.Controllers
 
             Vector3 newPosition = new(goalXZPosition.x, goalYPosition, goalXZPosition.y);
 
-#if PAL3
             if (!ignoreObstacle && _actor.Info.Type == ActorType.MainActor)
             {
                 if (!_tilemap.TryResolvePlayerStep(_currentLayerIndex, currentPosition, newPosition, out var destination,
                         _hasIntermediateGround ??= HasIntermediateGround,
-                        playerControlled: !_teamMovement && !HasScriptedMovement && navigationCheck == null))
+                        playerControlled: !_teamMovement && !HasScriptedMovement && navigationCheck == null,
+                        pointerExit: _pointerExit))
                     return MovementResult.Blocked;
                 newPosition = destination;
             }
-#endif
 
             // A gate may close after a patrol, pursuit or return route was planned.
             // Trace the whole step, including cells skipped on a long frame.
@@ -1394,10 +1405,8 @@ namespace Pal3.Game.Actor.Controllers
         }
 #endif
 
-#if PAL3
         private bool HasIntermediateGround(Vector3 point) =>
             CanGotoPosition(Transform.Position, point, allowLayerChange: false, out _);
-#endif
 
         private bool ResolveGroundStep(Vector3 current, ref Vector3 next, bool allowLayerChange,
             bool ignoreObstacle, float maxDistanceDelta, out float height, bool crossingBank)
@@ -1715,6 +1724,17 @@ namespace Pal3.Game.Actor.Controllers
                 start = end;
             }
             return false;
+        }
+
+        internal Vector3 RestoreSavedPosition(Vector3 position)
+        {
+            // Old saves wrote the ungrounded SCN pose. Leave scripted moves,
+            // including changes in height alone, exactly as they were saved.
+            if (_legacyNpcHeight is float oldHeight && IsOnSpawnLayer &&
+                position == new Vector3(SpawnPosition.x, oldHeight, SpawnPosition.z))
+                return SpawnPosition;
+
+            return RestoreMonsterPosition(position);
         }
 
         internal Vector3 RestoreMonsterPosition(Vector3 position)

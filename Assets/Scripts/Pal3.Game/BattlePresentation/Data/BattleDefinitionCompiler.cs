@@ -121,14 +121,42 @@ namespace Pal3.BattleEditor
         {
             var reasons = new List<string>();
             int type = (int)item.Type;
+#if PAL3A
+            // Native command 0x10f consumes bag equipment. Its signed HP delta is
+            // independent of the item's wear restrictions, stats and passives.
+            if (type is >= 7 and <= 11 && item.Id != 82116 && item.Id is not (>= 8152 and <= 8159) &&
+                item.ThrowHpDelta < 0)
+            {
+                return new BattleAbilityDefinition(new BattleAbilityData
+                {
+                    Id = checked((int)item.Id),
+                    Name = item.Name,
+                    IsItem = true,
+                    ItemType = type,
+                    Range = BattleTargetRange.OpponentSingle,
+                    EquipmentThrowHpDelta = item.ThrowHpDelta,
+                    EquipmentThrowSound = type switch
+                    {
+                        7 or 9 => "wd054",
+                        8 or 10 => "wd053",
+                        _ => (int)item.WeaponType switch
+                        {
+                            1 or 2 or 5 or 6 or 7 => "wd055",
+                            3 or 4 or 8 or 9 => "wd056",
+                            _ => null
+                        }
+                    }
+                });
+            }
+#endif
             BattleSpecialHandler handler = BattleSpecialRules.AbilityHandler(BattleData.Variant, checked((int)item.Id), true, false, (int)item.ItemSpecialType);
             if (type is not (1 or 2 or 3))
                 reasons.Add("This original item category has no combat use command.");
             if ((int)item.ItemSpecialType != 0 && handler == BattleSpecialHandler.None)
                 reasons.Add("Original item special handler " + (int)item.ItemSpecialType + " is not implemented.");
 #if PAL3A
-            if (type is 1 or 2 or 3 && item.UnresolvedValue2FC != 0)
-                reasons.Add("The combat item uses an unresolved original value at +0x2fc.");
+            if (type is 1 or 2 or 3 && item.ThrowHpDelta != 0)
+                reasons.Add("A non-equipment item has an unexpected throw HP delta.");
 #endif
             return new BattleAbilityDefinition(new BattleAbilityData
             {

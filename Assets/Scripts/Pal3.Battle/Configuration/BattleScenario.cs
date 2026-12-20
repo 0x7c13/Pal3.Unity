@@ -108,7 +108,7 @@ namespace Pal3.Battle
                     errors.Add(exception.Message);
                 }
             }
-            if (RepeatCommands == null || RepeatCommands.Any(command => command == null || !command.IsValid()) ||
+            if (RepeatCommands == null || RepeatCommands.Any(command => command == null || !command.IsValid() || command.Kind == 0x10f && Variant != "PAL3A") ||
                 RepeatCommands.Select(command => command.ActorIdentity).Distinct().Count() != RepeatCommands.Count)
                 errors.Add("Repeat memory needs unique player identities and verified command payloads.");
             if (Money < 0 || RoundLimit < -1)

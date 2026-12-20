@@ -688,10 +688,12 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.Not.EqualTo(("m19", "4")));
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(1298796));
             Assert.That(saves.PlayTimeSeconds, Is.EqualTo(139471.66152561334).Within(.5));
-            foreach (int id in new[] { 82101, 84116, 6612 })
-                Assert.That(inventory.GetQuantity(id), Is.EqualTo(1));
-            foreach (int id in new[] { 6201, 6205, 6123, 6427, 8156, 6301 })
-                Assert.That(inventory.GetQuantity(id), Is.Zero);
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
+            Assert.That(inventory.GetQuantity(6205), Is.EqualTo(65));
+            Assert.That(inventory.GetQuantity(6301), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(6612), Is.EqualTo(1));
+            foreach (int id in new[] { 82101, 84116, 6123, 6427, 8156 })
+                Assert.That(inventory.GetQuantity(id), Is.Zero, "Excluded item " + id);
             var titles = Get<TitleAchievementManager>().Capture();
             Assert.That(titles.MainFlags, Is.EqualTo(0x820000140000UL));
             Assert.That(titles.LatestTitleIndex, Is.EqualTo(20));

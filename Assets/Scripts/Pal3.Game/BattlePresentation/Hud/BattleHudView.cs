@@ -262,7 +262,9 @@ namespace Pal3.BattleEditor
                             DrawFormation(actors);
                             break;
                         case BattleHudPage.Protection:
-                            // Protection is selected directly on scene actors.
+                            DrawProtection(actors);
+                            if (Event.current.type == EventType.Repaint)
+                                _pendingProtectionPaint = null;
                             break;
                         case BattleHudPage.Ai:
                             DrawAi(actors);
@@ -287,6 +289,8 @@ namespace Pal3.BattleEditor
             BattleHudPage previousPage = _presenter.Page;
             string previousTarget = _presenter.Target;
             int? previousPointer = _presenter.CapturedPointerId;
+            int previousRevision = _presenter.MenuViewRevision;
+            string previousDraft = _presenter.ProtectionSelection;
             _presenter.Synchronize(combat);
             bool controllerChanged = _selectionOwner != combat || previousController != _presenter.Controller;
             if (controllerChanged)
@@ -297,10 +301,17 @@ namespace Pal3.BattleEditor
                 _listScroll = Vector2.zero;
                 _scrollFocus = null;
             }
-            if (controllerChanged || previousPage != _presenter.Page || previousTarget != _presenter.Target ||
-                previousPointer != _presenter.CapturedPointerId)
+            // A fallen companion can reopen the same panel. A canceled touch
+            // must not restore the previous draft's focus over the new one.
+            bool protectionReset = previousPage == BattleHudPage.Protection && previousRevision != _presenter.MenuViewRevision;
+            // The painted buttons still describe the old draft. A new tap must
+            // not toggle or confirm the restored selection until it is visible.
+            if (protectionReset && previousDraft != _presenter.ProtectionSelection && LastViewport.width > 0)
+                _pendingProtectionPaint = _presenter.MenuViewRevision;
+            bool menuChanged = controllerChanged || previousPage != _presenter.Page || protectionReset;
+            if (menuChanged || previousTarget != _presenter.Target || previousPointer != _presenter.CapturedPointerId)
             {
-                if (controllerChanged || previousPage != _presenter.Page)
+                if (menuChanged)
                     _focusBeforeTouch = null;
                 if (previousPointer is int pointer)
                     _retiredPointers.Add(pointer);
@@ -369,11 +380,12 @@ namespace Pal3.BattleEditor
 
         // Controls only draw and publish their visible hit rectangles. The
         // input dispatcher is the sole path into the shared presenter.
-        private void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true, int category = -1)
+        internal void SpriteButton(string name, Rect rect, string tooltip = null, bool selected = false, bool disabledImage = true, int category = -1,
+            string controlId = null)
         {
             // Command sprites overlap. The dispatcher has already picked one opaque pixel.
             bool hover = _presenter.Page != BattleHudPage.Commands && rect.Contains(_pointer);
-            string control = ControlId(name);
+            string control = controlId ?? ControlId(name);
             bool enabled = IsRenderFocusEnabled(control);
             // Cache only the fixed artwork names and label. Hit testing still uses
             // the current preview's normal sprite, even when the button is lit.
@@ -383,9 +395,9 @@ namespace Pal3.BattleEditor
                 _buttonSprites.Add((name, tooltip), sprites);
             }
             RegisterControl(control, rect, SpriteTexture(sprites.Normal));
-            // The active tab and AI flags describe the displayed state.
+            // The active tab, AI flags and protection portraits describe the displayed state.
             // Navigation focus has its own pulse and must not change that state.
-            bool toggle = control?.StartsWith("flag:", StringComparison.Ordinal) == true;
+            bool toggle = control?.StartsWith("flag:", StringComparison.Ordinal) == true || control?.StartsWith("protect:", StringComparison.Ordinal) == true;
             bool lit = category >= 0 ? _presenter.Category == category : selected || !toggle && (hover || control == _renderFocusedId);
             string sprite = !enabled && disabledImage ? sprites.Disabled : lit ? sprites.Highlight : sprites.Normal;
             Color before = GUI.color;

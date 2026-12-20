@@ -98,6 +98,58 @@ namespace Pal3.BattleEditor
             }
         }
 
+        // PAL3A omits 72 pixels of top padding. Only the drawn panel may
+        // mask taps on the battlefield behind it.
+        private Rect ProtectionPanelBounds => _layout.IsPal3A ? new Rect(10, 343, 230, 128) : new Rect(10, 271, 230, 200);
+
+        private void DrawProtection(IReadOnlyList<BattleActorSnapshot> actors)
+        {
+            Rect panel = ProtectionPanelBounds;
+            Sprite("control/Protect/back", panel);
+            // Both windows use the original fixed portrait slots. PAL3A
+            // places its two companions in the lower two rows (0x5ec1bc).
+            int rows = _layout.IsPal3A ? 2 : 3;
+            for (int identity = 1; identity <= rows; identity++)
+            {
+                BattleActorSnapshot companion = null;
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    if (actors[i].Side == BattleSide.Ally && actors[i].NativeIndex == identity)
+                    {
+                        companion = actors[i];
+                        break;
+                    }
+                }
+
+                int fromBottom = (rows - identity) switch
+                {
+                    2 => 143,
+                    1 => 106,
+                    _ => 68
+                };
+                float y = panel.yMax - fromBottom;
+                Rect track = new(panel.x + 27, y, 184, 38);
+                Sprite("control/Protect/ProgressBar", track);
+                Rect fill = BattleHudCanvas.ProtectionLoveFill(track, companion?.Love ?? 0);
+                if (fill.width > 0)
+                    Sprite("control/Protect/Progress", fill);
+                Sprite("control/Protect/Ball", new Rect(fill.xMax - 5, fill.y - 1, 10, 9));
+
+                string face = _layout.ProtectionFace(identity);
+                Rect portrait = new(panel.x + 37, y, 32, 32);
+                if (companion == null)
+                    Sprite(DisabledButtonSprite(face), portrait);
+                else
+                {
+                    string controlId = "protect:" + companion.Id;
+                    SpriteButton(face, portrait, selected: _presenter.ProtectionSelection == companion.Id, controlId: controlId);
+                    if (Event.current.type == EventType.Repaint && controlId == _renderFocusedId)
+                        _paintedProtectionFocus = (companion.Id, _battle.LastDeathTick(companion.Id));
+                }
+            }
+            SpriteButton("control/Protect/ok", new Rect(panel.x + 68, panel.yMax - 30, 92, 26));
+        }
+
         private static readonly Rect AiPanelBounds = new(24, 316, 158, 158);
 
         private void DrawAi(IReadOnlyList<BattleActorSnapshot> actors)

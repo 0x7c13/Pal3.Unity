@@ -210,8 +210,14 @@ namespace Pal3.BattleEditor
                 if (result.StatisticsVisible)
                     DrawResultStatistics(result);
                 BattleResultStep step = result.HasExecuted ? result.Current : null;
-                if (step?.Kind is BattleResultStepKind.WinBanner or BattleResultStepKind.LoseBanner)
-                    GUI.DrawTexture(new Rect(150, -50, 256, 512), ResultTexture(step.Kind == BattleResultStepKind.WinBanner ? "bigwin" : "biglose"), ScaleMode.StretchToFill, true);
+                if (step?.Kind == BattleResultStepKind.WinBanner)
+                    GUI.DrawTexture(new Rect(150, -50, 256, 512), ResultTexture("bigwin"));
+                else if (step?.Kind == BattleResultStepKind.LoseBanner)
+                {
+                    // Only the lower-left 152 x 350 pixels of biglose contain the banner.
+                    GUI.DrawTextureWithTexCoords(new Rect(324, 125, 152, 350), ResultTexture("biglose"),
+                        new Rect(0, 0, 152f / 256, 350f / 512));
+                }
                 else if (step?.Kind is BattleResultStepKind.LevelUp or BattleResultStepKind.SkillLearned or BattleResultStepKind.SkillImproved or BattleResultStepKind.Money or BattleResultStepKind.Item)
                     DrawResultPrompt(step);
             }

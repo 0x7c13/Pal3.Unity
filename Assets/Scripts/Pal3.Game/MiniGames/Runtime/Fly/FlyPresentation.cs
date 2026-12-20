@@ -140,7 +140,7 @@ namespace Pal3.Game.MiniGames
             if (_disposed || !_screen.IsOpen)
                 throw new ObjectDisposedException(nameof(FlyPresentation));
             string path = FlyFolder + (gold ? "Flyer_gold.tga" : "Flyer_nor.tga");
-            var image = MiniGameScreen.Rect(path, _screen.Board, new Vector2(32, 32), Vector2.zero)
+            var image = MiniGameScreen.Rect(path, _screen.Board, Vector2.one * FlyPresentationState.FlySize, Vector2.zero)
                 .gameObject.AddComponent<RawImage>();
             _flies.Add(image);
             image.raycastTarget = false;

@@ -233,7 +233,8 @@ namespace Pal3.Battle
                 return Denied("援护者必须位于中位才能设置援护。", guardian.Index);
             if (!IsProtectionTargetSlot(target.Index))
                 return Denied("原版援护面板不提供该角色。", target.Index);
-            if (!target.Valid || !target.Alive)
+            // A lethal hit updates HP one step before the death state.
+            if (!target.Valid || !target.Alive || target.Hp <= 0)
                 return Denied("援护对象必须出场且存活。", target.Index);
             return Allowed;
         }

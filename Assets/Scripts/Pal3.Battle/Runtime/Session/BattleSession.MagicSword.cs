@@ -247,12 +247,8 @@ namespace Pal3.Battle
                 // Released WeaponSkillAffect changes values first, including on dead targets.
                 ApplyAbilityStates(source, target, run);
                 lastTargetReturn = returned;
-                if (returned < 0 && target.Run?.Casting == true)
-                {
-                    Cancel(target, "weapon skill hit interrupted casting");
-                    target.Ready = false;
-                    target.Gauge = 0;
-                }
+                if (returned < 0)
+                    ApplyAbilityCastDelay(target);
             }
             PaySkillCost(source, ability, run.Id, lastTargetReturn);
             // Native WeaponSkillDamage clears again after every target and FightSkillCost.

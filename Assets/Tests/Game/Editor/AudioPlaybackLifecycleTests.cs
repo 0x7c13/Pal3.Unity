@@ -12,6 +12,8 @@ namespace Pal3.Game.Tests
     using System.Runtime.Serialization;
     using System.Threading;
     using Audio;
+    using Command.Extensions;
+    using Core.Contract.Constants;
     using NUnit.Framework;
     using UnityEditor.SceneManagement;
     using UnityEngine;
@@ -60,11 +62,52 @@ namespace Pal3.Game.Tests
             Assert.That(_warnings, Is.Empty);
         }
 
-        private IEnumerator Playback(int count, float interval)
+        private IEnumerator Playback(int count, float interval, WorldSfxMuteController world = null, float volume = 1f,
+            CancellationToken token = default)
         {
             var manager = (AudioManager)FormatterServices.GetUninitializedObject(typeof(AudioManager));
+            if (world != null)
+                typeof(AudioManager).GetField("_worldSfx", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(manager, world);
             return (IEnumerator)typeof(AudioManager).GetMethod("PlayAudioClipAsync", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(manager, new object[] { _source, _clip, count, interval, 1f, CancellationToken.None, false });
+                .Invoke(manager, new object[] { _source, _clip, count, interval, volume, token, world != null });
+        }
+
+        [Test]
+        public void LateMovementClipCannotOverwriteTheLatestLoopOrRestartAfterStop()
+        {
+            var manager = (AudioManager)FormatterServices.GetUninitializedObject(typeof(AudioManager));
+            var world = new WorldSfxMuteController();
+            var stop = new StopSfxPlayingAtGameEntityRequest(null, AudioConstants.PlayerActorMovementSfxAudioSourceName, false);
+            var walk = Playback(-1, 0f, world, .6f, manager.BeginMovementSfx());
+            CancellationToken run = manager.BeginMovementSfx();
+            Assert.That(Playback(-1, 0f, world, 1f, run).MoveNext(), Is.False);
+            Assert.That(walk.MoveNext(), Is.False);
+            world.SetVolume(.5f);
+            Assert.That(_source.volume, Is.EqualTo(.5f).Within(.00001f));
+
+            manager.Execute(stop);
+            Assert.That(run.IsCancellationRequested, Is.True);
+            _source.Stop();
+            _source.clip = null;
+            Assert.That(Playback(-1, 0f, world, 1f, run).MoveNext(), Is.False);
+            Assert.That(_source.clip, Is.Null);
+        }
+
+        [TestCase(-1)]
+        [TestCase(1)]
+        public void LiveWorldVolumeScalesThePlayingSourceAndItsReplacementOnce(int count)
+        {
+            var world = new WorldSfxMuteController();
+            world.SetVolume(.5f);
+            Assert.That(Playback(count, 0f, world, .4f).MoveNext(), Is.False);
+            Assert.That(_source.volume, Is.EqualTo(.2f).Within(.00001f));
+            world.SetVolume(0f);
+            Assert.That(_source.volume, Is.Zero);
+            Assert.That(Playback(count, 0f, world, .8f).MoveNext(), Is.False);
+            Assert.That(_source.volume, Is.Zero);
+            world.SetVolume(.25f);
+            Assert.That(_source.volume, Is.EqualTo(.2f).Within(.00001f));
+            Assert.That(world.TrackedCount, Is.EqualTo(1));
         }
 
         [TestCase(-1, true)]

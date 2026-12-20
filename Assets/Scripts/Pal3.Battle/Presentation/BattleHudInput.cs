@@ -335,7 +335,8 @@ namespace Pal3.Battle.Presentation
             }
             if (Page == BattleHudPage.Protection)
                 return Array.AsReadOnly(_session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
-                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id)).ToArray());
+                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id))
+                    .Append(new BattleHudFocus("end", "确认援护")).ToArray());
             if (Page == BattleHudPage.Ai)
             {
                 var flags = new BattleHudFocus[7];
@@ -386,6 +387,12 @@ namespace Pal3.Battle.Presentation
             // command after a cancelled tap or a drag across the portrait.
             if (fromPointer && id == "repeat")
                 return true;
+            // While captured, keep the original press even if a drag changes focus.
+            if (Page == BattleHudPage.Protection && !_pointerId.HasValue)
+            {
+                string actor = id.StartsWith("protect:", StringComparison.Ordinal) ? id[8..] : null;
+                _protectionPreview = (actor, _session.LastDeathTick(actor));
+            }
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
                 HoverTarget(id[7..]);
@@ -395,6 +402,8 @@ namespace Pal3.Battle.Presentation
         public bool Handle(BattleHudIntent input)
         {
             ActivatedControl = null;
+            if (input.Kind == BattleHudIntentKind.PointerUp && ResetInvalidProtectionInput())
+                return false;
             if (PressedTargetReplaced)
             {
                 CancelPointer();
@@ -491,7 +500,7 @@ namespace Pal3.Battle.Presentation
                 case BattleHudIntentKind.SelectSword:
                     return Page == BattleHudPage.Commands && SetFocus("sword");
                 case BattleHudIntentKind.Primary:
-                    return Page == BattleHudPage.Protection ? SetProtection(null) && CommitProtection() : Page == BattleHudPage.Commands && SetFocus("attack");
+                    return Page == BattleHudPage.Protection ? SetProtection(null) : Page == BattleHudPage.Commands && SetFocus("attack");
                 case BattleHudIntentKind.Back:
                     Back();
                     return true;
@@ -544,6 +553,7 @@ namespace Pal3.Battle.Presentation
             }
             if (!found)
                 return false;
+            _protectionPreview = default;
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
                 HoverTarget(id[7..]);
@@ -651,7 +661,7 @@ namespace Pal3.Battle.Presentation
             }
             if (index < 0)
                 return FocusNavigation(_navBuffer[dy < 0 || dy == 0 && dx < 0 ? _navBuffer.Count - 1 : 0].Id);
-            if (Page is BattleHudPage.Targets or BattleHudPage.Formation or BattleHudPage.Ai or BattleHudPage.Protection &&
+            if (Page is BattleHudPage.Targets or BattleHudPage.Formation or BattleHudPage.Ai &&
                 _focusLayout.TryGetValue(_navBuffer[index].Id, out var origin))
             {
                 string bestId = null;
@@ -704,7 +714,7 @@ namespace Pal3.Battle.Presentation
             if (id.StartsWith("slot:", StringComparison.Ordinal))
                 return FormationActor != null && MoveFormation(FormationActor, (BattleSlot)int.Parse(id[5..]));
             if (id.StartsWith("protect:", StringComparison.Ordinal))
-                return SetProtection(id[8..]) && CommitProtection();
+                return SetProtection(id[8..]);
             if (id.StartsWith("wheel:", StringComparison.Ordinal))
                 return ChooseWheel(int.Parse(id[6..]));
             if (id.StartsWith("ai-actor:", StringComparison.Ordinal))
@@ -752,6 +762,8 @@ namespace Pal3.Battle.Presentation
                     return ChooseAction(BattleAction.Transform);
                 case "end" when Page == BattleHudPage.Ai:
                     return CommitAiDraft();
+                case "end" when Page == BattleHudPage.Protection:
+                    return CommitProtection();
                 case "end" when Page == BattleHudPage.Formation:
                     return CommitFormation();
                 case "sword":
@@ -765,6 +777,7 @@ namespace Pal3.Battle.Presentation
 
         private void ResetFocus()
         {
+            _protectionPreview = default;
             _focusId = null;
             CancelPointer();
         }

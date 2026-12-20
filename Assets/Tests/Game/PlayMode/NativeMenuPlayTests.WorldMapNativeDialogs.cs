@@ -463,10 +463,16 @@ namespace Pal3.Game.Tests
 #endif
                 Vector2 remaining = target - flight.Position;
                 float observe = Mathf.Max(1f, Mathf.Max(Mathf.Abs(remaining.x), Mathf.Abs(remaining.y)) / 120f + .5f);
+                Assert.That(((Button)Field(retiring, "_exit")).IsInteractable(), Is.False);
+                retiring.RestoreNavigationFocus();
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+                Call(fixture.Map, "ToggleWorldMap");
+                Call(fixture.Map, "CloseForPlayer");
+                Assert.That(fixture.Map.IsVisible() && retiring.IsFlying, Is.True);
                 if (reset)
                     Pal3.Instance.Execute(new ResetGameStateCommand());
                 else
-                    yield return WorldMapNativeClick(fixture, (Button)Field(retiring, "_exit"), touch: true);
+                    fixture.Map.CloseScriptView();
                 Assert.That(fixture.Map.IsVisible(), Is.False);
                 double deadline = Time.realtimeSinceStartupAsDouble + observe;
                 while (Time.realtimeSinceStartupAsDouble < deadline)

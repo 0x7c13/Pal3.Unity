@@ -262,6 +262,47 @@ namespace Pal3.Game.Tests
             return data;
         }
 
+        [Test]
+        public void EquipmentThrowSaveKeepsUnknownCommandOutOfLegacyRepeat()
+        {
+            byte[] data = NativeMemory(-1);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(MemoryOffset), 0x10f);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(MemoryOffset + 4), 82101);
+            var players = OriginalSaveImporter.ReadOriginalBattlePlayerMemory(data);
+#if PAL3
+            Assert.That(BattlePlayerMemoryStorage.Commands(players), Is.Empty);
+#elif PAL3A
+            var commands = new Dictionary<int, Model.BattleRepeatCommand>
+            {
+                [0] = new Model.BattleRepeatCommand { ActorIdentity = 0, Kind = 0x10f, AbilityId = 82101 }
+            };
+            var captured = BattlePlayerMemoryStorage.Capture(commands, new Hud.BattleHudMenuMemory(), players);
+            Assert.That(commands[0].Kind, Is.EqualTo(0x10f), "Saving must not change the live command.");
+            Assert.That(players.Single(entry => entry.ActorIdentity == 0).Repeat.Kind, Is.EqualTo(0x106));
+            Assert.That(players.Single(entry => entry.ActorIdentity == 0).Repeat.AbilityId, Is.EqualTo(82101));
+            Assert.That(captured.Single().Repeat.Kind, Is.EqualTo(0x106));
+            Assert.That(JObject.FromObject(captured.Single()).Properties().Select(property => property.Name),
+                Is.EquivalentTo(JObject.FromObject(Player()).Properties().Select(property => property.Name)));
+
+            string root = Path.Combine(Path.GetTempPath(), "Pal3Throw-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var snapshot = new GameSaveSnapshot { City = "m10", Scene = "2", Battle = new SavedBattleProgress { PlayerMemory = captured } };
+                Assert.That(new SaveSlotStore(root).Write(1, snapshot, save => save.Battle.IsValid()), Is.True);
+                var loaded = new SaveSlotStore(root).Read(1, save => save.Battle.IsValid());
+                Assert.That(loaded.RecoveredBackup, Is.False);
+                var restored = BattlePlayerMemoryStorage.Commands(loaded.Snapshot.Battle.PlayerMemory)[0];
+                Assert.That(restored.Kind, Is.EqualTo(0x106));
+                Assert.That(restored.AbilityId, Is.EqualTo(82101));
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
+            }
+#endif
+        }
+
         [TestCase(0, 1)]
         [TestCase(1, 2)]
         [TestCase(2, 8)]

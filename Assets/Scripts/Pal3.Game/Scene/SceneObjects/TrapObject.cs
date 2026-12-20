@@ -6,26 +6,19 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
-    using Command;
     using Common;
-    using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Core.Primitives;
-    using Data;
     using Engine.Animation;
-    using Engine.Core.Abstraction;
     using Engine.Extensions;
     using UnityEngine;
-
-    using Color = Core.Primitives.Color;
 
     [ScnSceneObject(SceneObjectType.Trap)]
     public sealed class TrapObject : SceneObject
     {
-        private TilemapTriggerController _triggerController;
         private bool _falling;
         private System.Action _cancelDrop;
 
@@ -34,63 +27,39 @@ namespace Pal3.Game.Scene.SceneObjects
         {
         }
 
-        public override IGameEntity Activate(GameResourceProvider resourceProvider,
-            Color tintColor)
-        {
-            if (IsActivated)
-                return GetGameEntity();
-            IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
-
-#if PAL3A
-            if (HasPersistentTrigger)
-                return sceneObjectGameEntity;
-#endif
-            _triggerController = CreateTrigger(sceneObjectGameEntity);
-            _triggerController.OnPlayerActorEntered += OnPlayerActorEntered;
-            return sceneObjectGameEntity;
-        }
-
 #if PAL3A
         internal bool HasPersistentTrigger => ObjectInfo.GetParameterValue(3) > 0f;
-
-        // PAL3A M16 keeps the floor trigger after the model drops out of
-        // sight. Own it on the room so hide/show cannot remove or duplicate
-        // it. Resolve the live object again after a checkpoint rebuild.
-        internal void AttachRoomTrigger(GameScene scene)
-        {
-            int id = ObjectInfo.Id;
-            var trigger = CreateTrigger(scene.GameEntity);
-            trigger.OnPlayerActorEntered += (_, _) =>
-            {
-                if (scene.GetSceneObject(id) is not TrapObject { HasPersistentTrigger: true } trap)
-                    return;
-                if (trap.IsActivated)
-                    trap.RequestForInteraction();
-                else
-                    Engine.Services.ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>()
-                        .EnterHiddenTrap(scene, trap);
-            };
-        }
 #endif
 
-        private TilemapTriggerController CreateTrigger(IGameEntity owner)
+        internal bool Contains(int layer, Vector2Int tile, Vector3 position)
         {
-            // Keep the existing one-tile inset for both visible and hidden traps.
-            GameBoxRect triggerRect = new()
-            {
-                Left = ObjectInfo.TileMapTriggerRect.Left + 1,
-                Right = ObjectInfo.TileMapTriggerRect.Right - 1,
-                Top = ObjectInfo.TileMapTriggerRect.Top + 1,
-                Bottom = ObjectInfo.TileMapTriggerRect.Bottom - 1
-            };
+            if (ObjectInfo.LayerIndex != layer || ObjectInfo.Times == 0 ||
+                !ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tile.x, tile.y))
+                return false;
 
-            var trigger = owner.AddComponent<TilemapTriggerController>();
-            trigger.Init(triggerRect, ObjectInfo.LayerIndex);
-            return trigger;
+            GameBoxVector3 point = position.ToGameBoxPosition();
+            GameBoxVector3 center = ObjectInfo.GameBoxPosition;
+#if PAL3
+            float dx = point.X - center.X;
+            float dz = point.Z - center.Z;
+            return IsActivated && dx * dx + dz * dz < 48f * 48f;
+#elif PAL3A
+            // M16 still has a hole once the model has dropped out of sight.
+            // Falling below the lip is part of this contact. Keep it latched
+            // until we leave the footprint, including a same-room rollback.
+            return (IsActivated || HasPersistentTrigger) && (_falling || point.Y > center.Y - 6f);
+#endif
         }
 
-        private void OnPlayerActorEntered(object sender, (int x, int y) tilePosition)
+        internal void Enter(GameScene scene)
         {
+#if PAL3A
+            if (!IsActivated && HasPersistentTrigger)
+            {
+                Engine.Services.ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().EnterHiddenTrap(scene, this);
+                return;
+            }
+#endif
             RequestForInteraction();
         }
 
@@ -152,19 +121,26 @@ namespace Pal3.Game.Scene.SceneObjects
             // Rigidbody position until the first physics sync.
             var position = ctx.PlayerActorGameEntity.Transform.Position;
             var velocity = body != null ? body.linearVelocity : default;
-            _cancelDrop = () =>
+            void RestoreBody(bool cancelled)
             {
                 if (body != null && IsCurrentRoom(ctx))
                 {
-                    body.position = position;
-                    ctx.PlayerActorGameEntity.Transform.Position = position;
+                    // A script may teleport the player without loading a room.
+                    var current = ctx.PlayerActorGameEntity.Transform.Position;
+                    if (cancelled || (current.x == position.x && current.z == position.z && current.y < position.y))
+                    {
+                        body.position = position;
+                        ctx.PlayerActorGameEntity.Transform.Position = position;
+                    }
                     body.constraints = constraints;
                     body.useGravity = gravity;
                     body.isKinematic = kinematic;
                     if (!kinematic)
                         body.linearVelocity = velocity;
                 }
-            };
+            }
+
+            _cancelDrop = () => RestoreBody(true);
             try
             {
                 if (body != null)
@@ -195,12 +171,19 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 CancelDrop();
             }
+            try
+            {
 #if PAL3A
-            RecordInteraction();
-            if (HasPersistentTrigger)
-                ctx.CurrentScene.SetNativeMechanismActivation(this, false);
+                RecordInteraction();
+                if (HasPersistentTrigger)
+                    ctx.CurrentScene.SetNativeMechanismActivation(this, false);
 #endif
-            yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+                yield return ExecuteScriptAndWaitForFinishIfAnyAsync();
+            }
+            finally
+            {
+                RestoreBody(false);
+            }
         }
 
         private void CancelDrop()
@@ -215,13 +198,6 @@ namespace Pal3.Game.Scene.SceneObjects
             // Command 85 can be followed by a teleport in the same frame.
             // Restore physics before that command, never on a later resume.
             CancelDrop();
-            if (_triggerController != null)
-            {
-                _triggerController.OnPlayerActorEntered -= OnPlayerActorEntered;
-                _triggerController.Destroy();
-                _triggerController = null;
-            }
-
             base.Deactivate();
         }
     }

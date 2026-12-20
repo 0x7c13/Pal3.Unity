@@ -12,6 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using System.Linq;
     using System.Reflection;
     using Battle;
+    using Battle.Presentation;
     using NUnit.Framework;
     using Pal3.Tests.EditorSupport;
     using UnityEditor;
@@ -152,7 +153,8 @@ namespace Pal3.BattleEditor.Tests
             int magicProficiency = 1,
             bool scriptBattle = false,
             IEnumerable<BattleAbilityDefinition> extraAbilities = null,
-            Action<Rules> configureRules = null)
+            Action<Rules> configureRules = null,
+            BattleSlot allySlot = BattleSlot.Water)
         {
             var scenario = new BattleScenario
             {
@@ -164,7 +166,7 @@ namespace Pal3.BattleEditor.Tests
                 ScriptBattle = scriptBattle,
                 Pal3A = variant == "PAL3A" ? new BattlePal3AState() : null
             };
-            BattleParticipant ally = Participant("A", BattleSide.Ally, BattleSlot.Water, allyAttack, allyDefense, allySpeed);
+            BattleParticipant ally = Participant("A", BattleSide.Ally, allySlot, allyAttack, allyDefense, allySpeed);
             ally.Skills.Add(new BattleSkill { Id = 301, Level = magicProficiency, Mastered = true });
             ally.Skills.Add(new BattleSkill { Id = 302, Level = 4, Mastered = true });
             scenario.Participants.Add(ally);
@@ -215,6 +217,124 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void FallenProtectionDraftCancelsTheHeldConfirmationWithoutSpendingTheTurn(string variant)
+        {
+            BattleSession session = CreateSession(variant, out _, out _, secondAlly: true,
+                enemyAttack: 999, allySlot: BattleSlot.Center, configureRules: rules =>
+                {
+                    rules.InitialGauges["A"] = BattleSession.FullGauge - 1;
+                    rules.InitialGauges["B"] = 0;
+                });
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Attack, "B")), Is.True);
+            session.Step();
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            Assert.That(presenter.Controller, Is.EqualTo("A"));
+            presenter.Open(BattleHudPage.Protection);
+            Assert.That(presenter.SetProtection("B"), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "end", 7)), Is.True);
+
+            // Stop on the lethal hit, before the next step updates the death state.
+            for (int i = 0; i < 70 && Actor(session, "B").Hp > 0; i++)
+                session.Step();
+            Assert.That(Actor(session, "B").Hp, Is.Zero);
+            presenter.Synchronize(session);
+            Assert.That(presenter.ProtectionSelection, Is.Null);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "end", 7)), Is.False);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            Assert.That(session.CanSetProtection("A", "B"), Is.Not.Null);
+            Assert.That(presenter.FocusedId, Is.EqualTo("end"));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "protect:B")), Is.False);
+            Assert.That(session.SetProtection("A", "B"), Is.False);
+            session.Step();
+            Assert.That(Actor(session, "B").Alive, Is.False);
+            presenter.Synchronize(session);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.Inputs.Any(input => input.Kind == BattleInputKind.SetProtection), Is.False);
+        }
+
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3", false)]
+        [TestCase("PAL3A", true)]
+        [TestCase("PAL3A", false)]
+        public void RevivedBetweenHudUpdatesRetiresUnchangedProtectionConfirmation(string variant, bool synchronizeBeforeRelease)
+        {
+            BattleSession session = CreateSession(variant, out _, out _, secondAlly: true,
+                allySlot: BattleSlot.Center, configureRules: rules =>
+                {
+                    rules.InitialGauges["B"] = 0;
+                    rules.InitialGauges["E"] = 0;
+                    rules.GaugeIncrement = 100;
+                });
+            session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(session.SetProtection("A", "B"), Is.True);
+            session.Advance(BattleSession.FullGauge / 100 * BattleSession.StepSeconds);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Protection);
+            Assert.That(presenter.ProtectionSelection, Is.EqualTo("B"));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "end", 7)), Is.True);
+
+            // Two simulation ticks between HUD updates. The old OK press originally
+            // confirmed an unchanged selection. It cannot reinstate it at a cost.
+            DefeatAndReviveCompanion(session);
+            Assert.That(Actor(session, "B").Hp, Is.EqualTo(100));
+            Assert.That(session.ProtectionTarget, Is.Null);
+            if (synchronizeBeforeRelease)
+                presenter.Synchronize(session);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "end", 7)), Is.False);
+            Assert.That(presenter.ProtectionSelection, Is.Null);
+            Assert.That(session.ProtectionTarget, Is.Null);
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.SetProtection), Is.EqualTo(1));
+
+            Assert.That(presenter.SetProtection("B"), Is.True);
+            presenter.Synchronize(session);
+            Assert.That(presenter.CommitProtection(), Is.True);
+            Assert.That(session.ProtectionTarget, Is.EqualTo("B"));
+        }
+
+        [TestCase("PAL3", false)]
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3A", false)]
+        [TestCase("PAL3A", true)]
+        public void ProtectionPressCannotSelectACompanionRevivedBeforeRelease(string variant, bool synchronizeBeforeRelease)
+        {
+            BattleSession session = CreateSession(variant, out _, out _, secondAlly: true, allySlot: BattleSlot.Center);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            presenter.Open(BattleHudPage.Protection);
+            var press = new BattleHudIntent(BattleHudIntentKind.PointerDown, "protect:B", 7);
+            var release = new BattleHudIntent(BattleHudIntentKind.PointerUp, "protect:B", 7);
+            Assert.That(presenter.Handle(press), Is.True);
+
+            DefeatAndReviveCompanion(session);
+            if (synchronizeBeforeRelease)
+                presenter.Synchronize(session);
+            Assert.That(presenter.Handle(release), Is.False);
+            Assert.That(presenter.ProtectionSelection, Is.Null);
+
+            Assert.That(presenter.Handle(press), Is.True);
+            Assert.That(presenter.Handle(release), Is.True);
+            Assert.That(presenter.ProtectionSelection, Is.EqualTo("B"));
+        }
+
+        private static void DefeatAndReviveCompanion(BattleSession session)
+        {
+            object target = LiveActor(session, "B");
+            MethodInfo changeHp = typeof(BattleSession).GetMethod("ChangeHp", Members);
+            session.Step();
+            changeHp.Invoke(session, new object[] { target, -9999, LiveActor(session, "E"), 0L, "hit", true, false, false });
+            session.Step();
+            typeof(BattleSession).GetMethod("ApplyState", Members).Invoke(session,
+                new object[] { target, BattleState.Death, true, null, false, null, 0L, false });
+            changeHp.Invoke(session, new object[] { target, 100, null, 0L, "revive", true, false, false });
+        }
+
         private static string DataRoot()
         {
             string configured = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
@@ -225,6 +345,42 @@ namespace Pal3.BattleEditor.Tests
             }
 
             return root;
+        }
+
+        [Test]
+        public void CompanionDeathRetiresWorldPreviewWithoutCapturedPointer(
+            [Values("PAL3", "PAL3A")] string variant, [Values] bool touch, [Values] bool draft)
+        {
+            BattleSession session = CreateSession(variant, out _, out _, secondAlly: true, allySlot: BattleSlot.Center);
+            var hud = new BattleHudView();
+            hud.BindBattle(session, null, null, null, null);
+            hud.Presenter.Open(BattleHudPage.Protection);
+            if (draft)
+                Assert.That(hud.Presenter.SetProtection("B"), Is.True);
+            else
+                Assert.That(hud.Presenter.SetFocus("protect:B"), Is.True);
+            if (touch && !draft)
+            {
+                typeof(BattleHudView).GetField("_touchPointer", Members).SetValue(hud, true);
+                typeof(BattleHudView).GetField("_touchTargetArmed", Members).SetValue(hud, "protect:B");
+            }
+            else if (touch)
+            {
+                typeof(BattleHudView).GetField("_touchPointer", Members).SetValue(hud, true);
+                typeof(BattleHudView).GetField("_touchWorldPointer", Members).SetValue(hud, 7);
+                typeof(BattleHudView).GetField("_touchWorldPreview", Members).SetValue(hud, "protect:B");
+                typeof(BattleHudView).GetField("_focusBeforeTouch", Members).SetValue(hud, "end");
+            }
+            else
+            {
+                typeof(BattleHudView).GetField("_pointerTarget", Members).SetValue(hud, "B");
+            }
+            Assert.That(hud.VisiblePointerActors(session), Is.EqualTo(new[] { "B" }));
+            DefeatAndReviveCompanion(session);
+            hud.BindBattle(session, null, null, null, null);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            Assert.That(hud.VisiblePointerActors(session), Is.Empty);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("protect:B"));
         }
 
         [TestCase("PAL3")]

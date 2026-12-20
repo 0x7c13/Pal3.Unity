@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Actor.Controllers;
     using Core.Command.SceCommands;
+    using Engine.Core.Implementation;
     using Engine.Extensions;
     using GamePlay;
     using NUnit.Framework;
@@ -19,6 +20,28 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DisposedMovementSourceCannotBeReusedDuringTheSameFrame()
+        {
+            yield return BootAndEnter();
+            var actor = GameEntityFactory.Create("QA movement emitter", Get<SceneManager>().GetSceneRootGameEntity(), false);
+            const string sourceName = Core.Contract.Constants.AudioConstants.PlayerActorMovementSfxAudioSourceName;
+            try
+            {
+                var prior = GameEntityFactory.Create(sourceName, actor, false).GetOrAddComponent<AudioSource>();
+                Pal3.Instance.Execute(new Command.Extensions.StopSfxPlayingAtGameEntityRequest(actor, sourceName, true));
+                Assert.That(actor.FindChild(sourceName), Is.Null);
+                var replacement = GameEntityFactory.Create(sourceName, actor, false).GetOrAddComponent<AudioSource>();
+                yield return null;
+                Assert.That(prior == null, Is.True);
+                Assert.That(actor.FindChild(sourceName).GetComponentInChildren<AudioSource>(), Is.SameAs(replacement));
+            }
+            finally
+            {
+                actor.Destroy();
+            }
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator NativeMenuButtonSubmissionRespectsDebugInputOwnership()
         {
@@ -140,6 +163,40 @@ namespace Pal3.Game.Tests
 #endif
 
 #if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldPoisonShowsEachLossAndPlaysNangongHurtVoiceOnlyOnFirstHit()
+        {
+            yield return BootAndEnter();
+            SceneStorageLoad("q01", "n03");
+            var progress = Get<GameSystems.Team.PlayerProgressManager>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            int before = progress.GetCurrentAttributes(0)[0];
+            Assert.That(before, Is.GreaterThan(5));
+            // A fresh wind poison halves current HP, then costs one HP per tick.
+            // Restore it on ordinary ground so no terrain can reapply the status.
+            var saved = progress.CaptureProgress();
+            saved[0].SetFieldPoison(Core.Contract.Enums.ActorCombatStateType.PoisonWind);
+            progress.RestoreProgress(saved);
+            using var sounds = new OperationFeedbackSoundProbe();
+
+            gameplay.Update(0f);
+            int after = progress.GetCurrentAttributes(0)[0];
+            Assert.That(after, Is.EqualTo(before / 2));
+            var damage = (TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText");
+            Assert.That(damage, Is.Not.Null);
+            Assert.That(damage.gameObject.activeSelf, Is.True);
+            Assert.That(damage.text, Is.EqualTo("-" + (before - after)));
+            Assert.That(sounds.Names().Count(name => name == "we002"), Is.EqualTo(1));
+
+            gameplay.Update(3f);
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(after));
+            gameplay.Update(1f);
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(after - 1));
+            Assert.That(damage.gameObject.activeSelf, Is.True);
+            Assert.That(damage.text, Is.EqualTo("-1"));
+            Assert.That(sounds.Names().Count(name => name == "we002"), Is.EqualTo(1));
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator RareChestStillWorksWhenNativeEntryHeightIsUnknown()
         {

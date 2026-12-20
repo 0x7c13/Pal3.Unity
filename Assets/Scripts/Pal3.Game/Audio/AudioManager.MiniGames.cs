@@ -30,7 +30,7 @@ namespace Pal3.Game.Audio
 #elif PAL3A
             string source = "MiniGameSound_" + Guid.NewGuid().ToString("N");
             Pal3.Instance.StartCoroutine(AttachSfxToGameEntityAndPlaySfxAsync(_cameraEntity,
-                _resourceProvider.GetSfxFilePath(name), source, -1, _sfxVolume, cancellationToken: GetCameraSfxToken(source)));
+                _resourceProvider.GetSfxFilePath(name), source, -1, 1f, cancellationToken: GetCameraSfxToken(source)));
             return new AudioLease(() => StopCameraSfx(source));
 #endif
         }
