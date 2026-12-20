@@ -232,6 +232,13 @@ namespace Pal3.BattleEditor
             return new Rect(track.x + inset, track.y + 2, width * Mathf.Clamp01(fraction), 7);
         }
 
+        internal static Rect ProtectionLoveFill(Rect track, int love)
+        {
+            // UIProgressBar uses a two-pixel border in addition to the
+            // protection window's 48/23/11/5 insets and raises the top by one.
+            return new Rect(track.x + 50, track.y + 24, (track.width - 63) * Mathf.Clamp01(love / 100f), track.height - 31);
+        }
+
         internal static Rect SwordChargeFill(Rect track, float fraction)
         {
             // The blade artwork starts inside the native vertical progress control.

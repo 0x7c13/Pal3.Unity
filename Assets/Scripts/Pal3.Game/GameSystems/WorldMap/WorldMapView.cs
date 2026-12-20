@@ -225,7 +225,7 @@ namespace Pal3.Game.GameSystems.WorldMap
             Button first = _buttons.Values.FirstOrDefault(button => button.gameObject.activeSelf);
             if (_exit != null)
             {
-                _exit.interactable = !HasDialog;
+                _exit.interactable = !IsFlying && !HasDialog;
                 Navigation navigation = _exit.navigation;
                 navigation.mode = Navigation.Mode.Explicit;
                 navigation.selectOnLeft = navigation.selectOnDown = first;
@@ -236,6 +236,12 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         internal void RestoreNavigationFocus()
         {
+            if (IsFlying)
+            {
+                _events.SetSelectedGameObject(null);
+                return;
+            }
+
             (HasDialog ? _answers : _regions).ResumeNavigation();
             GameObject scope = _dialog != null ? _dialog : _root;
             GameObject selected = _events.currentSelectedGameObject;
@@ -244,7 +250,7 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return;
 
             Button initial = _dialogDefaultButton;
-            if (initial == null && !IsFlying)
+            if (initial == null)
             {
                 initial = _buttons.GetValueOrDefault(_initialRegion);
                 if (!IsUsableFocus(initial))
@@ -285,7 +291,7 @@ namespace Pal3.Game.GameSystems.WorldMap
             _regions.Presses.CancelPress();
             _flight.Begin(region);
             Refresh();
-            _events.SetSelectedGameObject(_exit.gameObject);
+            _events.SetSelectedGameObject(null);
         }
 
         internal bool DismissDialog()

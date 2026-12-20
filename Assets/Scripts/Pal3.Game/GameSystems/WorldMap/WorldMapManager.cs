@@ -337,6 +337,8 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         private void CloseForPlayer()
         {
+            if (_view?.IsFlying == true)
+                return;
 #if PAL3A
             // The map shortcut can still fire while the dialog owns input.
             if (_view?.IsDialogInputLocked == true)

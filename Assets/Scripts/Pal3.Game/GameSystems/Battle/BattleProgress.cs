@@ -314,7 +314,9 @@ namespace Pal3.Game.GameSystems.Battle
             if (writeActorProgress && result.MagicSwords.TryGetValue("party:0", out BattleModel.BattleMagicSwordSnapshot sword))
                 _state.MagicSword.Energy = sword.Energy;
 #elif PAL3A
-            _state.SpiritCharges = result.Pal3A.SpiritWheel.Charges.ToArray();
+            if (writeActorProgress)
+                _state.SpiritCharges = result.Pal3A.SpiritWheel.Charges.ToArray();
+            // Each wheel use counts toward the ending even in a story defeat.
             _state.SpiritWheelUseCount = result.Pal3A.SpiritWheelUseCount;
 #endif
         }

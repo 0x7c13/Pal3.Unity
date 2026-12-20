@@ -48,6 +48,7 @@ namespace Pal3.Core.DataReader.Bink
         private const int BINKB_SRC_INTER_Q = 8;
         private const int BINKB_SRC_INTER_COEFS = 9;
         private const int BINKB_NB_SRC = 10;
+        private const int BINKB_LENGTH_BITS = 13;
 
         private static readonly byte[] BinkBBundleSizes = { 4, 8, 8, 5, 5, 11, 11, 4, 4, 7 };
         private static readonly bool[] BinkBBundleSigned = { false, false, false, true, true, false, true, false, false, false };
@@ -64,14 +65,23 @@ namespace Pal3.Core.DataReader.Bink
             public int Len;
             public readonly Tree Tree = new Tree();
             public byte[] Data;
-            public int DataEnd;
             public int CurDec;
             public bool DecActive;
             public int CurPtr;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public int Consume(int bytes)
+            {
+                if (CurDec - CurPtr < bytes)
+                    throw new InvalidDataException("Not enough decoded Bink bundle values.");
+                int offset = CurPtr;
+                CurPtr += bytes;
+                return offset;
+            }
         }
 
         private readonly BinkVideoInfo _info;
-        private readonly Bundle[] _bundles = new Bundle[BINKB_NB_SRC];
+        private readonly Bundle[] _bundles;
         private readonly Tree[] _colHigh = new Tree[16];
         private int _colLastVal;
 
@@ -138,15 +148,25 @@ namespace Pal3.Core.DataReader.Bink
                 _prevPlanes[p] = new byte[stride * height];
             }
 
-            int blocks = bwY * bhY;
-            int bundleSize = Math.Max(64, blocks * 64);
-            for (int i = 0; i < BINKB_NB_SRC; i++)
+            _bundles = new Bundle[_info.Version > 'b' ? BINK_NB_SRC : BINKB_NB_SRC];
+            for (int i = 0; i < _bundles.Length; i++)
+                _bundles[i] = new Bundle();
+
+            // One refill fits in the length field. Luma has the widest rows,
+            // and DC coefficients occupy two bytes per value.
+            InitLengths(Math.Max(_info.Width, 8), bwY);
+            int planeBytes = Math.Max(64, bwY * bhY * 64);
+            for (int i = 0; i < _bundles.Length; i++)
             {
-                _bundles[i] = new Bundle
+                int valueBytes = i is BINK_SRC_INTRA_DC or BINK_SRC_INTER_DC ? 2 : 1;
+                int capacity = valueBytes << _bundles[i].Len;
+                if (_info.Version <= 'b')
                 {
-                    Data = new byte[bundleSize],
-                    DataEnd = bundleSize
-                };
+                    // Version B uses fixed 13-bit lengths and a different DC layout.
+                    int bytes = BinkBBundleSizes[i] > 8 ? 2 : 1;
+                    capacity = Math.Max(capacity, bytes << BINKB_LENGTH_BITS);
+                }
+                _bundles[i].Data = new byte[Math.Min(planeBytes, capacity)];
             }
 
             for (int i = 0; i < 16; i++)
@@ -154,6 +174,66 @@ namespace Pal3.Core.DataReader.Bink
                 _colHigh[i] = new Tree();
             }
         }
+
+        public void CopyRgba32(Span<byte> destination)
+        {
+            if (destination.Length < checked(Width * Height * 4))
+                throw new ArgumentException("Expected a full RGBA32 frame.", nameof(destination));
+
+            bool fullRange = _info.Version == 'k';
+            int scale = fullRange ? 256 : 298;
+            int bias = fullRange ? 128 : 128 - 16 * 298;
+            int redV = fullRange ? 359 : 409;
+            int greenU = fullRange ? 88 : 100;
+            int greenV = fullRange ? 183 : 208;
+            int blueU = fullRange ? 454 : 516;
+            byte[] luma = YPlane, u = UPlane, v = VPlane, alpha = AlphaPlane;
+            int width = Width;
+            int dst = 0;
+            for (int y = 0; y < Height; y++)
+            {
+                int row = y * YStride;
+                int uv = (y >> 1) * UvStride;
+                // YUV420 shares chroma between adjacent pixels. Fold rounding and
+                // the limited-range luma offset into each pair's channel deltas.
+                for (int x = 0; x < width; x += 2, uv++)
+                {
+                    int d = u[uv] - 128;
+                    int e = v[uv] - 128;
+                    int r = bias + redV * e;
+                    int g = bias - greenU * d - greenV * e;
+                    int b = bias + blueU * d;
+                    WritePixel(destination, dst, scale * luma[row + x], r, g, b);
+                    dst += 4;
+                    if (x + 1 < width)
+                    {
+                        WritePixel(destination, dst, scale * luma[row + x + 1], r, g, b);
+                        dst += 4;
+                    }
+                }
+
+                // Keep the opaque path free of per-pixel alpha checks.
+                if (alpha != null)
+                {
+                    int firstAlpha = dst - width * 4 + 3;
+                    for (int x = 0; x < width; x++)
+                        destination[firstAlpha + x * 4] = alpha[row + x];
+                }
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static void WritePixel(Span<byte> pixels, int offset, int y, int r, int g, int b)
+        {
+            pixels[offset] = ClampToByte((y + r) >> 8);
+            pixels[offset + 1] = ClampToByte((y + g) >> 8);
+            pixels[offset + 2] = ClampToByte((y + b) >> 8);
+            pixels[offset + 3] = 255;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static byte ClampToByte(int value) =>
+            (uint)value <= 255 ? (byte)value : value < 0 ? (byte)0 : (byte)255;
 
         public void Reset()
         {
@@ -369,6 +449,10 @@ namespace Pal3.Core.DataReader.Bink
                 return false;
             }
 
+            // Refill only after all prior values have been consumed. Unread
+            // values can span multiple block rows and must stay in place.
+            b.CurDec = 0;
+            b.CurPtr = 0;
             t = gb.ReadBits(b.Len);
             if (t == 0)
             {
@@ -387,7 +471,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int decEnd = b.CurDec + t;
-            if (decEnd > b.DataEnd)
+            if (decEnd > b.Data.Length)
             {
                 throw new InvalidDataException("Bink run value went out of bounds.");
             }
@@ -419,7 +503,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int decEnd = b.CurDec + t;
-            if (decEnd > b.DataEnd)
+            if (decEnd > b.Data.Length)
             {
                 throw new InvalidDataException("Too many Bink motion values.");
             }
@@ -472,7 +556,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int decEnd = b.CurDec + t;
-            if (decEnd > b.DataEnd)
+            if (decEnd > b.Data.Length)
             {
                 throw new InvalidDataException("Too many Bink block type values.");
             }
@@ -520,7 +604,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int decEnd = b.CurDec + t;
-            if (decEnd > b.DataEnd)
+            if (decEnd > b.Data.Length)
             {
                 throw new InvalidDataException("Too many Bink pattern values.");
             }
@@ -545,7 +629,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int decEnd = b.CurDec + t;
-            if (decEnd > b.DataEnd)
+            if (decEnd > b.Data.Length)
             {
                 throw new InvalidDataException("Too many Bink color values.");
             }
@@ -604,7 +688,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int dst = b.CurDec;
-            int dstEnd = b.DataEnd;
+            int dstEnd = b.Data.Length;
 
             int v = gb.ReadBits(startBits - hasSign);
             if (v != 0 && hasSign != 0)
@@ -670,16 +754,14 @@ namespace Pal3.Core.DataReader.Bink
             Bundle b = _bundles[bundle];
             if (bundle < BINK_SRC_X_OFF || bundle == BINK_SRC_RUN)
             {
-                return b.Data[b.CurPtr++];
+                return b.Data[b.Consume(1)];
             }
             if (bundle == BINK_SRC_X_OFF || bundle == BINK_SRC_Y_OFF)
             {
-                return (sbyte)b.Data[b.CurPtr++];
+                return (sbyte)b.Data[b.Consume(1)];
             }
 
-            int ret = BinaryPrimitives.ReadInt16LittleEndian(b.Data.AsSpan(b.CurPtr, 2));
-            b.CurPtr += 2;
-            return ret;
+            return BinaryPrimitives.ReadInt16LittleEndian(b.Data.AsSpan(b.Consume(2), 2));
         }
 
         private int ReadDctCoeffs(ref BinkBitReader gb, int[] block, byte[] scan, out int coefCount, int q)
@@ -981,7 +1063,6 @@ namespace Pal3.Core.DataReader.Bink
             int bw = isChroma ? (_info.Width + 15) >> 4 : (_info.Width + 7) >> 3;
             int bh = isChroma ? (_info.Height + 15) >> 4 : (_info.Height + 7) >> 3;
             int width = isChroma ? (_info.Width >> 1) : _info.Width;
-            int height = isChroma ? (_info.Height >> 1) : _info.Height;
 
             byte[] dstPlane = _curPlanes[planeIdx];
             byte[] prevPlane = _frameNum == 1 ? dstPlane : _prevPlanes[planeIdx];
@@ -989,9 +1070,12 @@ namespace Pal3.Core.DataReader.Bink
             if (_info.Version == 'k' && gb.ReadBit() != 0)
             {
                 byte fill = (byte)gb.ReadBits(8);
-                for (int y = 0; y < height; y++)
+                // The last odd column or row also needs its own chroma sample.
+                int fillWidth = isChroma ? (_info.Width + 1) >> 1 : _info.Width;
+                int fillHeight = isChroma ? (_info.Height + 1) >> 1 : _info.Height;
+                for (int y = 0; y < fillHeight; y++)
                 {
-                    Array.Fill(dstPlane, fill, y * stride, width);
+                    Array.Fill(dstPlane, fill, y * stride, fillWidth);
                 }
                 gb.Align32();
                 return;
@@ -1119,8 +1203,7 @@ namespace Pal3.Core.DataReader.Bink
                                 case BlockType.Raw:
                                 {
                                     Bundle colorBundle = _bundles[BINK_SRC_COLORS];
-                                    Buffer.BlockCopy(colorBundle.Data, colorBundle.CurPtr, _ublock, 0, 64);
-                                    colorBundle.CurPtr += 64;
+                                    Buffer.BlockCopy(colorBundle.Data, colorBundle.Consume(64), _ublock, 0, 64);
                                     break;
                                 }
                                 default:
@@ -1232,11 +1315,11 @@ namespace Pal3.Core.DataReader.Bink
                         case BlockType.Raw:
                         {
                             Bundle colorBundle = _bundles[BINK_SRC_COLORS];
+                            int colors = colorBundle.Consume(64);
                             for (int i = 0; i < 8; i++)
                             {
-                                Buffer.BlockCopy(colorBundle.Data, colorBundle.CurPtr + i * 8, dstPlane, dstOffset + i * stride, 8);
+                                Buffer.BlockCopy(colorBundle.Data, colors + i * 8, dstPlane, dstOffset + i * stride, 8);
                             }
-                            colorBundle.CurPtr += 64;
                             break;
                         }
 
@@ -1262,7 +1345,7 @@ namespace Pal3.Core.DataReader.Bink
             }
 
             int byteWidth = bits <= 8 ? 1 : 2;
-            if (b.DataEnd - b.CurDec < len * byteWidth)
+            if (b.Data.Length - b.CurDec < len * byteWidth)
             {
                 throw new InvalidDataException("BinkB bundle overflow.");
             }
@@ -1300,13 +1383,11 @@ namespace Pal3.Core.DataReader.Bink
             int bits = BinkBBundleSizes[bundleNum];
             if (bits <= 8)
             {
-                int val = b.Data[b.CurPtr++];
+                int val = b.Data[b.Consume(1)];
                 return BinkBBundleSigned[bundleNum] ? (sbyte)val : val;
             }
 
-            int ret = BinaryPrimitives.ReadInt16LittleEndian(b.Data.AsSpan(b.CurPtr, 2));
-            b.CurPtr += 2;
-            return ret;
+            return BinaryPrimitives.ReadInt16LittleEndian(b.Data.AsSpan(b.Consume(2), 2));
         }
 
         private void DecodePlaneVersionB(ref BinkBitReader gb, int planeIdx, bool isKey, bool isChroma)
@@ -1324,7 +1405,7 @@ namespace Pal3.Core.DataReader.Bink
                 _bundles[i].CurDec = 0;
                 _bundles[i].CurPtr = 0;
                 _bundles[i].DecActive = true;
-                _bundles[i].Len = 13;
+                _bundles[i].Len = BINKB_LENGTH_BITS;
             }
 
             for (int i = 0; i < 64; i++)
@@ -1438,11 +1519,11 @@ namespace Pal3.Core.DataReader.Bink
                         case 8:
                         {
                             Bundle colorBundle = _bundles[BINKB_SRC_COLORS];
+                            int colors = colorBundle.Consume(64);
                             for (int i = 0; i < 8; i++)
                             {
-                                Buffer.BlockCopy(colorBundle.Data, colorBundle.CurPtr + i * 8, plane, dstOffset + i * stride, 8);
+                                Buffer.BlockCopy(colorBundle.Data, colors + i * 8, plane, dstOffset + i * stride, 8);
                             }
-                            colorBundle.CurPtr += 64;
                             break;
                         }
                         default:

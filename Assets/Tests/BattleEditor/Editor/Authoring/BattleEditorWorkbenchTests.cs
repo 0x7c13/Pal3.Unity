@@ -344,6 +344,40 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void ItemCommandRetainsTheSelectedInventoryRowWhenDetailsAreToggled()
+        {
+            LoadData();
+            Call("CreateRandomExample");
+            Call("Edit", "Item command", (Action)(() =>
+            {
+                Draft.Music = "NONE";
+                Draft.Encounter = BattleEncounter.AllyAmbush;
+            }));
+            Call("StartBattle");
+            Session.Preview.Audio.Muted = Session.Preview.Effects.Muted = true;
+            Assert.That(Session.Battle.WaitingActor, Is.Not.Null);
+            var inventory = Session.Battle.Inventory;
+            Assert.That(inventory.Count, Is.GreaterThan(1));
+            int item = inventory.Last().Id;
+            SetEnum("_drawer", "Diagnostics");
+            Set("_diagnosticPage", 0);
+            var sections = Get<Dictionary<string, bool>>("_sections");
+            sections["live-inspection"] = true;
+            Paint();
+            Assert.That(Get<string>("_commandActor"), Is.EqualTo(Session.Battle.WaitingActor));
+            Set("_battleAction", BattleAction.Item);
+            Set("_battleAbility", item);
+            foreach (bool expanded in new[] { false, true, false })
+            {
+                sections["live-inventory"] = expanded;
+                Paint();
+                Assert.That(Get<int>("_battleAbility"), Is.EqualTo(item));
+                Assert.That(Get<Dictionary<string, Rect>>("_workspaceControls").ContainsKey("section:live-inventory"), Is.True);
+            }
+            LogAssert.NoUnexpectedReceived();
+        }
+
+        [Test]
         public void RandomNewDraftDetachesSavedAssetAndFailedConnectionKeepsActualData()
         {
             LoadData();

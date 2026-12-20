@@ -163,7 +163,7 @@ namespace Pal3.Battle
             {
                 if (checkAbility)
                 {
-                    string denied = ValidateAbility(actor, command, ability, out _, elementWheel);
+                    string denied = ValidateAbility(actor, command, ability, out _, elementWheel, repeatingThrow: fromController && _aiRepeating?.Kind == 0x10f);
                     if (denied != null)
                         return denied;
                 }
@@ -247,7 +247,7 @@ namespace Pal3.Battle
         }
 
         private string ValidateAbility(Actor actor, BattleCommand command, BattleAbilityDefinition ability,
-            out bool forbiddenByField, bool elementWheel = false)
+            out bool forbiddenByField, bool elementWheel = false, bool repeatingThrow = false)
         {
             forbiddenByField = false;
             if (Definitions == null || ability == null)
@@ -276,13 +276,15 @@ namespace Pal3.Battle
             string specialDenied = ValidateSpecialCommand(ability, actor.Run);
             if (specialDenied != null)
                 return specialDenied;
-            if (!ability.BattleUsable)
+            if (!ability.BattleUsable || ability.IsEquipmentThrow && _scenario.Variant != "PAL3A")
                 return "This item cannot be used in combat.";
             if (command.Action == BattleAction.Item)
             {
                 if (actor.Initial.Side != BattleSide.Ally)
                     return "Original enemies cannot use inventory items.";
-                if (Has(actor, BattleState.Forbidden))
+                // The released 0x10f repeat checks stock directly, bypassing the
+                // item menu's 禁 check. Manual selection and other items still obey it.
+                if (Has(actor, BattleState.Forbidden) && !(ability.IsEquipmentThrow && repeatingThrow))
                     return "禁期间不能使用物品。";
                 int reserved = 0;
                 if (!ability.IsTreasure)
@@ -609,6 +611,30 @@ namespace Pal3.Battle
         private Actor ChooseTestTarget(Actor actor) => _actors.FirstOrDefault(target => target.Alive && !target.Escaped && target.Initial.Side != actor.Initial.Side && IsAtHome(target) &&
             (target.Run?.Kind != BattleAction.Attack || target.Run.Timing.TravelTicks == 0));
 
+        // PAL3A checks the current formation after ticking statuses. Water adds
+        // to the equipment rate before rounding, so moving out leaves no bonus.
+        private int ApplySceneSlotBonus(Actor actor)
+        {
+            int element = _scenario.SceneElement;
+            if (_scenario.Variant != "PAL3A" || actor.Initial.Side != BattleSide.Ally || element == 0 ||
+                actor.Slot != BattleSlot.Center && (int)actor.Slot + 1 != element)
+                return 0;
+            if (element == 1)
+                return 5;
+
+            BattleState state = element switch
+            {
+                2 => BattleState.AttackIncrease,
+                3 => BattleState.LuckIncrease,
+                4 => BattleState.SpeedIncrease,
+                5 => BattleState.DefenseIncrease,
+                _ => throw new ArgumentOutOfRangeException(nameof(element))
+            };
+            if (!Has(actor, state))
+                ApplyState(actor, state, false, duration: 1);
+            return 0;
+        }
+
         private void ProcessRounds()
         {
             if (Definitions != null && (_resolvingOutcome || ActiveManualController() != null || !_actors.Any(actor => actor.Initial.Side == BattleSide.Enemy && actor.Alive && !actor.Escaped)))
@@ -638,9 +664,12 @@ namespace Pal3.Battle
                         AdvancePal3AFormsOnRound(actor);
                         if (actor.Hp > 0)
                         {
+                            int extraSpRate = ApplySceneSlotBonus(actor);
                             for (int resource = 0; resource < 3; resource++)
                             {
                                 int rate = actor.Definition.Equipment.Where(item => item.Slot != 0).Sum(item => item.RecoveryPerRound.Count > resource ? item.RecoveryPerRound[resource] : 0);
+                                if (resource == 1)
+                                    rate += extraSpRate;
                                 if (rate > 0 && ResourceValue(actor, resource) < actor.Attributes[resource])
                                     ChangeResource(actor, resource, (int)(actor.Attributes[resource] * (float)rate / 100), null, 0, "equipment per-round recovery");
                             }

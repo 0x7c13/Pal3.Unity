@@ -112,6 +112,30 @@ namespace Pal3.Battle
             }
         }
 
+        private void ResolveEquipmentThrow(Actor source, ActionRun run)
+        {
+            if (source.Run != run || run.EndRequested || run.ItemConsumed || run.Targets.Length != 1)
+                return;
+
+            BattleAbilityDefinition ability = run.Ability;
+            if (_inventory.GetValueOrDefault(ability.Id) <= 0)
+                return;
+            Actor target = _byId[run.Targets[0]];
+            if (_effects != null)
+                StartEffect(new BattleEffectRequest(470, target.Initial.InstanceId, run.Targets, target.Home, unchecked((uint)_scenario.Seed)));
+            ChangeItem(ability.Id, -1, source.Initial.InstanceId, "equipment thrown");
+            run.ItemConsumed = true;
+            // A dying model can still be at home. ChangeHp ignores a cleared
+            // data life flag without scheduling a miss number or advancing RNG.
+            if (!target.ModelAlive || !IsAtHome(target))
+            {
+                Add(BattleEventKind.Miss, source.Initial.InstanceId, target.Initial.InstanceId, run.Id, "equipment throw missed");
+                QueueNumber(target, 0, 0, 1f, false, miss: true);
+                return;
+            }
+            ChangeHp(target, ability.EquipmentThrowHpDelta, source, run.Id, ability.Name);
+        }
+
         private void ResolveActionMarker(Actor source, ActionRun run)
         {
             if (ResolveElementWheelMarker(source, run))
@@ -130,6 +154,12 @@ namespace Pal3.Battle
                 return;
             run.AbilityResolved = true;
             BattleAbilityDefinition ability = run.Ability;
+            if (ability.IsEquipmentThrow)
+            {
+                ResolveEquipmentThrow(source, run);
+                CheckResult();
+                return;
+            }
             ResolveAiSceneMagic(source, ability);
             int lastTargetReturn = 0;
             foreach (string targetId in run.Targets)
@@ -212,12 +242,8 @@ namespace Pal3.Battle
                 PlaySound(BattleEffectAudioRules.Recovery(hpRecovered, mpRecovered));
                 lastTargetReturn = lastReturnedDelta;
                 ResolveSpecialAfterValues(source, target, run, oldHp, lastReturnedDelta);
-                if (lastReturnedDelta < 0 && target.Run?.Casting == true)
-                {
-                    Cancel(target, "ability hit interrupted casting");
-                    target.Ready = false;
-                    target.Gauge = ability.IsMagic ? FullGauge - FullGauge * ability.SpellRank / 8 : 0;
-                }
+                if (lastReturnedDelta < 0)
+                    ApplyAbilityCastDelay(target, ability.IsMagic ? ability : null);
                 ResolveSpecialAfterTarget(source, target, run);
                 TryObtainOriginalCorpse(source, target, run);
             }
@@ -226,6 +252,30 @@ namespace Pal3.Battle
                 PaySkillCost(source, ability, run.Id, lastTargetReturn);
             HandleOriginalPostMagic(source, run);
             CheckResult();
+        }
+
+        private void ApplyAbilityCastDelay(Actor target, BattleAbilityDefinition spell = null)
+        {
+            if (target.Run?.Casting != true)
+                return;
+            if (spell == null)
+            {
+                // Techniques, items, sword skills and combos restart only the
+                // second gauge. The first must remain full to keep MagicWait.
+                target.CastGauge = 0;
+                MarkStateChanged();
+                return;
+            }
+
+            int gauge = FullGauge - FullGauge * spell.SpellRank / 8;
+            if (IsFleeWaiting(target))
+                InterruptFleeWaiting(target, "magic hit interrupted escape waiting", gauge);
+            else
+            {
+                Cancel(target, "ability hit interrupted casting");
+                target.Ready = false;
+                target.Gauge = gauge;
+            }
         }
 
         private void ResolvePhysicalMarker(Actor source, ActionRun run)

@@ -117,7 +117,8 @@ namespace Pal3.Game.GamePlay
                     platform.AllowsStandingAt(destination, layer))
                     return destination;
             }
-            if (!tile.IsWalkable() || !HasWalkingExit(scene, layer, nearest, destination.y))
+            if (!tile.IsWalkable() || scene.FindTrap(layer, nearest, destination) != null ||
+                !HasWalkingExit(scene, layer, nearest, destination.y))
                 return start;
             if (scene.IsPositionInsideJumpableArea(layer, nearest) ||
                 map.HasDirectWalkingRoute(layer, destination, start))
@@ -232,6 +233,9 @@ namespace Pal3.Game.GamePlay
             if (LotusAt(scene, layer, tile) != null)
                 return true;
 #endif
+            // A jump input can precede the first field update after a script.
+            if (scene.HasTraps && scene.FindTrap(layer, tile, _playerActorGameEntity.Transform.Position) != null)
+                return false;
             return scene.IsPositionInsideJumpableArea(layer, tile);
         }
 
@@ -355,7 +359,7 @@ namespace Pal3.Game.GamePlay
                         float alignment = Vector3.Dot(forward, offset / distance);
                         if (alignment < bestAlignment ||
                             (UnityEngine.Mathf.Approximately(alignment, bestAlignment) && floor.DistanceToNearestObstacle <= bestClearance) ||
-                            !HasWalkingExit(scene, layer, tile, candidate.y))
+                            scene.FindTrap(layer, tile, candidate) != null || !HasWalkingExit(scene, layer, tile, candidate.y))
                             continue;
                         bestAlignment = alignment;
                         bestClearance = floor.DistanceToNearestObstacle;
@@ -556,7 +560,7 @@ namespace Pal3.Game.GamePlay
                     // into reach. Do not jump through it to a second low bank.
                     if (crossedGap && sameArea && candidate.y - start.y > MAX_JUMP_Y_DIFFERENTIAL)
                         reachedBank = true;
-                    if (!CanLand(index, tile, candidate.y, sameArea))
+                    if (scene.FindTrap(index, tile, candidate) != null || !CanLand(index, tile, candidate.y, sameArea))
                         continue;
                     reachedBank = crossedGap;
                     LandingPriority priority = LandingPriority.NearBank;

@@ -742,8 +742,6 @@ namespace Pal3.Game.Dev
                 82104 or 82414 or 82513 when WeaponStateDisabled(ActorCombatStateType.PoisonFire) => CorrectEnding(" 火毒", ""),
                 82204 or 82504 when WeaponStateDisabled(ActorCombatStateType.PoisonThunder) => CorrectEnding(" 雷毒", ""),
                 82213 when WeaponStateDisabled(ActorCombatStateType.PoisonEarth) => CorrectEnding(" 土毒", ""),
-                // Settlement counts experience bonuses from non-weapon slots only.
-                82311 => CorrectEnding(" 经验+5%", "", " 經驗+5%"),
                 82312 => CorrectEnding("$火 武+120", "$火 武+125"),
                 82402 when WeaponStateDisabled(ActorCombatStateType.PoisonWater) => CorrectEnding(" 水毒", ""),
                 82510 when WeaponStateDisabled(ActorCombatStateType.Forbidden) => CorrectEnding(" 禁", ""),
@@ -761,11 +759,6 @@ namespace Pal3.Game.Dev
                 !description.Contains("暴擊") && !description.Contains("爆擊"))
             {
                 description += $"\n暴击伤害+{item.CriticalAttackAmplifyPercentage}%";
-            }
-
-            if (item.AttackHitCount > 1 && !description.Contains("连击") && !description.Contains("連擊"))
-            {
-                description += $"\n连击×{item.AttackHitCount}";
             }
 
             if (item.SpecialSkillSuccessRate > 0 && !description.Contains("特技"))

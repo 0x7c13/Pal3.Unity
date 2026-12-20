@@ -40,7 +40,6 @@ namespace Pal3.BattleEditor.Tests
                     textures.Add("control/" + name + frame,
                         resources.GetTexture("basedata.cpk\\ui\\combat\\control\\" + name + frame + ".tga"));
             typeof(BattleHudView).GetField("_navigationInput", Private).SetValue(view, true);
-            MethodInfo button = typeof(BattleHudView).GetMethod("SpriteButton", Private);
             Vector2 size = new(200, 150);
             float paintedSine = 1f;
             using var gui = new OffscreenGui(() =>
@@ -56,7 +55,7 @@ namespace Pal3.BattleEditor.Tests
                     {
                         var rect = new Rect(20 + col * 90, 20 + row * 60, 46, 46);
                         EditorGUI.DrawRect(rect, col == 0 ? Color.red : Color.blue);
-                        button.Invoke(view, new object[] { "control/" + id, rect, null, false, true, -1 });
+                        view.SpriteButton("control/" + id, rect);
                     }
                 }
             });

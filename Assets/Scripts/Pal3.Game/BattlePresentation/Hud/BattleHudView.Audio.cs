@@ -33,7 +33,7 @@ namespace Pal3.BattleEditor
             {
                 if (control?.StartsWith("ability:", StringComparison.Ordinal) == true)
                     PlayMenuSound("wa002");
-                else if (previousPage is BattleHudPage.Commands or BattleHudPage.Formation or BattleHudPage.Ai ||
+                else if (previousPage is BattleHudPage.Commands or BattleHudPage.Formation or BattleHudPage.Ai or BattleHudPage.Protection ||
                     control?.StartsWith("category:", StringComparison.Ordinal) == true)
                     PlayMenuSound("wa001");
             }

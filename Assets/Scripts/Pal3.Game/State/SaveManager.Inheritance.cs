@@ -53,8 +53,6 @@ namespace Pal3.Game.State
 
             data = new NewGameInheritance
             {
-                // The new-game bag only starts with the two healing medicines;
-                // native filtering removes both, including their starter copies.
                 Items = data.FilterItems(id =>
                 {
                     _inventoryManager.TryGetItemInfo(id, out var info);
@@ -72,7 +70,7 @@ namespace Pal3.Game.State
         {
             if (!IsValidInheritance(prepared))
                 throw new ArgumentException("Invalid prepared inheritance.", nameof(prepared));
-            _inventoryManager.RestoreInventory(prepared.Money, prepared.Items);
+            _inventoryManager.ApplyInheritance(prepared.Money, prepared.Items);
             _playTime.Restore(prepared.PlayTimeSeconds);
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(new SavedBattleProgress
             {

@@ -17,7 +17,7 @@ namespace Pal3.Battle
 
         public bool IsValid() => ActorIdentity is >= 0 and < 5 &&
             (Kind is 0x103 or 0x109 or 0x10b ? AbilityId == 0 :
-                Kind is 0x104 or 0x105 or 0x106 && AbilityId > 0);
+                Kind is 0x104 or 0x105 or 0x106 or 0x10f && AbilityId > 0);
 
         public BattleRepeatCommand Copy() => (BattleRepeatCommand)MemberwiseClone();
     }

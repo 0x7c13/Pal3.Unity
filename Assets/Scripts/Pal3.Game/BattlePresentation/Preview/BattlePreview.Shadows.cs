@@ -100,7 +100,7 @@ namespace Pal3.BattleEditor
             foreach (ActorView actor in _actors.Values)
                 SetShadowRenderOrder(actor.Object, GameBoxBattleRenderOrder.Actor(pal3A, actor.Actor.Side == BattleSide.Ally, actor.Actor.ActorId));
             foreach (var pair in _thrownWeapons)
-                if (_actors.TryGetValue(pair.Key, out ActorView actor))
+                if (_actors.TryGetValue(pair.Key.Actor, out ActorView actor))
                     SetShadowRenderOrder(pair.Value.Object, GameBoxBattleRenderOrder.Actor(pal3A, actor.Actor.Side == BattleSide.Ally, actor.Actor.ActorId));
             foreach (GameObject corpse in _corpses.Values)
                 SetShadowRenderOrder(corpse, GameBoxBattleRenderOrder.BeforeShadows);

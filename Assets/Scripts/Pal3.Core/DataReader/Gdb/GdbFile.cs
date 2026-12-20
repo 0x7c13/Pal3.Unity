@@ -71,7 +71,7 @@ namespace Pal3.Core.DataReader.Gdb
         public uint[] SynthesisMaterialIds;            // 两种合成材料的ID
         public uint SynthesisProductId;                // 合成出的物品ID
 #elif PAL3A
-        public int UnresolvedValue2FC;                 // 有符号原值，尚未确认完整语义；不是连击除数。
+        public int ThrowHpDelta;                 // 投掷背包装备时的精变化值。
 
         public short SpSavingPercentage;               // 气消耗减少百分比
         public short MpSavingPercentage;               // 神消耗减少百分比

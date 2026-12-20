@@ -28,10 +28,13 @@ namespace Pal3.Game.Tests
     using Actor.Controllers;
     using Command.Extensions;
     using Core.Command.SceCommands;
+    using Core.DataReader.Sce;
     using Core.Contract.Enums;
     using Engine.Extensions;
     using Engine.Navigation;
+    using Engine.Services;
     using GamePlay;
+    using Input;
     using GameSystems.Battle;
     using NUnit.Framework;
     using Scene;
@@ -42,6 +45,810 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceRestoresGamepadFocusAfterInputChange()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            var input = Get<InputManager>();
+            var touch = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            using var capture = new WaiterCapture();
+            try
+            {
+                input.RecordActiveDevice(touch);
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "确定", "返回" }));
+                var waiter = capture.LastWaiter;
+                EventSystem.current.SetSelectedGameObject(null);
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                input.RecordActiveDevice(pad);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                dialogue.Update(0f);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                var first = rows.First().GetComponentInChildren<Button>();
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(first.gameObject));
+                Assert.That(waiter.ShouldWait(), Is.True);
+
+                var second = rows.Last().GetComponentInChildren<Button>();
+                second.Select();
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                dialogue.Update(0f);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(second.gameObject));
+                yield return null;
+                ExecuteEvents.Execute(second.gameObject, new BaseEventData(EventSystem.current), ExecuteEvents.submitHandler);
+                Assert.That(waiter.ShouldWait(), Is.False);
+                Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(1));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceIgnoresClicksWhileWorldIsPaused() =>
+            CheckPausedDialogueButton(head: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FloatingHeadDialogueIgnoresClicksWhileWorldIsPaused() =>
+            CheckPausedDialogueButton(head: true);
+
+        private IEnumerator CheckPausedDialogueButton(bool head)
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var clock = GameTimeProvider.Instance;
+            Func<bool> previousPause = clock.PauseRequested;
+            using var capture = new WaiterCapture();
+            try
+            {
+                if (head)
+                    Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "气泡"));
+                else
+                    Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                yield return null;
+                var waiter = capture.LastWaiter;
+                var target = head ? (GameObject)Field(dialogue, "_headCanvas") :
+                    ((List<GameObject>)Field(dialogue, "_selectionButtons")).Single();
+                var button = target.GetComponentInChildren<Button>();
+                clock.PauseRequested = () => true;
+                button.onClick.Invoke();
+                Assert.That(waiter.ShouldWait(), Is.True, "Paused button must not release the script.");
+                clock.PauseRequested = previousPause;
+                button.onClick.Invoke();
+                Assert.That(waiter.ShouldWait(), Is.False);
+            }
+            finally
+            {
+                clock.PauseRequested = previousPause;
+                dialogue.Execute(new ResetGameStateCommand());
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceQueuedTextDoesNotTakeInputFromPausedUi()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            var clock = GameTimeProvider.Instance;
+            Func<bool> previousPause = clock.PauseRequested;
+            try
+            {
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("等待菜单关闭"));
+                clock.PauseRequested = () => true;
+                Assert.That(states.TryGoToState(GameState.UI), Is.True);
+                dialogue.Update(0f);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                clock.PauseRequested = previousPause;
+                dialogue.Update(0f);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+            }
+            finally
+            {
+                clock.PauseRequested = previousPause;
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FloatingHeadDialogueProtectsExternalCutsceneUntilClosed() =>
+            ProtectExternalCutsceneWithBubble(fromUi: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FloatingHeadDialoguePreservesExternalCutsceneThroughUi() =>
+            ProtectExternalCutsceneWithBubble(fromUi: true);
+
+        private IEnumerator ProtectExternalCutsceneWithBubble(bool fromUi)
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            try
+            {
+                Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+                if (fromUi)
+                    Assert.That(states.TryGoToState(GameState.UI), Is.True);
+                Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "气泡"));
+                states.Execute(new ScriptFinishedRunningNotification(60965, default));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                var canvas = (GameObject)Field(dialogue, "_headCanvas");
+                canvas.GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceArrivingDuringFadeDoesNotRestoreOutgoingText() =>
+            OpenChoiceDuringFade(closeImmediately: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceClosedDuringFadeReleasesOutgoingWaiterImmediately() =>
+            OpenChoiceDuringFade(closeImmediately: true);
+
+        private IEnumerator OpenChoiceDuringFade(bool closeImmediately)
+        {
+            yield return BootAndEnter();
+            using var capture = new WaiterCapture();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            try
+            {
+                var background = (Image)Field(dialogue, "_dialogueBackgroundImage");
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("即将关闭"));
+                var outgoing = capture.LastWaiter;
+                yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                dialogue.Update(5f);
+                while ((bool)Field(dialogue, "_trackingReactionTime"))
+                    yield return null;
+                Assert.That(background.enabled, Is.True, "The choice must arrive during the closing animation.");
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                Assert.That(background.enabled, Is.False);
+                var panel = (RectTransform)((Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas")).transform;
+                Vector2 position = panel.anchoredPosition;
+                if (!closeImmediately)
+                    yield return null;
+                Assert.That(panel.anchoredPosition, Is.EqualTo(position));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(outgoing.ShouldWait(), Is.False);
+                Assert.That(((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha, Is.Zero);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceDoesNotEndAnExternalCutscene()
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            try
+            {
+                Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(rows, Is.Empty);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceWaitsForAnOverlappingHeadBubble() =>
+            FinishChoiceAndBubble(GameState.Gameplay);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceAndBubblePreserveExternalCutscene() =>
+            FinishChoiceAndBubble(GameState.Cutscene);
+
+        private IEnumerator FinishChoiceAndBubble(GameState initialState)
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            using var capture = new WaiterCapture();
+            try
+            {
+                Assert.That(states.TryGoToState(initialState), Is.True);
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "气泡"));
+                var bubble = capture.LastWaiter;
+                yield return null;
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(bubble.ShouldWait(), Is.True);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                var canvas = (GameObject)Field(dialogue, "_headCanvas");
+                canvas.GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(bubble.ShouldWait(), Is.False);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(initialState));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StandaloneDialogueStartedFromUiProtectsItsCutscene()
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            try
+            {
+                Assert.That(states.TryGoToState(GameState.UI), Is.True);
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("独立对白"));
+                yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                states.Execute(new ScriptFinishedRunningNotification(60965, default));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                dialogue.Update(5f);
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "dialogue returns control");
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceSurvivesConcurrentPlayerInputCommands()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            var scripts = Get<ScriptManager>();
+            var file = (SceFile)Field(scripts, "_currentSceFile");
+            const uint id = 60965;
+            file.ScriptBlocks.Add(id, DialogueCommandBlock(id, 65));
+            try
+            {
+                Assert.That(scripts.TryAddScript(id, false, out var runner), Is.True);
+                scripts.Update(0f);
+                Assert.That(Field(dialogue, "_selectionOwner"), Is.SameAs(runner));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+                yield return null;
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "choice script resumes");
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+            finally
+            {
+                file.ScriptBlocks.Remove(id);
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+                Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelingStandaloneDialogueReturnsControlWithoutAChoice() =>
+            CancelStandaloneDialogue(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelingStandaloneDialogueBeforeItsFirstFrameReleasesTheCutscene() =>
+            CancelStandaloneDialogue(true);
+
+        private IEnumerator CancelStandaloneDialogue(bool beforeFirstFrame)
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var file = (SceFile)Field(scripts, "_currentSceFile");
+            const uint id = 60966;
+            using var capture = new WaiterCapture();
+            file.ScriptBlocks.Add(id, DialogueCommandBlock(id, 62));
+            try
+            {
+                Assert.That(scripts.TryAddScript(id, false, out _), Is.True);
+                if (beforeFirstFrame)
+                    Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+                scripts.Update(0f);
+                if (!beforeFirstFrame)
+                    dialogue.Update(0f);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                scripts.CancelScriptsWaitingFor(capture.LastWaiter);
+                Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+            finally
+            {
+                file.ScriptBlocks.Remove(id);
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StandaloneDialogueKeepsControlWhenAnotherScriptFinishes()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            try
+            {
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("独立对白"));
+                yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                states.Execute(new ScriptFinishedRunningNotification(60965, default));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                dialogue.Update(5f);
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "timed dialogue returns control");
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceAndStarForestSceneLeaveCanFinishInEitherOrder()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            try
+            {
+                foreach (bool leaveFirst in new[] { true, false })
+                {
+                    Assert.That(dialogue.TryQueueStarForestDialogue("星森"), Is.True);
+                    states.Execute(new ScriptFinishedRunningNotification(60965, default));
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                    dialogue.Update(0f);
+                    Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                    var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                    if (leaveFirst)
+                    {
+                        dialogue.Execute(new SceneLeavingCurrentSceneNotification());
+                        Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                    }
+
+                    rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                    if (!leaveFirst)
+                    {
+                        Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                        dialogue.Execute(new SceneLeavingCurrentSceneNotification());
+                    }
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                    Assert.That(dialogue.HasStarForestDialogue, Is.False);
+                    Assert.That(rows, Is.Empty);
+                }
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledDialogueChoiceReturnsControlToGameplay()
+        {
+            yield return CancelDialogueChoice(GameState.Gameplay);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CanceledDialogueChoiceAfterCutsceneReturnsControlToGameplay()
+        {
+            yield return CancelDialogueChoice(GameState.Cutscene);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelingDialogueChoiceThenItsSeparateTextScriptReleasesControl()
+        {
+            yield return CancelDialogueChoice(GameState.Gameplay, withText: true);
+        }
+
+        private static SceScriptBlock DialogueCommandBlock(uint id, byte opcode) => new()
+        {
+            Id = id,
+            Description = "Single dialogue command",
+            // Text takes a single string. Choices use a list with one typed string.
+            ScriptData = opcode == 62
+                ? new byte[] { 62, 0, 0, 0, 2, 0, 65, 0 }
+                : new byte[] { 65, 0, 0, 0, 1, 0, 3, 2, 0, 65, 0 },
+            UserVariables = Array.Empty<SceUserVarInfo>(),
+        };
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CancelingDialogueChoiceBeforeItsQueuedTextReleasesControl()
+        {
+            yield return CancelDialogueChoice(GameState.Gameplay, queueText: true);
+        }
+
+        private IEnumerator CancelDialogueChoice(GameState initialState, bool withText = false, bool queueText = false)
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+            var file = (SceFile)Field(scripts, "_currentSceFile");
+            const uint id = 60965;
+            const uint textId = 60966;
+            using var capture = new WaiterCapture();
+            file.ScriptBlocks.Add(id, DialogueCommandBlock(id, 65));
+            try
+            {
+                Assert.That(states.TryGoToState(initialState), Is.True);
+                Script.Waiter.IScriptRunnerWaiter textWaiter = null;
+                if (withText)
+                {
+                    file.ScriptBlocks.Add(textId, DialogueCommandBlock(textId, 62));
+                    Assert.That(scripts.TryAddScript(textId, false, out _), Is.True);
+                    scripts.Update(0f);
+                    textWaiter = capture.LastWaiter;
+                    dialogue.Update(0f);
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                }
+                Assert.That(scripts.TryAddScript(id, false, out var runner), Is.True);
+                scripts.Update(0f);
+                var waiter = capture.LastWaiter;
+                Assert.That(Field(dialogue, "_selectionOwner"), Is.SameAs(runner));
+                Assert.That(waiter.ShouldWait(), Is.True);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
+                if (queueText)
+                {
+                    file.ScriptBlocks.Add(textId, DialogueCommandBlock(textId, 62));
+                    Assert.That(scripts.TryAddScript(textId, false, out _), Is.True);
+                    scripts.Update(0f);
+                    textWaiter = capture.LastWaiter;
+                    Assert.That(textWaiter, Is.Not.SameAs(waiter));
+                }
+                if (withText)
+                    states.Execute(new PlayerEnableInputCommand(0));
+                scripts.CancelScriptsWaitingFor(waiter);
+                if (textWaiter != null)
+                {
+                    Assert.That(textWaiter.ShouldWait(), Is.True);
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                    scripts.CancelScriptsWaitingFor(textWaiter);
+                }
+                Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+                Assert.That(waiter.ShouldWait(), Is.False);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That((List<GameObject>)Field(dialogue, "_selectionButtons"), Is.Empty);
+            }
+            finally
+            {
+                file.ScriptBlocks.Remove(id);
+                if (withText || queueText)
+                    file.ScriptBlocks.Remove(textId);
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceReplacementSurvivesOriginalScriptCompletion()
+        {
+            yield return FinishChoiceScript(true);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceScriptCannotReleaseControlDuringIndependentText()
+        {
+            yield return FinishChoiceScript(false);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceReplacementAfterInputChangeReturnsControl()
+        {
+            yield return FinishChoiceScript(true, disableInput: true);
+        }
+
+        private IEnumerator FinishChoiceScript(bool replace, bool disableInput = false)
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            var states = Get<GameStateManager>();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var file = (SceFile)Field(scripts, "_currentSceFile");
+            const uint id = 60965;
+            file.ScriptBlocks.Add(id, DialogueCommandBlock(id, 65));
+            try
+            {
+                if (!replace)
+                {
+                    Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("独立对白"));
+                    yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                }
+
+                Assert.That(scripts.TryAddScript(id, false, out var runner), Is.True);
+                scripts.Update(0f);
+                Assert.That(Field(dialogue, "_selectionOwner"), Is.SameAs(runner));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                if (disableInput)
+                {
+                    Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                }
+                if (replace)
+                    Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                else
+                    rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "first choice script completes");
+                Assert.That(states.GetCurrentState(), Is.EqualTo(replace ? GameState.UI : GameState.Cutscene));
+                if (replace)
+                    rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                else
+                    dialogue.Update(5f);
+                yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "choice and text released control");
+                Assert.That(rows, Is.Empty);
+            }
+            finally
+            {
+                file.ScriptBlocks.Remove(id);
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceClosedBeforeTimeoutKeepsControlUntilTheTextFinishes()
+        {
+            yield return CloseChoiceDuringDialogue(false);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialogueChoiceWaitsForQueuedTextBeforeRestoringGameplay()
+        {
+            yield return CloseChoiceDuringDialogue(true);
+        }
+
+        private IEnumerator CloseChoiceDuringDialogue(bool queueAnother)
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            GameState previous = states.GetCurrentState();
+            try
+            {
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("限时对白"));
+                yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                if (queueAnother)
+                    Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("下一段对白"));
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续" }));
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Single().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                dialogue.Update(5f);
+                if (queueAnother)
+                {
+                    yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime") &&
+                        (double)Field(dialogue, "_reactionElapsed") < 5, "next dialogue starts");
+                    Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
+                    dialogue.Update(5f);
+                }
+                var background = (Image)Field(dialogue, "_dialogueBackgroundImage");
+                yield return Wait(() => !background.enabled, "last timed dialogue closes");
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(previous);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TimedDialogueClosingKeepsPendingChoicesVisible()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            GameState previous = states.GetCurrentState();
+            try
+            {
+                var group = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
+                var background = (Image)Field(dialogue, "_dialogueBackgroundImage");
+                Pal3.Instance.Execute(new DialogueRenderTextWithTimeLimitCommand("限时对白"));
+                yield return Wait(() => (bool)Field(dialogue, "_trackingReactionTime"), "timed dialogue starts");
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "继续", "返回" }));
+                var waiter = (Script.Waiter.WaitUntilCanceled)Field(dialogue, "_selectionWaiter");
+                Vector3 position = group.transform.localPosition;
+                dialogue.Update(5f);
+                yield return Wait(() =>
+                {
+                    Assert.That(group.alpha, Is.EqualTo(1f), "The outgoing dialogue must not fade pending choices.");
+                    Assert.That(group.transform.localPosition, Is.EqualTo(position));
+                    return !background.enabled;
+                }, "timed dialogue finishes");
+                Assert.That(waiter.ShouldWait(), Is.True);
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                rows.Last().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(waiter.ShouldWait(), Is.False);
+                Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(1));
+                Assert.That(group.alpha, Is.Zero);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(previous));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(previous);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReplacingOrDisablingAnEmojiReleasesOnlyItsOwnWaiter()
+        {
+            yield return BootAndEnter();
+            int id = Get<PlayerActorManager>().GetPlayerActorId();
+            var controller = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(id).GetComponent<ActorActionController>();
+            var field = typeof(ActorActionController).GetField("_emojiWaiter", Members);
+            bool enabled = controller.enabled;
+            try
+            {
+                controller.Execute(new ActorShowEmojiCommand(id, 2));
+                Assert.That(controller.transform.Find("Emoji_Shock"), Is.Not.Null);
+                var first = (Script.Waiter.WaitUntilCanceled)field.GetValue(controller);
+                Assert.That(first.ShouldWait(), Is.True);
+                controller.Execute(new ActorShowEmojiCommand(id, 3));
+                var second = (Script.Waiter.WaitUntilCanceled)field.GetValue(controller);
+                Assert.That(first.ShouldWait(), Is.False);
+                yield return null;
+                Assert.That(second.ShouldWait(), Is.True);
+                Assert.That(controller.transform.Find("Emoji_Shock"), Is.Null);
+                Assert.That(controller.transform.Find("Emoji_Doubt"), Is.Not.Null);
+                controller.enabled = false;
+                Assert.That(second.ShouldWait(), Is.False);
+                yield return null;
+                Assert.That(controller.transform.Find("Emoji_Doubt"), Is.Null);
+            }
+            finally
+            {
+                controller.enabled = false;
+                controller.enabled = enabled;
+                if (enabled)
+                    controller.GetComponent<ActorController>().IsActive = true;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReplacingOpenChoicesReleasesWaiterAndRetainsOriginalReturnState()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var states = Get<GameStateManager>();
+            GameState previous = states.GetCurrentState();
+            try
+            {
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "旧" }));
+                var old = (Script.Waiter.WaitUntilCanceled)Field(dialogue, "_selectionWaiter");
+                var rows = (List<GameObject>)Field(dialogue, "_selectionButtons");
+                var stale = rows.Single().GetComponentInChildren<Button>();
+                dialogue.Execute(new DialogueAddSelectionsCommand(Array.Empty<object>()));
+                Assert.That(old.ShouldWait(), Is.True, "An empty request must not replace a live choice.");
+                Assert.That(rows.Single().GetComponentInChildren<Button>(), Is.SameAs(stale));
+                Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "甲", "乙" }));
+                var current = (Script.Waiter.WaitUntilCanceled)Field(dialogue, "_selectionWaiter");
+                Assert.That(rows.Count, Is.EqualTo(2));
+                Assert.That(old.ShouldWait(), Is.False);
+                stale.onClick.Invoke();
+                Assert.That(current.ShouldWait(), Is.True);
+                yield return null;
+                rows.Last().GetComponentInChildren<Button>().onClick.Invoke();
+                Assert.That(current.ShouldWait(), Is.False);
+                Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.EqualTo(1));
+                Assert.That(states.GetCurrentState(), Is.EqualTo(previous));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                states.TryGoToState(previous);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator StationaryTrapWaitsForPlayerControlAndDoesNotRequireAnotherStep()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m06", "2");
+            var tile = new Vector2Int(213, 36);
+            const string destination = "3";
+#elif PAL3A
+            var scene = ObjectMovementLoad("m16", "1");
+            var tile = new Vector2Int(80, 11);
+            const string destination = "2";
+#endif
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            yield return null;
+            yield return null;
+            var scenes = Get<SceneManager>();
+            Assert.That(scenes.GetCurrentScene(), Is.SameAs(scene));
+            var player = scene.GetActorGameEntity(0);
+            Assert.That(Get<PlayerActorManager>().IsPlayerInputEnabled(), Is.False);
+            Assert.That(Get<PlayerActorManager>().LastKnownTilePosition, Is.EqualTo(tile));
+            Assert.That(scene.FindTrap(0, tile, player.Transform.Position), Is.Not.Null);
+            Assert.That(player.GetComponent<Rigidbody>().useGravity, Is.False);
+
+            var city = scene.GetSceneInfo().CityName;
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+#if PAL3
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.False);
+#endif
+            yield return Wait(() => scenes.GetCurrentScene()?.GetSceneInfo().Is(city, destination) == true,
+                "standing on a trap when control returns");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TrapContactUsesNativeEdgesAndLeavesASafeJumpLanding()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m06", "2");
+            var map = scene.GetTilemap();
+            // Jump area 52 was written after traps 10–13. It owns their shared tiles.
+            var takeoff = new Vector2Int(198, 36);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, takeoff.x, takeoff.y));
+            Assert.That(scene.FindTrap(0, takeoff, map.GetWorldPosition(takeoff, 0)), Is.Null);
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.True);
+            yield return null;
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.True);
+            var edge = new Vector2Int(207, 36);
+            Assert.That(scene.FindTrap(0, edge, map.GetWorldPosition(edge, 0)), Is.Null);
+            var next = new Vector2Int(208, 36);
+            Assert.That(scene.FindTrap(0, next, map.GetWorldPosition(next, 0)), Is.SameAs(scene.GetSceneObject(10)));
+            var corner = new Vector2Int(213, 39);
+            Vector3 point = map.GetWorldPosition(corner, 0);
+            var outward = new Vector3(-.25f, 0f, .25f);
+            Assert.That(scene.FindTrap(0, corner, point + outward), Is.Null);
+            Assert.That(scene.FindTrap(0, corner, point - outward), Is.SameAs(scene.GetSceneObject(10)));
+            var start = map.GetWorldPosition(new Vector2Int(200, 36), 0);
+            var landing = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.right);
+            Assert.That(landing.layer, Is.Zero);
+            Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(takeoff));
+#elif PAL3A
+            var scene = ObjectMovementLoad("m16", "1");
+            var corner = new Vector2Int(295, 26);
+            Vector3 point = scene.GetTilemap().GetWorldPosition(corner, 0);
+            Assert.That(scene.FindTrap(0, corner, point), Is.SameAs(scene.GetSceneObject(3)));
+            Assert.That(scene.FindTrap(0, corner, point - Vector3.up * 7f.ToUnityDistance()), Is.Null);
+            Assert.That(scene.FindTrap(1, corner, point), Is.Null);
+#endif
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator AnimatedBillboardCanInitializeInactiveAndResumeWithCameraPitch()
         {

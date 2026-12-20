@@ -373,6 +373,22 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void TransformedRoleKeepsItsThrowWithoutBlockingTheOtherController()
+        {
+            BattleSession session = Session(nangong: true, pengxu: true);
+            var commands = (IDictionary)typeof(BattleSession).GetField("_aiLastCommands", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
+            commands[2] = new BattleAiCommand { Kind = 0x10f, Source = 2, AbilityId = 82101 };
+            commands[0] = new BattleAiCommand { Kind = 0x109, Source = 0, Target = -1 };
+            Assert.That(session.CanRequestAiRepeat("A"), Is.True);
+            Assert.That(session.RequestAiRepeat("A"), Is.True);
+            Assert.That(session.WaitingActor, Is.EqualTo("P"));
+            Assert.That(session.CanRequestAiRepeat("P"), Is.False);
+            Assert.That(session.RequestAiRepeat("P"), Is.False);
+            Assert.That(session.WaitingActor, Is.EqualTo("P"));
+            Assert.That(((BattleAiCommand)commands[2]).Kind, Is.EqualTo(0x10f));
+        }
+
+        [Test]
         public void FairyBeastIgnoresNormalAttackShortcutWithoutOverwritingRepeat()
         {
             BattleSession session = Session(pengxu: true);
@@ -586,7 +602,7 @@ namespace Pal3.BattleEditor.Tests
                         })
                     }
                 }),
-                new BattleActorDefinition(new BattleActorData { InstanceId = "E", Boss = boss, PhysicalAttackElementValues = new[] { 1, 2, 0, 0, 1 } })
+                new BattleActorDefinition(new BattleActorData { InstanceId = "E", Boss = boss, ExperienceReward = 100, PhysicalAttackElementValues = new[] { 1, 2, 0, 0, 1 } })
             });
             var session = new BattleSession(new BattleSetup(scenario), new Catalog(), new ReadyRules(), definitions, new Effects());
             session.SetAutomatic(BattleSide.Enemy, false);
@@ -613,6 +629,7 @@ namespace Pal3.BattleEditor.Tests
             for (int tick = 0; tick < 250 && session.Status == BattleSessionStatus.Running; tick++)
                 session.Step();
             Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Completed), session.Result?.Reason);
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(100), "Capture gives shared EXP only.");
             Assert.That(session.Result.Pal3A.SpiritWheel.Charges, Is.EqualTo(new[] { 1, 2, 0, 0, 1 }));
             Assert.That(session.Result.Actors.Single(actor => actor.Id == "A").Sp, Is.EqualTo(96));
         }

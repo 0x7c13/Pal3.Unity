@@ -28,7 +28,9 @@ namespace Pal3.BattleEditor
         private double? _preparedPointerSeconds;
 
         private bool PreviewWorldSelection => WorldSelectionOpen && (_navigationInput ||
-            (_touchPointer ? TouchCanConfirmFocusedOpponent || _touchTargetArmed != null || _touchWorldPreview != null : _pointerTarget != null));
+            (_touchPointer
+                ? TouchCanConfirmFocusedOpponent || _touchTargetArmed != null || _touchWorldPreview != null
+                : _pointerTarget != null || MouseCanConfirmAttack && _lastPointer is Vector2 mouse && _viewport.Viewport.Contains(mouse)));
 
         internal IReadOnlyList<string> VisiblePointerActors(BattleSession combat) =>
             WorldSelectionOpen && !PreviewWorldSelection ? Array.Empty<string>() : PointerActors(combat, _presenter);

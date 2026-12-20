@@ -319,7 +319,8 @@ namespace Pal3.Game
                     videoPlayerCanvas,
                     videoPlayer,
                     _gameSettings.Progress.MarkMovie,
-                    menuFont)
+                    menuFont,
+                    _gameSettings)
             );
 
             ServiceLocator.Instance.Register(_audioManager =

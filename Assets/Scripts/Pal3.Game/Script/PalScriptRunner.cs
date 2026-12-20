@@ -133,18 +133,20 @@ namespace Pal3.Game.Script
         {
             if (IsCompleted) return false;
 
-            if (_waiters.Count > 0)
-            {
-                UpdateWaiters(deltaTime);
-            }
-
+            // PAL3A CALL suspends the entire caller, including any timers
+            // started earlier in the same command group.
             if (_calledScript != null)
             {
                 if (!_calledScript.IsCompleted) return true;
                 _calledScript = null;
             }
 
-            if (_waiters.Count > 0) return true;
+            if (_waiters.Count > 0)
+            {
+                UpdateWaiters(deltaTime);
+                if (_waiters.Count > 0)
+                    return true;
+            }
 
             bool canExecute;
             do { canExecute = Execute(); }

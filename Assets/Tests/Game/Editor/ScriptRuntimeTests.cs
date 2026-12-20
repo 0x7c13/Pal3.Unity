@@ -163,6 +163,25 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void PendingScriptsRunInRegistrationOrderAfterExistingRunners()
+        {
+            _host = new Host(
+                Block(51, Bytes(w =>
+                {
+                    Wait(w, 1);
+                    Set(w, Marker, 1);
+                })),
+                Block(52, Bytes(w => Set(w, Marker, 2))),
+                Block(53, Bytes(w => Set(w, Marker, 3))));
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            _host.Manager.AddScript(52);
+            _host.Manager.AddScript(53);
+            _host.Manager.Update(2);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(3));
+        }
+
+        [Test]
         public void InterruptingWaiterPausesTheGroupAndOtherRunners()
         {
             var gate = new WaitUntilCanceled();
@@ -184,8 +203,8 @@ namespace Pal3.Game.Tests
                     battleActive = true;
                 }
             };
-            _host.Manager.AddScript(52);
             _host.Manager.AddScript(51);
+            _host.Manager.AddScript(52);
             _host.Manager.Update(0);
             _host.Manager.Update(1);
             Assert.That(_host.Variables.Get(Marker), Is.Zero);
@@ -789,6 +808,11 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(0);
             _host.Manager.Update(1.1f);
             Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+#if PAL3A
+            Assert.That(_host.Variables.Get(Marker), Is.Zero, "The caller already had its turn before the child finished.");
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+            _host.Manager.Update(0);
+#endif
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
             Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
         }
@@ -808,13 +832,19 @@ namespace Pal3.Game.Tests
             Assert.That(_host.Variables.Get(Marker), Is.Zero);
             Assert.That(_host.Variables.Get(OtherMarker), Is.Zero);
             _host.Manager.Update(1.1f);
-            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
-            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
             Assert.That(_host.Variables.Get(0x8003), Is.EqualTo(1));
+            Assert.That(_host.Variables.Get(OtherMarker), Is.Zero);
+            Assert.That(_host.Variables.Get(Marker), Is.Zero);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+            Assert.That(_host.Variables.Get(Marker), Is.Zero);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
         }
 
         [Test]
-        public void ExistingGroupTimersContinueWhileWaitingForChild()
+        public void ExistingGroupTimersPauseWhileWaitingForChild()
         {
             _host = new Host(
                 Block(51, Bytes(w => { Mode(w, 2); Wait(w, 1); Call(w, 52); Mode(w, 1); Set(w, Marker, 1); })),
@@ -823,6 +853,10 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(0);
             _host.Manager.Update(0);
             _host.Manager.Update(2.1f);
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+            _host.Manager.Update(.5f);
+            Assert.That(_host.Variables.Get(Marker), Is.Zero, "Time spent waiting for the child must not count toward the parent's timer.");
+            _host.Manager.Update(.5f);
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
         }
         #endif
@@ -863,6 +897,83 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(0);
             _host.Manager.Update(1.1f);
             Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        public void LoadSceneFinishesCallerTailAndSnapshotBeforeRunningInitializer(int mode)
+        {
+            _host = new Host(
+                Block(51, Bytes(w =>
+                {
+                    Mode(w, mode);
+                    LoadScene(w);
+                    if (mode == 2)
+                        Mode(w, 1);
+                    Set(w, Marker, 1);
+                    Call(w, 53);
+                })),
+                Block(52, Bytes(w => Set(w, Marker, 2))),
+                Block(53, Bytes(w => Set(w, OtherMarker, 2))));
+            var loader = Block(1000, Bytes(w => Set(w, OtherMarker, 1)));
+            var scene = new SceFile(Array.Empty<SceIndex>(), new[] { loader }, 936);
+            var order = new List<uint>();
+            _host.BeforeDispatch = command =>
+            {
+                if (command is SceneLoadCommand)
+                    Assert.That(_host.Manager.TryAddSceneScript(scene, loader.Description, out _), Is.True);
+                if (command is ScriptVarSetValueCommand)
+                    order.Add(_host.Manager.ExecutingScript.ScriptId);
+            };
+            _host.Manager.AddScript(51);
+            _host.Manager.AddScript(52);
+            _host.Manager.Update(0f);
+            Assert.That(order, Is.EqualTo(new uint[] { 51, 52, 1000, 53 }));
+            _host.Manager.Update(0f);
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
+        }
+
+        [Test]
+        public void ChainedSceneLoadsRunAtMostOneAdditionalPassPerUpdate()
+        {
+            _host = new Host(
+                Block(51, Bytes(LoadScene)),
+                Block(53, Bytes(w => Set(w, Marker, 2))));
+            var first = Block(1000, Bytes(w =>
+            {
+                LoadScene(w);
+                Set(w, Marker, 1);
+            }));
+            var second = Block(1001, Bytes(w =>
+            {
+                Set(w, OtherMarker, 1);
+                Call(w, 53);
+            }));
+            int loads = 0;
+            _host.BeforeDispatch = command =>
+            {
+                if (command is SceneLoadCommand)
+                {
+                    var loader = ++loads == 1 ? first : second;
+                    var scene = new SceFile(Array.Empty<SceIndex>(), new[] { loader }, 936);
+                    Assert.That(_host.Manager.TryAddSceneScript(scene, loader.Description, out _), Is.True);
+                }
+            };
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0f);
+            Assert.That(loads, Is.EqualTo(2));
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+            Assert.That(_host.Variables.Get(OtherMarker), Is.Zero);
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+            _host.Manager.Update(0f);
+            Assert.That(_host.Variables.Get(OtherMarker), Is.EqualTo(1));
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(2), "The second load must still request a pass for script 53");
+#if PAL3A
+            // CALL blocks the initializer until its child has finished.
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+            _host.Manager.Update(0f);
+#endif
+            Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
         }
 
         [Test]
@@ -941,8 +1052,8 @@ namespace Pal3.Game.Tests
         {
             _host = new Host(Block(51, Bytes(w => { Note(w); Set(w, Marker, 1); })), Block(52, Array.Empty<byte>()));
             _host.BeforeDispatch = c => { if (c is UIDisplayNoteCommand) throw new InvalidOperationException("Interrupted batch"); };
-            _host.Manager.AddScript(51);
             _host.Manager.AddScript(52); // Collected as finished before script 51 throws.
+            _host.Manager.AddScript(51);
             Assert.Throws<InvalidOperationException>(() => _host.Manager.Update(0));
             _host.BeforeDispatch = null;
             _host.Manager.Update(0);
@@ -1020,6 +1131,51 @@ namespace Pal3.Game.Tests
             _host.Manager.Update(1);
             Assert.That(secondWait.keepWaiting, Is.False);
             Assert.That(_host.Completions, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void SceneRollbackOnlyRetainsAnExtraPassForAnotherInitializer([Values] bool keepAnother, [Values] bool serviceCanceled)
+        {
+            _host = new Host(
+                Block(51, Bytes(w => Call(w, 52))),
+                Block(52, Bytes(w => Set(w, Marker, 1))));
+            var entry = Block(1050, Bytes(w => Set(w, OtherMarker, 1)));
+            var file = new SceFile(Array.Empty<SceIndex>(), new[] { entry }, 936);
+            Assert.That(_host.Manager.TryStartSceneScript(file, entry.Description, out var first), Is.True);
+            if (keepAnother)
+                Assert.That(_host.Manager.TryStartSceneScript(file, entry.Description, out _), Is.True);
+            if (serviceCanceled)
+                _host.Manager.CancelServiceScripts(null, first);
+            else
+                _host.Manager.CancelPendingSceneScript(first);
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(keepAnother ? 1 : 0));
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void FailedInitializerNotificationDoesNotAdvanceAnUnrelatedCall()
+        {
+            _host = new Host(
+                Block(51, Bytes(w => Call(w, 52))),
+                Block(52, Bytes(w => Set(w, Marker, 1))));
+            var entry = Block(1050, Bytes(w => Set(w, OtherMarker, 1)));
+            var file = new SceFile(Array.Empty<SceIndex>(), new[] { entry }, 936);
+            Assert.That(_host.Manager.TryStartSceneScript(file, entry.Description, out _), Is.True);
+            _host.BeforeDispatch = command =>
+            {
+                if (command is ScriptFinishedRunningNotification)
+                    throw new InvalidOperationException("Interrupted scene completion");
+            };
+            Assert.Throws<InvalidOperationException>(() => _host.Manager.Update(0));
+            _host.BeforeDispatch = null;
+            _host.Manager.AddScript(51);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.Zero);
+            _host.Manager.Update(0);
+            Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
         }
 
         [Test]
@@ -1378,6 +1534,18 @@ namespace Pal3.Game.Tests
         private static void Set(BinaryWriter w, ushort variable, int value) { Op(w, 13, 1); w.Write(value); w.Write(variable); }
         private static void Add(BinaryWriter w, ushort variable, int value) { Op(w, 14, 1); w.Write(value); w.Write(variable); }
         private static void Call(BinaryWriter w, int script) { Op(w, 16); w.Write(script); }
+
+        private static void LoadScene(BinaryWriter w)
+        {
+            Op(w, 63);
+            foreach (byte name in new byte[] { (byte)'c', (byte)'s' })
+            {
+                w.Write((ushort)2);
+                w.Write(name);
+                w.Write((byte)0);
+            }
+        }
+
         private static void Note(BinaryWriter w) { Op(w, 68); w.Write((ushort)2); w.Write((byte)'x'); w.Write((byte)0); }
         private static void IfEqual(BinaryWriter w, ushort variable, int value)
         {

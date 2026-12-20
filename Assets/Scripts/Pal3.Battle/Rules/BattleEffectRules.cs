@@ -53,7 +53,7 @@ namespace Pal3.Battle
             }
             // PAL3A Magic Formula (0x4EAB42) queries enhancement at 0x504471
             // and the current weather element at 0x504440 after position adjustment.
-            if (_isPal3A)
+            if (_isPal3A && (source.Side != BattleSide.Enemy || target.Side != BattleSide.Enemy))
             {
                 if (HasElement(enhancementMask, first) || HasElement(enhancementMask, second))
                     power += BattleBasicRules.Round(power * 0.3f);

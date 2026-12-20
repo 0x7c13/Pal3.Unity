@@ -74,7 +74,6 @@ namespace Pal3.Game.Script
 
         // SceneLoad changes the source for new scene RunScript calls, but
         // already-running decoders keep their original source byte stream.
-        // In particular this must not install the modern scene-load zero wait.
         internal void LoadNativeFrameSceneSource(SceFile file, string scriptFile)
         {
             _currentSceFile = file ?? throw new ArgumentNullException(nameof(file));

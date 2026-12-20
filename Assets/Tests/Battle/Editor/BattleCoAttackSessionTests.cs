@@ -275,6 +275,25 @@ namespace Pal3.BattleEditor.Tests
             yield return new TestCaseData("PAL3A", 1, 500, true, 5097, 396, 397, 2652862833u);
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void ComboDamageKeepsTheEnemyChantAndRestartsTheSecondGauge(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            var spell = new BattleAbilityDefinition(new BattleAbilityData { Id = 301, IsMagic = true, Range = BattleTargetRange.OpponentSingle });
+            scenario.Participants[1].Skills.Add(new BattleSkill { Id = spell.Id, Level = 1, Mastered = true });
+            BattleSession session = Session(scenario, out _, out _, new[] { Combo(values: new[] { -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }) },
+                spell, ready: new[] { "A", "E" });
+            Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Skill, "A", spell.Id)), Is.True);
+            Until(session, () => session.CoAttacks.SingleOrDefault()?.Worked == true);
+            BattleActorSnapshot enemy = Actor(session, "E");
+            Assert.That(enemy.Hp, Is.LessThan(5000));
+            Assert.That(enemy.CurrentAction, Is.EqualTo(BattleAction.Skill));
+            Assert.That((enemy.Gauge, enemy.CastGauge), Is.EqualTo((BattleSession.FullGauge, 0)));
+            Until(session, () => Actor(session, "E").CastGauge > 0);
+        }
+
         [TestCaseSource(nameof(NativeWriterCases))]
         public void OriginalNormalDamagePowerAndWritersKeepNativeValuesAndRng(string variant, int rawHp, int initialMp,
             bool poolFull, int hp, int sp, int mp, uint expectedSeed)

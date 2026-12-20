@@ -233,6 +233,10 @@ namespace Pal3.Battle
             return false;
         }
 
+        // A companion can die and revive between two HUD updates.
+        public long? LastDeathTick(string actorId) =>
+            actorId != null && _byId.TryGetValue(actorId, out Actor actor) ? actor.DeathTick : null;
+
         public bool TryGetHudActor(string actorId, out BattleHudActorInfo info)
         {
             if (actorId != null && _byId.TryGetValue(actorId, out Actor actor))

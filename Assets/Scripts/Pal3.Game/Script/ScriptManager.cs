@@ -44,7 +44,7 @@ namespace Pal3.Game.Script
         private readonly List<PalScriptRunner> _runningScripts = new();
         private readonly List<PalScriptRunner> _finishedScripts = new();
 
-        private bool _pendingSceneScriptExecution = false;
+        private readonly HashSet<PalScriptRunner> _scenePassRequests = new();
         private PalScriptRunner _executingScript;
         private ICommand _executingCommand;
         private int _generation;
@@ -234,8 +234,29 @@ namespace Pal3.Game.Script
 
         public void Update(float deltaTime)
         {
+            try
+            {
+                // The scene loop in pal3.cpp checks the flag just once. Leave a
+                // chained load for the next tick and avoid advancing timers twice.
+                if (RunScriptPass(deltaTime) && _scenePassRequests.Count > 0)
+                {
+                    _scenePassRequests.Clear();
+                    RunScriptPass(0f);
+                }
+            }
+            finally
+            {
+                // A native frame or an interrupted completion notification
+                // can retire an initializer while other scripts remain active.
+                if (_scenePassRequests.Count > 0)
+                    _scenePassRequests.RemoveWhere(request => !IsRunnerActive(request));
+            }
+        }
+
+        private bool RunScriptPass(float deltaTime)
+        {
             if (SuspendUpdates?.Invoke() == true)
-                return;
+                return false;
 
 #if PAL3A
             NativeFrameUpdate previousNativeFrame = _nativeFrameUpdate;
@@ -247,9 +268,9 @@ namespace Pal3.Game.Script
                 // Recover a completion batch interrupted by a previous exception.
                 _finishedScripts.Clear();
                 while (_pendingScripts.Count > 0)
-                    _runningScripts.Insert(0, _pendingScripts.Dequeue());
+                    _runningScripts.Add(_pendingScripts.Dequeue());
                 if (_runningScripts.Count == 0)
-                    return;
+                    return false;
 
                 int generation = _generation;
                 // RunScript appends new instances for the next update. A native
@@ -259,13 +280,13 @@ namespace Pal3.Game.Script
                 {
                     bool running = script.Update(deltaTime);
                     if (generation != _generation)
-                        return;
+                        return false;
                     if (!running)
                         _finishedScripts.Add(script);
 #if PAL3A
                     bool nativeFrame = frame.OwnsFrame?.Invoke() == true;
                     if (nativeFrame && !RetireFinishedScripts(generation))
-                        return;
+                        return false;
                     if (SuspendUpdates?.Invoke() == true && frame.OwnsFrame?.Invoke() != true)
 #elif PAL3
                 if (SuspendUpdates?.Invoke() == true)
@@ -274,23 +295,19 @@ namespace Pal3.Game.Script
                         // Combat still defers completion notifications and the
                         // pending scene-script flush until its own state ends.
                         _finishedScripts.Clear();
-                        return;
+                        return false;
                     }
                 }
                 if (!RetireFinishedScripts(generation))
-                    return;
+                    return false;
 
 #if PAL3A
-                // Native frame entry does not recursively execute scripts added
+                // Native frame entry does not execute scripts added
                 // after the snapshot, or release unrelated suspended scripts.
                 if (frame.OwnsFrame?.Invoke() == true)
-                    return;
+                    return false;
 #endif
-                if (_pendingSceneScriptExecution)
-                {
-                    _pendingSceneScriptExecution = false;
-                    Update(0f);
-                }
+                return true;
 #if PAL3A
             }
             finally
@@ -336,9 +353,8 @@ namespace Pal3.Game.Script
             if (!TryFindCurrentSceneScript(sceneScriptDescription, out uint sceneScriptId) || !TryAddScript(sceneScriptId, false, out runner))
                 return false;
 
-            _pendingSceneScriptExecution = true;
-            // This is to break the current running script from executing and let scene script to execute first
-            _executeCommand(new ScriptRunnerWaitUntilTimeCommand(0f));
+            // LoadScene queues the initializer without suspending the caller.
+            _scenePassRequests.Add(runner);
             return true;
         }
 
@@ -414,6 +430,7 @@ namespace Pal3.Game.Script
 
             if (canceled)
             {
+                _scenePassRequests.Remove(runner);
                 DisposeRunner(runner);
                 NotifyScriptCanceled(runner);
             }
@@ -449,6 +466,7 @@ namespace Pal3.Game.Script
             _generation++;
             foreach (PalScriptRunner script in canceled)
             {
+                _scenePassRequests.Remove(script);
                 _runningScripts.Remove(script);
                 _finishedScripts.Remove(script);
                 DisposeRunner(script);
@@ -489,7 +507,7 @@ namespace Pal3.Game.Script
         private void ClearScripts()
         {
             _generation++;
-            _pendingSceneScriptExecution = false;
+            _scenePassRequests.Clear();
 
             foreach (PalScriptRunner script in _pendingScripts)
                 DisposeRunner(script);

@@ -38,7 +38,13 @@ namespace Pal3.BattleEditor
             if (combat.Definitions.Variant == "PAL3A")
                 GUILayout.Label("五灵轮（水／火／风／雷／土）：" + string.Join("／", combat.Pal3AState.SpiritWheel.Charges) +
                     $" · 炎兽 {combat.Pal3AState.SpiritWheel.NangongRounds} 回合 · 累计精请求 {combat.Pal3AState.HpLoss} · 神请求 {combat.Pal3AState.MpLoss}", EditorStyles.wordWrappedMiniLabel);
-            GUILayout.Label($"本局金钱 {combat.Money} · 物品 {string.Join("、", combat.Inventory.Select(item => $"{AbilityName(combat, item.Id, true)} ×{item.Count}"))}", EditorStyles.wordWrappedMiniLabel);
+            GUILayout.Label($"本局金钱 {combat.Money}", EditorStyles.wordWrappedMiniLabel);
+            IReadOnlyList<BattleItemSnapshot> inventory = null;
+            if (Section("live-inventory", "本局物品明细"))
+            {
+                inventory = combat.Inventory;
+                GUILayout.Label(string.Join("、", inventory.Select(item => ItemLabel(combat, item))), EditorStyles.wordWrappedMiniLabel);
+            }
             EditorGUILayout.HelpBox("原版 AI 使用同一套技能、物品、资源和状态规则；可逐角色配置，或手动下令后重放记录。", MessageType.Info);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -90,7 +96,7 @@ namespace Pal3.BattleEditor
             else if (combat.ActiveFormationController is { } controller)
                 DrawFormationControl(combat, controller, Label);
             else if (combat.WaitingActor is { } waiting)
-                DrawBattleCommand(combat, waiting, Label);
+                DrawBattleCommand(combat, waiting, Label, inventory);
             if (combat.FleeResult is { } fleeResult)
                 EditorGUILayout.HelpBox(fleeResult.Success ? "逃跑成功" : "逃跑失败", MessageType.Info);
             foreach (BattleActorSnapshot actor in combat.Actors)
@@ -187,7 +193,11 @@ namespace Pal3.BattleEditor
             return false;
         }
 
-        private void DrawBattleCommand(BattleSession combat, string waiting, Func<string, string> label)
+        private static string ItemLabel(BattleSession combat, BattleItemSnapshot item) =>
+            $"{AbilityName(combat, item.Id, true)} ×{item.Count}";
+
+        private void DrawBattleCommand(BattleSession combat, string waiting, Func<string, string> label,
+            IReadOnlyList<BattleItemSnapshot> inventory)
         {
             BattleActorSnapshot actor = combat.Actors.First(candidate => candidate.Id == waiting);
             if (_commandActor != waiting)
@@ -209,24 +219,44 @@ namespace Pal3.BattleEditor
                     return;
             }
             _battleAction = (BattleAction)DrawerTabs("tabs:battle-action", (int)_battleAction, combat.Definitions.Variant == "PAL3A" ? new[] { "普攻", "防御", "技能", "物品", "逃跑", "炎兽变身" } : new[] { "普攻", "防御", "技能", "物品", "逃跑" });
-            BattleAbilityDefinition ability = null;
-            if (_battleAction is BattleAction.Skill or BattleAction.Item)
+            int itemCount = 0;
+            if (_battleAction == BattleAction.Item)
             {
-                bool item = _battleAction == BattleAction.Item;
-                IReadOnlyDictionary<int, BattleAbilityDefinition> definitions = item ? combat.Definitions.Items : combat.Definitions.Skills;
-                int[] ids = (item ? combat.Inventory.Where(entry => entry.Count > 0).Select(entry => entry.Id) : actor.Skills.Select(skill => skill.Id)
-                    .Concat(actor.MagicSword is { SkillId: > 0 } sword ? new[] { sword.SkillId } : Array.Empty<int>())).Distinct().ToArray();
-                int selected = Math.Max(0, Array.IndexOf(ids, _battleAbility));
-                selected = EditorGUILayout.Popup(item ? "本局物品" : "已学技能", selected, ids.Select(id =>
+                // Inventory is a sorted snapshot. Share it with the details panel
+                // and use the same row for the popup label, command and cost.
+                inventory ??= combat.Inventory;
+                var choices = new string[inventory.Count];
+                int selected = 0;
+                for (int i = 0; i < inventory.Count; i++)
                 {
-                    if (item)
-                        return $"{AbilityName(combat, id, true)} ×{combat.Inventory.First(entry => entry.Id == id).Count}";
+                    choices[i] = ItemLabel(combat, inventory[i]);
+                    if (inventory[i].Id == _battleAbility)
+                        selected = i;
+                }
+                selected = EditorGUILayout.Popup("本局物品", selected, choices);
+                BattleItemSnapshot entry = (uint)selected < inventory.Count ? inventory[selected] : null;
+                _battleAbility = entry?.Id ?? 0;
+                itemCount = entry?.Count ?? 0;
+            }
+            else if (_battleAction == BattleAction.Skill)
+            {
+                int[] ids = actor.Skills.Select(skill => skill.Id)
+                    .Concat(actor.MagicSword is { SkillId: > 0 } sword ? new[] { sword.SkillId } : Array.Empty<int>()).Distinct().ToArray();
+                int selected = Math.Max(0, Array.IndexOf(ids, _battleAbility));
+                selected = EditorGUILayout.Popup("已学技能", selected, ids.Select(id =>
+                {
                     if (actor.MagicSword?.SkillId == id)
                         return $"{AbilityName(combat, id, false)} · 魔剑 {actor.MagicSword.Energy:F2}/200";
                     BattleSkillSnapshot skill = actor.Skills.First(entry => entry.Id == id);
                     return $"{AbilityName(combat, id, false)} · Lv{skill.Level} · {skill.Uses}次{(skill.Mastered ? " · 掌握" : "")}";
                 }).ToArray());
                 _battleAbility = ids.Length > 0 ? ids[selected] : 0;
+            }
+            BattleAbilityDefinition ability = null;
+            if (_battleAction is BattleAction.Skill or BattleAction.Item)
+            {
+                bool item = _battleAction == BattleAction.Item;
+                var definitions = item ? combat.Definitions.Items : combat.Definitions.Skills;
                 if (definitions.TryGetValue(_battleAbility, out ability))
                     GUILayout.Label($"范围：{ability.Range}{(ability.Revives ? " · 可选择死亡角色" : "")}", EditorStyles.wordWrappedMiniLabel);
                 else
@@ -249,7 +279,7 @@ namespace Pal3.BattleEditor
             if (costs.Length > 0)
                 GUILayout.Label("消耗预估：" + string.Join(" · ", costs.Select(cost => $"{ResourceName(cost.Resource)} 需求{cost.Required}／实付{cost.Payable}／持有{cost.Available}")), EditorStyles.wordWrappedMiniLabel);
             if (_battleAction == BattleAction.Item && ability != null)
-                GUILayout.Label($"消耗预估：物品 1 件／持有 {combat.Inventory.FirstOrDefault(item => item.Id == ability.Id)?.Count ?? 0} 件", EditorStyles.wordWrappedMiniLabel);
+                GUILayout.Label($"消耗预估：物品 1 件／持有 {itemCount} 件", EditorStyles.wordWrappedMiniLabel);
             if (reason != null)
                 EditorGUILayout.HelpBox(reason, MessageType.Warning);
             using (new EditorGUI.DisabledScope(reason != null))

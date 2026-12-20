@@ -43,6 +43,11 @@ namespace Pal3.Game.Tests
             Assert.That(registry.ScriptCount, Is.EqualTo(2));
             Assert.That(host.Manager.IsRunnerActive(parent), Is.True);
             host.Manager.Update(.5f);
+            Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+            registry.Update();
+            Assert.That(registry.ScriptCount, Is.EqualTo(1));
+            Assert.That(registry.ContainsScript(parent), Is.True, "The caller remains registered until its next turn.");
+            host.Manager.Update(0f);
             Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.Zero);
             Assert.That(registry.IsContactClear, Is.False, "Actual retirement is not an implicit D-phase cleanup.");
             registry.Update();
@@ -102,8 +107,8 @@ namespace Pal3.Game.Tests
                     Call(writer, 53);
                 }),
                 Block(53, writer => Set(writer, Pending)));
-            host.Manager.AddScript(52);
             Assert.That(host.Manager.TryAddRegisteredScript(51, out PalScriptRunner opening), Is.True);
+            host.Manager.AddScript(52);
             bool observedRetirement = false;
             host.BeforeDispatch = command =>
             {
@@ -154,8 +159,8 @@ namespace Pal3.Game.Tests
         {
             using var host = new Host(Block(51, Open), Block(52, writer => Set(writer, Other)));
             host.FrameAlive = false;
-            host.Manager.AddScript(52);
             host.Manager.TryAddRegisteredScript(51, out PalScriptRunner opening);
+            host.Manager.AddScript(52);
             host.Manager.Update(0f);
             Assert.That(opening.IsCompleted, Is.True);
             Assert.That(host.Manager.IsRunnerActive(opening), Is.True, "A false native-frame ownership predicate cannot bypass ordinary/Combat suspension.");
@@ -199,43 +204,68 @@ namespace Pal3.Game.Tests
             host.Manager.Update(0f);
             Assert.That(host.Variables.Get(Pending), Is.EqualTo(1), "Already-created child keeps its own frame-source decoder after restore.");
             Assert.That(host.Variables.Get(Other), Is.Zero);
+            Assert.That(host.Manager.IsRunnerActive(opening), Is.True);
+            host.Manager.Update(0f);
             Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.Zero);
             Assert.That(host.Manager.AddScript(3101), Is.True);
             host.Manager.Update(0f);
             Assert.That(host.Variables.Get(Other), Is.EqualTo(1), "A new interaction/CALL resolves the restored actual source, not y01.");
         }
 
-        [Test]
-        public void LostFrameOwnershipDoesNotSuppressTheNormalPendingSceneInitializerFlush()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void NativeFrameRetiringAnInitializerCannotAdvanceAnUnrelatedCall(bool hasWaitingScript)
+        {
+            using var host = new Host(Block(50, writer => Wait(writer, 10f)),
+                Block(51, writer => Call(writer, 52)), Block(52, writer => Set(writer, Other)));
+            if (hasWaitingScript)
+                host.Manager.AddScript(50);
+            var initializer = Block(3102, Open);
+            var source = new SceFile(Array.Empty<SceIndex>(), new[] { initializer }, 936);
+            Assert.That(host.Manager.TryStartSceneScript(source, initializer.Description, out _), Is.True);
+            host.Manager.Update(0f);
+            Assert.That(host.Suspended, Is.True);
+            Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(hasWaitingScript ? 1 : 0));
+
+            host.FrameAlive = false;
+            host.Suspended = false;
+            host.Manager.AddScript(51);
+            host.Manager.Update(0f);
+            Assert.That(host.Variables.Get(Other), Is.Zero);
+            host.Manager.Update(0f);
+            Assert.That(host.Variables.Get(Other), Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SceneInitializerFlushDependsOnLiveNativeFrameOwnership(bool frameAlive)
         {
             using var host = new Host(
                 Block(51, Open), Block(52, writer => Set(writer, Other)));
-            SceScriptBlock body = Block(3102, writer => Set(writer, Pending));
-            var initializer = new SceScriptBlock
-            {
-                Id = body.Id,
-                Description = "_redirect",
-                ScriptData = body.ScriptData,
-                UserVariables = Array.Empty<SceUserVarInfo>(),
-            };
+            SceScriptBlock initializer = Block(3102, writer => Set(writer, Pending));
             var source = new SceFile(Array.Empty<SceIndex>(), new[] { initializer }, 936);
             host.BeforeDispatch = command =>
             {
                 if (command is ScriptVarSetValueCommand { Variable: Other })
                 {
-                    // Controlled actual SceneManager integration seam: a later
-                    // initial-snapshot runner replaced the native frame and
-                    // requested the normal manager scene initializer/zero wait.
-                    host.FrameAlive = false;
+                    // Isolate frame ownership from the separate suspension gate.
+                    host.FrameAlive = frameAlive;
                     host.Suspended = false;
-                    Assert.That(host.Manager.TryStartSceneScript(source, "_redirect", out _, "redirect.sce"), Is.True);
+                    Assert.That(host.Manager.TryStartSceneScript(source, initializer.Description, out _, "redirect.sce"), Is.True);
                 }
             };
-            host.Manager.AddScript(52);
             host.Manager.AddScript(51);
+            host.Manager.AddScript(52);
             host.Manager.Update(0f);
             Assert.That(host.Variables.Get(Other), Is.EqualTo(1));
-            Assert.That(host.Variables.Get(Pending), Is.EqualTo(1), "A stale nonnull frame delegate must not swallow a legitimate scene initializer pass.");
+            if (frameAlive)
+            {
+                Assert.That(host.Variables.Get(Pending), Is.Zero);
+                Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.EqualTo(1));
+                host.FrameAlive = false;
+                host.Manager.Update(0f);
+            }
+            Assert.That(host.Variables.Get(Pending), Is.EqualTo(1));
             Assert.That(host.Manager.GetNumberOfRunningScripts(), Is.Zero);
         }
 

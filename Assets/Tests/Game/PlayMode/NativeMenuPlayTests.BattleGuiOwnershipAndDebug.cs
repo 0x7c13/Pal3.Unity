@@ -380,7 +380,7 @@ namespace Pal3.Game.Tests
             BattleGameOverlay overlay,
             MonoBehaviour debugConsole,
             Texture expectedTexture,
-            Rect expectedRect)
+            Rect expectedRect, Rect? expectedUv = null)
         {
             Canvas consoleCanvas = debugConsole.GetComponent<Canvas>();
             CanvasGroup consoleGroup = GetDebugLogWindowCanvasGroup(debugConsole);
@@ -412,7 +412,7 @@ namespace Pal3.Game.Tests
 
             Assert.That(debugImage, Is.Not.Null);
             Assert.That(debugImage.raycastTarget, Is.False);
-            Assert.That(debugImage.uvRect, Is.EqualTo(new Rect(0, 0, 1, 1)));
+            Assert.That(debugImage.uvRect, Is.EqualTo(expectedUv ?? new Rect(0, 0, 1, 1)));
             Assert.That(debugImage.transform.GetSiblingIndex(), Is.GreaterThan(debugBackdrop.transform.GetSiblingIndex()));
             Assert.That(debugImage.texture, Is.SameAs(expectedTexture));
             Assert.That(debugImage.enabled, Is.EqualTo(expectedTexture != null));
@@ -1779,11 +1779,13 @@ namespace Pal3.Game.Tests
                 if (battleData.Resources.Find(gameOverImagePath) != null)
                 {
                     expectedGameOverTexture = preview.View.GetTexture(gameOverImagePath);
-                    float width = currentViewport.height * 256f / 600f;
-                    expectedGameOverRect = new Rect(currentViewport.center.x - width / 2f, currentViewport.y, width, currentViewport.height);
+                    float height = currentViewport.height * .8f;
+                    float width = height * 256f / 600f;
+                    expectedGameOverRect = new Rect(currentViewport.center.x - width / 2f, currentViewport.center.y - height / 2f, width, height);
                 }
 
-                AssertDebugPresentationBelowConsole(overlay, debugConsole, expectedGameOverTexture, expectedGameOverRect);
+                AssertDebugPresentationBelowConsole(overlay, debugConsole, expectedGameOverTexture, expectedGameOverRect,
+                    new Rect(0, 0, 1, 600f / 1024));
 
                 onGamepadMethod.Invoke(overlay, new object[]
                 {

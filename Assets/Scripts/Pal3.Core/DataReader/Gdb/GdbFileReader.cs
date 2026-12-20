@@ -272,7 +272,7 @@ namespace Pal3.Core.DataReader.Gdb
             uint[] synthesisMaterialIds = reader.ReadUInt32s(2);
             uint synthesisProductId = reader.ReadUInt32();
 #elif PAL3A
-            int unresolvedValue2FC = reader.ReadInt32();
+            int throwHpDelta = reader.ReadInt32();
             int attackHitCount = reader.ReadInt32();
 
             short spSavingPercentage = reader.ReadInt16();
@@ -318,7 +318,7 @@ namespace Pal3.Core.DataReader.Gdb
                 SynthesisMaterialIds = synthesisMaterialIds,
                 SynthesisProductId = synthesisProductId,
 #elif PAL3A
-                UnresolvedValue2FC = unresolvedValue2FC,
+                ThrowHpDelta = throwHpDelta,
                 SpSavingPercentage = spSavingPercentage,
                 MpSavingPercentage = mpSavingPercentage,
                 CriticalAttackAmplifyPercentage = criticalAttackAmplifyPercentage,

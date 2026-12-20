@@ -313,7 +313,7 @@ namespace Pal3.BattleEditor
 
         private AttackTiming FindAbilityTiming(string actor, BattleAbilityDefinition ability)
         {
-            var key = (actor, ability.Id, ability.IsItem);
+            var key = AbilityAnimationKey(actor, ability);
             if (_abilities.TryGetValue(key, out var cached))
                 return cached.Timing;
             BattleParticipant participant = _participants[actor];
@@ -412,7 +412,7 @@ namespace Pal3.BattleEditor
                 var abilities = actor.CurrentAction == BattleAction.Item ? definitions.Items : definitions.Skills;
                 BattleAbilityDefinition ability = abilities[actor.AbilityId];
                 Ability(actor.Id, ability);
-                return _abilities[(actor.Id, actor.AbilityId, ability.IsItem)].Clip;
+                return _abilities[AbilityAnimationKey(actor.Id, ability)].Clip;
             }
             return Clip(actor.Id, actor.Pose);
         }

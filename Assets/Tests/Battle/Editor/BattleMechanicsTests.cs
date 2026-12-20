@@ -15,6 +15,61 @@ namespace Pal3.BattleEditor.Tests
     // the original EXEs in workspace/Analysis/Battle-Stage3, not by this session.
     public sealed partial class BattleMechanicsTests
     {
+        [TestCase("PAL3A", 20, 158)]
+        [TestCase("PAL3A", 24, 151)]
+        [TestCase("PAL3", 20, 151)]
+        [TestCase("PAL3", 24, 151)]
+        public void WeaponExperienceIsTruncatedAfterAccessoryBonus(string variant, int special, int expected)
+        {
+            var scenario = Scenario(variant);
+            Learn(scenario.Participants[0], 301);
+            var hero = new BattleActorData
+            {
+                InstanceId = "A",
+                Identity = 0,
+                Equipment = new[]
+                {
+                    new BattleEquipmentDefinition(new BattleEquipmentData { Id = 82311, Slot = 0, SpecialEffect = special }),
+                    new BattleEquipmentDefinition(new BattleEquipmentData { Id = 80001, Slot = 1, SpecialEffect = 21 })
+                }
+            };
+            var enemy = new BattleActorData { InstanceId = "E", ExperienceReward = 101 };
+            var session = Session(scenario, new[] { Magic(301, -1000) }, new[] { hero, enemy });
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301)), Is.True);
+            Steps(session, 2);
+            Complete(session);
+            // 101 + 30 finishing EXP, then round 150.65 to 151 before the weapon.
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(expected));
+        }
+
+        [TestCase(false, 303)]
+        [TestCase(true, 333)]
+        public void CaptureOnFinalTickExcludesOnlyCapturedEnemiesFromFinishingExperience(bool sameTick, int expected)
+        {
+            var scenario = Scenario("PAL3A");
+            scenario.Participants.Add(Participant("Captured", BattleSide.Enemy, BattleSlot.Fire));
+            var rewards = new[]
+            {
+                new BattleActorData { InstanceId = "E", ExperienceReward = 101 },
+                new BattleActorData { InstanceId = "Captured", ExperienceReward = 202 }
+            };
+            var session = Session(scenario, Array.Empty<BattleAbilityData>(), rewards);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var actors = (System.Collections.IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(session);
+            var captured = (HashSet<string>)typeof(BattleSession).GetField("_spiritCapturedActors", flags).GetValue(session);
+            var changeHp = typeof(BattleSession).GetMethod("ChangeHp", flags);
+            void Kill(string id) => changeHp.Invoke(session, new object[] { actors[id], -500, actors["A"], 0L, "settlement", false, false, false });
+
+            session.Step();
+            Kill("E");
+            if (!sameTick)
+                session.Step();
+            captured.Add("Captured");
+            Kill("Captured");
+            Complete(session);
+            Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(expected));
+        }
+
         [Test]
         public void AttackTimingCapturesOrderedHitsIncludingSimultaneousAndBoundaryTicks()
         {
@@ -282,11 +337,76 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(cost.RandomState, Is.EqualTo(expected.State));
         }
 
+        [TestCase(2, BattleSlot.Fire, BattleState.AttackIncrease)]
+        [TestCase(3, BattleSlot.Wind, BattleState.LuckIncrease)]
+        [TestCase(4, BattleSlot.Thunder, BattleState.SpeedIncrease)]
+        [TestCase(5, BattleSlot.Earth, BattleState.DefenseIncrease)]
+        [TestCase(5, BattleSlot.Center, BattleState.DefenseIncrease)]
+        public void SceneElementGrantsOneRoundAfterStatusExpiry(int element, BattleSlot slot, BattleState expected)
+        {
+            BattleScenario scenario = Scenario("PAL3A");
+            scenario.SceneElement = element;
+            BattleParticipant actor = scenario.Participants[0];
+            actor.Slot = slot;
+            actor.Attributes[5] = 20;
+            actor.Statuses.Add(new BattleStatus { Id = (int)expected, Rounds = 1 });
+            BattleSession session = Session(scenario, Array.Empty<BattleAbilityData>());
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            UntilReady(session, "A");
+            Assert.That(Actor(session, "A").States.Single(state => state.State == expected).RemainingRounds, Is.EqualTo(1));
+            Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.StatusRemoved && entry.Detail == expected.ToString()), Is.True);
+            var replay = BattleReplay.Play(new BattleSetup(scenario), new Catalog(), session.Inputs, session.Tick, new ReadyRules(), session.Definitions);
+            Assert.That(Trace(replay), Is.EqualTo(Trace(session)));
+        }
+
+        [TestCase("PAL3", BattleSlot.Fire, BattleState.AttackDecrease, 0)]
+        [TestCase("PAL3A", BattleSlot.Wind, BattleState.AttackDecrease, 0)]
+        [TestCase("PAL3A", BattleSlot.Fire, BattleState.Invisible, 0)]
+        [TestCase("PAL3A", BattleSlot.Fire, BattleState.AttackDecrease, 1)]
+        [TestCase("PAL3A", BattleSlot.Center, BattleState.AttackIncrease, 2)]
+        public void SceneBonusRespectsExistingStatesAndFormation(string variant, BattleSlot slot, BattleState initial, int remaining)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.SceneElement = 2;
+            BattleParticipant actor = scenario.Participants[0];
+            actor.Slot = slot;
+            actor.Attributes[5] = 20;
+            actor.Statuses.Add(new BattleStatus { Id = (int)initial, Rounds = 3 });
+            BattleSession session = Session(scenario, Array.Empty<BattleAbilityData>());
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            UntilReady(session, "A");
+            Assert.That(Actor(session, "A").States.Where(state => state.State == BattleState.AttackIncrease)
+                .Sum(state => state.RemainingRounds), Is.EqualTo(remaining));
+            if (initial == BattleState.AttackDecrease)
+                Assert.That(session.HasActiveState("A", initial), Is.EqualTo(remaining == 0));
+        }
+
+        [TestCase("PAL3", BattleSlot.Water, 5)]
+        [TestCase("PAL3A", BattleSlot.Fire, 5)]
+        [TestCase("PAL3A", BattleSlot.Water, 11)]
+        [TestCase("PAL3A", BattleSlot.Center, 11)]
+        public void WaterAddsToEquipmentSpRateBeforeRounding(string variant, BattleSlot slot, int expected)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.SceneElement = 1;
+            BattleParticipant actor = scenario.Participants[0];
+            actor.Slot = slot;
+            actor.Attributes[5] = 20;
+            actor.Attributes[1] = 111;
+            actor.Vitals[1] = 0;
+            var equipment = new BattleEquipmentDefinition(new BattleEquipmentData { Id = 1, Slot = 4, RecoveryPerRound = new[] { 0, 5, 0 } });
+            var data = new BattleActorData { InstanceId = "A", Identity = 0, Equipment = new[] { equipment } };
+            BattleSession session = Session(scenario, Array.Empty<BattleAbilityData>(), new[] { data });
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            UntilReady(session, "A");
+            Assert.That(Actor(session, "A").Sp, Is.EqualTo(expected));
+        }
+
         [TestCase("PAL3", 1)]
         [TestCase("PAL3", 2)]
         [TestCase("PAL3A", 1)]
         [TestCase("PAL3A", 2)]
-        public void ClampedResourceReturnControlsCastingInterruption(string variant, int resource)
+        public void ClampedResourceReturnControlsCastingDelay(string variant, int resource)
         {
             BattleScenario scenario = Scenario(variant);
             scenario.Participants[1].Vitals[resource] = 0;
@@ -304,10 +424,66 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4100)), Is.True);
             Assert.That(session.Submit(new BattleCommand("E", BattleAction.Skill, "A", 301)), Is.True);
             Steps(session, 2);
-            Assert.That(Actor(session, "E").CurrentAction, variant == "PAL3A" && resource == 2
-                ? Is.EqualTo(BattleAction.Skill) : Is.Null);
+            Assert.That(Actor(session, "E").CurrentAction, Is.EqualTo(BattleAction.Skill));
+            Assert.That(Actor(session, "E").Gauge, Is.EqualTo(BattleSession.FullGauge));
+            Assert.That(Actor(session, "E").CastGauge, Is.EqualTo(variant == "PAL3A" && resource == 2 ? 140 : 0));
             BattleEvent change = session.Events.Single(entry => entry.Kind == BattleEventKind.ResourceChanged && entry.Target == "E" && entry.Resource == resource);
             Assert.That((change.RequestedDelta, change.ActualDelta), Is.EqualTo((-10, 0)));
+        }
+
+        [TestCase("PAL3", false)]
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3A", false)]
+        [TestCase("PAL3A", true)]
+        public void TechniqueOrItemRestartsChantThenTheSameSpellResolvesOnce(string variant, bool item)
+        {
+            BattleScenario scenario = Scenario(variant);
+            var attack = new BattleAbilityData
+            {
+                Id = item ? 6205 : 4100,
+                IsItem = item,
+                ItemType = item ? 2 : 0,
+                Range = BattleTargetRange.OpponentSingle,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, -10) }
+            };
+            if (item)
+                scenario.Items.Add(new BattleItem { Id = attack.Id, Count = 1 });
+            else
+                Learn(scenario.Participants[0], attack.Id);
+            Learn(scenario.Participants[1], 301, 1);
+            BattleSession session = Session(scenario, new[] { attack, Magic() }, bothSidesReady: true);
+            Assert.That(session.Submit(new BattleCommand("A", item ? BattleAction.Item : BattleAction.Skill, "E", attack.Id)), Is.True);
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Skill, "A", 301)), Is.True);
+            long action = Actor(session, "E").ActionId;
+            Steps(session, 1);
+            Assert.That(Actor(session, "E").CastGauge, Is.Positive);
+            Steps(session, 1);
+            BattleActorSnapshot caster = Actor(session, "E");
+            Assert.That((caster.ActionId, caster.Gauge, caster.CastGauge), Is.EqualTo((action, BattleSession.FullGauge, 0)));
+            Steps(session, 1);
+            Assert.That(Actor(session, "E").CastGauge, Is.Positive);
+            Steps(session, 180);
+            Assert.That(session.Events.Count(entry => entry.Kind == BattleEventKind.Hit && entry.ActionId == action), Is.EqualTo(1));
+            Assert.That(Actor(session, "E").Mp, Is.EqualTo(90));
+            var replay = BattleReplay.Play(new BattleSetup(scenario), new Catalog(), session.Inputs, session.Tick, new ReadyRules(true), session.Definitions);
+            Assert.That(Trace(replay), Is.EqualTo(Trace(session)));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void NonHpMagicInterruptsFleeWithFailureFeedback(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            Learn(scenario.Participants[1], 399);
+            BattleAbilityData drain = Magic(399);
+            drain.Attributes = new[] { new BattleAttributeEffect(2, BattleValueMode.Absolute, -20) };
+            BattleSession session = Session(scenario, new[] { drain }, bothSidesReady: true);
+            Assert.That(session.Submit("A", BattleAction.Flee), Is.True);
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Skill, "A", 399)), Is.True);
+            Steps(session, 12);
+            Assert.That(Actor(session, "A").Hp, Is.EqualTo(500));
+            Assert.That(Actor(session, "A").Mp, Is.LessThan(100));
+            Assert.That(session.FleeResult?.Success, Is.False);
         }
 
         [TestCase(BattleAttributeSource.BaseWithEquipment, 150)]

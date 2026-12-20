@@ -192,14 +192,12 @@ namespace Pal3.Game.GamePlay
                 if (_playerActorManager.LastKnownLayerIndex is { } previousLayer && previousLayer != layerIndex)
                     _progress.ClearFieldPoisonPosition(_playerActor.Id);
                 var poison = _progress.UpdateFieldPoisonPosition((PlayerActorId)_playerActor.Id, floor, deltaTime, position.ToGameBoxPosition());
-#if PAL3
                 if (poison.Lost > 0)
                 {
                     if (poison.FirstHit)
                         Pal3.Instance.PlayFieldHurtVoice(_playerActor.Id);
                     Pal3.Instance.ShowFieldDamage(_playerActorGameEntity, poison.Lost);
                 }
-#endif
                 if (poison.Acquired)
                     Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(_playerActor.Id)}中毒"));
             }
@@ -222,6 +220,18 @@ namespace Pal3.Game.GamePlay
                     _isTilePositionPendingNotify = false;
                     PlayerActorTilePositionChanged(layerIndex, tilePosition, !isPlayerInControl);
                 }
+                else
+                {
+                    // A trap's radius or height threshold may cross a tile.
+                    _sceneManager.GetCurrentScene()?.UpdateTrapContact(layerIndex, tilePosition, position, !isPlayerInControl);
+                }
+            }
+            else if (isPlayerInControl && _playerActorManager.LastKnownTilePosition is { } currentTile &&
+                _sceneManager.GetCurrentScene() is { HasTraps: true } trapScene)
+            {
+                // Control can return while standing on a trap. Recheck only
+                // the footprint, without replaying doors or other tile events.
+                trapScene.UpdateTrapContact(layerIndex, currentTile, position, movedByScript: false);
             }
 
             _playerActorManager.LastKnownLayerIndex = layerIndex;
@@ -246,7 +256,8 @@ namespace Pal3.Game.GamePlay
                     tilePosition.x,
                     tilePosition.y,
                     layerIndex,
-                    movedByScript));
+                    movedByScript,
+                    _playerActorGameEntity.Transform.Position));
         }
 
         private void MovementCanceled(InputAction.CallbackContext _)

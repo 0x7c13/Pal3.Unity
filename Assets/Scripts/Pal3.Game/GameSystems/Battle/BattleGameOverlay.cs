@@ -24,6 +24,9 @@ namespace Pal3.Game.GameSystems.Battle
         private const int DebugPresentationCanvasSortingOrder = 100;
         private const string GameOverImagePath = "basedata.cpk\\ui\\GameOver\\di.tga";
 
+        // Both games store the lettering in the bottom 600 rows of a padded 256 x 1024 texture.
+        private static readonly Rect GameOverUv = new(0, 0, 1, 600f / 1024);
+
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
         private bool _applicationPaused;
@@ -558,8 +561,7 @@ namespace Pal3.Game.GameSystems.Battle
                 if (_data?.Resources.Find(GameOverImagePath) != null)
                 {
                     texture = _view.View.GetTexture(GameOverImagePath);
-                    float width = viewport.height * 256f / 600f;
-                    targetRect = new Rect(viewport.center.x - width / 2f, viewport.y, width, viewport.height);
+                    targetRect = GameOverRect(viewport);
                 }
                 else
                 {
@@ -580,6 +582,7 @@ namespace Pal3.Game.GameSystems.Battle
             imageRect.offsetMin = Vector2.zero;
             imageRect.offsetMax = Vector2.zero;
 
+            _debugPresentationImage.uvRect = _manager.ShowingGameOver ? GameOverUv : new Rect(0, 0, 1, 1);
             _debugPresentationImage.texture = texture;
             _debugPresentationImage.enabled = texture != null;
             _debugPresentationCanvas.enabled = true;
@@ -710,13 +713,30 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDestroy() => Release();
 
+        private static Rect GameOverRect(Rect viewport)
+        {
+            Vector2 size = new Vector2(256, 600) * (viewport.height * .8f / 600);
+            return new Rect(viewport.center - size / 2, size);
+        }
+
+        private void DrawGameOverArt(Rect rect, float opacity)
+        {
+            if (Event.current.type != EventType.Repaint)
+                return;
+            BattleGui.Fill(rect, new Color(0, 0, 0, .55f * opacity));
+            if (_data.Resources.Find(GameOverImagePath) == null)
+                return;
+            Texture texture = _view.View.GetTexture(GameOverImagePath);
+            Color previous = GUI.color;
+            GUI.color = previous * new Color(1, 1, 1, opacity);
+            GUI.DrawTextureWithTexCoords(GameOverRect(rect), texture, GameOverUv);
+            GUI.color = previous;
+        }
+
         private void DrawGameOver(Rect rect, Event input, bool confirm)
         {
-            if (_data.Resources.Find(GameOverImagePath) != null)
-            {
-                float width = rect.height * 256 / 600;
-                GUI.DrawTexture(new Rect(rect.center.x - width / 2, rect.y, width, rect.height), _view.View.GetTexture(GameOverImagePath));
-            }
+            _view.View.DrawPrepared(rect);
+            DrawGameOverArt(rect, 1);
             var style = new GUIStyle(BattleGui.Label) { alignment = TextAnchor.MiddleCenter, fontSize = 21 };
             GUI.Label(new Rect(rect.x, rect.yMax - 62, rect.width, 40), "游戏结束   ·   返回标题", style);
             if (confirm)
@@ -976,7 +996,9 @@ namespace Pal3.Game.GameSystems.Battle
                     BattleGui.Fill(rect, new Color((color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f,
                         (color & 255) / 255f, battle.CoAttackScreenOpacity));
                 }
-                if (_manager.Results != null)
+                if (_manager.Results is { ScreenOpacity: > 0 } fade && battle.Result.GameOver)
+                    DrawGameOverArt(rect, fade.ScreenOpacity);
+                else if (_manager.Results != null)
                     _view.DrawResultOverlay(_manager.Results, rect, insets);
             }
             finally

@@ -109,7 +109,7 @@ namespace Pal3.Battle
                 BattleStageScheduler.TimeAt(SimulationTick), out BattleStageHandle handle, autoDelete: false))
             {
                 run.StageHandle = handle;
-                if (run.Kind == BattleAction.Item && !run.ItemConsumed)
+                if (run.Kind == BattleAction.Item && !run.Ability.IsEquipmentThrow && !run.ItemConsumed)
                 {
                     ConsumeItemAtStart(actor, run.Ability);
                     run.ItemConsumed = true;

@@ -89,6 +89,7 @@ namespace Pal3.BattleEditor
         {
             _hitControls.Clear();
             _paintedAbilityRevision = null;
+            _paintedProtectionFocus = default;
             _spriteHitRegions.Clear();
         }
 
@@ -189,6 +190,9 @@ namespace Pal3.BattleEditor
 
         internal bool SendPointer(BattleHudIntentKind phase, int pointerId, Vector2 viewportPoint, bool isTouch)
         {
+            // Mouse and touch edges can both precede the next repaint.
+            if (_presenter.Page == BattleHudPage.Protection && phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerUp)
+                Synchronize(_battle);
             if (ConsumeRetiredPointer(phase, pointerId))
                 return true;
             if (!_inputEnabled)
@@ -222,6 +226,12 @@ namespace Pal3.BattleEditor
                     _retiredPointers.Add(pointerId);
                 return false;
             }
+            if (phase == BattleHudIntentKind.PointerDown && WaitingForProtectionPaint)
+            {
+                _retiredPointers.Add(pointerId);
+                _repaint?.Invoke();
+                return true;
+            }
             if (phase == BattleHudIntentKind.PointerDown || phase == BattleHudIntentKind.PointerMove &&
                 (!_lastPointer.HasValue || (_lastPointer.Value - viewportPoint).sqrMagnitude > .01f))
             {
@@ -241,10 +251,17 @@ namespace Pal3.BattleEditor
                 _formationDragPosition = point - _formationGrabOffset;
             string id = slotsOnly ? FormationDropControl() : null;
             string actor = null;
-            if (WorldSelectionOpen)
+            // A portrait and the matching world actor share a draft selection.
+            // Even transparent panel padding must mask the scene behind it.
+            bool protectionPanel = _presenter.Page == BattleHudPage.Protection && CommandPanelViewport(ProtectionPanelBounds).Contains(viewportPoint);
+            if (protectionPanel)
+                id = HitControl(point, isTouch);
+            else if (WorldSelectionOpen)
             {
                 var actors = WorldSelectionActors();
-                actor = _preview.PickActor(viewportPoint, _viewport.Viewport, _battle.Actors.Select(value => value.Id));
+                bool mouseAttack = !isTouch && MouseCanConfirmAttack;
+                actor = _preview.PickActor(viewportPoint, _viewport.Viewport,
+                    mouseAttack ? actors.Select(target => target.Actor) : _battle.Actors.Select(value => value.Id));
                 if (actor == null && isTouch && _viewport.Viewport.Contains(viewportPoint))
                     actor = actors.Where(target => _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center) && Vector2.Distance(center, viewportPoint) <= 28)
                         .OrderBy(target =>
@@ -252,7 +269,9 @@ namespace Pal3.BattleEditor
                             _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center);
                             return Vector2.Distance(center, viewportPoint);
                         }).Select(target => target.Actor).FirstOrDefault();
-                // The original left click confirms the current target even without a body hit.
+                // Attack keeps its highlighted enemy when the mouse misses all selectable targets.
+                if (actor == null && mouseAttack && _viewport.Viewport.Contains(viewportPoint))
+                    actor = _presenter.Target;
                 // Reserve the opposite half for the touch-only Back gesture.
                 if (actor == null && isTouch && TouchCanConfirmFocusedOpponent && _viewport.SafeRect.Contains(viewportPoint) &&
                     viewportPoint.x < _viewport.SafeRect.center.x)
@@ -296,7 +315,7 @@ namespace Pal3.BattleEditor
                     _touchWorldPreview = null;
                     _touchWorldPointer = null;
                     _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
-                    if (_presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection)
+                    if (_presenter.Page == BattleHudPage.Targets)
                         Dispatch(new BattleHudIntent(BattleHudIntentKind.Back));
                     _retiredPointers.Add(pointerId);
                     return true;
@@ -312,7 +331,8 @@ namespace Pal3.BattleEditor
                 return false;
             if (isTouch && WorldSelectionOpen)
             {
-                bool worldControl = id != null && (id.StartsWith("target:", StringComparison.Ordinal) || id.StartsWith("protect:", StringComparison.Ordinal) || id.StartsWith("ai-actor:", StringComparison.Ordinal));
+                bool worldControl = !protectionPanel && id != null &&
+                    (id.StartsWith("target:", StringComparison.Ordinal) || id.StartsWith("protect:", StringComparison.Ordinal) || id.StartsWith("ai-actor:", StringComparison.Ordinal));
                 if (phase == BattleHudIntentKind.PointerDown)
                 {
                     if (_touchWorldPointer == pointerId)
@@ -429,6 +449,8 @@ namespace Pal3.BattleEditor
         private bool _touchPointer;
         private BattleHudDirection? _gamepadPointingDirection;
         private Vector2? _lastPointer;
+        private int? _pendingProtectionPaint;
+        private (string Actor, long? DeathTick) _paintedProtectionFocus;
         private string _touchTargetArmed;
         private string _pointerTarget;
         private bool _touchTargetConfirm;
@@ -606,14 +628,31 @@ namespace Pal3.BattleEditor
             return false;
         }
 
+        private bool WaitingForProtectionPaint => _presenter.Page == BattleHudPage.Protection &&
+            _pendingProtectionPaint == _presenter.MenuViewRevision;
+
         private bool Dispatch(BattleHudIntent intent, bool freshInput = true)
         {
             if (!_inputEnabled)
                 return false;
+            if (_presenter.Page == BattleHudPage.Protection && intent.Kind is BattleHudIntentKind.Confirm or BattleHudIntentKind.Primary)
+            {
+                // Refresh the draft before Handle can reset it without notifying the view.
+                Synchronize(_battle);
+                // FocusItems already omits a fallen companion. Do not transfer
+                // an implicit confirmation to the next portrait before repaint.
+                bool lostFocus = intent is { Kind: BattleHudIntentKind.Confirm, ControlId: null } &&
+                    _paintedProtectionFocus.Actor != null &&
+                    _battle.LastDeathTick(_paintedProtectionFocus.Actor) != _paintedProtectionFocus.DeathTick;
+                if (_presenter.Page != BattleHudPage.Protection || WaitingForProtectionPaint || lostFocus)
+                {
+                    _repaint?.Invoke();
+                    return true;
+                }
+            }
             if (intent.Kind == BattleHudIntentKind.Back)
                 CancelInput();
-            if (intent.Kind == BattleHudIntentKind.Navigate &&
-                _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection)
+            if (intent.Kind == BattleHudIntentKind.Navigate && _presenter.Page == BattleHudPage.Targets)
                 PublishFocusLayout();
             int before = _battle.RecordedInputCount;
             string message = _presenter.Message;
@@ -644,6 +683,9 @@ namespace Pal3.BattleEditor
                 return true;
             }
             bool accepted = _presenter.Handle(intent);
+            if (page != _presenter.Page || accepted && intent.Kind is BattleHudIntentKind.Navigate or
+                BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious)
+                _paintedProtectionFocus = default;
             // Wheel scrolling can hide the remembered row. Wrapping back to its
             // unchanged ID still needs to reveal it before the next confirmation.
             if (accepted && moveInList)

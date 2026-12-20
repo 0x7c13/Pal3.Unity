@@ -31,6 +31,31 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryDefeatKeepsPreBattleChargesButCommitsWheelUses()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            uint enemy = PrepareTitleBattleScene();
+            var manager = Get<BattleManager>();
+            var before = manager.Progress.Capture();
+            before.SpiritCharges = new[] { 3, 2, 1, 0, 0 };
+            before.SpiritWheelUseCount = 399;
+            manager.Progress.Restore(before);
+            Pal3.Instance.Execute(new CombatSetNoGameOverWhenLoseCommand());
+            var session = EnterTitleBattle(enemy);
+            var empty = new Model.BattleSpiritWheel();
+            typeof(Model.BattleSession).GetField("_spiritWheel", Members).SetValue(session, empty.Capture());
+            typeof(Model.BattleSession).GetField("_spiritWheelUseCount", Members).SetValue(session, 400);
+            Call(session, "End", Model.BattleSessionStatus.Completed, Model.BattleSide.Enemy, "story defeat");
+            Assert.That(session.Result.GameOver, Is.False);
+            Assert.That(session.Result.Pal3A.SpiritWheel.Charges, Is.All.Zero);
+            manager.SettleProgress();
+            var after = manager.Progress.Capture();
+            Assert.That(after.SpiritCharges, Is.EqualTo(new[] { 3, 2, 1, 0, 0 }));
+            Assert.That(after.SpiritWheelUseCount, Is.EqualTo(400));
+        }
+
         private sealed class TitleBattleScope : IDisposable
         {
             private readonly Action _restore;
@@ -206,6 +231,41 @@ namespace Pal3.Game.Tests
                 Assert.That(item.Key, Is.EqualTo((int)item.Value.Id));
                 Debug.Log($"Installed PAL3A combined attack Id={item.Value.Id}, SkillId={item.Value.SkillId}, Name={item.Value.Name}");
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentThrowVictorySettlesOneBagCopyAndKeepsTheEquippedWeapon()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            uint enemy = PrepareTitleBattleScene();
+            var inventory = Get<InventoryManager>();
+            var actors = Get<PlayerProgressManager>();
+            var manager = Get<BattleManager>();
+            int weapon = actors.GetEquipment(0, EquipmentSlot.Weapon);
+            const int sword = 82101;
+            Assert.That(weapon, Is.EqualTo(sword), "The equipped sword and its bag copy must have the same ID.");
+            int before = inventory.GetQuantity(sword);
+            Pal3.Instance.Execute(new InventoryAddItemCommand(sword, 1));
+
+            Model.BattleSession session = EnterTitleBattle(enemy);
+            WaitForPrimaryRepeatController(session);
+            WeakenTitleBattleEnemy(session);
+            Assert.That(TitleBattleItemCount(session.Inventory, sword), Is.EqualTo(before + 1));
+            var command = new Model.BattleCommand("party:0", Model.BattleAction.Item, "enemy:0", sword);
+            Assert.That(session.CanSubmit(command), Is.Null);
+            Assert.That(session.Submit(command), Is.True);
+            long throwId = session.Events.Last(entry => entry.Kind == Model.BattleEventKind.Command && entry.Source == "party:0").ActionId;
+            yield return DriveTitleBattleUntil(session, () => session.Result != null, "win by throwing a wooden sword");
+            Assert.That(session.Events.Any(entry => entry.Kind == Model.BattleEventKind.Death &&
+                entry.Target == "enemy:0" && entry.ActionId == throwId), Is.True);
+            Assert.That(session.Result.Winner, Is.EqualTo(Model.BattleSide.Ally));
+            Assert.That(TitleBattleItemCount(session.Result.Items, sword), Is.EqualTo(before));
+            Assert.That(inventory.GetQuantity(sword), Is.EqualTo(before + 1));
+            manager.SettleProgress();
+            manager.SettleProgress();
+            Assert.That(inventory.GetQuantity(sword), Is.EqualTo(before));
+            Assert.That(actors.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
         }
 
         [UnityTest, Category("LocalGameData")]

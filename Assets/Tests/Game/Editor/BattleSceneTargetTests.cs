@@ -15,6 +15,32 @@ namespace Pal3.Game.Tests
 
     public sealed class BattleSceneTargetTests
     {
+        [TestCase(false, false, 200)]
+        [TestCase(true, false, 0)]
+        [TestCase(false, true, 0)]
+        public void NormalEncounterSwapsAllSixSlotsBeforeBattleCapture(bool script, bool mustFail, int expectedDraws)
+        {
+            var context = new BattleContext
+            {
+                EnemyIds = new uint[] { 701, 702, 0, 0, 0, 0 },
+                IsScriptTriggeredBattle = script,
+                IsUnbeatable = mustFail
+            };
+            int draws = 0;
+            int Range(int start, int end)
+            {
+                Assert.That((start, end), Is.EqualTo((0, 6)));
+                // First swap puts 701 in the center. Remaining draws swap a slot with itself.
+                return draws++ == 1 ? 5 : 0;
+            }
+
+            BattleCoordinator.RandomizeEnemySlots(context, Range);
+            Assert.That(draws, Is.EqualTo(expectedDraws));
+            Assert.That(context.EnemyIds, Is.EqualTo(expectedDraws == 0
+                ? new uint[] { 701, 702, 0, 0, 0, 0 }
+                : new uint[] { 0, 702, 0, 0, 0, 701 }));
+        }
+
         [TestCase(ElementPosition.AllyCenter, ElementPosition.EnemyEarth)]
         [TestCase(ElementPosition.EnemyWind, ElementPosition.AllyCenter)]
         public void RandomOpponentUsesOccupiedSlotsOnTheOtherSide(ElementPosition from, ElementPosition to)

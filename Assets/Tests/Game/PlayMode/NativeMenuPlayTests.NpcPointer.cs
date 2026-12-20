@@ -38,6 +38,90 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator StationaryNpcReloadCorrectsOnlyTheLegacySpawn()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var scene = SceneStorageLoad("q03", "q03");
+#if PAL3
+            const int id = 30;
+#elif PAL3A
+            const int id = 13;
+#endif
+            var info = scene.GetActor(id).Info;
+            var old = new GameBoxVector3(info.GameBoxXPosition, info.GameBoxYPosition, info.GameBoxZPosition).ToUnityPosition();
+            var npc = scene.GetActorGameEntity(id);
+            var movement = npc.GetComponent<ActorMovementController>();
+            Vector3 grounded = movement.SpawnPosition;
+            Assert.That(grounded, Is.Not.EqualTo(old));
+            Assert.That(movement.RestoreSavedPosition(old + Vector3.up), Is.EqualTo(old + Vector3.up));
+            Assert.That(movement.RestoreSavedPosition(old + Vector3.forward), Is.EqualTo(old + Vector3.forward));
+
+            npc.Transform.Position = old;
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            var restored = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(id);
+            Assert.That(Vector3.Distance(restored.Transform.Position, grounded), Is.LessThan(.005f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StationaryNpcOnBlockedGroundKeepsItsFootingAndDialogue()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q03", "q03");
+#if PAL3
+            const int id = 30;
+            const int script = 1223;
+            var approach = new Vector2Int(88, 238);
+            CheckStationaryNpcGround(scene, id, -44.5f);
+            CheckStationaryNpcGround(scene, 29, 2.2f);
+#elif PAL3A
+            const int id = 13;
+            const int script = 4002;
+            var approach = new Vector2Int(127, 143);
+            CheckStationaryNpcGround(scene, id, -10.3f);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var npc = scene.GetActorGameEntity(id);
+            var map = scene.GetTilemap();
+            player.Transform.Position = map.GetWorldPosition(approach, 0);
+            yield return new WaitForFixedUpdate();
+            Vector3 toward = npc.Transform.Position - player.Transform.Position;
+            Assert.That(Mathf.Abs(toward.y), Is.LessThan(.05f));
+            toward.y = 0;
+            player.Transform.Forward = toward.normalized;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<ScriptManager>().CreateInteractionScriptWaiter(script), Is.Not.Null);
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StationaryInnkeepersUseTheFloorBehindTheirCounters()
+        {
+            yield return BootAndEnter();
+            CheckStationaryNpcGround(SceneStorageLoad("q05", "q05"), 57, 90.4f);
+            CheckStationaryNpcGround(SceneStorageLoad("q02", "qn11"), 11, -8f);
+            CheckStationaryNpcGround(SceneStorageLoad("q02", "qn11y"), 11, -8f);
+            // The raised floor and the lower slab overlap under this counter.
+            CheckStationaryNpcGround(SceneStorageLoad("q10", "n06"), 11, 5.8f);
+            CheckStationaryNpcGround(SceneStorageLoad("q10", "n06y"), 11, 5.8f);
+        }
+#endif
+
+        private static void CheckStationaryNpcGround(GameScene scene, int id, float gameBoxHeight)
+        {
+            var info = scene.GetActor(id).Info;
+            var npc = scene.GetActorGameEntity(id);
+            var expected = new GameBoxVector3(info.GameBoxXPosition, gameBoxHeight, info.GameBoxZPosition).ToUnityPosition();
+            var movement = npc.GetComponent<ActorMovementController>();
+            Assert.That(scene.GetTilemap().TryGetTile(expected, info.LayerIndex, out var tile), Is.True);
+            Assert.That(tile.HasGround(), Is.False);
+            Assert.That(Vector3.Distance(movement.SpawnPosition, expected), Is.LessThan(.005f), $"NPC {id}");
+            Assert.That(npc.Transform.Position, Is.EqualTo(movement.SpawnPosition));
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator CounterInteractionKeepsTheAuthoredPositionOnTheWallMargin()
         {

@@ -45,6 +45,8 @@ namespace Pal3.BattleEditor
             return separator < 0 ? string.Empty : value[(separator + 1)..];
         }
 
+        public static string EquipmentThrowDescription(int hpDelta) => $"耗1件，单体基础伤害{-hpDelta}";
+
         // Match the compact native strip without the larger Editor font metrics.
         public const int DescriptionFontSize = 14;
 

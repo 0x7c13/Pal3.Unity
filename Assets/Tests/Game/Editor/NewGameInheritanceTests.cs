@@ -12,13 +12,15 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
+    using GameSystems.Inventory;
     using GameSystems.Special;
     using NUnit.Framework;
     using State;
 
     public sealed class NewGameInheritanceTests
     {
-        private static byte[] OriginalArchive(int headerMoney = 12345, int bagMoney = 9)
+        private static byte[] OriginalArchive(int headerMoney = 12345, int bagMoney = 9, int firstCount = 2, int lastCount = 1)
         {
             const int players = 0xE0 + 0x1E4;
             const int bag = players + 0x1F91;
@@ -38,11 +40,11 @@ namespace Pal3.Game.Tests
             BinaryPrimitives.WriteInt64LittleEndian(bytes.AsSpan(0x48), BitConverter.DoubleToInt64Bits(123456.75));
             I32(bag, 3);
             I32(bag + 4, 82101);
-            I32(bag + 8, 2);
+            I32(bag + 8, firstCount);
             I32(bag + 16, 82101);
             I32(bag + 20, 3);
             I32(bag + 28, 6601);
-            I32(bag + 32, 1);
+            I32(bag + 32, lastCount);
             I32(bag + 40, bagMoney);
             I32(bag + 44, 2);
             I32(bag + 48, 7412);
@@ -73,6 +75,16 @@ namespace Pal3.Game.Tests
             Assert.That(data.Titles.GoldenStatue, Is.EqualTo(0x10));
         }
 
+        [TestCase(97)]
+        [TestCase(int.MaxValue)]
+        public void NativePartialCapsOnlyDuplicateRowsWithoutOverflow(int firstCount)
+        {
+            byte[] bytes = OriginalArchive(firstCount: firstCount, lastCount: 100);
+            NewGameInheritance data = OriginalSaveImporter.ReadCompletionInheritance(bytes);
+            Assert.That(data.Items[82101], Is.EqualTo(99));
+            Assert.That(data.Items[6601], Is.EqualTo(100));
+        }
+
         [Test]
         public void PartialRejectsTruncationForeignHeadersInvalidTimeAndUnusableMoneyWithoutPublishing()
         {
@@ -88,19 +100,32 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void NativeFilterKeepsOnlyTitlePlotItemsAndAllowedEquipmentWithOriginalQuantities()
+        public void NativeFilterKeepsSuppliesTitleItemsAndTheStaffCard()
         {
             int[] excluded = { 6119, 8152, 6120, 8153, 6121, 8154, 6122, 8155, 6123, 8156,
-                6427, 6124, 8157, 6646, 8158, 6409, 6410, 6411, 6412, 6413, 8159 };
-            var items = excluded.ToDictionary(id => id, _ => 7);
-            foreach (int id in Enumerable.Range(6601, 38).Concat(new[] { 82101, 80001, 83002, 6201, 6205, 6639, 6301 }))
-                items[id] = 4;
-            var data = new NewGameInheritance { Items = items };
-            ItemType Type(int id) => id is >= 6601 and <= 6639 ? ItemType.Plot : id == 6301
-                ? ItemType.Blueprint : id is 6201 or 6205 ? ItemType.Healing : ItemType.Weapon;
-            Dictionary<int, int> filtered = data.FilterItems(Type);
-            Assert.That(filtered.Keys, Is.EquivalentTo(Enumerable.Range(6601, 38).Concat(new[] { 82101, 80001, 83002 })));
+                6427, 6124, 8157, 6646, 8158, 6409, 6410, 6411, 6412, 6413 };
+            var types = excluded.ToDictionary(id => id, _ => ItemType.Throwable);
+            foreach (int id in Enumerable.Range(6600, 40))
+                types[id] = ItemType.Plot;
+            foreach (ItemType type in Enum.GetValues(typeof(ItemType)))
+                types[100 + (int)type] = type;
+            types[8159] = ItemType.Wearable;
+            var data = new NewGameInheritance { Items = types.Keys.ToDictionary(id => id, _ => 4) };
+            Dictionary<int, int> filtered = data.FilterItems(id => types[id]);
+            Assert.That(filtered.Keys, Is.EquivalentTo(Enumerable.Range(6601, 38).Concat(new[] { 101, 102, 103, 104, 105, 112, 113, 8159 })));
             Assert.That(filtered.Values, Is.All.EqualTo(4));
+        }
+
+        [Test]
+        public void CompletionAddsToStarterStacksWithoutOverflowAndReplacesMoney()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>());
+            inventory.RestoreInventory(200, new Dictionary<int, int> { [6201] = 3, [6205] = 3 });
+            inventory.ApplyInheritance(0, new Dictionary<int, int> { [6201] = int.MaxValue, [6301] = 100 });
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
+            Assert.That(inventory.GetQuantity(6205), Is.EqualTo(3));
+            Assert.That(inventory.GetQuantity(6301), Is.EqualTo(100));
+            Assert.That(inventory.GetTotalMoney(), Is.Zero);
         }
 
         [Test]

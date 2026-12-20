@@ -37,10 +37,14 @@ namespace Pal3.Battle
                 Actor actor = ActorAtNativeIndex(command.ActorIdentity);
                 if (actor?.Definition?.Identity != command.ActorIdentity || actor.Initial.Side != BattleSide.Ally)
                     continue;
+                // A v2 save stores all inventory actions as 0x106. Resolve the
+                // native subtype before applying repeat targeting and form rules.
+                bool equipment = command.Kind == 0x106 && Definitions.Variant == "PAL3A" &&
+                    Definitions.Items.TryGetValue(command.AbilityId, out BattleAbilityDefinition item) && item.IsEquipmentThrow;
                 _aiLastCommands[command.ActorIdentity] = new BattleAiCommand
                 {
                     Source = command.ActorIdentity,
-                    Kind = command.Kind,
+                    Kind = equipment ? 0x10f : command.Kind,
                     AbilityId = command.AbilityId,
                     Target = -1,
                 };
@@ -66,7 +70,7 @@ namespace Pal3.Battle
             {
                 ActorIdentity = entry.Key,
                 Kind = entry.Value.Kind,
-                AbilityId = entry.Value.Kind is 0x104 or 0x105 or 0x106 ? entry.Value.AbilityId : 0,
+                AbilityId = entry.Value.Kind is 0x104 or 0x105 or 0x106 or 0x10f ? entry.Value.AbilityId : 0,
             })
             .Where(command => command.IsValid())
             .ToArray();
@@ -166,7 +170,7 @@ namespace Pal3.Battle
         public bool RequestAiRepeat(string actorId)
         {
             EnsureOutsideProgressCallback();
-            if (!CanRequestAiInput(actorId, out Actor actor))
+            if (!CanRequestAiInput(actorId, out Actor actor) || !CanRepeatInCurrentForm(actor))
                 return false;
             // PAL3A checks Pengxu and then Nangong before repeating for the active controller.
             if (Definitions.Variant == "PAL3A" && (!CanRepeatWithTransformedRole(2, actorId) || !CanRepeatWithTransformedRole(0, actorId)))
@@ -211,11 +215,17 @@ namespace Pal3.Battle
             return true;
         }
 
+        // Neither beast has an attack-item animation. Disable only its own
+        // repeat button and preserve the throw until the human form returns.
+        private bool CanRepeatInCurrentForm(Actor actor) =>
+            !IsPal3ATransformed(actor.Initial.InstanceId) ||
+            !_aiLastCommands.TryGetValue(NativeActorIndex(actor), out BattleAiCommand command) || command.Kind != 0x10f;
+
         public bool CanRequestAiRepeat(string actorId) =>
             Definitions != null && actorId != null && WaitingActor == actorId && _byId.TryGetValue(actorId, out Actor actor) &&
             Status == BattleSessionStatus.Running && !_resolvingOutcome && ActiveFormationController == null &&
             actor.Initial.Side == BattleSide.Ally && actor.Alive && !actor.Escaped && actor.Ready && actor.Run == null &&
-            ActionBodyIdle(actor) && !IsUncontrollable(actor);
+            ActionBodyIdle(actor) && !IsUncontrollable(actor) && CanRepeatInCurrentForm(actor);
 
         private bool CanRequestAiInput(string actorId, out Actor actor, bool allowActivePanel = false)
         {
@@ -321,7 +331,7 @@ namespace Pal3.Battle
                 role.WorstBadState = firstAlive ? worst : 0;
                 role.Skills = actor.AiSkills ??= CaptureAiSkills(actor);
             }
-            _ai.Items = _aiItems ??= _inventoryOrder.Where(Definitions.Items.ContainsKey).Select(id =>
+            _ai.Items = _aiItems ??= _inventoryOrder.Where(id => Definitions.Items.TryGetValue(id, out BattleAbilityDefinition item) && !item.IsEquipmentThrow).Select(id =>
                 CaptureAiSkill(Definitions.Items[id], null, _inventory[id])).ToArray();
         }
 
@@ -494,7 +504,7 @@ namespace Pal3.Battle
             {
                 BattleAction.Attack => 0x103,
                 BattleAction.Skill => Ability(command)?.IsMagic == true ? 0x105 : 0x104,
-                BattleAction.Item => 0x106,
+                BattleAction.Item => Ability(command)?.IsEquipmentThrow == true ? 0x10f : 0x106,
                 BattleAction.Defend => 0x109,
                 BattleAction.Flee => 0x10b,
                 _ => 0
@@ -705,10 +715,10 @@ namespace Pal3.Battle
 
             public override bool CanRepeat(int source, BattleAiCommand command)
             {
-                if (command.Kind == 0x10f || !TryCommand(command, out BattleCommand translated))
+                if (!TryCommand(command, out BattleCommand translated))
                     return false;
                 string denial = _session.ValidateAbility(_session.ActorAtNativeIndex(source), translated, _session.Ability(translated),
-                    out bool forbiddenByField);
+                    out bool forbiddenByField, repeatingThrow: command.Kind == 0x10f);
                 if (forbiddenByField)
                     _session._aiLastCommands.Remove(source);
                 return denial == null;
@@ -742,7 +752,7 @@ namespace Pal3.Battle
                 if (!command.MultipleTargets)
                     return;
                 Actor anchor = _session.ActorAtNativeIndex(command.Target);
-                IEnumerable<Actor> targets = command.Kind is 0x104 or 0x105 or 0x106
+                IEnumerable<Actor> targets = command.Kind is 0x104 or 0x105 or 0x106 or 0x10f
                     ? _session.FightSkillRange(source, range)
                     : _session._actors.Where(actor => actor.Initial.Side == anchor?.Initial.Side &&
                         actor.Alive && !actor.Escaped && !_session.IsFleeing(actor));
@@ -766,7 +776,7 @@ namespace Pal3.Battle
                 _session._aiRepeating = command;
                 try
                 {
-                    return _session.SubmitAiCommand(translated, command.Kind is 0x104 or 0x105 or 0x106);
+                    return _session.SubmitAiCommand(translated, command.Kind is 0x104 or 0x105 or 0x106 or 0x10f);
                 }
                 finally
                 {
@@ -778,12 +788,12 @@ namespace Pal3.Battle
             {
                 translated = default;
                 Actor source = _session.ActorAtNativeIndex(command.Source);
-                if (source == null || command.Kind is not (0x103 or 0x104 or 0x105 or 0x106 or 0x109 or 0x10b))
+                if (source == null || command.Kind is not (0x103 or 0x104 or 0x105 or 0x106 or 0x10f or 0x109 or 0x10b))
                     return false;
                 BattleAction action = command.Kind switch
                 {
                     0x103 => BattleAction.Attack,
-                    0x106 => BattleAction.Item,
+                    0x106 or 0x10f => BattleAction.Item,
                     0x109 => BattleAction.Defend,
                     0x10b => BattleAction.Flee,
                     _ => BattleAction.Skill
@@ -791,6 +801,8 @@ namespace Pal3.Battle
                 Actor target = _session.ActorAtNativeIndex(command.Target);
                 int abilityId = action is BattleAction.Skill or BattleAction.Item ? command.AbilityId : 0;
                 translated = new BattleCommand(source.Initial.InstanceId, action, target?.Initial.InstanceId, abilityId);
+                if (action == BattleAction.Item && _session.Ability(translated)?.IsEquipmentThrow != (command.Kind == 0x10f))
+                    return false;
                 if (command.MultipleTargets && target == null &&
                     (action == BattleAction.Attack || _session.GetActionTargetRange(translated) is BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn))
                 {

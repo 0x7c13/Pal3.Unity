@@ -10,6 +10,7 @@ namespace Pal3.BattleEditor.Tests
     using System.Collections.Generic;
     using System.Linq;
     using Battle;
+    using Battle.Presentation;
     using Core.Contract.Constants;
     using Core.DataReader.Dat;
     using NUnit.Framework;
@@ -256,6 +257,104 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "A").Position, Is.EqualTo(Actor(session, "A").Home));
             Assert.That(Actor(session, "A").Sp, Is.EqualTo(remainingSp));
         }
+
+#if PAL3A
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void EquipmentThrowStopsTheFlightSoundAtImpactOrCancellation(bool cancel, bool delayBody)
+        {
+            const int id = 82101;
+            BattleScenario scenario = Scenario();
+            scenario.Items.Add(new BattleItem { Id = id, Count = 1 });
+            BattleSession session = Create(scenario, out _, out BattleAnimationCatalog catalog);
+            BattlePreview preview = _previews.Single();
+            var starts = new List<string>();
+            var stops = new List<string>();
+            preview.Effects.MovementSoundRequested += (key, sound, _) =>
+            {
+                if (sound == "wd055")
+                    starts.Add(key);
+            };
+            preview.Effects.MovementSoundStopped += stops.Add;
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", id)), Is.True);
+            if (delayBody)
+            {
+                // Hold the actor for longer than the complete throw, then check
+                // the wind-up still precedes flight and impact.
+                session.SetEffectActorControlled("A", true);
+                Steps(session, 80);
+                session.SetEffectActorControlled("A", false);
+                Steps(session, 35);
+                Assert.That(starts, Is.Empty);
+                Assert.That(session.Inventory.Single().Count, Is.EqualTo(1));
+                Assert.That(Actor(session, "E").Hp, Is.EqualTo(1000));
+            }
+            for (int step = 0; step < 200 && session.ThrownWeapons.Count == 0; step++)
+                Steps(session, 1);
+            preview.ApplyBattle(session, catalog);
+            Assert.That(session.ThrownWeapons.Single().ThrownItemId, Is.EqualTo(id));
+            Assert.That(session.ThrownWeapons.Single().PresentationTick, Is.Positive);
+            Transform model = preview.View.Root.transform.Find("Thrown equipment A");
+            Assert.That(model, Is.Not.Null);
+            Assert.That(model.GetComponentsInChildren<MeshFilter>().Any(mesh =>
+                mesh.sharedMesh != null && mesh.GetComponent<Renderer>().enabled), Is.True);
+            Assert.That(starts.Count, Is.EqualTo(1));
+            Assert.That(stops, Is.Empty);
+            if (cancel)
+                Assert.That(session.CancelAction("A"), Is.True);
+            Steps(session, 50);
+            preview.ApplyBattle(session, catalog);
+            Assert.That(session.ThrownWeapons, Is.Empty);
+            Assert.That(model == null, Is.True, "The preview must release the thrown model.");
+            Assert.That(stops, Is.EqualTo(starts));
+            Assert.That(session.Inventory.Count, Is.EqualTo(cancel ? 1 : 0));
+            Assert.That(Actor(session, "E").Hp, Is.EqualTo(cancel ? 1000 : 970));
+        }
+
+        [TestCase(82101, 30, false)]
+        [TestCase(80001, 10, false)]
+        [TestCase(82101, 0, true)]
+        public void EquipmentThrowRendersBagModelThenConsumesEvenIfTargetMoved(int id, int damage, bool move)
+        {
+            BattleScenario scenario = Scenario();
+            scenario.Items.Add(new BattleItem { Id = id, Count = 1 });
+            BattleSession session = Create(scenario, out _, out BattleAnimationCatalog catalog);
+            var menu = new BattleHudPresenter();
+            menu.Synchronize(session);
+            menu.Open(BattleHudPage.Items);
+            menu.SetCategory(1);
+            Assert.That(menu.Abilities().Single().Definition.Id, Is.EqualTo(id));
+            Assert.That(menu.ChooseAbility(id), Is.True);
+            Assert.That(menu.Page, Is.EqualTo(BattleHudPage.Targets));
+            menu.Back();
+            Assert.That(menu.Page, Is.EqualTo(BattleHudPage.Items));
+            Assert.That(session.Inventory.Single().Count, Is.EqualTo(1));
+            int weapon = session.CaptureParticipant("A").Equipment[0];
+            Assert.That(menu.ChooseAbility(id), Is.True);
+            Assert.That(menu.SelectTarget("E"), Is.True, menu.Message);
+            bool launched = false;
+            for (int step = 0; step < 300 && session.Inventory.Count != 0; step++)
+            {
+                Steps(session, 1);
+                if (session.ThrownWeapons.Count == 0)
+                    continue;
+                Assert.That(session.ThrownWeapons.Single().ThrownItemId, Is.EqualTo(id));
+                Assert.That(session.Inventory.Single().Count, Is.EqualTo(1));
+                _previews.Single().ApplyBattle(session, catalog);
+                if (move)
+                    session.SetEffectActorPosition("E", Actor(session, "A").Home);
+                launched = true;
+            }
+            Assert.That(launched, Is.True);
+            Assert.That(session.ThrownWeapons, Is.Empty);
+            Assert.That(session.Inventory, Is.Empty);
+            Assert.That(Actor(session, "E").Hp, Is.EqualTo(1000 - damage));
+            Assert.That(session.CaptureParticipant("A").Equipment[0], Is.EqualTo(weapon));
+            _previews.Single().ApplyBattle(session, catalog);
+            Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.Miss && entry.Source == "A"), Is.EqualTo(move));
+        }
+#endif
 
         [Test]
         public void RealMedicineConsumesOneAtStartAndHealsExactlyItsOriginalAbsoluteValue()
