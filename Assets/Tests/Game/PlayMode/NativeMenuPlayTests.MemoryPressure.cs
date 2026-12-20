@@ -123,21 +123,26 @@ namespace Pal3.Game.Tests
             using var scope = new RoomCacheScope();
             var first = SceneStorageLoad("q01", street);
             var model = (PolyModelRenderer)Field(first, "_sceneModel");
-            var meshes = model.GetComponentsInChildren<UnityEngine.MeshFilter>().Select(m => m.sharedMesh).ToArray();
-            Assert.That(meshes, Is.Not.Empty);
+            var filters = model.GetComponentsInChildren<UnityEngine.MeshFilter>();
+            Assert.That(filters, Is.Not.Empty);
             Assert.That(Field(model, "_waterAnimation"), Is.Not.Null);
             SceneStorageLoad("q01", room);
             Assert.That(model.gameObject.activeSelf, Is.False);
             Assert.That(Field(model, "_waterAnimation"), Is.Null);
             yield return null;
             Assert.That(first == null, Is.True);
+            // Detail packs can replace meshes for the lifetime of the active street.
+            // Compare the retained originals at the same point in both room visits.
+            var meshes = filters.Select(m => m.sharedMesh).ToArray();
+            Assert.That(meshes.All(mesh => mesh != null), Is.True);
             var returned = SceneStorageLoad("q01", street);
             Assert.That(Field(returned, "_sceneModel"), Is.SameAs(model));
             Assert.That(model.gameObject.activeInHierarchy, Is.True);
-            Assert.That(model.GetComponentsInChildren<UnityEngine.MeshFilter>().Select(m => m.sharedMesh), Is.EqualTo(meshes));
+            Assert.That(model.GetComponentsInChildren<UnityEngine.MeshFilter>(), Is.EqualTo(filters));
             Assert.That(Field(model, "_waterAnimation"), Is.Not.Null);
 
             SceneStorageLoad("q01", room);
+            Assert.That(filters.Select(m => m.sharedMesh), Is.EqualTo(meshes));
             Call(Pal3.Instance, "OnLowMemory");
             yield return null;
             Assert.That(model == null, Is.True);
@@ -238,6 +243,16 @@ namespace Pal3.Game.Tests
             Assert.That(blended.Count, Is.Zero);
         }
 
+        private static MobileResourcePolicy CreateSlowUploadPolicy()
+        {
+            var policy = new MobileResourcePolicy(3072);
+            policy.BeginLoad(0);
+            policy.EndLoad(500, 1);
+            policy.Sample(2);
+            Assert.That(policy.BudgetBytes, Is.EqualTo(32L * 1024 * 1024));
+            return policy;
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator FailedSceneLoadReleasesTemporaryTextureBudget()
         {
@@ -246,10 +261,7 @@ namespace Pal3.Game.Tests
             var cache = (TextureCache)Field(resources, "_textureCache");
             var policyField = typeof(GameResourceProvider).GetField("_uploadPolicy", Members);
             object previous = policyField.GetValue(resources);
-            var policy = new MobileResourcePolicy(3072);
-            policy.BeginLoad(0);
-            policy.EndLoad(500, 1);
-            policy.Sample(2);
+            var policy = CreateSlowUploadPolicy();
             const string key = "temporary-test|world";
             using var probe = new ScenePostLoadProbe();
             try
@@ -273,6 +285,81 @@ namespace Pal3.Game.Tests
                 cache.DisposeWhere(path => path == key);
                 cache.TrimUnused();
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureOutdoorVariantsRetireOnlyThePreviousDirectory() =>
+            CheckOutdoorVariants(retainTextures: false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureOutdoorVariantsRetireTexturesWithinMobileBudget() =>
+            CheckOutdoorVariants(retainTextures: true);
+
+        private static IEnumerator CheckOutdoorVariants(bool retainTextures)
+        {
+            yield return BootAndEnter();
+#if PAL3
+            const string city = "q01";
+            const string first = "b";
+            const string second = "d";
+            const string interior = "1n01";
+#elif PAL3A
+            const string city = "q02";
+            const string first = "h";
+            const string second = "hh";
+            const string interior = "hn01";
+#endif
+            var resources = Get<GameResourceProvider>();
+            var files = (IDictionary)Field(resources, "_gameResourceFileCache");
+            var cache = (TextureCache)Field(resources, "_textureCache");
+            var textures = (IDictionary)Field(cache, "_textureCache");
+            var policyField = typeof(GameResourceProvider).GetField("_uploadPolicy", Members);
+            object previous = policyField.GetValue(resources);
+            try
+            {
+                var policy = retainTextures ? CreateSlowUploadPolicy() : new MobileResourcePolicy(0);
+                policyField.SetValue(resources, policy);
+                var info = SceneStorageLoad(city, first).GetSceneInfo();
+                var prefix = FileConstants.GetGameObjectModelFileVirtualPath(info, string.Empty);
+                bool FromFirst(string key) => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+                bool HasModel() => ((IDictionary)files[typeof(PolFile)]).Keys.Cast<string>().Any(FromFirst);
+                bool HasTextures() => textures.Keys.Cast<string>().Any(key => FromFirst(key) && key.EndsWith("|world", StringComparison.Ordinal));
+
+                void AssertStreetActive()
+                {
+                    cache.TrimUnused();
+                    Assert.IsTrue(HasModel());
+                    Assert.IsTrue(HasTextures());
+                }
+
+                void ExitToOtherStreet()
+                {
+                    SceneStorageLoad(city, second);
+                    Assert.IsFalse(HasModel());
+                    // TryGet would pin retired entries again. Observe them before and after trimming.
+                    Assert.That(HasTextures(), Is.EqualTo(retainTextures));
+                    cache.TrimUnused();
+                    Assert.IsFalse(HasTextures());
+                }
+
+                AssertStreetActive();
+#if PAL3
+                SceneStorageLoad(city, "ba");
+                AssertStreetActive();
+#endif
+                ExitToOtherStreet();
+                SceneStorageLoad(city, first);
+                AssertStreetActive();
+                SceneStorageLoad(city, interior);
+                AssertStreetActive();
+                ExitToOtherStreet();
+            }
+            finally
+            {
+                policyField.SetValue(resources, previous);
+                cache.TrimUnused();
+            }
+            yield return null;
         }
 
         [UnityTest, Category("LocalGameData")]

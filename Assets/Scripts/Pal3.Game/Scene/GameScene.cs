@@ -135,6 +135,7 @@ namespace Pal3.Game.Scene
             CancelNativePaperweightSelection();
             CanInitializeNativeObjectOwnership = false;
 #endif
+            DetachScenePacks();
             SetLightingActive(false);
             if (_lightingSettings != null)
                 _lightingSettings.OnGameSettingsChanged -= OnLightingSettingsChanged;
@@ -268,6 +269,7 @@ namespace Pal3.Game.Scene
             SetupNavMesh();
             if (_usesToonRendering)
             {
+                AttachScenePacks();
                 SetupEnvironmentLighting(address);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
@@ -510,6 +512,8 @@ namespace Pal3.Game.Scene
 
         internal void PrepareRoomTransition(ScnSceneInfo next)
         {
+            // Release renderer overrides before the original model can be reused.
+            DetachScenePacks();
             _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
                 _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
         }
@@ -650,6 +654,10 @@ namespace Pal3.Game.Scene
 
         private void OnLightingSettingsChanged(string propertyName)
         {
+            if (propertyName == nameof(GameSettings.ToonSceneDetails))
+            {
+                ShowDetails(_lightingSettings.ToonSceneDetails);
+            }
             _lightingDirty = true;
             _nextFireUpdate = 0f;
         }

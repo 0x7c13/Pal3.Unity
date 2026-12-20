@@ -182,6 +182,11 @@ namespace Pal3.Game.Data
                 new TextureProvider(_fileSystem, _textureLoaderFactory, _textureFactory, relativeDirectoryPath, usage: usage, textureOverride: textureOverride);
         }
 
+        // Keep the content identity with the parsed resource, without retaining its raw bytes.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, string> SceneDigests = new();
+
+        internal static string SceneDigest(object file) => SceneDigests.TryGetValue(file, out var digest) ? digest : null;
+
         public T GetGameResourceFile<T>(string fileVirtualPath, bool useCache = true, byte[] data = null)
         {
             fileVirtualPath = fileVirtualPath.ToLower();
@@ -193,8 +198,12 @@ namespace Pal3.Game.Data
                 return (T)_gameResourceFileCache[typeof(T)][fileVirtualPath];
             }
 
-            T file = ServiceLocator.Instance.Get<IFileReader<T>>().Read(
-                data ?? _fileSystem.ReadAllBytes(fileVirtualPath), _codepage);
+            data ??= _fileSystem.ReadAllBytes(fileVirtualPath);
+            T file = ServiceLocator.Instance.Get<IFileReader<T>>().Read(data, _codepage);
+            if (file is ScnFile or NavFile or PolFile && Scene.Details.ScenePack.Catalog.HasCapabilities)
+            {
+                SceneDigests.Add(file, Hash128.Compute(data).ToString());
+            }
 
             if (useCache)
             {
@@ -792,7 +801,7 @@ namespace Pal3.Game.Data
                 _uploadPolicy.Sample(Time.realtimeSinceStartupAsDouble);
         }
 
-        private ScnSceneInfo? _currentSceneInfo;
+        private ScnSceneInfo? _resourceScene;
         private AsyncOperation _unload;
 
         public void Execute(ScenePreLoadingNotification notification)
@@ -800,8 +809,8 @@ namespace Pal3.Game.Data
             if (_uploadPolicy != null && _textureFactory is UnityTextureFactory factory)
                 _uploadPolicy.BeginLoad(factory.UploadCount);
             ScnSceneInfo next = notification.NewSceneInfo;
-            ScnSceneInfo? previous = _currentSceneInfo;
-            _currentSceneInfo = next;
+            ScnSceneInfo? previous = _resourceScene;
+            _resourceScene = next;
             if (previous is not { } outgoing)
                 return;
 
@@ -809,7 +818,13 @@ namespace Pal3.Game.Data
             {
                 DisposeTemporaryInMemoryGameResources();
             }
-            else if (outgoing.SceneType == SceneType.Maze &&
+            else if (outgoing.SceneType == SceneType.OutDoor && next.SceneType == SceneType.InDoor)
+            {
+                // Retain the street through connected rooms. A different exit still needs
+                // to retire this directory, even if the last room used a different model.
+                _resourceScene = outgoing;
+            }
+            else if (outgoing.SceneType is SceneType.Maze or SceneType.OutDoor &&
                      !string.Equals(next.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
             {
                 // The old scene is detached. Rooms sharing a model can keep reusing its resources.

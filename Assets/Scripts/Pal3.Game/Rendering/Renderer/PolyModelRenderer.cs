@@ -37,6 +37,9 @@ namespace Pal3.Game.Rendering.Renderer
         private ITextureResourceProvider _textureProvider;
         private ITextureFactory _textureFactory;
         private IMaterialManager _materialManager;
+
+        internal IReadOnlyDictionary<string, ITexture2D> SourceTextures => _textureCache;
+
         private Dictionary<string, ITexture2D> _textureCache;
         private ITexture2D _whiteTexture;
         private readonly List<StaticMeshRenderer> _meshRenderers = new();

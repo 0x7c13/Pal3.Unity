@@ -32,6 +32,9 @@ CBUFFER_START(UnityPerMaterial)
     #if defined(PAL3_TOON_WATER)
         float _Alpha;
     #endif
+    #if defined(PAL3_TOON_MATERIAL_FIELDS)
+        PAL3_TOON_MATERIAL_FIELDS
+    #endif
 CBUFFER_END
 
 struct ToonAttributes

@@ -170,6 +170,80 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ScenePackLodKeepsStableNestedDistanceBands()
+        {
+            var full = SceneLod.Read(new JArray());
+            var coarse = new SceneLod((12, .5f));
+            var fine = SceneLod.Read(JArray.Parse("[{'end':12,'keep':0.5},{'end':32,'keep':0.25}]"));
+            var seen = new System.Collections.Generic.HashSet<int>();
+            for (int i = -64; i < 64; i++)
+            {
+                var root = new UnityEngine.Vector3(i, 0, i * .125f);
+                int end = fine.EndAt(root);
+                seen.Add(end);
+                Assert.AreEqual(0, full.EndAt(root));
+                Assert.AreEqual(end, fine.EndAt(root + UnityEngine.Vector3.up));
+                Assert.AreEqual(end == 12 ? 12 : 0, coarse.EndAt(root));
+            }
+            CollectionAssert.AreEquivalent(new[] { 0, 12, 32 }, seen);
+            Assert.Throws<InvalidDataException>(() => new SceneLod((12, .5f), (12, .25f)));
+            Assert.Throws<InvalidDataException>(() => new SceneLod((12, .5f), (32, .75f)));
+            Assert.Throws<InvalidDataException>(() => new SceneLod((12, float.NaN)));
+        }
+
+        [UnityTest]
+        public IEnumerator ScenePackRetiresResourcesBeforeFirstActivation()
+        {
+            var root = new UnityEngine.GameObject("Staged details");
+            root.SetActive(false);
+            var layer = root.AddComponent<SceneDetailLayer>();
+            var mesh = layer.Own(new UnityEngine.Mesh());
+            layer.Retire();
+            yield return null;
+            Assert.IsTrue(root == null);
+            Assert.IsTrue(mesh == null);
+        }
+
+        [UnityTest]
+        public IEnumerator ScenePackPressureReleasesDisabledDetailsButKeepsBattleSuspension()
+        {
+            var root = new UnityEngine.GameObject("Scene without gameplay");
+            root.SetActive(false);
+            var details = new UnityEngine.GameObject("Scene Details");
+            try
+            {
+                var scene = root.AddComponent<Scene.GameScene>();
+                var layer = details.AddComponent<SceneDetailLayer>();
+                var mesh = layer.Own(new UnityEngine.Mesh());
+                typeof(Scene.GameScene).GetProperty(nameof(scene.DetailLayer)).SetValue(scene, layer);
+                scene.ShowDetails(true);
+                scene.SuspendDetails(true);
+                Assert.IsFalse(details.activeSelf);
+                scene.TrimHiddenDetails();
+                scene.SuspendDetails(false);
+                Assert.AreSame(layer, scene.DetailLayer);
+                Assert.IsTrue(details.activeSelf);
+
+                scene.ShowDetails(false);
+                Assert.AreSame(layer, scene.DetailLayer);
+                scene.TrimHiddenDetails();
+                Assert.IsNull(scene.DetailLayer);
+                yield return null;
+                yield return null;
+                Assert.IsTrue(layer == null);
+                Assert.IsTrue(mesh == null);
+            }
+            finally
+            {
+                if (details != null)
+                {
+                    UnityEngine.Object.Destroy(details);
+                }
+                UnityEngine.Object.Destroy(root);
+            }
+        }
+
+        [Test]
         public void ScenePackBuiltInsFollowTheClientAndKeepPreferences()
         {
             string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
