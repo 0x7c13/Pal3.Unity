@@ -209,6 +209,41 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator EquipmentThrowVictorySettlesOneBagCopyAndKeepsTheEquippedWeapon()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            uint enemy = PrepareTitleBattleScene();
+            var inventory = Get<InventoryManager>();
+            var actors = Get<PlayerProgressManager>();
+            var manager = Get<BattleManager>();
+            int weapon = actors.GetEquipment(0, EquipmentSlot.Weapon);
+            const int sword = 82101;
+            Assert.That(weapon, Is.EqualTo(sword), "The equipped sword and its bag copy must have the same ID.");
+            int before = inventory.GetQuantity(sword);
+            Pal3.Instance.Execute(new InventoryAddItemCommand(sword, 1));
+
+            Model.BattleSession session = EnterTitleBattle(enemy);
+            WaitForPrimaryRepeatController(session);
+            WeakenTitleBattleEnemy(session);
+            Assert.That(TitleBattleItemCount(session.Inventory, sword), Is.EqualTo(before + 1));
+            var command = new Model.BattleCommand("party:0", Model.BattleAction.Item, "enemy:0", sword);
+            Assert.That(session.CanSubmit(command), Is.Null);
+            Assert.That(session.Submit(command), Is.True);
+            long throwId = session.Events.Last(entry => entry.Kind == Model.BattleEventKind.Command && entry.Source == "party:0").ActionId;
+            yield return DriveTitleBattleUntil(session, () => session.Result != null, "win by throwing a wooden sword");
+            Assert.That(session.Events.Any(entry => entry.Kind == Model.BattleEventKind.Death &&
+                entry.Target == "enemy:0" && entry.ActionId == throwId), Is.True);
+            Assert.That(session.Result.Winner, Is.EqualTo(Model.BattleSide.Ally));
+            Assert.That(TitleBattleItemCount(session.Result.Items, sword), Is.EqualTo(before));
+            Assert.That(inventory.GetQuantity(sword), Is.EqualTo(before + 1));
+            manager.SettleProgress();
+            manager.SettleProgress();
+            Assert.That(inventory.GetQuantity(sword), Is.EqualTo(before));
+            Assert.That(actors.GetEquipment(0, EquipmentSlot.Weapon), Is.EqualTo(weapon));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator TitleBattleFormalAttackAndVictoryDeliverOnceToSessionResultAndInventory()
         {
             yield return BootAndEnter();

@@ -71,7 +71,7 @@ namespace Pal3.Game.Audio
 
         // TODO: Maybe it is better to control movement sfx
         // by the player gameplay controller instead of AudioManager?
-        private bool _playerMovementSfxInProgress;
+        private CancellationTokenSource _movementSfxCts;
 
         private CancellationTokenSource _sceneAudioCts = new();
         private CancellationTokenSource _musicCts = new();
@@ -97,6 +97,7 @@ namespace Pal3.Game.Audio
             _musicVolume = _gameSettings.MusicVolume;
             _musicPlayer.volume = _musicVolume;
             _sfxVolume = _gameSettings.SfxVolume;
+            _worldSfx.SetVolume(_sfxVolume);
 
             GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();
             GameState currentState = states?.GetCurrentState() ?? GameState.UI;
@@ -121,8 +122,7 @@ namespace Pal3.Game.Audio
             DisposeUiFeedbackSounds();
             _videoMusicRestore = null;
             _retainedBattleMusic = null;
-            _sceneAudioCts.Cancel();
-            _sceneAudioCts.Dispose();
+            CancelSceneAudio();
             _musicCts.Cancel();
             ReleaseMusic();
             _musicCts.Dispose();
@@ -139,6 +139,7 @@ namespace Pal3.Game.Audio
             else if (command.SettingName == nameof(_gameSettings.SfxVolume))
             {
                 _sfxVolume = _gameSettings.SfxVolume;
+                _worldSfx.SetVolume(_sfxVolume);
 #if PAL3
                 ChangeNative2DSoundVolume();
 #endif
@@ -196,24 +197,29 @@ namespace Pal3.Game.Audio
                 }
 
                 audioSource.clip = audioClip;
-                audioSource.volume = volume;
                 audioSource.loop = true;
                 if (isWorldSfx)
                 {
-                    StartWorldSfxLoop(audioSource);
+                    _worldSfx.StartLoop(audioSource, new UnityWorldSfxSource(audioSource), volume);
                 }
                 else
                 {
+                    audioSource.volume = volume;
                     audioSource.Play();
                 }
+                yield break;
             }
-            else if (loopCount == -1 && interval > 0f)
-            {
-                if (isWorldSfx)
-                {
-                    _worldSfx.MarkStopped(audioSource);
-                }
 
+            if (isWorldSfx)
+            {
+                _worldSfx.Register(audioSource, new UnityWorldSfxSource(audioSource), volume);
+                _worldSfx.MarkStopped(audioSource);
+                // Scale the source only, so live settings also reach playing one-shots.
+                volume = 1f;
+            }
+
+            if (loopCount == -1 && interval > 0f)
+            {
                 var wait = new WaitForSecondsRealtime((float)WaveClipLoader.GetDurationSeconds(audioClip) + interval);
                 while (!cancellationToken.IsCancellationRequested && audioSource != null)
                 {
@@ -229,11 +235,6 @@ namespace Pal3.Game.Audio
             }
             else
             {
-                if (isWorldSfx)
-                {
-                    _worldSfx.MarkStopped(audioSource);
-                }
-
                 // A one-shot is owned by the source after PlayOneShot. Keep the
                 // coroutine alive only when another repetition is due.
                 WaitForSecondsRealtime wait = null;
@@ -275,13 +276,6 @@ namespace Pal3.Game.Audio
                 sfxAudioClip == null)
                 yield break;
 
-            if (parent.NativeObject != _cameraEntity.NativeObject &&
-                audioSourceName == AudioConstants.PlayerActorMovementSfxAudioSourceName &&
-                _playerMovementSfxInProgress == false)
-            {
-                yield break; // Means movement sfx is already stopped before it started due to the delay of the coroutine
-            }
-
             if (parent.NativeObject == _cameraEntity.NativeObject &&
                 !_cameraSfx.ContainsKey(audioSourceName))
             {
@@ -299,7 +293,6 @@ namespace Pal3.Game.Audio
             audioSource.spatialBlend = 1.0f;
             audioSource.rolloffMode = AudioRolloffMode.Linear;
             audioSource.maxDistance = 75f;
-            RegisterWorldSfxSource(audioSource);
 
             yield return PlayAudioClipAsync(audioSource, sfxAudioClip, loopCount, interval, volume, cancellationToken, isWorldSfx: true);
         }
@@ -530,20 +523,39 @@ namespace Pal3.Game.Audio
                 _resourceProvider.GetSfxFilePath(sfxName),
                 sfxName,
                 loopCount: command.LoopCount == 0 ? -1 : command.LoopCount,
-                _sfxVolume,
+                1f,
                 cancellationToken: GetCameraSfxToken(sfxName)));
 #endif
         }
 
+        internal CancellationToken BeginMovementSfx()
+        {
+            // A previous walk clip can finish loading after a cached run clip.
+            CancelMovementSfx();
+            _movementSfxCts = new CancellationTokenSource();
+            return _movementSfxCts.Token;
+        }
+
+        private void CancelMovementSfx()
+        {
+            _movementSfxCts?.Cancel();
+            _movementSfxCts?.Dispose();
+            _movementSfxCts = null;
+        }
+
+        private void CancelSceneAudio()
+        {
+            CancelMovementSfx();
+            _sceneAudioCts.Cancel();
+            _sceneAudioCts.Dispose();
+        }
+
         public void Execute(AttachSfxToGameEntityRequest request)
         {
-            if (request.AudioSourceName == AudioConstants.PlayerActorMovementSfxAudioSourceName)
-            {
-                _playerMovementSfxInProgress = true;
-            }
-
             string sfxFilePath = _resourceProvider.GetSfxFilePath(request.SfxName);
-            CancellationToken cancellationToken = _sceneAudioCts.Token;
+            CancellationToken cancellationToken = request.AudioSourceName == AudioConstants.PlayerActorMovementSfxAudioSourceName
+                ? BeginMovementSfx()
+                : _sceneAudioCts.Token;
             Pal3.Instance.StartCoroutine(StartWithDelayAsync(request.StartDelayInSeconds,
                 AttachSfxToGameEntityAndPlaySfxAsync(request.Parent,
                     sfxFilePath,
@@ -559,7 +571,7 @@ namespace Pal3.Game.Audio
         {
             if (command.AudioSourceName == AudioConstants.PlayerActorMovementSfxAudioSourceName)
             {
-                _playerMovementSfxInProgress = false;
+                CancelMovementSfx();
             }
 
             if (command.Parent == null || command.Parent.IsNativeObjectDisposed)
@@ -579,12 +591,8 @@ namespace Pal3.Game.Audio
             if (command.DisposeSource)
             {
                 _worldSfx.Unregister(audioSource);
-                if (command.Parent.NativeObject == _cameraEntity.NativeObject)
-                {
-                    // Destroy is deferred. A same-frame replay must find a fresh source.
-                    audioSourceParent.Name = string.Empty;
-                }
-
+                // Destroy is deferred. A same-frame replay must find a fresh source.
+                audioSourceParent.Name = string.Empty;
                 audioSourceParent.Destroy();
             }
             else
@@ -672,8 +680,7 @@ namespace Pal3.Game.Audio
             DiscardVideoMusic();
             DestroyAllSfxAudioSource();
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
-            _sceneAudioCts.Cancel();
-            _sceneAudioCts.Dispose();
+            CancelSceneAudio();
             _sceneAudioCts = new CancellationTokenSource();
         }
 
@@ -705,8 +712,7 @@ namespace Pal3.Game.Audio
             DiscardVideoMusic();
             DestroyAllSfxAudioSource();
             SetWorldSfxMuteReason(WorldSfxMuteReasons.BattleMusicSession, false);
-            _sceneAudioCts.Cancel();
-            _sceneAudioCts.Dispose();
+            CancelSceneAudio();
             _sceneAudioCts = new CancellationTokenSource();
             _currentScriptMusic = string.Empty;
             ScriptMusicLoop = 0;

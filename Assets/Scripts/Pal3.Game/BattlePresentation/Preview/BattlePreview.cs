@@ -551,7 +551,7 @@ namespace Pal3.BattleEditor
                 ClearPreparedAction();
             if (!deferGeometry)
                 ApplyShadows(actors);
-            ApplyThrownWeapons(combat, actors);
+            ApplyThrownWeapons(combat);
             ApplyCorpses(combat, actors);
             ApplyNumbers(combat);
             ApplyMessages(combat);

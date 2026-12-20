@@ -167,6 +167,7 @@ namespace Pal3.Game.Tests
                 [82101] = 1,
                 [6601] = 1,
                 [6201] = 8,
+                [6202] = 100,
                 [6205] = 6,
                 [8152] = 4,
                 [8159] = 1,
@@ -306,7 +307,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             using var scope = new InheritanceMenuScope(this);
-            GameSaveSnapshot completed = SeedRemakeInheritance();
+            SeedRemakeInheritance();
             yield return OpenInheritanceFilePage();
             Assert.That((int)Field(Get<MainMenu>(), "_nativeSelectedSaveSlot"), Is.EqualTo(98));
             yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98"), "touch");
@@ -316,16 +317,15 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("继承并开始"), "mouse");
             Assert.That(Get<MainMenu>().IsOpen, Is.False);
             var inventory = Get<InventoryManager>();
-            int oldWeapon = completed.Progress[0].Equipment[(int)EquipmentSlot.Weapon];
             Assert.That(inventory.GetAllItems(), Is.EquivalentTo(new Dictionary<int, int>
             {
-                [oldWeapon] = 2,
-                [82101] = 1,
+                [6201] = 11,
+                [6202] = 100,
+                [6205] = 9,
                 [6601] = 1,
+                [6301] = 1,
+                [8159] = 1,
             }));
-            Assert.That(inventory.GetQuantity(82101), Is.EqualTo(1), "Default weapon must not consume an inherited bag copy.");
-            Assert.That(inventory.GetQuantity(6201), Is.Zero);
-            Assert.That(inventory.GetQuantity(6205), Is.Zero);
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(61234));
             Assert.That(Get<SaveManager>().PlayTimeSeconds, Is.EqualTo(123456.75).Within(.5));
             Assert.That(Get<PlayerProgressManager>().GetLevel(0), Is.EqualTo(Get<PlayerProgressManager>().CreateInitialProgress(0).Level));
@@ -667,7 +667,9 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("继承并开始"), "mouse");
                 Assert.That(menu.IsOpen, Is.False);
                 Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(43210));
-                Assert.That(Get<InventoryManager>().GetQuantity(82101), Is.EqualTo(2));
+                Assert.That(Get<InventoryManager>().GetQuantity(82101), Is.Zero);
+                Assert.That(Get<InventoryManager>().GetQuantity(6201), Is.EqualTo(3));
+                Assert.That(Get<InventoryManager>().GetQuantity(6205), Is.EqualTo(3));
                 Assert.That(Get<InventoryManager>().GetQuantity(6601), Is.EqualTo(1));
                 Assert.That(Get<SaveManager>().PlayTimeSeconds, Is.EqualTo(54321.5).Within(.5));
                 Assert.That(Get<BattleManager>().Progress.IsMonsterRecorded(7412), Is.True);
@@ -730,10 +732,11 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.Not.EqualTo(("m19", "4")));
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(1298796));
             Assert.That(saves.PlayTimeSeconds, Is.EqualTo(139471.66152561334).Within(.5));
-            Assert.That(inventory.GetQuantity(82101), Is.EqualTo(1), "An inherited bag weapon is not consumed as initial equipment.");
-            Assert.That(inventory.GetQuantity(84116), Is.EqualTo(1));
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
+            Assert.That(inventory.GetQuantity(6205), Is.EqualTo(65));
+            Assert.That(inventory.GetQuantity(6301), Is.EqualTo(1));
             Assert.That(inventory.GetQuantity(6612), Is.EqualTo(1));
-            foreach (int excluded in new[] { 6201, 6205, 6123, 6427, 8156, 6301 })
+            foreach (int excluded in new[] { 82101, 84116, 6123, 6427, 8156 })
                 Assert.That(inventory.GetQuantity(excluded), Is.Zero, "Native inheritance excludes item " + excluded);
             var titles = Get<TitleAchievementManager>().Capture();
             Assert.That(titles.MainFlags, Is.EqualTo(0x820000140000UL));

@@ -36,6 +36,8 @@ namespace Pal3.Battle
         public int SpecialEffect;
         public BattleSpecialHandler Handler;
         public int ItemType;
+        public int EquipmentThrowHpDelta;
+        public string EquipmentThrowSound;
         public BattleSkillUnlock[] Unlocks = Array.Empty<BattleSkillUnlock>();
     }
 
@@ -166,6 +168,18 @@ namespace Pal3.Battle
             get;
         }
 
+        public int EquipmentThrowHpDelta
+        {
+            get;
+        }
+
+        public string EquipmentThrowSound
+        {
+            get;
+        }
+
+        public bool IsEquipmentThrow => IsItem && EquipmentThrowHpDelta < 0;
+
         public bool Revives => States.Any(state => state.State == BattleState.Death && state.Remove);
 
         public bool Supported => string.IsNullOrEmpty(UnsupportedReason);
@@ -198,6 +212,8 @@ namespace Pal3.Battle
             SpecialEffect = data.SpecialEffect;
             Handler = data.Handler;
             ItemType = data.ItemType;
+            EquipmentThrowHpDelta = data.EquipmentThrowHpDelta;
+            EquipmentThrowSound = data.EquipmentThrowSound;
             Unlocks = Capture(data.Unlocks);
         }
 

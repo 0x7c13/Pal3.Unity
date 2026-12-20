@@ -205,6 +205,25 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void SwordDamageRestartsTheSecondGaugeWithoutCancellingTheSpell()
+        {
+            BattleScenario scenario = Scenario();
+            var spell = new BattleAbilityDefinition(new BattleAbilityData { Id = 301, IsMagic = true, Range = BattleTargetRange.OpponentSingle });
+            scenario.Participants[1].Skills.Add(new BattleSkill { Id = spell.Id, Level = 1, Mastered = true });
+            BattleDefinitions original = Definitions(scenario, WeaponSkill());
+            var definitions = new BattleDefinitions(scenario.Variant, scenario.DataFingerprint,
+                original.Skills.Values.Append(spell), original.Items.Values, original.Actors.Values);
+            var session = new BattleSession(new BattleSetup(scenario), new Catalog(), new ReadyRules(), definitions, new Director());
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 2224)), Is.True);
+            Assert.That(session.Submit(new BattleCommand("E", BattleAction.Skill, "A", spell.Id)), Is.True);
+            Until(session, () => session.Events.Any(entry => entry.Kind == BattleEventKind.Hit));
+            BattleActorSnapshot enemy = session.Actors.Single(actor => actor.Id == "E");
+            Assert.That(enemy.CurrentAction, Is.EqualTo(BattleAction.Skill));
+            Assert.That((enemy.Gauge, enemy.CastGauge), Is.EqualTo((BattleSession.FullGauge, 0)));
+            Until(session, () => session.Actors.Single(actor => actor.Id == "E").CastGauge > 0);
+        }
+
+        [Test]
         public void OriginalEffectCompletionFreezesCombatClockAndResumesBeforeDamage()
         {
             var director = new Director { RunningFrames = 8 };

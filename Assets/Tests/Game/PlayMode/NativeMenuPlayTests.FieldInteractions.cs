@@ -1661,7 +1661,7 @@ namespace Pal3.Game.Tests
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "leaving the town elder's house");
             AssertAltar();
 
-            // Returning via the cave runs TeamOpenOnSceneChange after Q12's entry script.
+            // Script 2044 opens the team before Q12's entry script places the companions.
             SceneStorageLoad("m19", "3");
             Assert.That(scripts.AddScript(2044), Is.True);
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "returning via Lingshan");
@@ -1968,11 +1968,54 @@ namespace Pal3.Game.Tests
             Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
             Assert.That(model.IsActionInHoldState(), Is.False, "The cancelled jump cannot hold the new idle.");
 
+            var events = new List<string>();
+            void RecordEvent(object sender, string name) => events.Add(name.ToLowerInvariant());
+            model.AnimationEventTriggered += RecordEvent;
             action.PerformAction("c04", overwrite: true, loopCount: -2);
+            // Cross both takeoff and hold in one update.
+            model.SetAnimationTimeScale(1000f);
             yield return Wait(model.IsActionInHoldState, "jump reaches its hold frame");
+            Assert.That(Field(model, "_lastGeometryTick"), Is.EqualTo(Field(model, "_heldAt")),
+                "The held pose must reach the event tick even if the last update overshot it.");
             Pal3.Instance.Execute(new ActorStopActionCommand(0));
             Assert.That(model.IsActionInHoldState(), Is.False, "A hold can be resumed only once.");
             yield return Wait(() => action.CurrentActionLoopCount == -1, "resumed jump returns to idle");
+            model.AnimationEventTriggered -= RecordEvent;
+            Assert.That(events.Where(name => name is "holds" or "hold"), Is.EqualTo(new[] { "holds", "hold" }),
+                "Resuming the tail must not replay takeoff or the hold.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator JumpPauseInALongFrameKeepsTheLandingAnimation()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            var player = scene.GetActorGameEntity(0);
+            var action = player.GetComponent<ActorActionController>();
+            var model = player.GetComponent<Rendering.Renderer.Mv3ModelRenderer>();
+            var waiter = new Script.Waiter.WaitUntilCanceled();
+            int holds = 0;
+            void Freeze(object sender, string name)
+            {
+                if (name.ToLowerInvariant() != "hold")
+                    return;
+
+                holds++;
+                action.SetOwnedActionTimeScale(waiter, 0f);
+            }
+
+            model.AnimationEventTriggered += Freeze;
+            action.PerformAction("c04", overwrite: true, loopCount: 1, waiter: waiter);
+            action.SetOwnedActionTimeScale(waiter, 1000f);
+            yield return Wait(() => holds > 0 || !waiter.ShouldWait(), "jump crosses the hold");
+            yield return null;
+            Assert.That(waiter.ShouldWait(), Is.True);
+            Assert.That(Field(model, "_lastGeometryTick"), Is.EqualTo(6720u), "Jing Tian's c04 hold tick");
+            action.SetOwnedActionTimeScale(waiter, 2f);
+            yield return Wait(() => !waiter.ShouldWait(), "landing plays the remaining frames");
+            model.AnimationEventTriggered -= Freeze;
+            Assert.That(holds, Is.EqualTo(1));
         }
 
         [UnityTest, Category("LocalGameData")]

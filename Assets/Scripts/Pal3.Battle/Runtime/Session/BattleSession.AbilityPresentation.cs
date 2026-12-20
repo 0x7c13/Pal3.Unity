@@ -26,6 +26,8 @@ namespace Pal3.Battle
             public bool ReturnTurnQueued;
             public readonly AbilityPresentationSubtask[] Steps = Enumerable.Range(0, 7).Select(_ => new AbilityPresentationSubtask()).ToArray();
             public bool Worked, FirstStarted, SecondStarted;
+            public BattleThrownWeaponSnapshot EquipmentFlight;
+            public string EquipmentSoundKey;
             public long FirstHandle, SecondHandle;
             public long BodyQueuedAt;
             public bool UsesBodyBinding, BodyExecuted, BodyFinished, BodyDiscardOnPush;
@@ -77,7 +79,7 @@ namespace Pal3.Battle
                     break;
                 if (sub.Status == 2)
                     continue;
-                if (run.ElementWheel && index is >= (int)BattleAbilityStageStep.Name and <= (int)BattleAbilityStageStep.PrepareBody)
+                if ((run.ElementWheel || run.Ability.IsEquipmentThrow) && index is >= (int)BattleAbilityStageStep.Name and <= (int)BattleAbilityStageStep.PrepareBody)
                 {
                     sub.Status = 2;
                     sub.Started = stage.Steps[(int)BattleAbilityStageStep.Grab].Started;
@@ -174,6 +176,10 @@ namespace Pal3.Battle
                         if (HasFormationMovement(actor) || PhysicalBodyBusy(actor) || IsActorExternallyControlled(actor.Initial.InstanceId) || context.Tick < actor.HurtUntil)
                             return false;
                         sub.Executed = true;
+                        // Throws skip PrepareBody. Time the release from the actual
+                        // start of the action, excluding any wait for body control.
+                        if (run.Ability.IsEquipmentThrow)
+                            sub.Started = context.Time;
                         if (stage.Profile.Kind == BattleAbilityStageKind.Item)
                             ResetActorFacing(actor);
                         run.StageStarted = true;
@@ -195,7 +201,26 @@ namespace Pal3.Battle
                     if (!stage.FirstStarted && elapsed >= stage.Profile.First.WaitSeconds)
                     {
                         stage.FirstStarted = true;
+                        if (!run.EndRequested && run.Ability.EquipmentThrowSound is { } sound)
+                        {
+                            if (_effects is IBattleMovementAudio audio)
+                            {
+                                stage.EquipmentSoundKey = "throw:" + run.Id;
+                                audio.PlayMovementSound(stage.EquipmentSoundKey, sound, false);
+                            }
+                            else
+                                PlaySound(sound);
+                        }
                         stage.FirstHandle = StartAbilityEffect(actor, run, stage.Profile, stage.Profile.First);
+                    }
+                    if (run.Ability.IsEquipmentThrow && stage.FirstStarted && run.Targets.Length == 1)
+                    {
+                        float start = stage.Profile.First.WaitSeconds;
+                        if (run.EndRequested || elapsed >= stage.Profile.WorkSeconds)
+                            EndEquipmentFlight(stage);
+                        else
+                            stage.EquipmentFlight = new BattleThrownWeaponSnapshot(actor.Initial.InstanceId, actor.PresentationTick,
+                                run.Ability.Id, actor.Home, _byId[run.Targets[0]].Home, (float)(elapsed - start), stage.Profile.WorkSeconds - start);
                     }
                     if (!stage.SecondStarted && elapsed >= stage.Profile.Second.WaitSeconds)
                     {
@@ -321,7 +346,7 @@ namespace Pal3.Battle
                     if (stage.Profile.Kind != BattleAbilityStageKind.Magic)
                         ResetActorFacing(actor);
                     TryPlayBodyAnimation(actor, stage.BodyRequested, false, run.Kind == BattleAction.Item ? BattlePose.UsingItem : BattlePose.UsingSkill, stage.BodyNativeAction);
-                    if (stage.BodyNativeAction == 39)
+                    if (stage.BodyNativeAction == 39 && !run.Ability.IsEquipmentThrow)
                         PlaySound("we033");
                 }
                 else
@@ -378,10 +403,21 @@ namespace Pal3.Battle
             return StartEffect(new BattleEffectRequest(binding.GroupId, source.Initial.InstanceId, run.Targets, origin, unchecked((uint)_scenario.Seed)));
         }
 
+        private void EndEquipmentFlight(AbilityPresentationRun stage)
+        {
+            stage.EquipmentFlight = null;
+            if (stage.EquipmentSoundKey == null)
+                return;
+            string key = stage.EquipmentSoundKey;
+            stage.EquipmentSoundKey = null;
+            StopMovementSound(key, stage.Owner.Initial.InstanceId);
+        }
+
         private void CancelAbilityPresentation(ActionRun run)
         {
             if (run == null || !_abilityPresentations.Remove(run.Id, out AbilityPresentationRun stage))
                 return;
+            EndEquipmentFlight(stage);
             HideStageMessage(stage);
             _pendingAbilityMovementBodies.Remove(stage.Owner.Initial.InstanceId);
             if (stage.OwnsMovement && run.StageHandle is { } handle && OwnsStageBody(stage.Owner, handle))

@@ -504,8 +504,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Command.AbilityId, Is.EqualTo(row.Definition.Id));
         }
 
-        [Test]
-        public void TouchCanLeaveProtectionWithoutIssuingACommand()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProtectionOutsideTapDiscardsTheDraftOnlyOnRelease(bool touch)
         {
             using var session = Create(false, out _);
             BattleScenario scenario = session.CapturedScenario;
@@ -514,14 +515,24 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(session.Data.CreateParticipant(companionId, BattleSide.Ally, BattleSlot.Fire));
             session.StartBattle(scenario);
             var viewport = new Rect(0, 0, 800, 600);
-            BattleHudView hud = BoundHud(session, true, viewport);
+            BattleHudView hud = BoundHud(session, touch, viewport);
             Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(scenario.Participants.Last().InstanceId));
             int inputs = session.Battle.RecordedInputCount;
-            Vector2 ground = new(5, 5);
+            // The shorter PAL3A panel leaves this part of the field exposed.
+            Vector2 ground = BattleData.Variant == "PAL3A" ? new Vector2(100, 300) : new Vector2(5, 5);
             Assert.That(session.Preview.PickActor(ground, viewport, session.Battle.Actors.Select(actor => actor.Id)), Is.Null);
+            Vector2 panel = new(150, 400);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 1, panel);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 1, panel);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
             hud.SendPointer(BattleHudIntentKind.PointerDown, 1, ground);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
             hud.SendPointer(BattleHudIntentKind.PointerUp, 1, ground);
             Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(session.Battle.ProtectionTarget, Is.Null);
             Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs));
         }
 
@@ -624,6 +635,7 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase(-1, false)]
         [TestCase(1, false)]
+        [TestCase(2, true)]
         [TestCase(3, true)]
         [TestCase(4, true)]
         public void ProtectionMenuChecksThePresenceOfNativeCompanions(int role, bool alive)
@@ -643,11 +655,66 @@ namespace Pal3.BattleEditor.Tests
             session.StartBattle(scenario);
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(session.Battle);
-            bool offered = role == 1 || role == 3 && !pal3A;
+            bool offered = role is 1 or 2 || role == 3 && !pal3A;
             Assert.That(presenter.FocusItems().Single(control => control.Id == "protection").Enabled, Is.EqualTo(offered));
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.EqualTo(offered));
             if (offered)
+            {
                 Assert.That(presenter.FocusItems().Any(control => control.Id.StartsWith("protect:", StringComparison.Ordinal)), Is.EqualTo(alive));
+                Assert.That(presenter.FocusItems().Last().Id, Is.EqualTo("end"));
+                if (!alive)
+                {
+                    Assert.That(presenter.FocusedId, Is.EqualTo("end"));
+                    Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+                    Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+                    Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.SetProtection), Is.False);
+                }
+            }
+        }
+
+        [Test]
+        public void ProtectionKeyboardAndGamepadToggleOneDraftAndOnlyOkSpendsTheTurn()
+        {
+            using var session = Create(false, out _);
+            BattleScenario scenario = session.CapturedScenario;
+            scenario.Participants[0].Slot = BattleSlot.Center;
+            bool pal3A = BattleData.Variant == "PAL3A";
+            BattleParticipant first = session.Data.CreateParticipant(pal3A ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
+            BattleParticipant second = session.Data.CreateParticipant(pal3A ? 103 : 106, BattleSide.Ally, BattleSlot.Wind);
+            scenario.Participants.Add(second);
+            scenario.Participants.Add(first);
+            session.StartBattle(scenario);
+            BattleHudView hud = BoundHud(session, false, new Rect(0, 0, 800, 600));
+            string controller = hud.Presenter.Controller;
+            int inputs = session.Battle.RecordedInputCount;
+
+            void Key(KeyCode key) => Assert.That(hud.SendIntent(BattleHudView.KeyboardIntent(key).Value), Is.True);
+
+            void Pad(BattleEditorGamepadIntentKind kind) => Assert.That(hud.SendGamepadIntent(new BattleEditorGamepadIntent(kind)), Is.True);
+
+            Key(KeyCode.Keypad9);
+            Key(KeyCode.Return);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("protect:" + first.InstanceId));
+            Key(KeyCode.Space);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(first.InstanceId));
+            Pad(BattleEditorGamepadIntentKind.Navigate);
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(second.InstanceId));
+            Pad(BattleEditorGamepadIntentKind.Primary);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Key(KeyCode.Return);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Key(KeyCode.Return);
+            Key(KeyCode.DownArrow);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("end"));
+            Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs));
+            Assert.That(session.Battle.ProtectionTarget, Is.Null);
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs + 1));
+            Assert.That(session.Battle.ProtectionTarget, Is.EqualTo(second.InstanceId));
+            Assert.That(session.Battle.Actors.Single(actor => actor.Id == controller).Gauge, Is.Zero);
         }
 
 #if PAL3A

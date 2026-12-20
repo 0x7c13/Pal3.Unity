@@ -32,6 +32,11 @@ namespace Pal3.Game.Audio
             get; set;
         }
 
+        float Volume
+        {
+            set;
+        }
+
         bool HasClip
         {
             get;
@@ -70,6 +75,11 @@ namespace Pal3.Game.Audio
                     Source.mute = value;
                 }
             }
+        }
+
+        public float Volume
+        {
+            set => Source.volume = value;
         }
 
         public bool HasClip => Source != null && Source.clip != null;
@@ -112,6 +122,7 @@ namespace Pal3.Game.Audio
         private sealed class Entry
         {
             internal readonly IWorldSfxSource Source;
+            internal float BaseVolume;
             internal bool BaseMuted;
             internal bool LoopActive;
             internal bool PausedBySuspension;
@@ -126,6 +137,15 @@ namespace Pal3.Game.Audio
 
         private readonly Dictionary<object, Entry> _entries = new();
         private WorldSfxMuteReasons _reasons;
+        private float _volume = 1f;
+
+        internal void SetVolume(float volume)
+        {
+            _volume = Mathf.Clamp01(volume);
+            PruneDead();
+            foreach (Entry entry in _entries.Values)
+                entry.Source.Volume = entry.BaseVolume * _volume;
+        }
 
         internal WorldSfxMuteReasons Reasons => _reasons;
 
@@ -220,7 +240,7 @@ namespace Pal3.Game.Audio
             return true;
         }
 
-        internal void Register(object key, IWorldSfxSource source)
+        internal void Register(object key, IWorldSfxSource source, float baseVolume = 1f)
         {
             if (key == null || source == null || !source.IsAlive)
             {
@@ -234,6 +254,9 @@ namespace Pal3.Game.Audio
                 _entries.Add(key, entry);
             }
 
+            // Walking and running can reuse the same source at different levels.
+            entry.BaseVolume = baseVolume;
+            source.Volume = baseVolume * _volume;
             source.Mute = entry.BaseMuted || IsEffectiveMuted;
         }
 
@@ -254,9 +277,9 @@ namespace Pal3.Game.Audio
             entry.Source.Mute = entry.BaseMuted || IsEffectiveMuted;
         }
 
-        internal void StartLoop(object key, IWorldSfxSource source)
+        internal void StartLoop(object key, IWorldSfxSource source, float baseVolume = 1f)
         {
-            Register(key, source);
+            Register(key, source, baseVolume);
             if (key == null || !_entries.TryGetValue(key, out Entry entry))
             {
                 return;
@@ -366,26 +389,6 @@ namespace Pal3.Game.Audio
 #elif PAL3A
             // PAL3A 2D SFX runs through AttachSfxToGameEntityAndPlaySfxAsync and is tracked by _worldSfx.
 #endif
-        }
-
-        private void RegisterWorldSfxSource(AudioSource audioSource)
-        {
-            if (audioSource == null)
-            {
-                return;
-            }
-
-            _worldSfx.Register(audioSource, new UnityWorldSfxSource(audioSource));
-        }
-
-        private void StartWorldSfxLoop(AudioSource audioSource)
-        {
-            if (audioSource == null)
-            {
-                return;
-            }
-
-            _worldSfx.StartLoop(audioSource, new UnityWorldSfxSource(audioSource));
         }
     }
 }

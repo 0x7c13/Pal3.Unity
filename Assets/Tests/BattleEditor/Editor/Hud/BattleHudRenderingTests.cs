@@ -12,6 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using System.Linq;
     using System.Reflection;
     using Battle;
+    using Battle.Presentation;
     using NUnit.Framework;
     using Pal3.Tests.EditorSupport;
     using ResourceBrowser;
@@ -426,6 +427,162 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(canvas.ReadPixels(sample), Is.EqualTo(normal), "Focus alone must not draw a second selected tab.");
             }
             canvas.Capture("Category", page.ToString());
+        }
+
+        [TestCase(0, 0f)]
+        [TestCase(50, 60.5f)]
+        [TestCase(100, 121f)]
+        [TestCase(999, 121f)]
+        public void ProtectionLoveUsesTheOriginalTrackAndCapsOnlyItsDisplay(int love, float expectedWidth)
+        {
+            Rect fill = BattleHudCanvas.ProtectionLoveFill(new Rect(27, 94, 184, 38), love);
+            Assert.That(fill, Is.EqualTo(new Rect(77, 118, expectedWidth, 7)));
+        }
+
+        private static (BattleParticipant First, BattleParticipant Second) StartProtectionBattle(BattleEditorSession editor, bool secondFallen)
+        {
+            editor.Load(DataRoot(), 936);
+            var scenario = new BattleScenario { Variant = BattleData.Variant, Scene = editor.Data.Scenes.First(), DataFingerprint = editor.Data.Fingerprint, Encounter = BattleEncounter.AllyAmbush };
+            bool pal3A = BattleData.Variant == "PAL3A";
+            BattleParticipant first = editor.Data.CreateParticipant(pal3A ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
+            BattleParticipant second = editor.Data.CreateParticipant(pal3A ? 103 : 106, BattleSide.Ally, BattleSlot.Wind);
+            first.Love = 50;
+            second.Love = 123;
+            if (secondFallen)
+                second.Vitals[0] = 0;
+            scenario.Participants.Add(editor.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Center));
+            scenario.Participants.Add(first);
+            scenario.Participants.Add(second);
+            int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
+            scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            return (first, second);
+        }
+
+        private static void DefeatCompanion(BattleSession battle, string id)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var byId = (IDictionary)typeof(BattleSession).GetField("_byId", flags).GetValue(battle);
+            typeof(BattleSession).GetMethod("ChangeHp", flags).Invoke(battle,
+                new object[] { byId[id], -99999, null, 0L, "hit", true, false, false });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProtectionConfirmWaitsWhenThePaintedFocusFalls(bool navigate)
+        {
+            using var editor = new BattleEditorSession();
+            var (first, second) = StartProtectionBattle(editor, secondFallen: false);
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600) };
+            canvas.Paint();
+            BattleHudView hud = canvas.View;
+            hud.TakeNavigationInput(editor.Battle);
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            var down = new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Down);
+            if (navigate)
+                Assert.That(hud.SendIntent(down), Is.True);
+            canvas.Paint();
+            string focused = (navigate ? second : first).InstanceId;
+            string survivor = (navigate ? first : second).InstanceId;
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("protect:" + focused));
+
+            DefeatCompanion(editor.Battle, focused);
+            hud.TakeNavigationInput(editor.Battle);
+            var confirm = new BattleHudIntent(BattleHudIntentKind.Confirm);
+            Assert.That(hud.SendIntent(confirm), Is.True);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            if (navigate)
+            {
+                // A new direction supersedes the stale focus even before a repaint.
+                Assert.That(hud.SendIntent(down), Is.True);
+                Assert.That(hud.SendIntent(down), Is.True);
+            }
+            else
+                canvas.Paint();
+            Assert.That(hud.SendIntent(confirm), Is.True);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(survivor));
+        }
+
+        [TestCase(false, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(false, true, true)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        public void ProtectionPanelUsesNativePortraitsAndConfirmsOnlyTheDraft(bool touch, bool expireBeforeTap, bool confirmByKey)
+        {
+            using var editor = new BattleEditorSession();
+            var (companion, fallen) = StartProtectionBattle(editor, secondFallen: true);
+            bool pal3A = BattleData.Variant == "PAL3A";
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), SafeInsets = default, Touch = touch, PixelOracle = true };
+            canvas.Paint();
+            BattleHudView hud = canvas.View;
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            canvas.Paint();
+            int inputs = editor.Battle.RecordedInputCount;
+            float scale = touch ? 1.2f : 1;
+            Vector2 origin = canvas.Area.position + new Vector2(10 * scale, 482 - 211 * scale);
+            Vector2 face = origin + new Vector2(53, pal3A ? 110 : 73) * scale;
+            Vector2 disabled = origin + new Vector2(53, pal3A ? 148 : 110) * scale;
+            Vector2 ok = origin + new Vector2(114, 183) * scale;
+
+            void Tap(Vector2 point)
+            {
+                int pointer = touch ? 1 : 0;
+                Assert.That(hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, point), Is.True);
+                Assert.That(hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, point), Is.True);
+            }
+
+            // The native track turns bright red near the right end of a
+            // full bar. Only the second companion has reached that point.
+            int RedNearEnd(Vector2 center)
+            {
+                Vector2 sample = center + new Vector2(125, 10) * scale;
+                return canvas.ReadPixels(new Rect(sample, new Vector2(4, 3) * scale)).Max(pixel => (int)pixel.r);
+            }
+
+            Assert.That(RedNearEnd(disabled), Is.GreaterThan(RedNearEnd(face) + 60));
+            Tap(disabled);
+            Tap(origin + new Vector2(140, 110) * scale);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Rect portrait = new(face - Vector2.one * 16 * scale, Vector2.one * 32 * scale);
+            Color32[] unselected = canvas.ReadPixels(portrait);
+            Assert.That(unselected, Is.Not.Empty);
+            Tap(face);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(companion.InstanceId));
+            canvas.Paint();
+            Assert.That(canvas.ReadPixels(portrait), Is.Not.EqualTo(unselected));
+            if (expireBeforeTap)
+            {
+                // Both pointer edges can arrive after the target falls,
+                // before the panel has painted the restored selection.
+                DefeatCompanion(editor.Battle, companion.InstanceId);
+                if (confirmByKey)
+                    Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "end")), Is.True);
+                else
+                    Tap(ok);
+                // The editor drawer outside the battle viewport still owns its mouse press.
+                var outside = new Vector2(canvas.Area.xMax + 10, ok.y);
+                Assert.That(hud.SendPointer(BattleHudIntentKind.PointerDown, 0, outside, isTouch: false), Is.False);
+                hud.TakeNavigationInput(editor.Battle);
+                Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+                Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+                canvas.Paint();
+                Tap(ok);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+                Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputs));
+                return;
+            }
+            canvas.Capture("Protection", touch ? "touch" : "mouse");
+            Assert.That(editor.Battle.ProtectionTarget, Is.Null);
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputs));
+            Tap(ok);
+            Assert.That(editor.Battle.ProtectionTarget, Is.EqualTo(companion.InstanceId));
+            Assert.That(editor.Battle.RecordedInputCount, Is.EqualTo(inputs + 1));
+            Assert.That(editor.Battle.Actors.Single(actor => actor.Id == fallen.InstanceId).Love, Is.EqualTo(123));
         }
 
         [Test]

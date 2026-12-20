@@ -119,7 +119,6 @@ namespace Pal3.Game.Rendering.Renderer
 
         private bool _hasResources;
         private uint? _heldAt;
-        private int _lastCheckedTick = -1; // Track the last checked tick
         private float _animationTimeScale = 1f;
         private CancellationTokenSource _animationCts;
 
@@ -510,7 +509,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         private IEnumerator ResumeActionInternalAsync(uint tick, CancellationToken cancellationToken)
         {
-            yield return PlayOneTimeAnimationInternalAsync(tick, _totalGameBoxTicks, cancellationToken);
+            yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken, tick);
             if (!cancellationToken.IsCancellationRequested)
                 AnimationLoopPointReached?.Invoke(this, -2);
         }
@@ -518,8 +517,6 @@ namespace Pal3.Game.Rendering.Renderer
         private IEnumerator PlayAnimationInternalAsync(int loopCount,
             CancellationToken cancellationToken)
         {
-            const uint startTick = 0;
-
             switch (loopCount)
             {
                 // Infinite loop until cancelled
@@ -527,7 +524,7 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     while (!cancellationToken.IsCancellationRequested)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken);
                         if (!cancellationToken.IsCancellationRequested)
                         {
                             AnimationLoopPointReached?.Invoke(this, loopCount);
@@ -541,7 +538,7 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     while (!cancellationToken.IsCancellationRequested && --loopCount >= 0)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken);
                         if (!cancellationToken.IsCancellationRequested)
                         {
                             AnimationLoopPointReached?.Invoke(this, loopCount);
@@ -554,13 +551,16 @@ namespace Pal3.Game.Rendering.Renderer
                 case -2:
                 {
                     bool hasHold = TryGetLastHoldingTick(out uint holdingTick);
-                    yield return PlayOneTimeAnimationInternalAsync(startTick,
-                        hasHold ? holdingTick : _totalGameBoxTicks, cancellationToken);
+                    yield return PlayOneTimeAnimationInternalAsync(hasHold ? holdingTick : _totalGameBoxTicks, cancellationToken);
                     // The same renderer may already be playing a replacement action.
                     if (cancellationToken.IsCancellationRequested)
                         yield break;
                     if (hasHold)
+                    {
+                        // The last update can overshoot the hold or be culled off camera.
+                        SampleGeometry(holdingTick, _totalGameBoxTicks);
                         _heldAt = holdingTick;
+                    }
                     AnimationLoopPointReached?.Invoke(this, loopCount);
                     break;
                 }
@@ -583,29 +583,14 @@ namespace Pal3.Game.Rendering.Renderer
             return false;
         }
 
-        private void CheckForAnimationEvents(uint currentTick)
-        {
-            foreach (Mv3AnimationEvent animationEvent in _events)
-            {
-                if (animationEvent.GameBoxTick > _lastCheckedTick && animationEvent.GameBoxTick <= currentTick)
-                {
-                    AnimationEventTriggered?.Invoke(this, animationEvent.Name);
-                    break;
-                }
-            }
-
-            _lastCheckedTick = (int)currentTick;
-        }
-
-        private IEnumerator PlayOneTimeAnimationInternalAsync(uint startTick,
-            uint endTick,
-            CancellationToken cancellationToken)
+        private IEnumerator PlayOneTimeAnimationInternalAsync(uint endTick,
+            CancellationToken cancellationToken,
+            uint? resumeAt = null)
         {
             double lastTime = GameTimeProvider.Instance.TimeSinceStartup;
-            double scaledElapsed = 0d;
-            _lastCheckedTick = -1;
-
-            CheckForAnimationEvents(startTick); // In case the startTick is an event tick
+            double animationTick = resumeAt.GetValueOrDefault();
+            // A resumed action has already dispatched events through the hold.
+            long previousTick = resumeAt.HasValue ? resumeAt.Value : -1L;
 
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -621,29 +606,39 @@ namespace Pal3.Game.Rendering.Renderer
                 lastTime = currentTime;
                 if (delta > 0d)
                 {
-                    scaledElapsed += delta * _animationTimeScale;
+                    animationTick += delta * _animationTimeScale * UnityPrimitivesConvertor.GameBoxTicksPerSecond;
                 }
 
-                uint tick = ((float)scaledElapsed).SecondsToGameBoxTick() + startTick;
+                uint tick = (uint)Math.Min(endTick, animationTick);
+                bool pausedAtEvent = false;
+                if (tick > previousTick)
+                {
+                    foreach (var animationEvent in _events)
+                    {
+                        if (animationEvent.GameBoxTick <= previousTick || animationEvent.GameBoxTick > tick)
+                            continue;
 
-                // Trigger animation events
-                CheckForAnimationEvents(tick);
+                        AnimationEventTriggered?.Invoke(this, animationEvent.Name);
+                        if (cancellationToken.IsCancellationRequested)
+                            yield break;
+
+                        // Jump playback can freeze at an event inside a long frame.
+                        // Leave the rest of the motion and its events for landing.
+                        if (_animationTimeScale == 0f)
+                        {
+                            tick = animationEvent.GameBoxTick;
+                            animationTick = tick;
+                            pausedAtEvent = true;
+                        }
+                    }
+                    previousTick = tick;
+                }
 
                 if (tick >= endTick)
-                {
-                    yield break;
-                }
-
-                if (!IsVisibleToCamera())
-                {
-                    yield return null;
-                    continue;
-                }
-
-                if (cancellationToken.IsCancellationRequested)
                     yield break;
 
-                SampleGeometry(tick, endTick);
+                if (pausedAtEvent || IsVisibleToCamera())
+                    SampleGeometry(tick, _totalGameBoxTicks);
 
                 yield return null;
             }

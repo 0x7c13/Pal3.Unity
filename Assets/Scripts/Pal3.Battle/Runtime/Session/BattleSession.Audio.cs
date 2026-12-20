@@ -52,15 +52,19 @@ namespace Pal3.Battle
 
         private void StopMovementBodySound(Actor actor)
         {
-            if (!_soundingMovements.Remove(actor.Initial.InstanceId))
-                return;
+            if (_soundingMovements.Remove(actor.Initial.InstanceId))
+                StopMovementSound(actor.Initial.InstanceId, actor.Initial.InstanceId);
+        }
+
+        private void StopMovementSound(string key, string actorId)
+        {
             try
             {
-                (_effects as IBattleMovementAudio)?.StopMovementSound(actor.Initial.InstanceId);
+                (_effects as IBattleMovementAudio)?.StopMovementSound(key);
             }
             catch (Exception exception) when (_ending)
             {
-                Add(BattleEventKind.PresentationCleanupFailed, actor.Initial.InstanceId, detail: exception.Message);
+                Add(BattleEventKind.PresentationCleanupFailed, actorId, detail: exception.Message);
             }
         }
 

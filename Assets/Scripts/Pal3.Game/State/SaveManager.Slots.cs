@@ -2037,7 +2037,7 @@ namespace Pal3.Game.State
 
                 Vector3 position = entity.Transform.Position;
                 position = new Vector3(state.X ?? position.x, state.Y ?? position.y, state.Z ?? position.z);
-                position = movement.RestoreMonsterPosition(position);
+                position = movement.RestoreSavedPosition(position);
                 movement.RestoreMonsterReturnPortal(state.MonsterReturnPortal);
                 entity.Transform.Position = position;
                 // A recovery onto a bank or back to spawn invalidates the

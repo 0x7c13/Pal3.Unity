@@ -217,6 +217,8 @@ namespace Pal3.Battle.Presentation
         private BattleAction _action;
         private int _ability;
         private int _menuViewRevision;
+        private long? _protectionDeathTick;
+        private (string Actor, long? DeathTick) _protectionPreview;
 
         private void InvalidateMenuCache()
         {
@@ -304,6 +306,7 @@ namespace Pal3.Battle.Presentation
                 Reset();
             if (AbilityMenuBlocked())
                 Reset();
+            ResetInvalidProtectionInput();
             if (Page == BattleHudPage.Targets)
             {
                 if (PressedTargetReplaced)
@@ -381,8 +384,7 @@ namespace Pal3.Battle.Presentation
         {
             if (Controller == null)
                 return;
-            if (page == BattleHudPage.Protection)
-                ProtectionSelection = _session.ProtectionTarget;
+            SetProtectionDraft(page == BattleHudPage.Protection ? _session.ProtectionTarget : null);
             if (page == BattleHudPage.Ai)
                 BeginAiDraft();
             else if (Page == BattleHudPage.Ai)
@@ -395,6 +397,8 @@ namespace Pal3.Battle.Presentation
             ResetFocus();
             if (page == BattleHudPage.Ai)
                 _focusId = "flag:0";
+            if (ProtectionSelection != null)
+                _focusId = "protect:" + ProtectionSelection;
             RefreshMagicCategoryGate();
             RestoreAbilityFocus();
             _menuViewRevision++;
@@ -560,7 +564,7 @@ namespace Pal3.Battle.Presentation
             {
                 0 => ability.ItemType == 1 && (ability.Revives || ability.Attributes.Any(effect =>
                     effect.Attribute <= 2 && (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0))),
-                1 => ability.ItemType == 2,
+                1 => ability.ItemType == 2 || ability.IsEquipmentThrow,
                 2 => ability.ItemType == 1 && ability.States.Any(effect =>
                     effect.State <= BattleState.PoisonResist && effect.State is not (BattleState.Dying or BattleState.Death)),
                 _ => false
@@ -786,6 +790,37 @@ namespace Pal3.Battle.Presentation
             return moved;
         }
 
+        private void SetProtectionDraft(string target)
+        {
+            ProtectionSelection = target;
+            _protectionDeathTick = _session.LastDeathTick(target);
+        }
+
+        private bool ProtectionTargetExpired(string actor, long? deathTick) =>
+            actor != null && (!_session.TryGetHudVitals(actor, out var vitals) || vitals.Hp <= 0 ||
+                _session.LastDeathTick(actor) != deathTick);
+
+        private bool ResetInvalidProtectionInput()
+        {
+            if (Page != BattleHudPage.Protection)
+                return false;
+            if (ProtectionTargetExpired(ProtectionSelection, _protectionDeathTick))
+            {
+                // The draft itself expired. Restore the current session choice.
+                Open(BattleHudPage.Protection);
+                return true;
+            }
+            if (!ProtectionTargetExpired(_protectionPreview.Actor, _protectionPreview.DeathTick))
+                return false;
+
+            // Only the hover, first tap or press expired. Keep a different valid draft.
+            ResetFocus();
+            if (ProtectionSelection != null)
+                _focusId = "protect:" + ProtectionSelection;
+            _menuViewRevision++;
+            return true;
+        }
+
         public bool SetProtection(string target)
         {
             if (Page != BattleHudPage.Protection || Controller == null)
@@ -793,7 +828,7 @@ namespace Pal3.Battle.Presentation
             Message = _session.CanSetProtection(Controller, target);
             if (Message != null)
                 return false;
-            ProtectionSelection = ProtectionSelection == target ? null : target;
+            SetProtectionDraft(ProtectionSelection == target ? null : target);
             return true;
         }
 
@@ -801,11 +836,15 @@ namespace Pal3.Battle.Presentation
         {
             if (Controller == null || Page != BattleHudPage.Protection || _session.WaitingActor != Controller)
                 return false;
+            // Touch release can arrive before the next repaint synchronizes the HUD.
+            if (ResetInvalidProtectionInput())
+                return false;
             Message = _session.CanSetProtection(Controller, ProtectionSelection);
             if (Message != null)
                 return false;
             if (_session.ProtectionTarget != ProtectionSelection && !_session.SetProtection(Controller, ProtectionSelection))
                 return false;
+            ProtectionSelection = null;
             Page = BattleHudPage.Commands;
             ResetFocus();
             _menuViewRevision++;
@@ -844,6 +883,7 @@ namespace Pal3.Battle.Presentation
             _aiDraft.Clear();
             if (Page == BattleHudPage.Formation)
                 return CommitFormation();
+            ProtectionSelection = null;
             Page = Page == BattleHudPage.Targets ? _returnPage : BattleHudPage.Commands;
             Target = null;
             Message = null;

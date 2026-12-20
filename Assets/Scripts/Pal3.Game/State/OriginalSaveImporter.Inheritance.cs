@@ -9,6 +9,7 @@ namespace Pal3.Game.State
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using GameSystems.Inventory;
 
     internal static partial class OriginalSaveImporter
     {
@@ -49,7 +50,7 @@ namespace Pal3.Game.State
                 int quantity = Int32(inventory, 4);
                 if (id <= 0 || quantity <= 0)
                     throw new InvalidDataException("Invalid original completion inventory.");
-                items[id] = checked(items.GetValueOrDefault(id) + quantity);
+                items[id] = InventoryManager.MergeInheritedQuantity(items.GetValueOrDefault(id), quantity);
             }
             // The bag's own money is consumed, then native partial loading
             // explicitly replaces it using the completion header's +98 value.

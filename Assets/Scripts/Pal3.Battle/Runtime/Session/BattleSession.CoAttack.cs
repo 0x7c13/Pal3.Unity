@@ -424,12 +424,8 @@ namespace Pal3.Battle
                     }
                 }
                 PlaySound(BattleEffectAudioRules.Recovery(hpRecovered, mpRecovered));
-                if (returned < 0 && target.Run?.Casting == true)
-                {
-                    Cancel(target, "original combo value interrupted the second gauge slot");
-                    target.Gauge = target.CastGauge = 0;
-                    target.Ready = false;
-                }
+                if (returned < 0)
+                    ApplyAbilityCastDelay(target);
             }
             // No trigger cost, proficiency gain, auxiliary gauge reset, or status write.
             CheckResult();

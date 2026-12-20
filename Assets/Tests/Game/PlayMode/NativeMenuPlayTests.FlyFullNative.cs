@@ -203,7 +203,7 @@ namespace Pal3.Game.Tests
             Assert.That(fly.texture, Is.Not.Null);
             Assert.That(fly.texture.width, Is.EqualTo(1024));
             Assert.That(fly.texture.height, Is.EqualTo(1024));
-            Assert.That(fly.rectTransform.sizeDelta, Is.EqualTo(new Vector2(32, 32)));
+            Assert.That(fly.rectTransform.sizeDelta, Is.EqualTo(new Vector2(48, 48)));
             Assert.That(fly.uvRect, Is.EqualTo(new Rect(894f / 1024, bottomY / 1024f, 32f / 1024, 32f / 1024)));
         }
 

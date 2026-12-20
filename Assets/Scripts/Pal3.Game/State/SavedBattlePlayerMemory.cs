@@ -25,10 +25,19 @@ namespace Pal3.Game.State
         public List<SavedBattleAbilityMemory> AbilityRows = new();
 
         internal bool IsValid() => ActorIdentity is >= 0 and < 5 &&
-            (Repeat == null || Repeat.IsValid() && Repeat.ActorIdentity == ActorIdentity) &&
+            (Repeat == null || Repeat.IsValid() && Repeat.Kind != 0x10f && Repeat.ActorIdentity == ActorIdentity) &&
             (MagicPage == null || MagicPage is >= 0 and <= 5) &&
             AbilityRows != null && AbilityRows.Count <= 7 && AbilityRows.All(row => row != null && row.IsValid()) &&
             AbilityRows.Select(row => (row.Page, row.Category)).Distinct().Count() == AbilityRows.Count;
+
+        internal void SetRepeat(Model.BattleRepeatCommand command)
+        {
+            // Strict v2 readers reject both extra fields and the native 0x10f kind.
+            // Keep the item ID and restore the subtype from the battle database.
+            Repeat = command.Copy();
+            if (Repeat.Kind == 0x10f)
+                Repeat.Kind = 0x106;
+        }
 
         internal SavedBattlePlayerMemory Copy() => new()
         {
@@ -84,7 +93,7 @@ namespace Pal3.Game.State
                 if (player.NativeItemPage != 0)
                     Player(player.ActorIdentity).NativeItemPage = player.NativeItemPage;
             foreach (var entry in commands)
-                Player(entry.Key).Repeat = entry.Value.Copy();
+                Player(entry.Key).SetRepeat(entry.Value);
             // Use the presenter's existing persistence policy before converting
             // runtime controller keys into the game's stable player identities.
             var persistent = new Hud.BattleHudMenuMemory(menu.MagicCategories, menu.AbilityRows);

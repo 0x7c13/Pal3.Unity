@@ -42,6 +42,78 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator StationaryTrapWaitsForPlayerControlAndDoesNotRequireAnotherStep()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m06", "2");
+            var tile = new Vector2Int(213, 36);
+            const string destination = "3";
+#elif PAL3A
+            var scene = ObjectMovementLoad("m16", "1");
+            var tile = new Vector2Int(80, 11);
+            const string destination = "2";
+#endif
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(0));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            yield return null;
+            yield return null;
+            var scenes = Get<SceneManager>();
+            Assert.That(scenes.GetCurrentScene(), Is.SameAs(scene));
+            var player = scene.GetActorGameEntity(0);
+            Assert.That(Get<PlayerActorManager>().IsPlayerInputEnabled(), Is.False);
+            Assert.That(Get<PlayerActorManager>().LastKnownTilePosition, Is.EqualTo(tile));
+            Assert.That(scene.FindTrap(0, tile, player.Transform.Position), Is.Not.Null);
+            Assert.That(player.GetComponent<Rigidbody>().useGravity, Is.False);
+
+            var city = scene.GetSceneInfo().CityName;
+            Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+#if PAL3
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.False);
+#endif
+            yield return Wait(() => scenes.GetCurrentScene()?.GetSceneInfo().Is(city, destination) == true,
+                "standing on a trap when control returns");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TrapContactUsesNativeEdgesAndLeavesASafeJumpLanding()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m06", "2");
+            var map = scene.GetTilemap();
+            // Jump area 52 was written after traps 10–13. It owns their shared tiles.
+            var takeoff = new Vector2Int(198, 36);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, takeoff.x, takeoff.y));
+            Assert.That(scene.FindTrap(0, takeoff, map.GetWorldPosition(takeoff, 0)), Is.Null);
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.True);
+            yield return null;
+            Assert.That(Call(Get<PlayerGamePlayManager>(), "CanJumpFromCurrentTile"), Is.True);
+            var edge = new Vector2Int(207, 36);
+            Assert.That(scene.FindTrap(0, edge, map.GetWorldPosition(edge, 0)), Is.Null);
+            var next = new Vector2Int(208, 36);
+            Assert.That(scene.FindTrap(0, next, map.GetWorldPosition(next, 0)), Is.SameAs(scene.GetSceneObject(10)));
+            var corner = new Vector2Int(213, 39);
+            Vector3 point = map.GetWorldPosition(corner, 0);
+            var outward = new Vector3(-.25f, 0f, .25f);
+            Assert.That(scene.FindTrap(0, corner, point + outward), Is.Null);
+            Assert.That(scene.FindTrap(0, corner, point - outward), Is.SameAs(scene.GetSceneObject(10)));
+            var start = map.GetWorldPosition(new Vector2Int(200, 36), 0);
+            var landing = PlayerGamePlayManager.FindJumpLanding(scene, 0, start, Vector3.right);
+            Assert.That(landing.layer, Is.Zero);
+            Assert.That(map.GetTilePosition(landing.position, 0), Is.EqualTo(takeoff));
+#elif PAL3A
+            var scene = ObjectMovementLoad("m16", "1");
+            var corner = new Vector2Int(295, 26);
+            Vector3 point = scene.GetTilemap().GetWorldPosition(corner, 0);
+            Assert.That(scene.FindTrap(0, corner, point), Is.SameAs(scene.GetSceneObject(3)));
+            Assert.That(scene.FindTrap(0, corner, point - Vector3.up * 7f.ToUnityDistance()), Is.Null);
+            Assert.That(scene.FindTrap(1, corner, point), Is.Null);
+#endif
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator AnimatedBillboardCanInitializeInactiveAndResumeWithCameraPitch()
         {

@@ -53,7 +53,7 @@ namespace Pal3.Game.Dev
                 _nativeGameOverView = true;
                 void Title() => Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
                 NativeMenuView view = NativeBegin(NativeMenuPage.Dialog, "游戏结束", Title, navigation: false, opaqueBackdrop: true);
-                if (view.Picture(@"ui\GameOver\di.tga", new Rect(272, 0, 256, 600)) == null)
+                if (view.Picture(@"ui\GameOver\di.tga", new Rect(297.6f, 60, 204.8f, 480), crop: new Rect(0, 0, 256, 600)) == null)
                     view.Text("Game over", "游戏结束", new Rect(300, 240, 200, 50), 32, NativeLight)
                         .alignment = TextAlignmentOptions.Center;
                 NativeComplete(NativeButton("返回标题", new Rect(300, 540, 200, 40), Title));

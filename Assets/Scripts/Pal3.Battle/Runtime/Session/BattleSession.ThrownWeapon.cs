@@ -7,7 +7,6 @@ namespace Pal3.Battle
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
 
     public sealed class BattleThrownWeaponSnapshot
     {
@@ -31,9 +30,35 @@ namespace Pal3.Battle
             get;
         }
 
-        internal BattleThrownWeaponSnapshot(string actor, BattleThrownWeapon projectile)
+        public int ThrownItemId
+        {
+            get;
+        }
+
+        public long PresentationTick
+        {
+            get;
+        }
+
+        internal BattleThrownWeaponSnapshot(string actor, long presentationTick, int item, BattleMovementPoint from, BattleMovementPoint to,
+            float elapsed, float duration)
         {
             Actor = actor;
+            PresentationTick = presentationTick;
+            ThrownItemId = item;
+            Active = true;
+            float progress = elapsed / duration;
+            float dx = to.X - from.X;
+            float dz = to.Z - from.Z;
+            Position = new BattleMovementPoint(from.X + dx * progress,
+                32 + 80 * progress * (1 - progress), from.Z + dz * progress);
+            RotationDegrees = new BattleMovementPoint(800 * elapsed, (float)(Math.Atan2(dx, dz) * 180 / Math.PI), 0);
+        }
+
+        internal BattleThrownWeaponSnapshot(string actor, BattleThrownWeapon projectile, long presentationTick)
+        {
+            Actor = actor;
+            PresentationTick = presentationTick;
             Position = projectile.Position;
             RotationDegrees = projectile.Rotation;
             Active = projectile.Active;
@@ -52,8 +77,33 @@ namespace Pal3.Battle
 
         private readonly Dictionary<string, ThrownWeaponRun> _thrownWeapons = new(StringComparer.Ordinal);
 
-        public IReadOnlyList<BattleThrownWeaponSnapshot> ThrownWeapons => Array.AsReadOnly(_thrownWeapons.Values
-            .OrderBy(run => NativeActorIndex(run.Source)).Select(run => new BattleThrownWeaponSnapshot(run.Source.Initial.InstanceId, run.Projectile)).ToArray());
+        public IReadOnlyList<BattleThrownWeaponSnapshot> ThrownWeapons
+        {
+            get
+            {
+                if (_thrownWeapons.Count == 0 && _abilityPresentations.Count == 0)
+                    return Array.Empty<BattleThrownWeaponSnapshot>();
+
+                var snapshots = new List<BattleThrownWeaponSnapshot>();
+                CopyThrownWeapons(snapshots);
+                return snapshots.AsReadOnly();
+            }
+        }
+
+        public void CopyThrownWeapons(List<BattleThrownWeaponSnapshot> snapshots)
+        {
+            snapshots.Clear();
+            foreach (ThrownWeaponRun run in _thrownWeapons.Values)
+                snapshots.Add(new BattleThrownWeaponSnapshot(run.Source.Initial.InstanceId, run.Projectile, run.Source.PresentationTick));
+            foreach (var entry in _abilityPresentations)
+            {
+                AbilityPresentationRun stage = entry.Value;
+                if (stage.EquipmentFlight != null && stage.Owner.Run is { EndRequested: false } run && run.Id == entry.Key)
+                    snapshots.Add(stage.EquipmentFlight);
+            }
+            if (snapshots.Count > 1)
+                snapshots.Sort((left, right) => _byId[left.Actor].NativeIndex.CompareTo(_byId[right.Actor].NativeIndex));
+        }
 
         private void AdvanceThrownWeapon(Actor actor)
         {

@@ -19,6 +19,7 @@ namespace Pal3.Game.Actor.Controllers
     public sealed partial class ActorMovementController
     {
         private object _pointerMovementOwner;
+        private Scene.Tilemap.SceneryExitPlan _pointerExit;
         private MovementMode? _doorMovementMode;
         private bool _waitingForPointerTalk;
         private Quaternion _patrolRotation;
@@ -118,6 +119,7 @@ namespace Pal3.Game.Actor.Controllers
                 do
                 {
                     retry = false;
+                    _pointerExit = null;
 #if PAL3A
                     long? surfaceVersion = null;
 #endif
@@ -160,7 +162,7 @@ namespace Pal3.Game.Actor.Controllers
                             surfaceVersion = CurrentSurfaceVersion;
 #endif
                         bool occupiedStart = obstacles.Contains(from);
-                        var snapshot = _tilemap.CapturePointerMap(layer, obstacles);
+                        var snapshot = _tilemap.CapturePointerMap(layer, obstacles, from);
                         var search = NpcPointerApproachPath.FindPathAsync(snapshot, layer, from, approachTarget, maxDistance,
                             obstacles, token, doorTiles, landing);
                         while (!search.IsCompleted)
@@ -203,6 +205,7 @@ namespace Pal3.Game.Actor.Controllers
                             ? Transform.Position : snapshot.RoutePosition(from, layer);
                         for (int index = 0; index < path.Length; index++)
                             waypoints[index + 1] = snapshot.RoutePosition(path[index], layer);
+                        _pointerExit = snapshot.PointerExit;
                     }
 #if PAL3A
                     _pointerStepBlocked = false;

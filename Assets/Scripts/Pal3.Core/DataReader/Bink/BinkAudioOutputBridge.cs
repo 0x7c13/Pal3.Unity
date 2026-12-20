@@ -20,6 +20,14 @@ namespace Pal3.Core.DataReader.Bink
         private BinkMediaPlayer _player;
         private volatile bool _active;
         private int _inCallback;
+        private volatile float _volume = 1f;
+
+        public float Volume
+        {
+            get => _volume;
+            set => _volume = Math.Clamp(value, 0f, 1f);
+        }
+
         private long _realFramesConsumed;
         private long _underrunFrames;
         private float[] _stereoScratch = new float[4096];
@@ -121,6 +129,13 @@ namespace Pal3.Core.DataReader.Bink
                             data[dst + 1] = scratch[i * 2 + 1];
                         }
                     }
+                }
+
+                float volume = _volume;
+                if (volume != 1f)
+                {
+                    for (int i = 0; i < data.Length; i++)
+                        data[i] *= volume;
                 }
 
                 int realFrames = readFloats >> 1;

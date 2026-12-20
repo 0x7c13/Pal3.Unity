@@ -101,7 +101,34 @@ namespace Pal3.Bink.Tests
                 "Compare against PCM actually read or discarded, not just the rebased clock.");
         }
 
-        private static RecoveryPlayback OpenOriginalMovie()
+        [TestCase(1)]
+        [TestCase(2)]
+        [TestCase(6)]
+        public void MovieVolumeScalesDecodedAudioWithoutStoppingItsClock(int channels)
+        {
+            // Pal3op starts with more than ten seconds of near-silence.
+            // END2 has audible PCM from the first buffer in both games.
+            using var reference = OpenOriginalMovie("END2.bik");
+            using var playback = OpenOriginalMovie("END2.bik");
+            var full = new float[channels * 1600];
+            var scaled = new float[full.Length];
+            foreach (float volume in new[] { .25f, 0f, 1f })
+            {
+                playback.Bridge.Volume = volume;
+                long before = playback.Bridge.RealFramesConsumed;
+                Assert.That(reference.Player.DecodeNextFrame(), Is.True);
+                Assert.That(playback.Player.DecodeNextFrame(), Is.True);
+                reference.Bridge.FillAudioBuffer(full, channels);
+                playback.Bridge.FillAudioBuffer(scaled, channels);
+                Assert.That(Array.Exists(full, sample => Math.Abs(sample) > .0001f), Is.True);
+                Assert.That(scaled, Is.EqualTo(Array.ConvertAll(full, sample => sample * volume)).Within(.000001f));
+                Assert.That(playback.Bridge.RealFramesConsumed, Is.GreaterThan(before));
+                Assert.That(playback.Bridge.RealFramesConsumed, Is.EqualTo(reference.Bridge.RealFramesConsumed));
+                Assert.That(playback.Bridge.UnderrunFrames, Is.EqualTo(reference.Bridge.UnderrunFrames));
+            }
+        }
+
+        private static RecoveryPlayback OpenOriginalMovie(string movie = "Pal3op.bik")
         {
             string root = Environment.GetEnvironmentVariable("PAL3_STEAM_ROOT");
             if (string.IsNullOrEmpty(root) || !File.Exists(Path.Combine(root, "movie", "movie_end.cpk")))
@@ -116,7 +143,7 @@ namespace Pal3.Bink.Tests
             hash.Init();
             var files = new CpkFileSystem(root, hash, 936);
             files.Mount(Path.Combine("movie", "movie_end.cpk"), 936);
-            return new RecoveryPlayback(files.OpenRead(@"movie_end.cpk\movie\Pal3op.bik"));
+            return new RecoveryPlayback(files.OpenRead(@"movie_end.cpk\movie\" + movie));
         }
 
         private sealed class RecoveryPlayback : IDisposable

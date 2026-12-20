@@ -23,15 +23,21 @@ namespace Pal3.BattleEditor
 
         private static string MissingEffectLinker(int id) => $"Ability {id} has no original two-group effect linker.";
 
+        // Equipment shares one attack-item clip and timeline per actor. Zero is
+        // outside the positive resource IDs and never replaces the inventory ID.
+        private static (string, int, bool) AbilityAnimationKey(string actor, BattleAbilityDefinition ability) =>
+            (actor, ability.IsEquipmentThrow ? 0 : ability.Id, ability.IsItem);
+
         private BattleAbilityStageProfile FindAbilityStage(string actor, BattleAbilityDefinition ability)
         {
             if (ability == null || !_participants.TryGetValue(actor, out BattleParticipant participant) ||
                 !ability.IsItem && ability.SkillTypeId == 4)
                 throw new ArgumentException("An ordinary ability stage needs its captured actor and original ability.");
-            var key = (actor, ability.Id, ability.IsItem);
+            var key = AbilityAnimationKey(actor, ability);
             if (_abilityStages.TryGetValue(key, out BattleAbilityStageProfile captured))
                 return captured;
-            if (!_linkers.SkillIdToEffectGroupMap.TryGetValue(ability.Id, out EffectGroupInfo[] groups) || groups.Length != 2)
+            bool linked = _linkers.SkillIdToEffectGroupMap.TryGetValue(ability.Id, out EffectGroupInfo[] groups) && groups.Length == 2;
+            if (!linked && !ability.IsEquipmentThrow)
                 return null;
             bool main = _actors[actor].Main;
             BattleAbilityStageKind kind = ability.IsItem ? BattleAbilityStageKind.Item : ability.IsMagic || !main ? BattleAbilityStageKind.Magic : BattleAbilityStageKind.Skill;
@@ -55,6 +61,16 @@ namespace Pal3.BattleEditor
                     durations.Add(clip, bodyTicks);
                 }
                 retainedBody = bodyTicks == 0;
+            }
+            if (ability.IsEquipmentThrow)
+            {
+                // The dedicated task releases at 0.76 s. Equal endpoint heights,
+                // gravity 784 and the native doubled flight time give a 20-unit arc.
+                const float release = .76f;
+                float impact = release + 4 * MathF.Sqrt(10f / 784f);
+                return _abilityStages[key] = new BattleAbilityStageProfile(kind, new BattleAbilityEffectBinding(-1, release),
+                    new BattleAbilityEffectBinding(-1, impact), impact, BattleAbilityWorkBoundary.WorkTime, bodyTicks, true,
+                    retainsBody: retainedBody, npcItemIdle: npcItemIdle);
             }
             BattleMovementKind? approach = null, returning = null;
             if (kind == BattleAbilityStageKind.Skill && main)

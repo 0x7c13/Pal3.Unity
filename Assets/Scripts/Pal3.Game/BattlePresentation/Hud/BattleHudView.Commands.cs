@@ -299,10 +299,14 @@ namespace Pal3.BattleEditor
         private string Description(BattleHudAbility row)
         {
             BattleAbilityDefinition ability = row.Definition;
+            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
+            if (denied != null)
+                return denied;
+            if (ability.IsEquipmentThrow)
+                return BattleHudText.EquipmentThrowDescription(ability.EquipmentThrowHpDelta);
             string text = ability.IsItem ? _data.Database.GameItemInfos.TryGetValue(ability.Id, out var item) ? item.Description : "" :
                 _data.Database.SkillInfos.TryGetValue(ability.Id, out var skill) ? skill.Description : "";
-            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
-            return denied ?? BattleHudText.Description(text);
+            return BattleHudText.Description(text);
         }
 
     }

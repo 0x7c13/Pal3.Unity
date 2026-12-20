@@ -81,8 +81,8 @@ namespace Pal3.Game.GameSystems.Team
             foreach (PlayerActorId id in GetActorsInTeam().Where(id => (int)id != leaderId).OrderBy(id => (int)id))
             {
 #if PAL3
-                // The arrival animation runs after the destination entry script.
-                // Preserve companions already placed for a scene event.
+                // Keep the arrival animation from moving companions whose positions
+                // are controlled by the destination event.
                 if (open && (scene.IsLongKuiAtDeyangWell((int)id) || scene.IsGuchengAltarCompanion((int)id) ||
                     scene.IsAnxiEventCompanion((int)id)))
                     continue;

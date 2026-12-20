@@ -67,9 +67,11 @@ namespace Pal3.BattleEditor
                     HitControl(_viewport.ToCanvas(point), isTouch) == null &&
                     (_presenter.FormationActor != null || !_battle.HasFormationChanges);
             }
-            if (isTouch && _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection)
+            if (isTouch && _presenter.Page == BattleHudPage.Targets)
                 return control == null;
             bool passive = control == null || control.StartsWith("inspect:", StringComparison.Ordinal);
+            if (_presenter.Page == BattleHudPage.Protection)
+                return passive && !CommandPanelViewport(ProtectionPanelBounds).Contains(point);
             return _presenter.Page == BattleHudPage.Ai && passive && !CommandPanelViewport(AiPanelBounds).Contains(point);
         }
 

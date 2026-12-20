@@ -34,6 +34,8 @@ namespace Pal3.Game.GameSystems.Inventory
         internal const string NativeItemObtainSfxName = "wa006";
 #endif
 
+        private const int NativeStackLimit = 99;
+
         private readonly IDictionary<int, GameItemInfo> _gameItemInfos;
         private readonly IDictionary<int, int> _items = new Dictionary<int, int>();
         private readonly List<int> _itemOrder = new();
@@ -134,6 +136,20 @@ namespace Pal3.Game.GameSystems.Inventory
                 SetQuantity(id, quantity);
         }
 
+#if PAL3A
+        // ReadFinish inserts a new row verbatim and caps only additions to an existing row.
+        internal static int MergeInheritedQuantity(int current, int incoming) =>
+            current == 0 ? incoming : (int)Math.Min(NativeStackLimit, (long)current + incoming);
+
+        // ReadFinish adds to the starter bag without triggering pickup effects.
+        internal void ApplyInheritance(int money, IReadOnlyDictionary<int, int> items)
+        {
+            _money = money;
+            foreach ((int id, int count) in items)
+                SetQuantity(id, MergeInheritedQuantity(GetQuantity(id), count));
+        }
+#endif
+
         // Apply PAL3's stack limit to medicine grants, including a bulk first
         // pickup. RestoreInventory preserves existing saves above the limit.
         internal int GetGrantCapacity(int itemId)
@@ -184,8 +200,7 @@ namespace Pal3.Game.GameSystems.Inventory
 
         internal int GetShopPurchaseCapacity(int itemId)
         {
-            const int shopStackLimit = 99;
-            return Math.Max(0, shopStackLimit - GetQuantity(itemId));
+            return Math.Max(0, NativeStackLimit - GetQuantity(itemId));
         }
 
         internal bool TryTrade(int itemId, int quantity, int unitPrice, bool purchase)

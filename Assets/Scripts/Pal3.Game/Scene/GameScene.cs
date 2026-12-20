@@ -48,6 +48,7 @@ namespace Pal3.Game.Scene
     using Color = Core.Primitives.Color;
 
     public sealed partial class GameScene : SceneBase,
+        ICommandExecutor<PlayerActorTilePositionUpdatedNotification>,
         ICommandExecutor<SceneActivateObjectCommand>,
         ICommandExecutor<SceneRefreshAntiqueDisplayCommand>,
         ICommandExecutor<SceneEnablePlaneFogCommand>,
@@ -97,6 +98,8 @@ namespace Pal3.Game.Scene
 
         private readonly HashSet<int> _activatedSceneObjects = new();
         private readonly HashSet<SceneObject> _activatedSceneObjectAllocations = new();
+        private readonly List<int> _trapIds = new();
+        private TrapObject _contactTrap;
         private readonly List<JumpableAreaObject> _activeJumpAreas = new();
         private readonly Dictionary<int, IGameEntity> _actorEntities = new();
 
@@ -163,6 +166,8 @@ namespace Pal3.Game.Scene
                     sceneObject.Deactivate();
             _activatedSceneObjectAllocations.Clear();
             _activeJumpAreas.Clear();
+            _trapIds.Clear();
+            _contactTrap = null;
             JumpAreaRefreshPending = false;
             _activatedSceneObjects.Clear();
             foreach (SceneObject sceneObject in SceneObjectAllocations)
@@ -421,6 +426,61 @@ namespace Pal3.Game.Scene
         public Dictionary<int, IGameEntity> GetAllActorGameEntities()
         {
             return _actorEntities;
+        }
+
+        internal bool HasTraps => _trapIds.Count > 0;
+
+        internal TrapObject FindTrap(int layer, Vector2Int tile, Vector3 position)
+        {
+#if PAL3
+            if (!HasTraps)
+                return null;
+
+            // SceneMapObj stores one owner per tile. In M06/2 the later jump
+            // area covers parts of the trap rectangles, including takeoff tiles.
+            var map = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionNavigationMap(this, refresh: false);
+            if (map == null || !map.TryGetObjectOwnerId(layer, tile.x, tile.y, out int id))
+                return null;
+            return GetSceneObject(id) is TrapObject trap && trap.Contains(layer, tile, position) ? trap : null;
+#elif PAL3A
+            foreach (int id in _trapIds)
+            {
+                if (GetSceneObject(id) is TrapObject trap && trap.Contains(layer, tile, position))
+                    return trap;
+            }
+            return null;
+#endif
+        }
+
+        public void Execute(PlayerActorTilePositionUpdatedNotification notification)
+        {
+            int layer = notification.LayerIndex;
+            if (_trapIds.Count == 0)
+                return;
+            Vector2Int tile = new(notification.TileXPosition, notification.TileYPosition);
+            if (layer < 0 || layer >= Tilemap.GetLayerCount() || !Tilemap.TryGetTile(tile, layer, out _))
+            {
+                _contactTrap = null;
+                return;
+            }
+            UpdateTrapContact(layer, tile, notification.WorldPosition ?? Tilemap.GetWorldPosition(tile, layer), notification.MovedByScript);
+        }
+
+        internal void UpdateTrapContact(int layer, Vector2Int tile, Vector3 position, bool movedByScript)
+        {
+            // Scripted travel can leave a trap, but cannot trigger or consume
+            // a new contact before control returns to the player.
+            if (movedByScript)
+            {
+                if (_contactTrap != null && !ReferenceEquals(_contactTrap, FindTrap(layer, tile, position)))
+                    _contactTrap = null;
+                return;
+            }
+            TrapObject next = FindTrap(layer, tile, position);
+            if (ReferenceEquals(_contactTrap, next))
+                return;
+            _contactTrap = next;
+            next?.Enter(this);
         }
 
         internal bool JumpAreaRefreshPending
@@ -711,11 +771,10 @@ namespace Pal3.Game.Scene
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
                 var info = sceneObject.ObjectInfo;
+                // Resolve by ID at contact time, including after checkpoint rebuilds.
+                if (sceneObject is TrapObject && ReferenceEquals(GetSceneObject(info.Id), sceneObject))
+                    _trapIds.Add(info.Id);
 #if PAL3A
-                if (sceneObject is TrapObject { HasPersistentTrigger: true } trap &&
-                    ReferenceEquals(GetSceneObject(info.Id), sceneObject))
-                    trap.AttachRoomTrigger(this);
-
                 if (TryGetProgressActivation(info, out bool progressActive))
                 {
                     if (progressActive)
@@ -1038,8 +1097,8 @@ namespace Pal3.Game.Scene
 
 #if PAL3
             Tilemap?.SetMonsterBarrier(sceneObject, true);
-            Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
+            Tilemap?.SetPlayerBarrier(sceneObject, true);
             _activatedSceneObjectAllocations.Add(sceneObject);
             if (sceneObject is JumpableAreaObject area)
             {
@@ -1085,8 +1144,8 @@ namespace Pal3.Game.Scene
 
 #if PAL3
             Tilemap?.SetMonsterBarrier(sceneObject, false);
-            Tilemap?.SetPlayerBarrier(sceneObject, false);
 #endif
+            Tilemap?.SetPlayerBarrier(sceneObject, false);
             sceneObject.Deactivate();
         }
 

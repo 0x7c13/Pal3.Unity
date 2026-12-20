@@ -420,7 +420,24 @@ namespace Pal3.Game.GameSystems.Battle
                     monsterIds[5])
                 .WithIsScriptTriggeredBattle(_battleContextBuilder.CurrentContext.MazeActorId == null);
 
+            RandomizeEnemySlots(_battleContextBuilder.CurrentContext, RandomGenerator.Range);
             StartBattle();
+        }
+
+        internal static void RandomizeEnemySlots(BattleContext context, Func<int, int, int> range)
+        {
+            if (context.IsScriptTriggeredBattle || context.IsUnbeatable)
+                return;
+
+            // RandSetEnemyPos swaps all six slots, including empty ones. Capture
+            // the result before creating the battle so a replay keeps its layout.
+            uint[] slots = context.EnemyIds;
+            for (int i = 0; i < 100; i++)
+            {
+                int first = range(0, slots.Length);
+                int second = range(0, slots.Length);
+                (slots[first], slots[second]) = (slots[second], slots[first]);
+            }
         }
 
         public void Execute(CombatEnterBossFightCommand command)
