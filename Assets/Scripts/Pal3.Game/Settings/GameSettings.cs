@@ -891,6 +891,7 @@ namespace Pal3.Game.Settings
 
             SettingsStore.DeleteKey("ToonCharacterLighting");
             SettingsStore.DeleteKey("ToonNightFireLighting");
+            SettingsStore.DeleteKey("BloomEnabled");
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
             SettingsStore.DeleteKey(nameof(AllowMazeSaving));

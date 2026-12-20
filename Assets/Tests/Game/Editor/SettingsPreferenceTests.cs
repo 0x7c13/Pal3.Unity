@@ -24,6 +24,7 @@ namespace Pal3.Game.Tests
             store.Set(nameof(GameSettings.ToonRendering), false);
             store.Set("ToonCharacterLighting", false);
             store.Set("ToonNightFireLighting", false);
+            store.Set("BloomEnabled", false);
             using (var settings = new GameSettings(store))
             {
                 settings.InitOrLoadSettings();
@@ -53,6 +54,7 @@ namespace Pal3.Game.Tests
             Assert.That(original.ToonWaterReflection, Is.True);
             Assert.That(original.ToonContactShadows || original.ToonFireShadows, Is.False);
             original.ResetSettings();
+            Assert.That(store.TryGet<bool>("BloomEnabled", out _), Is.False);
             Assert.That(original.ToonRendering, Is.True);
             Assert.That(original.EnhancedGraphicsActive, Is.False);
         }
