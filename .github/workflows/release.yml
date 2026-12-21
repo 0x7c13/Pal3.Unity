@@ -182,7 +182,7 @@ jobs:
       - name: Build with Unity
         id: unity-build
         if: runner.os != 'Windows'
-        uses: game-ci/unity-builder@v6.0.0
+        uses: game-ci/unity-builder@v6.0.1
         env:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
