@@ -58,6 +58,8 @@ namespace Pal3.Game.GameSystems.Special
         private readonly StealthGuardViewOverlay _stealthViews = new();
         private Action _replayCompleted;
 
+        internal bool IsActive => _state.Kind != 0;
+
         internal StealthGuardViewOverlay StealthViews => _stealthViews;
 
         internal static bool ShouldDisplayStealthViews(int challengeKind, GameState gameState) =>

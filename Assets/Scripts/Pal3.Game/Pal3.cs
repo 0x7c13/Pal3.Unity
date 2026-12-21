@@ -540,7 +540,8 @@ namespace Pal3.Game
                     noteCanvasGroup,
                     noteText,
                     debugInfo,
-                    _gameResourceProvider)
+                    _gameResourceProvider,
+                    IsMiniGameActive)
             );
 
             ServiceLocator.Instance.Register(_dialogueManager =
@@ -699,6 +700,16 @@ namespace Pal3.Game
 #if PAL3
             _sailingMiniGame?.ClearHeldInputs();
 #endif
+        }
+
+        private bool IsMiniGameActive()
+        {
+#if PAL3
+            if (_sailingMiniGame?.IsRunning == true || _sceneChallenges?.IsActive == true ||
+                _saveManager?.IsTitleReplayActive == true || _mainMenu?.IsPawnshopOpen == true)
+                return true;
+#endif
+            return _miniGameHost?.Current != null;
         }
 
         private void OnApplicationQuit() => _saveManager?.FlushAutoSave();

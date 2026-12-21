@@ -10,12 +10,12 @@ namespace Pal3.Game.MiniGames
     using TMPro;
     using UnityEngine;
     using UnityEngine.UI;
-    using Style = GhostHuntPanel.Style;
+    using Style = MiniGamePanel.Style;
 
     internal sealed partial class GhostHuntRound
     {
         private float _hudWidth;
-        private GhostHuntPanel _reticle;
+        private MiniGamePanel _reticle;
         private TextMeshProUGUI _modeLabel, _turnLabel, _leaveLabel;
         private readonly List<RectTransform> _markers = new();
 
@@ -36,7 +36,7 @@ namespace Pal3.Game.MiniGames
                 image.sprite = null;
                 image.color = Color.clear;
                 // Inset the artwork without shrinking the touch target.
-                var face = GhostHuntPanel.Add((RectTransform)button.transform, style, direction);
+                var face = MiniGamePanel.Add((RectTransform)button.transform, style, direction);
                 face.rectTransform.anchorMin = Vector2.one * .08f;
                 face.rectTransform.anchorMax = Vector2.one * .92f;
                 button.targetGraphic = face;
@@ -47,7 +47,7 @@ namespace Pal3.Game.MiniGames
             }
 
             var reticle = MiniGameScreen.Rect("Placement", _screen.Board, new Vector2(34, 34), Vector2.zero);
-            _reticle = GhostHuntPanel.Add(reticle, Style.Cursor);
+            _reticle = MiniGamePanel.Add(reticle, Style.Cursor);
             Backdrop(_screen.Status);
             Backdrop(_selection);
             Backdrop(_hint);
@@ -64,7 +64,7 @@ namespace Pal3.Game.MiniGames
             panel.SetSiblingIndex(rect.GetSiblingIndex());
             rect.SetParent(panel, false);
             rect.anchoredPosition = Vector2.zero;
-            GhostHuntPanel.Add(panel, Style.Caption);
+            MiniGamePanel.Add(panel, Style.Caption);
             label.enableAutoSizing = true;
             label.fontSizeMin = 14;
             label.margin = new Vector4(10, 2, 10, 2);
@@ -212,7 +212,7 @@ namespace Pal3.Game.MiniGames
                     if (count == _markers.Count)
                     {
                         var marker = MiniGameScreen.Rect("Placed trap", _screen.Board, new Vector2(18, 18), Vector2.zero);
-                        GhostHuntPanel.Add(marker, Style.Marker);
+                        MiniGamePanel.Add(marker, Style.Marker);
                         _markers.Add(marker);
                     }
                     var rect = _markers[count++];

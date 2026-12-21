@@ -3,7 +3,6 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-#if PAL3A
 namespace Pal3.Game.MiniGames
 {
     using UnityEngine;
@@ -11,7 +10,7 @@ namespace Pal3.Game.MiniGames
 
     // Scalable UI geometry for the overlay. One shared UI material, no per-button textures.
     [RequireComponent(typeof(CanvasRenderer))]
-    internal sealed class GhostHuntPanel : MaskableGraphic
+    internal sealed class MiniGamePanel : MaskableGraphic
     {
         internal enum Style
         {
@@ -19,6 +18,8 @@ namespace Pal3.Game.MiniGames
             Button,
             Primary,
             Arrow,
+            Rudder,
+            SelectedGear,
             Marker,
             Cursor,
         }
@@ -26,19 +27,28 @@ namespace Pal3.Game.MiniGames
         private Style _style;
         private Vector2 _direction;
 
-        internal static GhostHuntPanel Add(RectTransform parent, Style style, Vector2 direction = default)
+        internal static MiniGamePanel Add(RectTransform parent, Style style, Vector2 direction = default)
         {
             var rect = MiniGameScreen.Rect(style.ToString(), parent, Vector2.zero, Vector2.zero);
             rect.anchorMin = Vector2.zero;
             rect.anchorMax = Vector2.one;
             rect.sizeDelta = Vector2.zero;
             rect.SetAsFirstSibling();
-            var panel = rect.gameObject.AddComponent<GhostHuntPanel>();
+            var panel = rect.gameObject.AddComponent<MiniGamePanel>();
             panel.raycastTarget = false;
             panel._style = style;
             panel._direction = direction;
             panel.SetVerticesDirty();
             return panel;
+        }
+
+        internal void SetGearSelected(bool selected)
+        {
+            Style style = selected ? Style.SelectedGear : Style.Button;
+            if (_style == style)
+                return;
+            _style = style;
+            SetVerticesDirty();
         }
 
         protected override void OnPopulateMesh(VertexHelper mesh)
@@ -77,7 +87,7 @@ namespace Pal3.Game.MiniGames
                 Plate(mesh, half, 9, new Color32(17, 35, 57, 216), ink);
                 return;
             }
-            bool accent = _style == Style.Primary;
+            bool accent = _style is Style.Primary or Style.SelectedGear;
             float cut = _style == Style.Arrow ? 14 : 10;
             Plate(mesh, half, cut, ink, ink);
             Plate(mesh, half - Vector2.one * 1.5f, cut - 1, accent ? gold : new Color32(165, 198, 228, 255),
@@ -85,22 +95,27 @@ namespace Pal3.Game.MiniGames
             Plate(mesh, half - Vector2.one * 3, cut - 2, ink, ink);
             Plate(mesh, half - Vector2.one * 5, cut - 3, accent ? new Color32(43, 142, 142, 255) : new Color32(52, 80, 121, 255),
                 accent ? new Color32(13, 74, 88, 255) : new Color32(20, 38, 69, 255));
-            if (_style == Style.Arrow)
+            if (_style is Style.Arrow or Style.Rudder)
             {
                 Vector2 side = new(_direction.y, -_direction.x);
-                float radius = Mathf.Min(half.x, half.y) * .42f;
+                bool rudder = _style == Style.Rudder;
+                Vector2 center = rudder ? _direction * 27 : Vector2.zero;
+                float radius = Mathf.Min(half.x, half.y) * (rudder ? .32f : .42f);
                 int start = mesh.currentVertCount;
-                AddVertex(mesh, _direction * radius, gold);
-                AddVertex(mesh, (side - _direction * .7f) * radius, gold);
-                AddVertex(mesh, -_direction * radius * .25f, gold);
-                AddVertex(mesh, (-side - _direction * .7f) * radius, gold);
+                AddVertex(mesh, center + _direction * radius, gold);
+                AddVertex(mesh, center + (side - _direction * .7f) * radius, gold);
+                AddVertex(mesh, center - _direction * radius * .25f, gold);
+                AddVertex(mesh, center + (-side - _direction * .7f) * radius, gold);
                 mesh.AddTriangle(start, start + 1, start + 2);
                 mesh.AddTriangle(start, start + 2, start + 3);
             }
             else if (accent)
             {
-                Diamond(mesh, Vector2.left * (half.x - 15), 4, gold);
-                Diamond(mesh, Vector2.right * (half.x - 15), 4, gold);
+                bool gear = _style == Style.SelectedGear;
+                float inset = gear ? 10 : 15;
+                float size = gear ? 2.3f : 4;
+                Diamond(mesh, Vector2.left * (half.x - inset), size, gold);
+                Diamond(mesh, Vector2.right * (half.x - inset), size, gold);
             }
         }
 
@@ -135,4 +150,3 @@ namespace Pal3.Game.MiniGames
         }
     }
 }
-#endif

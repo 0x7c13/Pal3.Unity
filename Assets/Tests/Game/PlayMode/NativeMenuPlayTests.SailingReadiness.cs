@@ -99,7 +99,7 @@ namespace Pal3.Game.Tests
                 // no new Cutscene notification can hide a newly created HUD.
                 sailing.Execute(new MiniGameStartSailingCommand(0, 0));
                 var hud = (GameObject)Field(sailing, "_hud");
-                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "全速");
+                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "四挡");
                 MiniGamePointer left = hud.GetComponentsInChildren<MiniGamePointer>(true)
                     .Single(pointer => pointer.name == "左舵");
                 Assert.That(hud.activeSelf, Is.False);
@@ -162,18 +162,21 @@ namespace Pal3.Game.Tests
                 sailing.Update(0f);
 
                 var hud = (GameObject)Field(sailing, "_hud");
-                var status = (TextMeshProUGUI)Field(sailing, "_status");
-                Button low = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "低速");
-                Button medium = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "中速");
-                Button high = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "高速");
-                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "全速");
+                var route = (TextMeshProUGUI)Field(sailing, "_routeLabel");
+                var health = (TextMeshProUGUI)Field(sailing, "_healthLabel");
+                var speed = (TextMeshProUGUI)Field(sailing, "_speedLabel");
+                var hint = (RectTransform)Field(sailing, "_gearHint");
+                Button low = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "一挡");
+                Button medium = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "二挡");
+                Button high = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "三挡");
+                Button full = hud.GetComponentsInChildren<Button>(true).Single(button => button.name == "四挡");
 
-                Assert.That(status.text, Does.Contain("航段 1/5"));
+                Assert.That(route.text, Does.Contain("航段 1/5"));
                 // Unshifted initial state keeps native 2.26 speed and original-speed label.
                 Assert.That(Field(sailing, "_gear"), Is.Null);
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
-                Assert.That(status.text, Does.Contain("原速"));
-                Assert.That(status.text, Does.Not.Contain("中速"));
+                Assert.That(speed.text, Does.Contain("原速"));
+                Assert.That(hint.gameObject.activeSelf, Is.True);
                 Assert.That(sailing.CanOpenMenu, Is.True);
 
                 // Relative Up from unshifted 2.26 must not reverse-slowdown to gear 2 (1.26).
@@ -183,7 +186,7 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(Field(sailing, "_gear"), Is.Null);
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
-                Assert.That(status.text, Does.Contain("原速"));
+                Assert.That(speed.text, Does.Contain("原速"));
 
                 // Relative Down from unshifted 2.26 selects top manual gear 3 (1.6).
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.DownArrow));
@@ -192,22 +195,23 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(Field(sailing, "_gear"), Is.EqualTo(3));
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(1.6f));
-                Assert.That(status.text, Does.Contain("全速"));
+                Assert.That(speed.text, Does.Contain("四挡"));
 
-                // Reloading a segment resets back to unshifted 2.26, and clicking "中速" directly applies 0.68.
+                // Reloading a segment resets back to unshifted 2.26, and clicking "二挡" directly applies 0.68.
                 Call(sailing, "LoadSegment", 1);
                 Call(scripts, "ClearScripts");
                 sailing.Update(0f);
                 Assert.That(Field(sailing, "_gear"), Is.Null);
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(2.26f));
-                Assert.That(status.text, Does.Contain("原速"));
+                Assert.That(speed.text, Does.Contain("原速"));
 
-                Assert.That(status.text, Does.Contain("航段 2/5"));
+                Assert.That(route.text, Does.Contain("航段 2/5"));
                 medium.onClick.Invoke();
                 sailing.Update(0f);
                 Assert.That(Field(sailing, "_gear"), Is.EqualTo(1));
                 Assert.That(Field(sailing, "_targetSpeed"), Is.EqualTo(0.68f));
-                Assert.That(status.text, Does.Contain("中速"));
+                Assert.That(speed.text, Is.EqualTo("二挡"));
+                Assert.That(hint.gameObject.activeSelf, Is.False);
 
                 low.onClick.Invoke();
                 sailing.Update(0f);
@@ -231,8 +235,8 @@ namespace Pal3.Game.Tests
                     sailing.Update(1f / 60f);
                 left.Released();
                 Assert.That(sailing.ShipHealth, Is.LessThan(1000));
-                Assert.That(status.text, Does.Contain($"船体 {sailing.ShipHealth}/1000"));
-                Assert.That(status.text, Does.Contain("全速"));
+                Assert.That(health.text, Does.Contain($"船体 {sailing.ShipHealth}/1000"));
+                Assert.That(speed.text, Does.Contain("四挡"));
             }
             finally
             {

@@ -29,6 +29,63 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MiniGameHidesDebugHeaderUntilExitWithoutChangingSettings()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var info = Get<UI.InformationManager>();
+            var debug = (TMPro.TextMeshProUGUI)Field(info, "_debugInfo");
+            bool enabled = settings.IsDebugInfoEnabled;
+            bool detailed = settings.IsDebugInfoDetailed;
+#if PAL3
+            var sailing = Get<SailingMiniGame>();
+#elif PAL3A
+            using var scope = new TitleGhostScope();
+#endif
+            try
+            {
+                settings.IsDebugInfoDetailed = false;
+                settings.IsDebugInfoEnabled = true;
+                info.Update(0f);
+                Assert.That(debug.enabled, Is.True);
+#if PAL3
+                sailing.Execute(new MiniGameStartSailingCommand(0, 0));
+                Call(Get<ScriptManager>(), "ClearScripts");
+                sailing.Update(0f);
+#elif PAL3A
+                OpenTitleGhost(0);
+#endif
+                info.Update(0f);
+                Assert.That(debug.enabled, Is.False);
+                Assert.That(settings.IsDebugInfoEnabled, Is.True);
+                Assert.That(info.TryGetCompactDebugInfoScreenRect(out _), Is.False);
+                settings.IsDebugInfoEnabled = false;
+                settings.IsDebugInfoEnabled = true;
+                info.Update(0f);
+                Assert.That(debug.enabled, Is.False);
+#if PAL3
+                Call(sailing, "Stop");
+#elif PAL3A
+                Get<MiniGameHost>().Current.Dispose();
+#endif
+                info.Update(0f);
+                Assert.That(debug.enabled, Is.True);
+            }
+            finally
+            {
+#if PAL3
+                Call(sailing, "Stop");
+                Call(Get<ScriptManager>(), "ClearScripts");
+#elif PAL3A
+                Get<MiniGameHost>().Current?.Dispose();
+#endif
+                settings.IsDebugInfoDetailed = detailed;
+                settings.IsDebugInfoEnabled = enabled;
+                info.Update(0f);
+            }
+        }
+
         private sealed class MiniGameDebugDevicesScope : IDisposable
         {
             private readonly FieldInputScope _input = FieldInputScope.Begin();
@@ -59,6 +116,40 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PawnshopHidesDebugHeaderButOrdinaryTradeKeepsIt()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var menu = Get<MainMenu>();
+            var debug = (TMPro.TextMeshProUGUI)Field(Get<UI.InformationManager>(), "_debugInfo");
+            bool enabled = settings.IsDebugInfoEnabled;
+            bool detailed = settings.IsDebugInfoDetailed;
+            try
+            {
+                settings.IsDebugInfoDetailed = false;
+                settings.IsDebugInfoEnabled = true;
+                Pal3.Instance.Execute(new MiniGameStartPawnshopCommand(0));
+                yield return null;
+                Assert.That(menu.IsServiceMenuOpen, Is.True);
+                Assert.That(debug.enabled, Is.False);
+                yield return Activate(ButtonFor("离开"), "touch");
+                Assert.That(menu.IsServiceMenuOpen, Is.False);
+                Assert.That(debug.enabled, Is.True);
+
+                Pal3.Instance.Execute(new UIShowDealerMenuCommand(@"DealScript\dragShop\q01drag.txt"));
+                yield return null;
+                Assert.That(menu.IsServiceMenuOpen, Is.True);
+                Assert.That(debug.enabled, Is.True);
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                settings.IsDebugInfoDetailed = detailed;
+                settings.IsDebugInfoEnabled = enabled;
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator AppraisalSkiAndTitleReplayIsolateDebugConsoleDevicesCallbacksHeldInputsAndStaleConfirm()
         {
@@ -377,7 +468,7 @@ namespace Pal3.Game.Tests
 
                 Button leftButton = hud.GetComponentsInChildren<Button>(true).Single(b => b.name == "左舵");
                 Button rightButton = hud.GetComponentsInChildren<Button>(true).Single(b => b.name == "右舵");
-                Button lowGearButton = hud.GetComponentsInChildren<Button>(true).Single(b => b.name == "低速");
+                Button lowGearButton = hud.GetComponentsInChildren<Button>(true).Single(b => b.name == "一挡");
                 MiniGamePointer leftPointer = leftButton.GetComponent<MiniGamePointer>();
                 MiniGamePointer rightPointer = rightButton.GetComponent<MiniGamePointer>();
 
