@@ -33,6 +33,7 @@ namespace Pal3.Game.Tests
     using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
 
@@ -311,6 +312,109 @@ namespace Pal3.Game.Tests
             Assert.That(state.Phase, Is.EqualTo(EncampPhase.Wheel));
             Assert.That(state.PointerAngle, Is.EqualTo(359));
             Assert.That(scope.Events.Count(value => value == "loop.begin:wa033"), Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator EncampWideTouchActionsKeepAllFiveMembersVisibleAfterResize()
+        {
+            yield return BootAndEnter();
+            using var scope = new EncampNativeScope();
+            using var devices = FieldInputScope.Begin();
+            devices.AddDevice<Touchscreen>();
+            var wide = new Vector2Int(1560, 720);
+            Action restore = SetRenderSize(wide);
+            try
+            {
+                yield return WaitForRenderSize(wide);
+                var host = Get<MiniGameHost>();
+                var positions = new[] { ElementPosition.AllyWater, ElementPosition.AllyFire,
+                    ElementPosition.AllyWind, ElementPosition.AllyThunder, ElementPosition.AllyEarth };
+                Get<TeamManager>().RestoreFormation(Enumerable.Range(0, 5).ToDictionary(i => i, i => (int)positions[i]));
+                Assert.That(Get<GameStateManager>().TryGoToState(GameState.Gameplay), Is.True);
+                using var owner = new EncampNativeOwner(0);
+                yield return Wait(() => host.Current is { IsReady: true }, "encampment open");
+                MiniGameScreen screen = host.Current;
+                screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+                EncampRoundState state = EncampNativeSession(screen).State;
+                yield return EncampNativeFrame(screen);
+                yield return Activate(EncampNativeButton(screen, "Read encampment instructions"), "touch");
+                yield return EncampNativeFrame(screen);
+                yield return EncampNativeFrame(screen, .5f);
+                var prompt = screen.Root.GetComponentsInChildren<TextMeshProUGUI>()
+                    .Single(label => label.name == "Encampment prompt text");
+                Assert.That(prompt.text, Does.Contain("轻触"));
+                devices.AddDevice<Gamepad>();
+                yield return EncampNativeFrame(screen);
+                Assert.That(prompt.text, Does.Contain("手柄下方键"));
+                devices.AddDevice<Keyboard>();
+                scope.Milliseconds += 601;
+                yield return EncampNativeFrame(screen);
+                Assert.That(prompt.text, Does.Contain("空格"));
+                yield return Activate(EncampNativeButton(screen, "Acknowledge encampment prompt"), "touch");
+                yield return EncampNativeFrame(screen, 1);
+                yield return EncampNativeFrame(screen, 1);
+                var action = EncampNativeButton(screen, "Encampment action");
+                yield return Activate(action, "touch");
+                Assert.That(state.IsStopping, Is.True);
+                Assert.That(action.interactable, Is.False);
+                yield return EncampNativeFrame(screen);
+                yield return EncampNativeFrame(screen, 2);
+                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Result));
+                scope.Milliseconds += 601;
+                yield return EncampNativeFrame(screen);
+                yield return null;
+                yield return Activate(EncampNativeButton(screen, "Confirm encampment result"), "touch");
+                yield return EncampNativeFrame(screen);
+                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Statistics));
+                Assert.That(action.interactable, Is.False);
+                for (int frame = 0; frame < 40 && !state.CanExitStatistics; frame++)
+                    yield return EncampNativeFrame(screen, .125f);
+                yield return null;
+                AssertLayout(wide);
+                var compact = new Vector2Int(800, 600);
+                Action restoreWide = SetRenderSize(compact);
+                try
+                {
+                    yield return WaitForRenderSize(compact);
+                    yield return EncampNativeFrame(screen);
+                    yield return null;
+                    AssertLayout(compact);
+                    yield return Activate(action, "touch");
+                    yield return EncampNativeFrame(screen);
+                    yield return Wait(() => owner.Runner.IsCompleted, "encampment exit");
+                    Assert.That(state.SettlementCount, Is.EqualTo(1));
+                }
+                finally
+                {
+                    restoreWide();
+                }
+
+                void AssertLayout(Vector2Int size)
+                {
+                    Canvas.ForceUpdateCanvases();
+                    var view = screen.Root.GetComponentsInChildren<RawImage>().Single(image => image.name == "Game view");
+                    Assert.That(new Vector2Int(view.texture.width, view.texture.height), Is.EqualTo(size));
+                    var corners = new Vector3[4];
+                    view.rectTransform.GetWorldCorners(corners);
+                    Assert.That(Vector2.Distance(RectTransformUtility.WorldToScreenPoint(null, corners[0]), Vector2.zero), Is.LessThan(1));
+                    Assert.That(Vector2.Distance(RectTransformUtility.WorldToScreenPoint(null, corners[2]), size), Is.LessThan(1));
+                    var cards = screen.Root.GetComponentsInChildren<RectTransform>()
+                        .Where(rect => rect.name.StartsWith("Encampment member ", StringComparison.Ordinal)).ToArray();
+                    Assert.That(cards.Length, Is.EqualTo(5));
+                    foreach (var card in cards)
+                    {
+                        WorldMapNativeAssertInsideSafeArea(card);
+                        foreach (var label in card.GetComponentsInChildren<TextMeshProUGUI>())
+                            Assert.That(label.isTextOverflowing || label.isTextTruncated, Is.False, label.text);
+                    }
+                    WorldMapNativeAssertInsideSafeArea((RectTransform)action.transform);
+                    Assert.That(action.interactable, Is.True);
+                }
+            }
+            finally
+            {
+                restore();
+            }
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]

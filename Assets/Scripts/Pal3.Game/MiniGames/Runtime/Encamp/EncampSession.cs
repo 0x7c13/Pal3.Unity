@@ -33,7 +33,7 @@ namespace Pal3.Game.MiniGames
         internal EncampDisplay Display => _display;
 
         internal static void Open(MiniGameRuntimeHost host, int direction) =>
-            host.Open("宿营", screen => _ = new EncampSession(screen, direction));
+            host.Open(host.Resources.Codepage == 950 ? "宿營" : "宿营", screen => _ = new EncampSession(screen, direction));
 
         private EncampSession(MiniGameScreen screen, int direction)
         {
@@ -90,7 +90,7 @@ namespace Pal3.Game.MiniGames
                 Continue = () => Accept(EncampPhase.Statistics, _state.Continue)
             };
             _view = screen.Own(new EncampPresentation(screen, _display, actions,
-                ReadRemarks(screen.Resources.ReadBaseDataText(@"SubGame\Encampment\Encamp.rmk")), _text(380)));
+                ReadRemarks(screen.Resources.ReadBaseDataText(@"SubGame\Encampment\Encamp.rmk"))));
             screen.PrepareInput = Prepare;
             screen.Tick = Tick;
             screen.Primary = Primary;
@@ -204,8 +204,9 @@ namespace Pal3.Game.MiniGames
                     _screen.Context.PlaySound?.Invoke(name);
             });
             string ordinary = _text(185) + _text(156) + _text(14) + percent + "%";
-            _display.ResultText = same is 0 or 4 ? _text(64 + same) + _text(154) + "\n" + ordinary :
-                same >= 0 ? _text(64 + same) + _text(155) + "+10\n" + ordinary : ordinary;
+            _display.ResultText = ordinary;
+            _display.BonusText = same is 0 or 4 ? _text(64 + same) + _text(154) :
+                same >= 0 ? _text(64 + same) + _text(155) + "+10" : string.Empty;
         }
 
         private EncampMemberValues[] CaptureStatistics() => _screen.Context.Party.Members.Distinct().OrderBy(actor => actor)
@@ -224,6 +225,7 @@ namespace Pal3.Game.MiniGames
             _display.MessageExpansion = _state.MessageExpansion;
             _display.DialogAdmitted = _state.DialogAdmitted;
             _display.CanExitStatistics = _state.CanExitStatistics;
+            _display.IsStopping = _state.IsStopping;
             if (_display.Members.Length != _state.Statistics.Length)
                 _display.Members = _state.Statistics.Select(member => new EncampMemberDisplay
                 {
