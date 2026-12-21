@@ -385,6 +385,42 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ScenePackHerbsRequireSingleMeshKits()
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write(1);
+            writer.Write(1);
+            writer.Write("Grass");
+            writer.Write(3);
+            writer.Write(3);
+            writer.Write(new byte[3 * 16]);
+            writer.Write((ushort)0);
+            writer.Write((ushort)1);
+            writer.Write((ushort)2);
+            var kit = stream.ToArray();
+
+            HerbLibrary Read(byte[] data)
+            {
+                using var buffer = new MemoryStream();
+                using var header = new BinaryWriter(buffer);
+                header.Write(1);
+                header.Write(data.Length);
+                header.Write(data);
+                return new HerbLibrary(buffer.ToArray(), Array.Empty<string>());
+            }
+
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, Read(kit).Models.Kit["Grass"].Indices);
+            Assert.Throws<InvalidDataException>(() => Read(kit[..^1]));
+            Assert.Throws<InvalidDataException>(() => Read(kit.Concat(new byte[4]).ToArray()));
+            kit[0] = 2;
+            Assert.Throws<InvalidDataException>(() => Read(kit));
+            kit[0] = 1;
+            kit[^2] = 3;
+            Assert.Throws<InvalidDataException>(() => Read(kit));
+        }
+
+        [Test]
         public void ScenePackLodKeepsStableNestedDistanceBands()
         {
             var full = SceneLod.Read(new JArray());

@@ -140,13 +140,11 @@ namespace Pal3.Game.Scene.Details
         private sealed class TreeBatch
         {
             internal Material Material;
-            internal Mesh[] Levels;
+            internal Mesh Mesh;
             internal Matrix4x4[] Trees;
-            internal Matrix4x4[] Near;
-            internal Matrix4x4[] Far;
+            internal Matrix4x4[] Visible;
             internal float CullSize;
-            internal int NearCount;
-            internal int FarCount;
+            internal int VisibleCount;
         }
 
         private readonly List<TreeBatch> _batches = new();
@@ -154,13 +152,7 @@ namespace Pal3.Game.Scene.Details
 
         private Matrix4x4 _treeWorld;
         private Matrix4x4 _treeViewProjection;
-        private Vector3 _treeEye;
-        private int _preparedQuality = -1;
-
-        internal int Quality
-        {
-            get; set;
-        }
+        private bool _visibilityReady;
 
         internal int DrawnTriangles
         {
@@ -179,8 +171,7 @@ namespace Pal3.Game.Scene.Details
             {
                 return;
             }
-            Quality = rule.treeQuality;
-            var levels = new Dictionary<SceneCanopy.Family, Mesh[]>();
+            var meshes = new Dictionary<SceneCanopy.Family, Mesh>();
             foreach (var match in matches)
             {
                 var trees = Locate(pol, match);
@@ -224,37 +215,32 @@ namespace Pal3.Game.Scene.Details
 
             void AddBatch(SceneCanopy.Family kind, Texture atlas, Matrix4x4[] trees, float leafShade)
             {
-                if (!levels.TryGetValue(kind, out var meshes))
+                if (!meshes.TryGetValue(kind, out var mesh))
                 {
-                    meshes = new Mesh[3];
-                    for (int i = 0; i < meshes.Length; i++)
-                    {
-                        var data = rule.canopy.Library[3 * (int)kind + i];
-                        var mesh = owner.Own(new Mesh { name = $"{kind} {i}" });
-                        mesh.vertices = data.Positions;
-                        mesh.uv = data.Uv;
-                        mesh.colors32 = data.Colors;
-                        mesh.triangles = data.Indices;
-                        mesh.RecalculateNormals();
-                        mesh.UploadMeshData(true);
-                        meshes[i] = mesh;
-                    }
-                    levels.Add(kind, meshes);
+                    // The author selects the canopy style once for the whole batch.
+                    var data = rule.canopy.Library[3 * (int)kind + rule.treeQuality];
+                    mesh = owner.Own(new Mesh { name = $"{kind} {rule.treeQuality}" });
+                    mesh.vertices = data.Positions;
+                    mesh.uv = data.Uv;
+                    mesh.colors32 = data.Colors;
+                    mesh.triangles = data.Indices;
+                    mesh.RecalculateNormals();
+                    mesh.UploadMeshData(true);
+                    meshes.Add(kind, mesh);
                 }
                 var material = owner.CreateMaterial("Grove");
                 material.enableInstancing = true;
                 material.EnableKeyword("PAL3_CANOPY");
                 material.SetTexture("_Sprays", atlas);
                 material.SetFloat("_LeafShade", leafShade);
-                _preparedQuality = -1;
+                _visibilityReady = false;
                 _batches.Add(new TreeBatch
                 {
                     Material = material,
                     CullSize = kind is SceneCanopy.Family.Pine or SceneCanopy.Family.Umbrella ? 20 : 16,
-                    Levels = meshes,
+                    Mesh = mesh,
                     Trees = trees,
-                    Near = new Matrix4x4[trees.Length],
-                    Far = new Matrix4x4[trees.Length]
+                    Visible = new Matrix4x4[trees.Length]
                 });
             }
         }
@@ -420,41 +406,29 @@ namespace Pal3.Game.Scene.Details
                 return;
             }
 
-            // Only reuse the CPU partition. Submit again for each camera and frame.
-            var position = camera.transform.position;
+            // Cache visibility only. Each camera still needs its own draw.
             var viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
-            if (_preparedQuality != Quality || !_treeWorld.Equals(world) ||
-                !_treeViewProjection.Equals(viewProjection) || !_treeEye.Equals(position))
+            if (!_visibilityReady || !_treeWorld.Equals(world) || !_treeViewProjection.Equals(viewProjection))
             {
                 GeometryUtility.CalculateFrustumPlanes(viewProjection, _planes);
                 foreach (var batch in _batches)
                 {
-                    int near = 0, far = 0;
-                    foreach (var tree in batch.Trees)
+                    batch.VisibleCount = 0;
+                    for (int i = 0; i < batch.Trees.Length; i++)
                     {
-                        var pose = world * tree;
+                        var pose = world * batch.Trees[i];
                         var center = pose.MultiplyPoint3x4(Vector3.up * 5);
                         float size = Mathf.Max(pose.GetColumn(0).magnitude, pose.GetColumn(1).magnitude);
                         if (!GeometryUtility.TestPlanesAABB(_planes, new Bounds(center, Vector3.one * (size * batch.CullSize))))
                         {
                             continue;
                         }
-                        if (Quality > 0 && (center - position).sqrMagnitude > 1600 * size * size)
-                        {
-                            batch.Far[far++] = pose;
-                        }
-                        else
-                        {
-                            batch.Near[near++] = pose;
-                        }
+                        batch.Visible[batch.VisibleCount++] = pose;
                     }
-                    batch.NearCount = near;
-                    batch.FarCount = far;
                 }
                 _treeWorld = world;
                 _treeViewProjection = viewProjection;
-                _treeEye = position;
-                _preparedQuality = Quality;
+                _visibilityReady = true;
             }
 
             foreach (var batch in _batches)
@@ -468,8 +442,7 @@ namespace Pal3.Game.Scene.Details
                     lightProbeUsage = LightProbeUsage.Off,
                     motionVectorMode = MotionVectorGenerationMode.ForceNoMotion
                 };
-                Submit(settings, batch.Levels[Quality], batch.Near, batch.NearCount);
-                Submit(settings, batch.Levels[0], batch.Far, batch.FarCount);
+                Submit(settings, batch.Mesh, batch.Visible, batch.VisibleCount);
             }
         }
 
