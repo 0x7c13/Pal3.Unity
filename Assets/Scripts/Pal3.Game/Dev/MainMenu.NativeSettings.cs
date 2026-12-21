@@ -304,7 +304,7 @@ namespace Pal3.Game.Dev
             bool unavailable = !string.IsNullOrEmpty(upscaling.UnavailableReason(_gameSettings.Upscaling));
             UpscalingMethod displayedMethod = unavailable ? upscaling.EffectiveMethod : _gameSettings.Upscaling;
             _settingsUpscalingButton = SettingsValue("超分辨率", unavailable ? "已切换至当前设备可用的方案" : "仅列出当前设备支持的方案",
-                upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", ShowSettingsUpscalers);
+                upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", () => ShowSettingsUpscalers(upscaling));
             if (_gameSettings.Upscaling != UpscalingMethod.Native)
             {
                 bool adaptive = _displaySettings.Capabilities.Platform == DisplayPlatformKind.Android &&
@@ -342,15 +342,13 @@ namespace Pal3.Game.Dev
             _ => "自定义",
         };
 
-        private void ShowSettingsUpscalers()
+        private void ShowSettingsUpscalers(UpscalingController upscaling)
         {
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
-                .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
+                .Where(method => string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.Android)
                 SettingsText("Scaling hint", "持续战斗建议使用普通缩放。动态清晰度可随帧率调整。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
-            if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
-                SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
 
         private void RefreshSettingsUpscalingValue()

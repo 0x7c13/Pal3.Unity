@@ -245,6 +245,11 @@ namespace Pal3.Game.Settings
             {
                 if (method is UpscalingMethod.Native or UpscalingMethod.Basic)
                     continue;
+                if (!_settings.AllowsUpscalingMethod(method))
+                {
+                    _unavailable[method] = "当前平台暂不提供此方案";
+                    continue;
+                }
                 string id = UpscalingPolicy.Id(method);
                 if (!UpscalerRegistry.s_RegisteredUpscalers.TryGetValue(id, out var registration))
                 {
