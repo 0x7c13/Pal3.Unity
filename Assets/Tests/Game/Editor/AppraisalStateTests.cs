@@ -44,6 +44,20 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void RepeatedSelectionOfTheCurrentExhibitDoesNotRedrawItsAnswer()
+        {
+            int draws = 0;
+            var state = new AppraisalState(60, () => draws++ % 2);
+            Assert.That(state.SelectStudy(2), Is.True);
+            Assert.That(state.Begin(), Is.True);
+            Assert.That(state.SelectQueue(2), Is.False);
+            Assert.That(state.CorrectSide, Is.Zero);
+            Assert.That(draws, Is.EqualTo(1));
+            Assert.That(state.SelectQueue(3), Is.True);
+            Assert.That(state.CorrectSide, Is.EqualTo(1));
+        }
+
+        [Test]
         public void QueueSelectionAndAnswerToggleLockJudgementUntilConfirmThenAcknowledgementSkipsCompletedItems()
         {
             AppraisalState state = BeginComparison(3);
@@ -249,7 +263,8 @@ namespace Pal3.Game.Tests
             }
             foreach (int item in expected.Order)
             {
-                Assert.That(state.SelectQueue(item), Is.True);
+                if (item != state.CurrentItem)
+                    Assert.That(state.SelectQueue(item), Is.True);
                 CommitCorrectAnswer(state);
             }
             if (expected.Mask != 31)

@@ -94,7 +94,7 @@ namespace Pal3.Game.Tests
             }
 
             // This controlled owner verifies result semantics, not natural story re-entry.
-            // Once Begin is invoked, Cancel must enter Result, write -1 on Claim, and consume the formal opportunity.
+            // Once Begin is invoked, confirmed Cancel must enter Result, write -1 on Claim, and consume the formal opportunity.
             Assert.That(Get<GameStateManager>().TryGoToState(GameState.Gameplay), Is.True);
             host.OpenNativeFrame(() => Pal3.Instance.Execute(new MiniGameStartAppraisalsCommand()));
             MiniGameScreen started = host.Current;
@@ -103,7 +103,22 @@ namespace Pal3.Game.Tests
             yield return Pal3MiniGameSoundsReady(started);
             yield return AppraisalNativeStart(started);
             Assert.That(variables.Get(0xFFFC), Is.EqualTo(1));
-            yield return Pal3MiniGameSoundsFrame(started, input: new MiniGameInput { Cancel = true });
+            var startedView = AppraisalNativeView(started);
+            var startedState = AppraisalNativeSession(started).State;
+            startedView.ComparisonTargets[1].onClick.Invoke();
+            AppraisalNativeButton(started, "返回").onClick.Invoke();
+            Assert.That(startedView.ComparisonTargets[0].gameObject.activeInHierarchy, Is.False);
+            Assert.That(AppraisalNativeButton(started, "继续观摩").isActiveAndEnabled, Is.True);
+            yield return Pal3MiniGameSoundsFrame(started, 20f, new MiniGameInput { Alternate = true, Buy = true });
+            Assert.That(startedState.RemainingSeconds, Is.EqualTo(60));
+            Assert.That(startedState.MagnifiersRemaining, Is.EqualTo(3));
+            Assert.That(variables.Get(0xFFFD), Is.Zero);
+            yield return Pal3MiniGameSoundsFrame(started, input: new MiniGameInput { Primary = true });
+            Assert.That(startedView.ComparisonTargets[0].gameObject.activeInHierarchy, Is.True);
+            Assert.That(startedState.SelectedSide, Is.EqualTo(1));
+            Assert.That(startedState.RemainingSeconds, Is.EqualTo(60));
+            Assert.That(startedState.Mode, Is.EqualTo(AppraisalMode.Comparing));
+            yield return AppraisalNativeEnd(started);
             Assert.That(started.IsOpen, Is.True);
             Assert.That(AppraisalNativeSession(started).State.Mode, Is.EqualTo(AppraisalMode.Result));
             AppraisalNativeButton(started, "Claim appraisal result").onClick.Invoke();

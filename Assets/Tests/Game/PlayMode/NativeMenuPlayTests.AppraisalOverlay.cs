@@ -56,7 +56,7 @@ namespace Pal3.Game.Tests
 
             yield return AppraisalOverlayReady(screen);
             yield return Activate(AppraisalNativeButton(screen, "返回"), "mouse");
-            yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Cancel = true });
+            yield return AppraisalNativeEnd(screen);
             Assert.That(AppraisalNativeSession(screen).State.Mode, Is.EqualTo(AppraisalMode.Result));
             yield return AppraisalOverlayPhase(screen, "result-no-success", controls: false, timer: true);
             Assert.That(AppraisalNativeSession(screen).State.SuccessfulMask, Is.Zero);
@@ -157,8 +157,12 @@ namespace Pal3.Game.Tests
             Button back = AppraisalNativeButton(screen, "返回");
             Button help = AppraisalNativeButton(screen, "说明");
             Image timerImage = screen.Canvas.GetComponentsInChildren<Image>(true).Single(item => item.name == "Timer background");
-            Graphic[] graphics = back.GetComponentsInChildren<Graphic>(true)
-                .Concat(help.GetComponentsInChildren<Graphic>(true)).Concat(new Graphic[] { timerImage }).ToArray();
+            // Inspect the visible faces and captions, not the transparent hit surfaces.
+            Graphic[] graphics =
+            {
+                back.targetGraphic, back.GetComponentInChildren<TMPro.TextMeshProUGUI>(true),
+                help.targetGraphic, help.GetComponentInChildren<TMPro.TextMeshProUGUI>(true), timerImage,
+            };
             if (PlayModeTestArtifacts.TryGetOptionalDirectory(out string folder, "AppraisalOverlay"))
             {
                 var mask = screen.Canvas.GetComponentsInChildren<RectMask2D>(true).Single(item => item.name == "Native appraisal");

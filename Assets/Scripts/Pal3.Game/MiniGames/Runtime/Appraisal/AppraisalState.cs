@@ -137,7 +137,7 @@ namespace Pal3.Game.MiniGames
 
         internal bool SelectQueue(int index)
         {
-            if (Mode != AppraisalMode.Comparing || SelectedSide >= 0 || !IsItem(index) || IsCompleted(index))
+            if (Mode != AppraisalMode.Comparing || SelectedSide >= 0 || index == CurrentItem || !IsItem(index) || IsCompleted(index))
                 return false;
             EnterComparison(index);
             return true;
