@@ -24,12 +24,14 @@ namespace Pal3.Game.MiniGames
         private readonly ResourceModelPreview _preview;
         private readonly RawImage _image;
         private readonly bool _fullViewport;
+        private readonly MiniGameScreen _resolutionSource;
 
-        internal MiniGameModelStage(MiniGameScreen screen, bool fullViewport = false)
+        internal MiniGameModelStage(MiniGameScreen screen, bool fullViewport = false, bool matchScreenResolution = false)
         {
             _resources = screen.Resources;
             _catalog = _resources.Catalog;
             _fullViewport = fullViewport;
+            _resolutionSource = matchScreenResolution ? screen : null;
             try
             {
                 _preview = new ResourceModelPreview(_catalog, false);
@@ -46,7 +48,11 @@ namespace Pal3.Game.MiniGames
 
         internal void MountScene(string archive) => _resources.MountScene(archive);
 
-        internal void ResizeView(Vector2 size) => _image.rectTransform.sizeDelta = size;
+        internal void ResizeView(Vector2 size, Vector2 offset = default)
+        {
+            _image.rectTransform.sizeDelta = size;
+            _image.rectTransform.anchoredPosition = offset;
+        }
 
         internal bool GroundPoint(Vector2 point, out Vector3 world, float height = 0)
         {
@@ -119,7 +125,9 @@ namespace Pal3.Game.MiniGames
         internal void Render(Vector3 position, Vector3 target, float fov)
         {
             _preview.SetCamera(position, target, fov);
-            _image.texture = _preview.RenderIsolated(_fullViewport ? 800 : 960, _fullViewport ? 600 : 540);
+            Vector2Int size = _resolutionSource?.ViewportPixels ??
+                (_fullViewport ? new Vector2Int(800, 600) : new Vector2Int(960, 540));
+            _image.texture = _preview.RenderIsolated(size.x, size.y);
 #if PAL3A
             _preview.CaptureNativeRenderFrustum();
 #endif
@@ -128,12 +136,15 @@ namespace Pal3.Game.MiniGames
 #if PAL3
         internal void RenderSki(Vector3 position, Vector3 target)
         {
-            if (!_fullViewport)
-                throw new InvalidOperationException("Ski requires its original full viewport.");
-            // GameBox's 26-degree lens measures the horizontal frustum angle.
-            _preview.SetCamera(position, target, Camera.HorizontalToVerticalFieldOfView(26, 4f / 3));
+            if (!_fullViewport || _resolutionSource == null)
+                throw new InvalidOperationException("Ski requires a screen-sized viewport.");
+            Vector2Int size = _resolutionSource.ViewportPixels;
+            // Keep the native 4:3 course visible. Widescreen adds horizontal coverage
+            // without moving the skier or changing the distance visible ahead.
+            float framingAspect = Mathf.Min(4f / 3, size.x / (float)size.y);
+            _preview.SetCamera(position, target, Camera.HorizontalToVerticalFieldOfView(26, framingAspect));
             _preview.SetClipPlanes(2.5f, 300);
-            _image.texture = _preview.RenderIsolated(800, 600);
+            _image.texture = _preview.RenderIsolated(size.x, size.y);
         }
 #endif
 

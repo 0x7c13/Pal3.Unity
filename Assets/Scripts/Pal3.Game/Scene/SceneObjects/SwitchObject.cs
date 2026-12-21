@@ -69,7 +69,12 @@ namespace Pal3.Game.Scene.SceneObjects
                 {
                     // Add collider to block player
                     _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                    if (ObjectInfo.Parameters[0] == 0 && ObjectInfo.Parameters[1] == 0)
+                    // Nearby wall margins shrink these three Bagua panels to posts.
+                    // Keep fitting M17/6 #3 so the exit at x=212 stays open.
+                    bool bagua = (SceneInfo.Is("m17", "4") && ObjectInfo.Id == 1 ||
+                        SceneInfo.Is("m17", "6") && ObjectInfo.Id is 5 or 6) &&
+                        ObjectInfo.Name.Equals("_f1.cvd", System.StringComparison.OrdinalIgnoreCase);
+                    if (!bagua && ObjectInfo.Parameters[0] == 0 && ObjectInfo.Parameters[1] == 0)
                         _meshCollider.FitSwitchBase(ObjectInfo.LayerIndex);
                 }
             }
@@ -95,6 +100,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     textureProvider,
                     resourceProvider.GetMaterialManager(),
                     tintColor);
+                _interactionIndicatorRenderer.DisableShadows();
                 _interactionIndicatorRenderer.LoopAnimation();
             }
 

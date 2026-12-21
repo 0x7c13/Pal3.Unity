@@ -248,7 +248,7 @@ namespace Pal3.Game.Tests
                 yield return AppraisalNativeStart(screen);
                 AppraisalState state = AppraisalNativeSession(screen).State;
                 if (cancel)
-                    yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Cancel = true });
+                    yield return AppraisalNativeEnd(screen);
                 else
                 {
                     // Dev nominal1 scales clock by60; each binary1/16 callback exceeds a native second.

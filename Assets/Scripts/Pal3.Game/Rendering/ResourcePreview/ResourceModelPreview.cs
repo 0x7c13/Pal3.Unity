@@ -238,6 +238,18 @@ namespace Pal3.ResourceBrowser
 
         public Texture2D GetTexture(string resourcePath) => (Texture2D)new ModelTextures(this, DirectoryOf(resourcePath)).GetTexture(FileName(resourcePath)).NativeObject;
 
+        // CPU-only composites can borrow the decoded pixels without allocating
+        // a Unity texture. The caller must dispose the pooled source.
+        internal ITextureDataSource ReadArchivedTga(string resourcePath)
+        {
+            var entry = PreparedEnvironment.FindTexture(_catalog, resourcePath);
+            if (entry is not { IsArchived: true, Extension: ".tga" })
+                return null;
+
+            Dependencies[entry.Path] = true;
+            return ModelTextures.LoadArchivedTga(_catalog, entry, out _);
+        }
+
         public Mv3ModelRenderer SetVertexModel(GameObject target, string resourcePath, Mv3File model,
             string weaponPath = null, PolFile weapon = null, bool preserveWeaponPresentation = false, string weaponTexture = null)
         {
@@ -590,7 +602,7 @@ namespace Pal3.ResourceBrowser
 
             public string GetTexturePath(string name) => CombinePath(_directory, _replacement ?? name);
 
-            private static ITextureDataSource LoadArchivedTga(ResourceCatalog catalog, ResourceEntry entry, out bool alpha)
+            internal static ITextureDataSource LoadArchivedTga(ResourceCatalog catalog, ResourceEntry entry, out bool alpha)
             {
                 int size = checked((int)catalog.CheckedLength(entry));
                 byte[] input = ArrayPool<byte>.Shared.Rent(size);

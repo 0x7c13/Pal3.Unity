@@ -23,6 +23,8 @@ namespace Pal3.Game.UI.NativeMenus
         private float _lastObservedScrollY;
         private bool _syncScrollYPending;
         private bool _hasReachedEnd;
+        private System.Action _onFinished;
+        private (RectTransform Content, float Height)? _trimmedContent;
 
         internal float Speed => _speed;
 
@@ -42,8 +44,16 @@ namespace Pal3.Game.UI.NativeMenus
 
         internal float MaxScroll => GetMaxScroll();
 
-        internal void Configure(ScrollRect scroll, float speed, float manualPauseSeconds = 1.5f)
+        internal void Configure(ScrollRect scroll, float speed, float manualPauseSeconds = 1.5f,
+            System.Action onFinished = null)
         {
+            // Undo the previous manual trim before starting another roll.
+            if (_trimmedContent is { } trimmed && trimmed.Content != null)
+            {
+                trimmed.Content.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, trimmed.Height);
+            }
+
+            _trimmedContent = null;
             _scroll = scroll;
             _speed = Mathf.Max(0f, speed);
             _manualPauseDuration = Mathf.Max(0f, manualPauseSeconds);
@@ -52,23 +62,20 @@ namespace Pal3.Game.UI.NativeMenus
             _lastObservedScrollY = 0f;
             _hasReachedEnd = true;
 
-            if (_scroll == null)
+            _onFinished = null;
+            if (_scroll == null || _scroll.content == null || _scroll.viewport == null)
             {
                 return;
             }
 
             _scroll.StopMovement();
-
+            _onFinished = onFinished;
             float maxScroll = GetMaxScroll();
-            if (_scroll.content != null)
-            {
-                Vector2 position = _scroll.content.anchoredPosition;
-                position.y = 0f;
-                _scroll.content.anchoredPosition = position;
-            }
-
+            Vector2 position = _scroll.content.anchoredPosition;
+            position.y = 0f;
+            _scroll.content.anchoredPosition = position;
             _scroll.verticalNormalizedPosition = 1f;
-            _lastObservedScrollY = _scroll.content != null ? _scroll.content.anchoredPosition.y : 0f;
+            _lastObservedScrollY = _scroll.content.anchoredPosition.y;
             _hasReachedEnd = maxScroll <= EndEpsilon;
         }
 
@@ -77,11 +84,20 @@ namespace Pal3.Game.UI.NativeMenus
             _pauseRemaining = _manualPauseDuration;
             _syncScrollYPending = true;
 
-            if (_scroll == null || _scroll.content == null)
+            if (_scroll == null || _scroll.content == null || _scroll.viewport == null)
             {
                 return;
             }
 
+            // Once the user takes control, keep the final page readable.
+            if (_onFinished != null)
+            {
+                _onFinished = null;
+                _trimmedContent = (_scroll.content, _scroll.content.rect.height);
+                _scroll.content.sizeDelta -= Vector2.up * _scroll.viewport.rect.height;
+                if (_scroll.content.anchoredPosition.y > GetMaxScroll())
+                    _scroll.verticalNormalizedPosition = 0f;
+            }
             float currentY = _scroll.content.anchoredPosition.y;
             float maxScroll = GetMaxScroll();
             _lastObservedScrollY = currentY;
@@ -112,27 +128,14 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             bool hasInertia = Mathf.Abs(_scroll.velocity.y) > VelocityEpsilon;
-            if (IsDragging || hasInertia)
+            if (IsDragging || hasInertia ||
+                !_syncScrollYPending && Mathf.Abs(currentY - _lastObservedScrollY) > ManualDriftEpsilon)
             {
-                _pauseRemaining = _manualPauseDuration;
-                _lastObservedScrollY = currentY;
+                NotifyManualInteraction();
                 _syncScrollYPending = false;
-                _hasReachedEnd = currentY >= maxScroll - EndEpsilon;
                 return;
             }
-
-            if (_syncScrollYPending)
-            {
-                _lastObservedScrollY = currentY;
-                _syncScrollYPending = false;
-            }
-            else if (Mathf.Abs(currentY - _lastObservedScrollY) > ManualDriftEpsilon)
-            {
-                _pauseRemaining = _manualPauseDuration;
-                _lastObservedScrollY = currentY;
-                _hasReachedEnd = currentY >= maxScroll - EndEpsilon;
-                return;
-            }
+            _syncScrollYPending = false;
 
             if (_pauseRemaining > 0f)
             {
@@ -148,24 +151,16 @@ namespace Pal3.Game.UI.NativeMenus
                 _pauseRemaining = 0f;
             }
 
-            if (currentY >= maxScroll - EndEpsilon)
-            {
-                if (!_hasReachedEnd || Mathf.Abs(currentY - maxScroll) > 0.01f)
-                {
-                    ApplyScrollY(maxScroll, maxScroll);
-                }
-                else
-                {
-                    _lastObservedScrollY = currentY;
-                }
-
-                _hasReachedEnd = true;
-                return;
-            }
-
             float nextY = Mathf.Min(maxScroll, currentY + _speed * unscaledDeltaTime);
-            ApplyScrollY(nextY, maxScroll);
+            if (!_hasReachedEnd || Mathf.Abs(currentY - maxScroll) > 0.01f)
+                ApplyScrollY(nextY, maxScroll);
             _hasReachedEnd = nextY >= maxScroll - EndEpsilon;
+            if (_hasReachedEnd && _onFinished != null)
+            {
+                var finished = _onFinished;
+                _onFinished = null;
+                finished();
+            }
         }
 
         public void OnScroll(PointerEventData eventData)

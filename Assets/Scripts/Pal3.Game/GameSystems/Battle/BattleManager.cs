@@ -205,9 +205,7 @@ namespace Pal3.Game.GameSystems.Battle
             _overworld = null;
             _context = null;
             Session = null;
-#if PAL3
             CancelQueuedRepeat();
-#endif
             _results = null;
             _finishedRaised = false;
             _gameOverConfirmed = false;
@@ -248,9 +246,7 @@ namespace Pal3.Game.GameSystems.Battle
 
             if (_settings.IsAutomaticCombatEnabled)
             {
-#if PAL3
                 CancelQueuedRepeat();
-#endif
                 ApplyAutomaticBattle(Session, true);
             }
             else
@@ -261,9 +257,10 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
-#if PAL3
         private bool _repeatOnReady;
         private string _repeatActor;
+
+        internal bool HasQueuedRepeat => _repeatOnReady;
 
         internal void CancelQueuedRepeat()
         {
@@ -271,29 +268,38 @@ namespace Pal3.Game.GameSystems.Battle
             _repeatActor = null;
         }
 
+        internal enum RepeatHandling
+        {
+            PassToHud,
+            Queued,
+            Unavailable
+        }
+
         // Native R arms one repeat for the next manual turn, not a command
         // for each ally. The session records only the actual submission.
-        internal bool TryQueueRepeat(bool onCommandWheel)
+        internal RepeatHandling RouteRepeat()
         {
+            // A transformed actor cannot repeat a throw. Reject the gesture
+            // before navigation can take ownership from a live pointer.
+            string actor = Session?.WaitingActor;
+            if (actor != null && !Session.CanRepeatInCurrentForm(actor))
+                return RepeatHandling.Unavailable;
+
             if (!CanAcceptInput || Session.Status != BattleModel.BattleSessionStatus.Running ||
                 Session.IsModalPresentation || Session.IsCoAttackPresentationBlockingInput ||
                 Session.ActiveFormationController != null || Session.AreActiveAlliesAutomatic)
             {
-                return false;
+                return RepeatHandling.PassToHud;
             }
-
-            if (!onCommandWheel && Session.PendingInputActor != null)
-                return false;
 
             // A full gauge during a formation move does not yet own the wheel.
             // Bind only to an actual controller, including one interrupted by a hit.
-            string actor = Session.WaitingActor;
             if (Session.CanRequestAiRepeat(actor))
-                return false;
+                return RepeatHandling.PassToHud;
 
             _repeatActor = actor;
             _repeatOnReady = true;
-            return true;
+            return RepeatHandling.Queued;
         }
 
         private void SubmitQueuedRepeat()
@@ -311,6 +317,13 @@ namespace Pal3.Game.GameSystems.Battle
             // A hit can interrupt the first ready frame. Keep that ally's
             // request only while they still own the turn.
             _repeatActor ??= Session.WaitingActor;
+            // Transforming can make the remembered throw unavailable for
+            // the whole turn. Drop the queued press but keep the command.
+            if (_repeatActor != null && !Session.CanRepeatInCurrentForm(_repeatActor))
+            {
+                CancelQueuedRepeat();
+                return;
+            }
             if (Session.IsCoAttackPresentationBlockingInput || !Session.CanRequestAiRepeat(_repeatActor))
                 return;
 
@@ -318,7 +331,6 @@ namespace Pal3.Game.GameSystems.Battle
             CancelQueuedRepeat();
             Session.RequestAiRepeat(actor);
         }
-#endif
 
         internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
 
@@ -480,9 +492,7 @@ namespace Pal3.Game.GameSystems.Battle
                 else
                 {
                     Session.Advance(Math.Min(Session.IsModalPresentation ? mediaDelta : deltaTime, 0.25));
-#if PAL3
                     SubmitQueuedRepeat();
-#endif
                     _view.PresentBattle(Session, _animations);
                     if (Session.Status == BattleModel.BattleSessionStatus.Running)
                         return;

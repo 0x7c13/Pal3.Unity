@@ -64,7 +64,7 @@ namespace Pal3.Game.Tests
             yield return GhostPropsSelect(round, 4);
             int money = Get<InventoryManager>().GetTotalMoney();
             for (int purchase = 0; purchase < count; purchase++)
-                ((Button)Field(round, "_buy")).onClick.Invoke();
+                ((Button)Field(round, "_use")).onClick.Invoke();
             Assert.That(GhostPropsStock(4), Is.EqualTo(count));
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - count * 800));
         }

@@ -41,4 +41,6 @@ jobs:
           versioning: None
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.77
+      - name: Verify built-in packages in the Unity player report
+        run: cmp Mods/PAL3/index.json build/Pal3Packs/PAL3.json
       # do not upload artifacts for iOS builds

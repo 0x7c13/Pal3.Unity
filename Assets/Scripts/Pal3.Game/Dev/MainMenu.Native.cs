@@ -248,11 +248,14 @@ namespace Pal3.Game.Dev
             _nativeView.ItemThumbnail(itemId, bounds, parent, model, textureOverride, defer);
         }
 
-        private bool NativeModel(string path, Rect bounds, bool sword = false)
+        private bool NativeModel(string path, Rect bounds, int? swordFaces = null, bool crystal = false)
         {
             var host = _nativeView.Rect("Native model " + path, bounds);
             if (NativeMenuModelPreview.TryCreate(_partyResources, _nativeView.Art, path, host,
-                swordViewport: sword ? bounds : null))
+                rotationSpeed: crystal ? 98f : 24f,
+                textureOverride: swordFaces.HasValue ? "J131Src.tga" : null,
+                swordProjection: crystal ? (bounds, 460f, 152f) : swordFaces.HasValue ? (bounds, 100f, 400f) : null,
+                purifiedFaces: swordFaces.GetValueOrDefault()))
                 return true;
             host.gameObject.SetActive(false);
             host.gameObject.Destroy();

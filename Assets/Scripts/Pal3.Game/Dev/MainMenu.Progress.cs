@@ -112,12 +112,15 @@ namespace Pal3.Game.Dev
         internal void DrawRecoveryTargets(string title, TargetRangeType range, Action back,
             Func<PlayerActorId?, bool> canUse,
             Func<PlayerActorId?, (bool Used, string Upgrade, PlayerActorId[] EffectTargets)> use,
-            Color32? itemTint = null, PlayerActorId? previousTarget = null, PlayerActorId[] effectTargets = null, string upgrade = null)
+            Color32? itemTint = null, PlayerActorId? previousTarget = null, PlayerActorId[] effectTargets = null, string upgrade = null, int? itemId = null)
         {
             NativeBegin(UI.NativeMenus.NativeMenuPage.Dialog, title, back, navigation: false);
             NativePanel(new Rect(60, 120, 680, 370));
             _nativeView.Text("Target title", upgrade == null ? title + " · 选择使用目标" : "仙术升级",
-                new Rect(95, 142, 610, 38), 24, NativeLight);
+                new Rect(95, 142, itemId.HasValue ? 445 : 610, 38), 24, NativeLight).alignment = TextAlignmentOptions.MidlineLeft;
+            if (itemId.HasValue)
+                _nativeView.Text("Target quantity", $"持有 {_inventory.GetQuantity(itemId.Value)}",
+                    new Rect(550, 142, 145, 38), 20, NativeAccentGold).alignment = TextAlignmentOptions.MidlineRight;
             Button preferred = null;
             var team = _teamManager.GetActorsInMenuOrder();
             float step = 600f / Math.Max(1, team.Count);
@@ -160,7 +163,7 @@ namespace Pal3.Game.Dev
                 {
                     var result = use(target);
                     PlayNativeSfx(result.Used ? NativeSfxOk : NativeSfxError);
-                    DrawRecoveryTargets(title, range, back, canUse, use, itemTint, target, result.EffectTargets, result.Upgrade);
+                    DrawRecoveryTargets(title, range, back, canUse, use, itemTint, target, result.EffectTargets, result.Upgrade, itemId);
                 }, art, enabled: usable);
                 if (usable && (preferred == null || target == previousTarget))
                     preferred = button;

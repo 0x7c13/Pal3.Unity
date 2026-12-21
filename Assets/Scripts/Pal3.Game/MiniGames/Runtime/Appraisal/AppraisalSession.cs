@@ -35,7 +35,7 @@ namespace Pal3.Game.MiniGames
 
         internal AppraisalState State => _state;
 
-        internal static void Open(MiniGameRuntimeHost host) => host.Open("古董鉴定", screen => _ = new AppraisalSession(screen));
+        internal static void Open(MiniGameRuntimeHost host) => host.Open(host.Resources.Codepage == 950 ? "古董鑑定" : "古董鉴定", screen => _ = new AppraisalSession(screen));
 
         private AppraisalSession(MiniGameScreen screen)
         {
@@ -252,12 +252,7 @@ namespace Pal3.Game.MiniGames
                     break;
                 case AppraisalMode.Study:
                     if (_screen.Context.AppraisalRewardsAllowed && !_screen.IsManual)
-                    {
-                        _exitRequested = true;
-                        _exitSelected = false;
-                        _exitDecisionFrame = _screen.InputFrame;
-                        _view.Refresh(_overflow, confirmExit: true);
-                    }
+                        RequestExit();
                     else
                         _screen.Close();
                     break;
@@ -271,11 +266,18 @@ namespace Pal3.Game.MiniGames
                     else
                         Claim();
                     break;
-                default:
-                    if (_state.CancelRound())
-                        _view.Refresh();
+                case AppraisalMode.Comparing:
+                    RequestExit();
                     break;
             }
+        }
+
+        private void RequestExit()
+        {
+            _exitRequested = true;
+            _exitSelected = false;
+            _exitDecisionFrame = _screen.InputFrame;
+            _view.Refresh(_overflow, confirmExit: true);
         }
 
         private void ExitDecision(bool exit)
@@ -284,10 +286,14 @@ namespace Pal3.Game.MiniGames
                 return;
             _exitRequested = false;
             _exitDecisionFrame = _screen.InputFrame;
-            if (exit)
+            if (exit && _state.Mode == AppraisalMode.Study)
+            {
                 _screen.Close();
-            else
-                _view.Refresh(_overflow);
+                return;
+            }
+            if (exit)
+                _state.CancelRound();
+            _view.Refresh(_overflow);
         }
 
         private void PrepareInput(float delta)
@@ -406,6 +412,12 @@ namespace Pal3.Game.MiniGames
 
         private void Tick(float delta)
         {
+            // The exit decision freezes both clocks, including the fractional second in progress.
+            if (_exitRequested)
+            {
+                _view.Refresh(_overflow, confirmExit: true, exitSelected: _exitSelected);
+                return;
+            }
             _state.Tick(delta);
             _uiMilliseconds += delta * 1000d;
             if (_state.Mode is AppraisalMode.CorrectAcknowledgement or AppraisalMode.FailedAcknowledgement)
@@ -424,7 +436,7 @@ namespace Pal3.Game.MiniGames
             if (CanManipulateModel)
                 _models.Rotate(_screen.Direction + _screen.Input.Aim, delta);
             _models.Render(_view, _state, delta);
-            _view.Refresh(_overflow, _exitRequested, _exitSelected);
+            _view.Refresh(_overflow);
             _view.Animate(delta);
         }
     }

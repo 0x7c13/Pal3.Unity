@@ -6,7 +6,6 @@
 namespace Pal3.Game.Scene.SceneObjects
 {
     using System.Collections;
-    using System.Collections.Generic;
     using System.Threading;
     using Actor.Controllers;
     using Camera;
@@ -126,40 +125,86 @@ namespace Pal3.Game.Scene.SceneObjects
             _platformController.CarriedObjectId = ObjectInfo.Parameters[2];
 #if PAL3
             _platformController.CarriesAcrossLayers = ObjectInfo.Parameters[1] != 0;
+            bool towerLift = SceneInfo.Is("m17", "7");
 #elif PAL3A
-            // Keep the generous trigger for boarding. Its padding and the
-            // general edge tolerance are not part of the tower's deck.
-            if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "8"))
+            bool towerLift = SceneInfo.Is("m11", "4");
+            if (SceneInfo.Is("m11", "8"))
+                _platformController.UseTowerStones();
+#endif
+            // Preserve the generous boarding trigger, but only support the rider on the deck.
+            if (towerLift)
             {
-                bool steppingStones = SceneInfo.Is("m11", "8");
                 var deck = _platformController;
                 var pose = deck.GetCollider().transform;
-                if (steppingStones)
-                    deck.AppendTapWayPoints = (from, to, path) => AppendStoneCrossing(pose, from, to, path);
-                deck.DeckOverhang = point =>
-                {
-                    // The actor can still hold a trigger contact until Unity's deferred Destroy.
-                    if (!ReferenceEquals(deck, _platformController))
-                        return float.PositiveInfinity;
-                    Vector3 local = pose.InverseTransformPoint(point);
-                    return steppingStones
-                        ? SteppingStoneOverhang(local)
-                        : TowerLiftOverhang(local, meshBounds, pose);
-                };
+                deck.DeckOverhang = point => ReferenceEquals(deck, _platformController)
+                    ? TowerLiftOverhang(pose.InverseTransformPoint(point), meshBounds, pose)
+                    : float.PositiveInfinity;
             }
 
+#if PAL3A
             if (bounds.size.y > 1f)
             {
                 // Add a mesh collider to block the player from walking into the object
                 _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
                 _meshCollider.Init(new Vector3(-0.3f, -0.8f, -0.3f));
             }
-            #endif
+#endif
 
             return sceneObjectGameEntity;
         }
 
+        internal void RestoreLegacyRiderLayer(GameScene scene, int playerId)
+        {
+            // Old saves can put the player at the carried switch's new height
+            // but on the previous layer. Trigger contacts are not rebuilt yet.
+            if (_platformController == null || ObjectInfo.Parameters[1] == 0)
+                return;
+#if PAL3
+            bool towerLift = SceneInfo.Is("m17", "7");
+            if (!towerLift)
+                return;
+#elif PAL3A
+            bool towerLift = SceneInfo.Is("m11", "4");
+            if (ObjectInfo.Parameters[2] == 0 || ScriptMovementSpecialState is not (0 or 2))
+                return;
+#endif
+
+            var player = scene.GetActorGameEntity(playerId);
+            var movement = player.GetComponent<ActorMovementController>();
+            bool wrongLayer = movement.GetCurrentLayerIndex() != ObjectInfo.LayerIndex;
+            if (!wrongLayer && !towerLift)
+                return;
+
 #if PAL3A
+            // Native replay may have just moved the collider to the upper stop.
+            // Its bounds can still describe the lower stop until the next physics tick.
+            UnityEngine.Physics.SyncTransforms();
+#endif
+            var position = player.Transform.Position;
+            if (!_platformController.IsPlayerOnDeck(playerId, position) ||
+                !_platformController.ContainsStandingPoint(position))
+                return;
+
+            if (wrongLayer)
+                movement.SetNavLayer(ObjectInfo.LayerIndex);
+
+            // Older saves could leave the rider on the padded trigger over the
+            // shaft. From there the switch still works but the lift leaves alone.
+            if (!towerLift || _platformController.AllowsStandingAt(position, ObjectInfo.LayerIndex) ||
+                (scene.GetTilemap().TryGetTile(position, ObjectInfo.LayerIndex, out var floor) && floor.IsWalkable() &&
+                 System.MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - position.y) <= scene.MaxWalkingStep))
+                return;
+
+            var pose = _platformController.GetCollider().transform;
+            Bounds deck = GetMeshBounds();
+            // Stay just inside the edge after converting back to world space.
+            deck.Expand(new Vector3(-.02f, 0f, -.02f));
+            Vector3 restored = pose.TransformPoint(deck.ClosestPoint(pose.InverseTransformPoint(position)));
+            restored.y = _platformController.GetPlatformHeight();
+            if (_platformController.AllowsStandingAt(restored, ObjectInfo.LayerIndex))
+                player.Transform.Position = restored;
+        }
+
         private float TowerLiftOverhang(Vector3 local, Bounds mesh, UnityEngine.Transform pose)
         {
             local.y = mesh.max.y;
@@ -182,101 +227,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 return 0f;
             return distance;
         }
-
-        private const float StonePitch = 3.603f;
-        private const float StoneApothem = 1.51f;
-        private const float CrossingHalfWidth = .49f;
-
-        private void AppendStoneCrossing(UnityEngine.Transform pose, Vector3 from, Vector3 to, List<Vector3> path)
-        {
-            Vector3 start = pose.InverseTransformPoint(from);
-            Vector3 end = pose.InverseTransformPoint(to);
-            float dz = end.z - start.z;
-            if (dz == 0f)
-                return;
-
-            // All gaps share the same width. Check the first exit and last
-            // entry, even when the player retargets from inside a gap.
-            float edge = System.MathF.Sign(dz) * StoneApothem;
-            float exit = (CrossingEdge(start, edge) - start.z) / dz;
-            float entry = (CrossingEdge(end, -edge) - start.z) / dz;
-            if (!MissesLink(exit) && !MissesLink(entry))
-                return;
-
-            AddTurn(exit);
-            if (entry != exit)
-                AddTurn(entry);
-
-            float CrossingEdge(Vector3 point, float offset)
-            {
-                // The first walkable bank tile overlaps the corners of the end stone.
-                // A click there needs a turn at the bank's own depth before moving sideways.
-                const float endOfDeck = 2 * StonePitch + StoneApothem;
-                if (System.MathF.Abs(point.z) > endOfDeck)
-                {
-                    // Turn as soon as we enter the last stone. Staying on the
-                    // centre line until its far rim can lead into the stairs.
-                    var map = ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene().GetTilemap();
-                    int layer = _platformController.LayerIndex;
-                    float side = System.MathF.Sign(point.z);
-                    float near = side * (2 * StonePitch - StoneApothem);
-                    float rim = side * endOfDeck;
-                    Vector3 bank = pose.TransformPoint(point);
-
-                    // Both banks overlap the outer half of the last stone.
-                    // The stone supports the diagonal up to that overlap.
-                    float overlap = side * (2 * StonePitch + .5f * StoneApothem);
-                    // A straight crossing has no waypoint inset. Check its actual line.
-                    float t = (near - start.z) / dz;
-                    var turn = MissesLink(t) ? LocalTurn(t) : Vector3.Lerp(start, end, t);
-                    var join = Vector3.Lerp(turn, point, (overlap - near) / (point.z - near));
-                    if (SteppingStoneOverhang(join) <= 0f && map.HasDirectWalkingRoute(layer, pose.TransformPoint(join), bank))
-                        return near;
-
-                    var farTurn = LocalTurn((rim - start.z) / dz);
-                    return map.HasDirectWalkingRoute(layer, pose.TransformPoint(farTurn), bank) ? rim : point.z;
-                }
-                if (System.MathF.Abs(point.z) > 2 * StonePitch && SteppingStoneOverhang(point) > 0f)
-                    return point.z;
-                // Inside a gap the exit is already behind us. Rounding to the
-                // nearer stone can send the player across it and back again.
-                float index = (point.z + offset) / StonePitch;
-                float stone = offset > 0f ? System.MathF.Floor(index) : System.MathF.Ceiling(index);
-                return stone * StonePitch + offset;
-            }
-
-            bool MissesLink(float t) => t >= 0f && t <= 1f && System.MathF.Abs(Vector3.Lerp(start, end, t).x) > CrossingHalfWidth;
-
-            void AddTurn(float t)
-            {
-                if (t >= 0f && t <= 1f)
-                    path.Add(pose.TransformPoint(LocalTurn(t)));
-            }
-
-            Vector3 LocalTurn(float t)
-            {
-                // Leave room for the movement controller's waypoint tolerance.
-                const float width = CrossingHalfWidth - ActorMovementController.WaypointArrivalTolerance;
-                Vector3 point = Vector3.Lerp(start, end, t);
-                point.x = System.Math.Clamp(point.x, -width, width);
-                return point;
-            }
-        }
-
-        private static float SteppingStoneOverhang(Vector3 local)
-        {
-            // _k.pol has five regular decagonal tops. Connect the short gaps
-            // along the centre line without extending the outer corners.
-            float x = System.MathF.Abs(local.x);
-            float z = System.MathF.Abs(local.z);
-            float gap = System.MathF.Max(x - CrossingHalfWidth, z - 2 * StonePitch);
-            z = System.MathF.Abs(z - System.MathF.Min(2f, System.MathF.Round(z / StonePitch)) * StonePitch);
-            // Signed distances to the three distinct edge normals in one quadrant.
-            float rim = System.MathF.Max(z - StoneApothem, System.MathF.Max(
-                .95106f * x + .30902f * z - StoneApothem, .58779f * x + .80902f * z - StoneApothem));
-            return System.MathF.Min(gap, rim);
-        }
-#endif
 
 #if PAL3
         private CancellationTokenSource _liftLifetime;

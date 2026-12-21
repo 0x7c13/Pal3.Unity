@@ -438,6 +438,43 @@ namespace Pal3.MiniGameEditor.Tests
         }
 #elif PAL3A
         [Test, Category("LocalGameData")]
+        public void GhostPreviewFitsItsRenderTargetAndUsesTheEditorCameraForButtons()
+        {
+            using var session = Open(MiniGameKind.GhostHunt);
+            session.Render();
+            var screen = session.Screen;
+            var view = screen.Board.GetComponentsInChildren<RawImage>().Single(image => image.name == "Game view");
+            var size = new Vector2(session.Texture.width, session.Texture.height);
+            Assert.That(view.rectTransform.rect.size, Is.EqualTo(size));
+            Assert.That(new Vector2(view.texture.width, view.texture.height), Is.EqualTo(size));
+
+            var camera = screen.Canvas.worldCamera;
+            var corners = new Vector3[4];
+            foreach (var button in screen.Root.GetComponentsInChildren<Button>())
+            {
+                ((RectTransform)button.transform).GetWorldCorners(corners);
+                foreach (Vector3 corner in corners)
+                {
+                    Vector2 pixel = RectTransformUtility.WorldToScreenPoint(camera, corner);
+                    Assert.That(pixel.x, Is.InRange(0f, size.x), button.name);
+                    Assert.That(pixel.y, Is.InRange(0f, size.y), button.name);
+                }
+            }
+
+            var mode = screen.Root.GetComponentsInChildren<Button>().Single(button => button.name == "机关 / 道具");
+            var label = mode.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            var input = new MiniGameEditorInput();
+            input.Key(KeyCode.I, true);
+            session.Advance(0, input.Consume());
+            Assert.That(label.text, Does.StartWith("返回布置"));
+            Assert.That(input.Consume().Toggle, Is.False);
+            Vector2 point = RectTransformUtility.WorldToScreenPoint(camera, mode.transform.position);
+            session.Pointer(point, true, false);
+            session.Pointer(point, false, true);
+            Assert.That(label.text, Does.StartWith("道具商店"));
+        }
+
+        [Test, Category("LocalGameData")]
         public void GhostTransientUiAndRoundRestartWorkOutsidePlay()
         {
             uint random = Game.Scene.SceneObjects.NativeType17Random.State;

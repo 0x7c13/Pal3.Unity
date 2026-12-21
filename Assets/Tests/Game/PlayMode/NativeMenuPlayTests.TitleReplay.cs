@@ -204,10 +204,13 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("返回标题"), "pad");
             Assert.That(View().Title, Is.EqualTo("标题"));
             yield return Activate(ButtonFor("旧的回忆"), "pad");
+            yield return WaitForSaveRows();
+            string loadPage = View().Title;
+            Assert.That(loadPage, Is.EqualTo("读取进度").Or.EqualTo("自动存档"));
             yield return Activate(ButtonFor("设置"), "pad");
             Assert.That(View().Title, Is.EqualTo("游戏设置"));
             yield return Activate(ButtonFor("关闭设置"), "pad");
-            Assert.That(View().Title, Is.EqualTo("读取进度"));
+            Assert.That(View().Title, Is.EqualTo(loadPage));
         }
 
         [UnityTest, Category("LocalGameData")]

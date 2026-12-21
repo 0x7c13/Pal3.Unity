@@ -34,6 +34,47 @@ namespace Pal3.Game.Tests
             Assert.That(MainMenu.VSyncValue(configurable, preference, applied), Is.EqualTo(expected));
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IosUpscalingMenuExcludesBothMetalFXMethods()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            var live = Get<RenderingSettingsManager>().Upscaling;
+            var previousMethod = settings.Upscaling;
+            try
+            {
+                // Both controllers share the current URP pipeline. Keep its active method and scale in sync.
+                settings.Upscaling = UpscalingMethod.Basic;
+                live.Update();
+                using var ios = new GameSettings(new Core.Utilities.InMemoryKeyValueStore(), "", "", RuntimePlatform.IPhonePlayer);
+                ios.InitOrLoadSettings();
+                ios.UpscalingQuality = settings.UpscalingQuality;
+                ios.ResolutionScale = settings.ResolutionScale;
+                using var upscaling = new UpscalingController(ios, UniversalRenderPipeline.asset);
+                upscaling.Update();
+                Assert.That(upscaling.IsReady, Is.True);
+                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.Basic));
+
+                menu.ShowMenu();
+                Call(menu, "ShowSettingsUpscalers", upscaling);
+                var labels = View().Content.GetComponentsInChildren<Button>().Select(button => button.name).ToArray();
+                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Native));
+                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Basic));
+                foreach (var method in new[] { UpscalingMethod.MetalFXTemporal, UpscalingMethod.MetalFXSpatial })
+                {
+                    Assert.That(upscaling.UnavailableReason(method), Is.EqualTo("当前平台暂不提供此方案"), method.ToString());
+                    CollectionAssert.DoesNotContain(labels, UpscalingPolicy.Label(method));
+                }
+            }
+            finally
+            {
+                settings.Upscaling = previousMethod;
+                live.Update();
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UpscalingCoordinatesStoryFiltersWithRenderedCameraData()
         {

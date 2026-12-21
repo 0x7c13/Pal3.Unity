@@ -42,6 +42,12 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check built-in packages before starting the build matrix
+        shell: bash
+        run: |
+          for game in PAL3 PAL3A; do
+            (cd "Mods/$game" && test -s index.json && sha256sum --check --strict SHA256SUMS)
+          done
       - name: Read Unity version
         id: unity-version
         run: python3 Tools/CI/cache_metrics.py context
@@ -207,6 +213,9 @@ jobs:
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: ./Tools/Release/build-windows.ps1 -Platform $env:PLATFORM -Game $env:GAME -Version $env:VERSION -Phase Build
+      - name: Verify built-in packages in the Unity player report
+        shell: bash
+        run: cmp "Mods/$GAME/index.json" "build/Pal3Packs/$GAME.json"
       - name: Start cache save and packaging timing
         run: python Tools/CI/cache_metrics.py mark 'Cache save and packaging'
       - name: Make imported assets readable by the runner

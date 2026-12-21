@@ -60,7 +60,7 @@ namespace Pal3.Game.MiniGames
                 Buy = keyboard?.fKey.wasPressedThisFrame == true || pad?.buttonNorth.wasPressedThisFrame == true,
                 Rotate = keyboard?.rKey.wasPressedThisFrame == true,
                 Delete = keyboard?.deleteKey.wasPressedThisFrame == true || pad?.selectButton.wasPressedThisFrame == true,
-                Toggle = pad?.startButton.wasPressedThisFrame == true,
+                Toggle = keyboard?.iKey.wasPressedThisFrame == true || pad?.startButton.wasPressedThisFrame == true,
                 Secondary = secondary,
                 SecondaryHeld = Mouse.current?.rightButton.isPressed == true,
                 AnyPressed = keyboard?.anyKey.wasPressedThisFrame == true || AnyButtonPressed(pad),

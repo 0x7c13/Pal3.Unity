@@ -41,6 +41,7 @@ namespace Pal3.Game.UI
         private readonly TextMeshProUGUI _noteText;
         private readonly TextMeshProUGUI _debugInfo;
 
+        private readonly Func<bool> _isMiniGameActive;
         private readonly FpsCounter _fpsCounter;
         private readonly string _debugInfoStringFormat;
         private readonly string _compactDebugInfoStringFormat;
@@ -76,8 +77,10 @@ namespace Pal3.Game.UI
             CanvasGroup noteCanvasGroup,
             TextMeshProUGUI noteText,
             TextMeshProUGUI debugInfo,
-            GameResourceProvider resources = null)
+            GameResourceProvider resources = null,
+            Func<bool> isMiniGameActive = null)
         {
+            _isMiniGameActive = isMiniGameActive;
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
             _fpsCounter = Requires.IsNotNull(fpsCounter, nameof(fpsCounter));
             _noteCanvasGroup = Requires.IsNotNull(noteCanvasGroup, nameof(noteCanvasGroup));
@@ -149,7 +152,7 @@ namespace Pal3.Game.UI
 
         private void RefreshDebugInfo()
         {
-            _debugInfo.enabled = _gameSettings.IsDebugInfoEnabled && !_videoPlaying;
+            _debugInfo.enabled = _gameSettings.IsDebugInfoEnabled && !_videoPlaying && _isMiniGameActive?.Invoke() != true;
             if (!_gameSettings.IsDebugInfoEnabled)
             {
                 _hasCompactDebugInfo = false;
@@ -157,6 +160,8 @@ namespace Pal3.Game.UI
                 _debugInfo.text = string.Empty;
                 return;
             }
+            if (!_debugInfo.enabled)
+                return;
             if (!_gameSettings.IsDebugInfoDetailed)
             {
                 _debugInfo.textWrappingMode = TextWrappingModes.NoWrap;

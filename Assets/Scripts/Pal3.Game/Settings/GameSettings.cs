@@ -42,7 +42,6 @@ namespace Pal3.Game.Settings
 
         private readonly string _streamingAssetsPath;
         private readonly string _persistentDataPath;
-        private readonly RuntimePlatform _platform;
         private readonly string _executableDirectory;
 
         internal State.GlobalProgress Progress
@@ -79,11 +78,10 @@ namespace Pal3.Game.Settings
             string persistentDataPath,
             RuntimePlatform platform,
             string executableDirectory = null,
-            bool registerDebugCommands = false) : base(settingsStore)
+            bool registerDebugCommands = false) : base(settingsStore, platform)
         {
             _streamingAssetsPath = streamingAssetsPath ?? string.Empty;
             _persistentDataPath = persistentDataPath ?? string.Empty;
-            _platform = platform;
             _executableDirectory = executableDirectory ?? string.Empty;
 
             Progress = new State.GlobalProgress(settingsStore);

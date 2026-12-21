@@ -379,6 +379,8 @@ namespace Pal3.BattleEditor.Tests
             var commands = (IDictionary)typeof(BattleSession).GetField("_aiLastCommands", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(session);
             commands[2] = new BattleAiCommand { Kind = 0x10f, Source = 2, AbilityId = 82101 };
             commands[0] = new BattleAiCommand { Kind = 0x109, Source = 0, Target = -1 };
+            Assert.That(session.CanRepeatInCurrentForm("A"), Is.True);
+            Assert.That(session.CanRepeatInCurrentForm("P"), Is.False);
             Assert.That(session.CanRequestAiRepeat("A"), Is.True);
             Assert.That(session.RequestAiRepeat("A"), Is.True);
             Assert.That(session.WaitingActor, Is.EqualTo("P"));

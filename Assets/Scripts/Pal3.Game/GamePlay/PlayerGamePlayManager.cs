@@ -107,6 +107,7 @@ namespace Pal3.Game.GamePlay
             _physicsManager = Requires.IsNotNull(physicsManager, nameof(physicsManager));
 
             _inputActions.Gameplay.OnTap.performed += OnTapPerformed;
+            _inputActions.Gameplay.OnTap.canceled += OnTapCanceled;
             _inputActions.Gameplay.OnMove.performed += OnMovePerformed;
             _inputActions.Gameplay.OnDoubleTap.performed += OnDoubleTapPerformed;
             _inputActions.Gameplay.PortalTo.performed += PortalToPerformed;
@@ -126,6 +127,7 @@ namespace Pal3.Game.GamePlay
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _inputActions.Gameplay.OnTap.performed -= OnTapPerformed;
+            _inputActions.Gameplay.OnTap.canceled -= OnTapCanceled;
             _inputActions.Gameplay.OnMove.performed -= OnMovePerformed;
             _inputActions.Gameplay.OnDoubleTap.performed -= OnDoubleTapPerformed;
             _inputActions.Gameplay.PortalTo.performed -= PortalToPerformed;
@@ -287,6 +289,22 @@ namespace Pal3.Game.GamePlay
 
         private object _tappedDoorOwner;
 
+        private (Mouse Mouse, Vector2 Position, double Time) _loadClick;
+
+        private bool _discardLoadRelease;
+
+        internal void RememberLoadClick(Mouse mouse, Vector2 position, double time) =>
+            _loadClick = (mouse, position, time);
+
+        internal bool ConsumeLoadDoubleClick(Mouse mouse, Vector2 position, double time)
+        {
+            var previous = _loadClick;
+            _loadClick = default;
+            return previous.Mouse == mouse && time >= previous.Time &&
+                time - previous.Time <= InputSystem.settings.multiTapDelayTime &&
+                (position - previous.Position).sqrMagnitude <= 100f;
+        }
+
         private void OnTapPerformed(InputAction.CallbackContext context)
         {
             _tappedDoorOwner = null;
@@ -298,11 +316,30 @@ namespace Pal3.Game.GamePlay
             }
 
             if (context.control.device is Mouse mouse)
-                _lastInputTapPosition = mouse.position.ReadValue();
+            {
+                Vector2 position = mouse.position.ReadValue();
+                if (ConsumeLoadDoubleClick(mouse, position, context.time))
+                {
+                    _discardLoadRelease = true;
+                    return;
+                }
+                _lastInputTapPosition = position;
+            }
             MoveToTapPosition(false);
         }
 
-        private void OnDoubleTapPerformed(InputAction.CallbackContext _)
+        private void OnTapCanceled(InputAction.CallbackContext _)
+        {
+            // MultiTap shares the mouse button but counts presses independently.
+            // End the discarded click here so the next pair can still run.
+            if (!_discardLoadRelease)
+                return;
+
+            _discardLoadRelease = false;
+            _inputActions.Gameplay.OnDoubleTap.Reset();
+        }
+
+        private void OnDoubleTapPerformed(InputAction.CallbackContext context)
         {
             if (!_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled())
@@ -629,6 +666,8 @@ namespace Pal3.Game.GamePlay
 
             _currentMovementSfxAudioName = string.Empty;
 
+            _loadClick = default;
+            _discardLoadRelease = false;
             _lastInputTapPosition = null;
             _lastKnownPlayerActorAction = string.Empty;
             _isTilePositionPendingNotify = false;

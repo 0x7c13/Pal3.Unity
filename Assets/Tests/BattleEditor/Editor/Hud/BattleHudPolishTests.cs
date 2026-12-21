@@ -306,6 +306,77 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void DisabledMagicOnlyRequestsErrorAudioForDeliberateInput()
+        {
+            BattleHudView hud = _canvas.Hud;
+            var presenter = hud.Presenter;
+            presenter.Open(BattleHudPage.Magic);
+            for (int category = 0; category < 6 && presenter.Abilities().Count == 0; category++)
+                presenter.SetCategory(category);
+            var row = presenter.Abilities().Single();
+            Assert.That(row.Denied, Does.StartWith("Resource 2:"));
+            var sounds = new List<string>();
+            var audio = _session.Preview.Audio;
+            BattleHudAudioTests.PrepareSilentClips(audio);
+            audio.PlaybackEnabled = true;
+            audio.Muted = false;
+            audio.SoundPlayed += sounds.Add;
+            foreach (bool touch in new[] { false, true })
+            {
+                _canvas.Touch = touch;
+                _canvas.Paint();
+                hud.AcceptGuiPointer = !touch;
+                Vector2 point = _canvas.Area.position + Field<List<(string Id, Rect Rect)>>("_hitControls")
+                    .Single(hit => hit.Id == row.ControlId).Rect.center;
+                int id = touch ? 3 : 0;
+                void Send(BattleHudIntentKind kind, float dy = 0) =>
+                    hud.SendPointer(kind, id, point + Vector2.up * dy, touch);
+
+                sounds.Clear();
+                if (!touch)
+                {
+                    // A rebuilt list can paint the same ability at the same position.
+                    // Releasing an old press there must not inspect the new row.
+                    Send(BattleHudIntentKind.PointerDown);
+                    presenter.Open(BattleHudPage.Commands);
+                    presenter.Open(BattleHudPage.Magic);
+                    _canvas.Paint();
+                    Send(BattleHudIntentKind.PointerUp);
+                    Assert.That(sounds, Is.Empty);
+                }
+                Send(BattleHudIntentKind.PointerDown);
+                Send(BattleHudIntentKind.PointerCancel);
+                Send(BattleHudIntentKind.PointerDown);
+                Send(BattleHudIntentKind.PointerMove, 24);
+                Send(BattleHudIntentKind.PointerUp);
+                Assert.That(sounds, Is.Empty);
+                Send(BattleHudIntentKind.PointerDown);
+                Send(BattleHudIntentKind.PointerUp);
+                CollectionAssert.AreEqual(new[] { "wa004.wav" }, sounds, touch ? "touch" : "mouse");
+            }
+            hud.TakeNavigationInput();
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.False);
+            CollectionAssert.AreEqual(new[] { "wa004.wav", "wa004.wav" }, sounds);
+            // Scrolling can leave just part of a denied row in the viewport.
+            var hits = Field<List<(string Id, Rect Rect)>>("_hitControls");
+            int index = hits.FindIndex(hit => hit.Id == row.ControlId);
+            var rect = hits[index].Rect;
+            rect.height *= .5f;
+            hits[index] = (row.ControlId, rect);
+            sounds.Clear();
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.False);
+            CollectionAssert.AreEqual(new[] { "wa004.wav" }, sounds);
+
+            // A keyboard-selected row can be clipped after scrolling, too.
+            hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Down));
+            Assert.That(presenter.FocusedId, Is.EqualTo(row.ControlId));
+            sounds.Clear();
+            hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm));
+            CollectionAssert.AreEqual(new[] { "wa004.wav" }, sounds);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Magic));
+        }
+
+        [Test]
         public void DisabledMagicTouchOnlyInspectsAnUncancelledTapAndCannotConfirmAnotherControl()
         {
             _canvas.Touch = true;

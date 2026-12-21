@@ -10,11 +10,17 @@ namespace Pal3.Game.Command.Extensions
 
     public sealed class ScenePreLoadingNotification : ICommand
     {
-        public ScenePreLoadingNotification(ScnSceneInfo sceneInfo)
+        public ScenePreLoadingNotification(ScnSceneInfo sceneInfo, ScnSceneInfo? previousScene = null)
         {
             NewSceneInfo = sceneInfo;
+            PreviousSceneInfo = previousScene;
         }
 
         public ScnSceneInfo NewSceneInfo { get; }
+
+        public ScnSceneInfo? PreviousSceneInfo
+        {
+            get;
+        }
     }
 }

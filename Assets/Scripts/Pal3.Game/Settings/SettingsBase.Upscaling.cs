@@ -7,6 +7,7 @@ namespace Pal3.Game.Settings
 {
     using System;
     using System.Runtime.CompilerServices;
+    using UnityEngine;
 
     public abstract partial class SettingsBase
     {
@@ -17,8 +18,14 @@ namespace Pal3.Game.Settings
         public UpscalingMethod Upscaling
         {
             get => _upscaling;
-            internal set => SetEnumOption(ref _upscaling, value);
+            internal set => SetEnumOption(ref _upscaling, AllowsUpscalingMethod(value) ? value : UpscalingMethod.Basic);
         }
+
+        // Keep the saved IDs for macOS. On iOS, avoid native MetalFX context creation
+        // even when an older preference or a runtime command requests it.
+        internal bool AllowsUpscalingMethod(UpscalingMethod method) =>
+            _platform != RuntimePlatform.IPhonePlayer ||
+            method is not (UpscalingMethod.MetalFXTemporal or UpscalingMethod.MetalFXSpatial);
 
         public UpscalingQuality UpscalingQuality
         {

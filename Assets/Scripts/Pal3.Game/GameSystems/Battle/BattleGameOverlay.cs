@@ -30,9 +30,7 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
         private bool _applicationPaused;
-#if PAL3
         private bool _repeatKeyDown;
-#endif
         private BattleData _data;
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
@@ -186,11 +184,24 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.PointerTookControl += SuspendGamepad;
             _hud.MouseScrolled += OnMouseScrolled;
             _hud.KeyboardTookControl += OnKeyboardControl;
-#if PAL3
             _hud.ManualCommandSelected += manager.CancelQueuedRepeat;
-#endif
             _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad,
                 canSelectSword: _hud.CanSelectSword);
+        }
+
+        private BattleManager.RepeatHandling RouteRepeat()
+        {
+            var page = _hud.Presenter.Page;
+            var handling = _manager.RouteRepeat();
+            // A queued R replaces the current draft, just like an immediate R.
+            // Return to the wheel so a fresh manual choice can still cancel it.
+            if (handling == BattleManager.RepeatHandling.Queued && page != BattleHudPage.Commands)
+            {
+                // Retire the held pointer before Open clears its capture.
+                _hud.CancelInput();
+                _hud.Presenter.Open(BattleHudPage.Commands);
+            }
+            return handling;
         }
 
         private void OnGamepad(BattleEditorGamepadIntent input)
@@ -251,18 +262,28 @@ namespace Pal3.Game.GameSystems.Battle
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
-#if PAL3
-            if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
-            {
-                RecordGamepad();
-                _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
-                _hud.TakeGamepadInput(_manager.Session);
-                return;
-            }
-#endif
             if (input.Kind == BattleEditorGamepadIntentKind.Transport)
                 return;
+            if (input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.HasQueuedRepeat)
+            {
+                RecordGamepad();
+                _manager.CancelQueuedRepeat();
+                return;
+            }
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
+            if (input.Kind == BattleEditorGamepadIntentKind.Repeat)
+            {
+                var handling = RouteRepeat();
+                if (handling == BattleManager.RepeatHandling.Unavailable)
+                    return;
+                if (handling == BattleManager.RepeatHandling.Queued)
+                {
+                    RecordGamepad();
+                    _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
+                    _hud.TakeGamepadInput(_manager.Session);
+                    return;
+                }
+            }
             if (_hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad))
                 RecordGamepad();
         }
@@ -285,7 +306,11 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
-            if (device is not Touchscreen || !InputManager.InterruptsPress(change))
+            if (!InputManager.InterruptsPress(change))
+                return;
+            if (device is Keyboard)
+                _repeatKeyDown = false;
+            if (device is not Touchscreen)
                 return;
             foreach (var key in _touchPointers.ForDevice(device.deviceId))
                 CancelTouch(key);
@@ -640,7 +665,10 @@ namespace Pal3.Game.GameSystems.Battle
         {
             _applicationPaused = paused;
             if (paused)
+            {
+                _repeatKeyDown = false;
                 CancelHudTouches();
+            }
             _hud.SuspendVitalDisplay();
         }
 
@@ -651,9 +679,7 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.SuspendVitalDisplay();
             if (!focused)
             {
-#if PAL3
                 _repeatKeyDown = false;
-#endif
                 CancelHudTouches();
                 ReleaseAutomaticToggleHotControl();
                 SuspendGamepad();
@@ -693,10 +719,8 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.PointerTookControl -= SuspendGamepad;
             _hud.MouseScrolled -= OnMouseScrolled;
             _hud.KeyboardTookControl -= OnKeyboardControl;
-#if PAL3
             if (_manager != null)
                 _hud.ManualCommandSelected -= _manager.CancelQueuedRepeat;
-#endif
             _gamepad?.Dispose();
             _gamepad = null;
             _hud.Release();
@@ -707,6 +731,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDisable()
         {
+            _repeatKeyDown = false;
             _hud.SuspendVitalDisplay();
             HideDebugPresentation();
         }
@@ -766,10 +791,8 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnGUI()
         {
             FlushPendingAutomaticToggleHotControl();
-#if PAL3
             if (Event.current.rawType == EventType.KeyUp && Event.current.keyCode == KeyCode.R)
                 _repeatKeyDown = false;
-#endif
 
             var battle = _manager?.Session;
             if (battle == null || !_manager.CanPresent || _view == null)
@@ -856,7 +879,6 @@ namespace Pal3.Game.GameSystems.Battle
                 {
                     ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(advanceKey ? Keyboard.current : Mouse.current);
                 }
-#if PAL3
                 if (key && input.keyCode == KeyCode.R)
                 {
                     // One key edge, even if the first event skips a presentation.
@@ -867,7 +889,6 @@ namespace Pal3.Game.GameSystems.Battle
                     }
                     _repeatKeyDown = true;
                 }
-#endif
                 // Ordinary cancellation belongs to the manual actor in a mixed party.
                 bool cancel = key && input.keyCode == KeyCode.Escape ||
                     guiPointer && input.type == EventType.MouseDown && input.button == 1;
@@ -903,17 +924,25 @@ namespace Pal3.Game.GameSystems.Battle
                     battle.SkipCoAttackPresentation();
                     input.Use();
                 }
-#if PAL3
-                else if (key && input.keyCode == KeyCode.R && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
+                else if (cancel && !HasForeignGuiHotControl && _manager.HasQueuedRepeat)
                 {
-                    _hud.TakeNavigationInput(battle);
+                    ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(key ? Keyboard.current : Mouse.current);
+                    _manager.CancelQueuedRepeat();
                     input.Use();
+                }
+                else if (key && input.keyCode == KeyCode.R)
+                {
+                    _hud.BindBattle(battle, _data, _view, null, null);
+                    var handling = RouteRepeat();
+                    if (handling == BattleManager.RepeatHandling.Queued)
+                        _hud.TakeNavigationInput(battle);
+                    if (handling != BattleManager.RepeatHandling.PassToHud)
+                        input.Use();
                 }
                 else if (key && input.keyCode == KeyCode.F)
                 {
                     _manager.CancelQueuedRepeat();
                 }
-#endif
 
                 void DrawHud()
                 {

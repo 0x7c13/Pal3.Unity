@@ -11,7 +11,7 @@ namespace Pal3.Game.MiniGames
     using System.IO;
     using System.Text;
     using TMPro;
-    using UI.NativeMenus;
+    using Style = MiniGamePanel.Style;
     using UnityEngine;
     using UnityEngine.UI;
     using UnityEngine.EventSystems;
@@ -34,8 +34,9 @@ namespace Pal3.Game.MiniGames
         private const string Exhibit = @"SubGame\Appraise\Exhibit\";
         private const string Doing = @"SubGame\Appraise\Do\";
         private const string Numbers = @"SubGame\Appraise\Number\";
-        private const string Yes = @"ui\GameMainUI\MUIDialog\Normal\Yes";
-        private static readonly Color NativeText = new Color32(31, 251, 255, 255);
+        private static readonly Color Ink = new Color32(11, 40, 48, 255);
+        private static readonly Color Ivory = new Color32(255, 246, 215, 255);
+        private static readonly Color Gold = new Color32(255, 220, 143, 255);
         private readonly MiniGameScreen _screen;
         private readonly AppraisalState _state;
         private readonly string[] _names;
@@ -60,6 +61,18 @@ namespace Pal3.Game.MiniGames
         private readonly TextMeshProUGUI _ackText;
         private readonly RectTransform _result;
         private readonly RectTransform _resultNote;
+        private readonly RectTransform _leftEdge;
+        private readonly RectTransform _rightEdge;
+        private readonly RectTransform _selection;
+        private readonly TextMeshProUGUI _backText;
+        private readonly TextMeshProUGUI _helpText;
+        private readonly TextMeshProUGUI _exitMessage;
+        private readonly TextMeshProUGUI _claimText;
+        private readonly MiniGamePanel[] _answerFaces = new MiniGamePanel[2];
+        private readonly MiniGamePanel _continueFace;
+        private readonly MiniGamePanel _exitFace;
+        private float _layoutWidth;
+        private bool? _resultOverflow;
         private readonly Image _zoomFrame;
         private readonly Image _zoomSeal;
         private readonly TextMeshProUGUI _zoomName;
@@ -79,10 +92,8 @@ namespace Pal3.Game.MiniGames
         private readonly Button _zoomOut;
         private readonly Button _help;
         private readonly RectTransform _exitConfirmation;
-        private readonly Button _continueStudy;
-        private readonly Button _exitStudy;
-        private readonly TextMeshProUGUI _continueStudyText;
-        private readonly TextMeshProUGUI _exitStudyText;
+        private readonly TextMeshProUGUI _continueText;
+        private readonly TextMeshProUGUI _exitText;
         private readonly AppraisalDragSurface _dragSurface;
         private AppraisalMode _lastMode;
         private bool _lastStudyZoomed;
@@ -90,7 +101,7 @@ namespace Pal3.Game.MiniGames
         private bool _disposed;
         private bool _showHelp;
         private bool _hasCompared;
-        private float _displayedBarWidth;
+        private float _displayedBarWidth = 772;
         private int _targetProgress = 620;
         private float _barSpeed = 620;
         private float _barAlpha = 255;
@@ -109,7 +120,7 @@ namespace Pal3.Game.MiniGames
             {
                 // Zoom crops the full projection via UVs. Size it from the fitted canvas,
                 // since the visible image covers only part of it when inspecting an item.
-                Vector2 size = _root.rect.size;
+                Vector2 size = _screen.Root.rect.size;
                 float scale = Mathf.Clamp(_root.lossyScale.x, 1f, SystemInfo.maxTextureSize / size.x);
                 return Vector2Int.RoundToInt(size * scale);
             }
@@ -132,6 +143,11 @@ namespace Pal3.Game.MiniGames
             _names = CopyFive(names, nameof(names));
             _studyDescriptions = CopyFive(studyDescriptions, nameof(studyDescriptions));
             _failureHints = CopyFive(failureHints, nameof(failureHints));
+            for (int i = 0; i < _studyDescriptions.Length; i++)
+            {
+                _studyDescriptions[i] = _studyDescriptions[i].Trim() + Localized("\n<b>拖动古董可旋转查看</b>", "\n<b>拖動古董可旋轉查看</b>");
+                _failureHints[i] = _failureHints[i].Trim();
+            }
             _rewardNames = CopyFive(rewardNames, nameof(rewardNames));
             _actions = actions ?? throw new ArgumentNullException(nameof(actions));
             _rewardsAllowed = rewardsAllowed;
@@ -142,6 +158,9 @@ namespace Pal3.Game.MiniGames
             {
                 _root = Panel("Native appraisal", screen.Root);
                 _root.gameObject.AddComponent<RectMask2D>();
+                var backing = _root.gameObject.AddComponent<Image>();
+                backing.color = new Color32(6, 23, 29, 255);
+                backing.raycastTarget = false;
                 _studyBackground = Panel("Study artwork", _root);
                 _comparisonBackground = Panel("Comparison artwork", _root);
                 _zoomBackground = Panel("Zoom artwork", _root);
@@ -188,15 +207,20 @@ namespace Pal3.Game.MiniGames
                 {
                     int selectedSide = side;
                     ComparisonTargets[side] = Target("Comparison model " + side, _comparison,
-                        new Rect(side == 0 ? 110 : 414, 218, 278, 322), () =>
+                        new Rect(side == 0 ? 112 : 410, 214, 272, 322), () =>
                         {
                             if (_state.Mode == AppraisalMode.MagnifierArmed)
                                 _actions.Magnify?.Invoke(selectedSide);
+                            else
+                                _actions.SelectSide?.Invoke(selectedSide);
                         });
-                    _answers[side] = NativeButton("Answer " + side, _comparison,
-                        new Rect(side == 0 ? 213 : 507, 548, 94, 20), Doing + "Result", false,
-                        () => _actions.SelectSide?.Invoke(selectedSide));
+                    string answer = side == 0 ? Localized("左为真", "左為真") : Localized("右为真", "右為真");
+                    _answers[side] = Auxiliary(answer, new Rect(side == 0 ? 178 : 472, 545, 150, 52),
+                        () => _actions.SelectSide?.Invoke(selectedSide), _comparison, Style.Button);
+                    _answers[side].name = "Answer " + side;
+                    _answerFaces[side] = _answers[side].GetComponentInChildren<MiniGamePanel>();
                 }
+                _selection = SelectionFrame();
                 for (int index = 0; index < _magnifiers.Length; index++)
                 {
                     int slot = index;
@@ -204,8 +228,9 @@ namespace Pal3.Game.MiniGames
                         new Rect(552 + index * 47, 146, 45, 64), Doing + "Magnifier", true,
                         () => _actions.ArmMagnifier?.Invoke(slot));
                 }
-                _confirm = NativeButton("Confirm appraisal", _comparison,
-                    new Rect(358, 573, 90, 25), Yes, true, () => _actions.Confirm?.Invoke());
+                _confirm = Auxiliary(Localized("确定", "確定"), new Rect(343, 545, 114, 52),
+                    () => _actions.Confirm?.Invoke(), _comparison, Style.Primary);
+                _confirm.name = "Confirm appraisal";
                 _armedMagnifier = Art("Armed magnifier", _comparison,
                     new Rect(536, 158, 45, 50), Doing + "Magnifier0.tga");
 
@@ -222,22 +247,25 @@ namespace Pal3.Game.MiniGames
                 _screen.HeldInputCleared += _dragSurface.CancelCapture;
                 _zoomName = Text("", _zoom, new Rect(325, 164, 156, 32));
                 _start = NativeButton("Begin appraisal", _zoom,
-                    new Rect(338, 556, 116, 26), Exhibit + "Do", true, () => _actions.Start?.Invoke());
+                    new Rect(328, 553, 144, 32), Exhibit + "Do", true, () => _actions.Start?.Invoke());
 
-                Art("Left edge", _root, new Rect(0, 0, 14, 600), @"UI\GameMainUI\Communal\smt_Line.tga");
-                Art("Right edge", _root, new Rect(786, 0, 14, 600), @"UI\GameMainUI\Communal\smt_Line.tga");
+                _leftEdge = Art("Left edge", _root, new Rect(0, 0, 14, 600), @"UI\GameMainUI\Communal\smt_Line.tga").rectTransform;
+                _rightEdge = Art("Right edge", _root, new Rect(786, 0, 14, 600), @"UI\GameMainUI\Communal\smt_Line.tga").rectTransform;
                 _back = Auxiliary("返回", new Rect(18, 506, 62, 48), Back);
                 _help = Auxiliary("说明", new Rect(722, 506, 62, 48), () =>
                 {
                     _showHelp = !_showHelp;
                     Refresh();
                 });
+                _backText = _back.GetComponentInChildren<TextMeshProUGUI>();
+                _helpText = _help.GetComponentInChildren<TextMeshProUGUI>();
                 AddRotation("↶", new Rect(18, 234, 62, 48), Vector2.left);
                 AddRotation("↷", new Rect(722, 234, 62, 48), Vector2.right);
                 AddRotation("↑", new Rect(18, 290, 62, 48), Vector2.up);
                 AddRotation("↓", new Rect(722, 290, 62, 48), Vector2.down);
                 _zoomIn = Auxiliary("放大", new Rect(18, 346, 62, 48), () => _actions.AdjustZoom?.Invoke(1));
                 _zoomOut = Auxiliary("缩小", new Rect(722, 346, 62, 48), () => _actions.AdjustZoom?.Invoke(-1));
+                _zoomOut.GetComponentInChildren<TextMeshProUGUI>().text = Localized("缩小", "縮小");
 
                 _acknowledgement = Modal("Answer acknowledgement", _root);
                 Image ackSurface = _acknowledgement.GetComponent<Image>();
@@ -257,25 +285,32 @@ namespace Pal3.Game.MiniGames
                         _actions.CanAcknowledge?.Invoke() == true)
                         _actions.Acknowledge?.Invoke();
                 });
-                Note(_acknowledgement, new Rect(300, 200, 200, 100));
-                _ackText = Text("", _acknowledgement, new Rect(306, 206, 188, 88));
+                Note(_acknowledgement, new Rect(255, 252, 290, 96));
+                _ackText = Text("", _acknowledgement, new Rect(260, 274, 280, 48));
+                _ackText.fontSize = 22;
                 _ackText.name = "Acknowledgement message";
                 _result = Modal("Appraisal result", _root);
-                _resultNote = Note(_result, new Rect(278, 150, 256, 300));
-                _claim = NativeButton("Claim appraisal result", _result,
-                    new Rect(357, 408, 90, 25), Yes, true, () => _actions.Claim?.Invoke());
-                _abandon = Auxiliary("放弃奖励并继续", new Rect(290, 458, 232, 48),
-                    () => _actions.AbandonRewards?.Invoke(), _result);
+                _resultNote = Note(_result, new Rect(190, 150, 420, 300));
+                _claim = Auxiliary(Localized("确定", "確定"), new Rect(320, 385, 160, 52),
+                    () => _actions.Claim?.Invoke(), _result, Style.Primary);
+                _claim.name = "Claim appraisal result";
+                _claimText = _claim.GetComponentInChildren<TextMeshProUGUI>();
+                _abandon = Auxiliary("放弃奖励并继续", new Rect(202, 385, 194, 52),
+                    () => _actions.AbandonRewards?.Invoke(), _result, Style.Button);
+                _abandon.GetComponentInChildren<TextMeshProUGUI>().text = Localized("放弃奖励并继续", "放棄獎勵並繼續");
                 _exitConfirmation = Modal("Confirm appraisal exit", _root);
-                Note(_exitConfirmation, new Rect(180, 180, 440, 220));
-                Text("退出鉴定后将继续剧情。\n确定退出吗？", _exitConfirmation,
-                    new Rect(210, 202, 380, 100));
-                _continueStudy = Auxiliary("继续观摩", new Rect(220, 328, 160, 48),
+                Note(_exitConfirmation, new Rect(166, 182, 468, 236));
+                _exitMessage = Text("", _exitConfirmation, new Rect(188, 191, 424, 125));
+                _exitMessage.fontSize = 18;
+                _exitMessage.color = Ivory;
+                Button resume = Auxiliary("继续观摩", new Rect(218, 336, 166, 54),
                     () => _actions.ExitDecision?.Invoke(false), _exitConfirmation);
-                _exitStudy = Auxiliary("退出鉴定", new Rect(420, 328, 160, 48),
+                Button exit = Auxiliary("退出鉴定", new Rect(416, 336, 166, 54),
                     () => _actions.ExitDecision?.Invoke(true), _exitConfirmation);
-                _continueStudyText = _continueStudy.GetComponentInChildren<TextMeshProUGUI>(true);
-                _exitStudyText = _exitStudy.GetComponentInChildren<TextMeshProUGUI>(true);
+                _continueText = resume.GetComponentInChildren<TextMeshProUGUI>();
+                _exitText = exit.GetComponentInChildren<TextMeshProUGUI>();
+                _continueFace = resume.GetComponentInChildren<MiniGamePanel>();
+                _exitFace = exit.GetComponentInChildren<MiniGamePanel>();
                 Refresh();
             }
             catch
@@ -313,7 +348,7 @@ namespace Pal3.Game.MiniGames
                 Exhibit + "ExhibitRemark.tga", Exhibit + "ExhibitBk.tga", Exhibit + "ExhibitZoom.tga", Exhibit + "word_type.tga",
                 Doing + "doingBk.tga", Doing + "ExhibitZoom.tga", Doing + "TimeBarbk.tga", Doing + "TimeBarFo.tga",
                 Doing + "queue0.tga", Doing + "queue1.tga", Doing + "unQueue.tga",
-                Doing + "Result0.tga", Doing + "Result1.tga", Doing + "unMagnifier.tga",
+                Doing + "unMagnifier.tga",
                 @"UI\GameMainUI\Communal\smt_Line.tga",
             })
                 Sprite(path);
@@ -321,12 +356,9 @@ namespace Pal3.Game.MiniGames
             {
                 Sprite(Exhibit + "Do" + state + ".tga");
                 Sprite(Doing + "Magnifier" + state + ".tga");
-                Sprite(Yes + state + ".tga");
             }
             for (int digit = 0; digit < 10; digit++)
                 Sprite(Numbers + digit + ".tga");
-            for (int piece = 0; piece < 8; piece++)
-                Sprite(@"UI\Flex\Note" + piece + ".tga");
         }
 
         // Original UI coordinates are top-left in the fixed 800x600 logical canvas.
@@ -364,7 +396,7 @@ namespace Pal3.Game.MiniGames
         private TextMeshProUGUI Text(string text, Transform parent, Rect rect)
         {
             TextMeshProUGUI label = _screen.Label(text, parent, rect.size, Position(rect), 16);
-            label.color = NativeText;
+            label.color = Gold;
             label.textWrappingMode = TextWrappingModes.Normal;
             return label;
         }
@@ -431,11 +463,39 @@ namespace Pal3.Game.MiniGames
             _root != null && _root.gameObject.activeInHierarchy && button != null &&
             button.isActiveAndEnabled && button.IsInteractable();
 
-        private Button Auxiliary(string text, Rect rect, Action action, Transform parent = null)
+        private string Localized(string simplified, string traditional) =>
+            _screen.Resources.Codepage == 950 ? traditional : simplified;
+
+        private RectTransform SelectionFrame()
         {
-            Button button = _screen.Button(text, Position(rect), () => { }, rect.width);
+            var frame = MiniGameScreen.Rect("Selected antique", _comparison, ((RectTransform)ComparisonTargets[0].transform).sizeDelta, Vector2.zero);
+            Vector2 half = frame.sizeDelta * .5f;
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                Line(new Vector2(half.x * sign, 0), new Vector2(2, frame.sizeDelta.y));
+                Line(new Vector2(0, half.y * sign), new Vector2(frame.sizeDelta.x, 2));
+                for (int corner = -1; corner <= 1; corner += 2)
+                {
+                    var tip = MiniGameScreen.Rect("Corner", frame, Vector2.one * 16, new Vector2(half.x * sign, half.y * corner));
+                    MiniGamePanel.Add(tip, Style.Marker);
+                }
+            }
+            return frame;
+
+            void Line(Vector2 position, Vector2 size)
+            {
+                var line = MiniGameScreen.Rect("Gold edge", frame, size, position).gameObject.AddComponent<Image>();
+                line.raycastTarget = false;
+                line.color = Gold;
+            }
+        }
+
+        private Button Auxiliary(string text, Rect rect, Action action, Transform parent = null, Style style = Style.SelectedGear)
+        {
+            Button button = _screen.Button(text, Position(rect), action, rect.width);
             button.transform.SetParent(parent ?? _root, false);
             Place((RectTransform)button.transform, rect);
+            StyleButton(button, style);
             button.onClick.RemoveAllListeners();
             button.onClick.AddListener(() =>
             {
@@ -445,17 +505,64 @@ namespace Pal3.Game.MiniGames
             return button;
         }
 
+        private static void StyleButton(Button button, Style style)
+        {
+            var image = button.GetComponent<Image>();
+            image.sprite = null;
+            image.color = Color.clear;
+            var face = MiniGamePanel.Add((RectTransform)button.transform, style);
+            face.rectTransform.sizeDelta = new Vector2(-4, -4);
+            button.targetGraphic = face;
+            var label = button.GetComponentInChildren<TextMeshProUGUI>();
+            label.color = Ivory;
+            label.rectTransform.anchorMin = Vector2.zero;
+            label.rectTransform.anchorMax = Vector2.one;
+            label.rectTransform.sizeDelta = new Vector2(-6, -2);
+        }
+
         private void AddRotation(string text, Rect rect, Vector2 direction)
         {
             Button button = _screen.DirectionButton(text, Position(rect), direction, rect.width);
             button.transform.SetParent(_root, false);
             Place((RectTransform)button.transform, rect);
+            StyleButton(button, Style.SelectedGear);
+            button.GetComponentInChildren<TextMeshProUGUI>().fontSize = 24;
             _rotationButtons.Add(button);
+        }
+
+        private void LayoutControls()
+        {
+            float scale = _screen.Canvas.scaleFactor * _screen.Root.localScale.x;
+            float width = _screen.IsManual || scale <= 0 ? 800 : Mathf.Max(800, Screen.safeArea.width / scale);
+            if (Mathf.Approximately(_layoutWidth, width))
+                return;
+            _layoutWidth = width;
+            // Only the controls extend past the original 4:3 board. The model camera and UVs stay fixed.
+            _root.sizeDelta = new Vector2(width, 600);
+            _leftEdge.anchoredPosition = new Vector2(7 - width / 2, 0);
+            _rightEdge.anchoredPosition = new Vector2(width / 2 - 7, 0);
+            float buttonWidth = Mathf.Min(116, 68 + (width - 800) / 2);
+            float x = Mathf.Lerp(316, width / 2 - 16, .58f);
+            foreach (Button button in _rotationButtons)
+                Move(button);
+            Move(_zoomIn);
+            Move(_zoomOut);
+            Move(_back);
+            Move(_help);
+
+            void Move(Button button)
+            {
+                var rect = (RectTransform)button.transform;
+                rect.sizeDelta = new Vector2(buttonWidth, 52);
+                rect.anchoredPosition = new Vector2(Mathf.Sign(rect.anchoredPosition.x) * x, rect.anchoredPosition.y);
+            }
         }
 
         private static RectTransform Modal(string name, Transform parent)
         {
-            RectTransform root = Panel(name, parent);
+            RectTransform root = MiniGameScreen.Rect(name, parent, Vector2.zero, Vector2.zero);
+            root.anchorMin = Vector2.zero;
+            root.anchorMax = Vector2.one;
             root.gameObject.AddComponent<Image>().color = new Color(0, 0, 0, .15f);
             return root;
         }
@@ -463,7 +570,7 @@ namespace Pal3.Game.MiniGames
         private RectTransform Note(Transform parent, Rect rect)
         {
             RectTransform note = MiniGameScreen.Rect("Native note", parent, rect.size, Position(rect));
-            NativeMenuSkin.Frame(note, _screen.Art);
+            MiniGamePanel.Add(note, Style.Dialog);
             return note;
         }
 
@@ -481,6 +588,7 @@ namespace Pal3.Game.MiniGames
         {
             if (_disposed || !_screen.IsOpen)
                 return;
+            LayoutControls();
             AppraisalMode mode = _state.Mode;
             bool study = mode == AppraisalMode.Study;
             bool studyingZoom = study && _state.StudyZoomed;
@@ -497,6 +605,8 @@ namespace Pal3.Game.MiniGames
                 _lastStudyZoomed = studyingZoom;
                 _lastItem = item;
             }
+            if (confirmExit)
+                _showHelp = false;
             _hasCompared |= comparing || magnified || acknowledged;
             _studyBackground.gameObject.SetActive(study && !studyingZoom);
             _comparisonBackground.gameObject.SetActive(comparing || magnified || acknowledged || result && _hasCompared);
@@ -506,11 +616,12 @@ namespace Pal3.Game.MiniGames
             ModelsImage.enabled = ModelsImage.texture != null;
             ModelsImage.gameObject.SetActive(!result && !confirmExit);
             _study.gameObject.SetActive(study && !studyingZoom && !confirmExit);
-            _comparison.gameObject.SetActive(comparing || acknowledged);
+            _comparison.gameObject.SetActive((comparing || acknowledged) && !confirmExit);
             _zoom.gameObject.SetActive(studyingZoom || magnified);
             _acknowledgement.gameObject.SetActive(acknowledged);
             _ackTarget.interactable = acknowledged && _actions.CanAcknowledge?.Invoke() == true;
-            _ackText.text = mode == AppraisalMode.CorrectAcknowledgement ? "鉴定成功" : "鉴定失败";
+            _ackText.text = mode == AppraisalMode.CorrectAcknowledgement
+                ? Localized("鉴定成功", "鑑定成功") : Localized("鉴定失败", "鑑定失敗");
             _result.gameObject.SetActive(result);
             _start.gameObject.SetActive(studyingZoom);
             _confirm.gameObject.SetActive(mode == AppraisalMode.Comparing && _state.SelectedSide >= 0);
@@ -523,14 +634,18 @@ namespace Pal3.Game.MiniGames
                 bool complete = _state.IsCompleted(index);
                 ((Image)_queues[index].targetGraphic).sprite = Sprite(Doing +
                     (complete ? "unQueue.tga" : index == _state.CurrentItem ? "queue1.tga" : "queue0.tga"));
-                _queues[index].interactable = mode == AppraisalMode.Comparing && !complete;
+                _queues[index].interactable = mode == AppraisalMode.Comparing && !complete && index != _state.CurrentItem && _state.SelectedSide < 0;
             }
             for (int side = 0; side < _answers.Length; side++)
             {
-                ((Image)_answers[side].targetGraphic).sprite = Sprite(Doing + "Result" + (_state.SelectedSide == side ? 1 : 0) + ".tga");
+                _answerFaces[side].SetGearSelected(_state.SelectedSide == side);
+                // While carrying a lens the answer buttons clear the choice. Only the models spend it.
                 _answers[side].interactable = comparing;
-                ComparisonTargets[side].interactable = mode == AppraisalMode.MagnifierArmed;
+                ComparisonTargets[side].interactable = comparing;
             }
+            _selection.gameObject.SetActive(_state.SelectedSide >= 0 && mode == AppraisalMode.Comparing);
+            if (_state.SelectedSide >= 0)
+                _selection.anchoredPosition = ((RectTransform)ComparisonTargets[_state.SelectedSide].transform).anchoredPosition;
             for (int slot = 0; slot < _magnifiers.Length; slot++)
             {
                 bool used = (_state.UsedMagnifierMask & (1 << slot)) != 0;
@@ -545,10 +660,11 @@ namespace Pal3.Game.MiniGames
                 else if (mode == AppraisalMode.MagnifierArmed)
                     image.overrideSprite = image.sprite;
             }
-            _armedMagnifier.gameObject.SetActive(mode == AppraisalMode.MagnifierArmed);
+            _armedMagnifier.gameObject.SetActive(mode == AppraisalMode.MagnifierArmed && !Application.isMobilePlatform);
             UpdateArmedCursor();
-            _digits[0].sprite = Sprite(Numbers + Math.Max(0, _state.Second) / 10 + ".tga");
-            _digits[1].sprite = Sprite(Numbers + Math.Max(0, _state.Second) % 10 + ".tga");
+            int seconds = _state.RemainingSeconds;
+            _digits[0].sprite = Sprite(Numbers + seconds / 10 + ".tga");
+            _digits[1].sprite = Sprite(Numbers + seconds % 10 + ".tga");
             bool canRotate = studyingZoom || magnified;
             foreach (Button button in _rotationButtons)
                 button.gameObject.SetActive(canRotate);
@@ -556,13 +672,28 @@ namespace Pal3.Game.MiniGames
             _zoomOut.gameObject.SetActive(canRotate);
             _back.gameObject.SetActive(!acknowledged && !result && !confirmExit);
             _help.gameObject.SetActive(!acknowledged && !result && !confirmExit);
-            SetStatus(study, studyingZoom, acknowledged, result, overflow);
+            _backText.text = mode == AppraisalMode.Comparing
+                ? _layoutWidth < 880 ? Localized("结束\n鉴定", "結束\n鑑定") : Localized("结束鉴定", "結束鑑定")
+                : "返回";
+            _backText.fontSize = _layoutWidth < 880 && mode == AppraisalMode.Comparing ? 16 : 18;
+            _helpText.text = _showHelp ? "收起" : Localized("说明", "說明");
             _exitConfirmation.gameObject.SetActive(confirmExit);
-            _continueStudyText.color = _exitStudyText.color = NativeMenuView.DarkTextColor;
-            _continueStudyText.fontStyle = exitSelected ? FontStyles.Normal : FontStyles.Bold;
-            _exitStudyText.fontStyle = exitSelected ? FontStyles.Bold : FontStyles.Normal;
+            _screen.Status.gameObject.SetActive(!confirmExit);
             if (confirmExit)
-                _screen.Status.gameObject.SetActive(false);
+            {
+                _continueFace.SetGearSelected(!exitSelected);
+                _exitFace.SetGearSelected(exitSelected);
+                _continueText.text = study ? Localized("继续观摩", "繼續觀摩") : Localized("继续鉴定", "繼續鑑定");
+                _exitText.text = study ? Localized("退出鉴定", "退出鑑定") : Localized("结束鉴定", "結束鑑定");
+                _exitMessage.text = study
+                    ? Localized("<size=23>退出鉴定？</size>\n\n退出后将继续剧情。", "<size=23>退出鑑定？</size>\n\n退出後將繼續劇情。")
+                    : Localized("<size=23>结束鉴定？</size>\n\n将按当前成绩结算，无法继续本局。",
+                        "<size=23>結束鑑定？</size>\n\n將按目前成績結算，無法繼續本局。");
+            }
+            else
+            {
+                SetStatus(study, studyingZoom, acknowledged, result, overflow);
+            }
             _screen.Status.transform.SetAsLastSibling();
             ApplyTimerGeometry();
         }
@@ -570,59 +701,95 @@ namespace Pal3.Game.MiniGames
         private void SetStatus(bool study, bool studyingZoom, bool acknowledged, bool result, bool overflow)
         {
             TextMeshProUGUI status = _screen.Status;
-            status.gameObject.SetActive(true);
-            status.fontSize = 16;
-            status.color = NativeText;
-            status.alignment = TextAlignmentOptions.TopLeft;
-            status.margin = new Vector4(2, 2, 2, 2);
+            status.alignment = TextAlignmentOptions.Center;
             status.textWrappingMode = TextWrappingModes.Normal;
-            status.overflowMode = TextOverflowModes.Overflow;
             if (result)
             {
-                int successes = 0;
-                for (int index = 0; index < 5; index++)
-                    if ((_state.SuccessfulMask & (1 << index)) != 0)
-                        successes++;
-                float top = _rewardsAllowed ? 150 : 200;
-                float height = 200 + (_rewardsAllowed ? successes * 20 : 0) + (overflow ? 64 : 0);
-                Place(_resultNote, new Rect(278, top, 256, height));
-                var text = new StringBuilder();
-                text.Append("剩余时间：").Append(_state.Second).Append("\n剩余放大镜：").Append(_state.MagnifiersRemaining)
-                    .Append("\n鉴定成功：").Append(successes).Append("\n总分数：").Append(_state.Score);
-                if (_rewardsAllowed)
+                if (_resultOverflow != overflow)
                 {
-                    text.Append("\n获得物品：");
-                    if (successes == 0)
-                        text.Append("无");
-                    for (int index = 0; index < 5; index++)
-                        if ((_state.SuccessfulMask & (1 << index)) != 0)
-                            text.Append('\n').Append(_rewardNames[index]);
+                    _resultOverflow = overflow;
+                    ShowResult(status, overflow);
                 }
-                if (overflow)
-                    text.Append("\n物品持有数量已达上限。可放弃奖励继续。");
-                status.text = text.ToString();
-                Place(status.rectTransform, new Rect(294, top + 16, 224, height - 66));
-                Place((RectTransform)_claim.transform, new Rect(340, top + height - 50, 124, 44));
-                _abandon.gameObject.SetActive(overflow);
-                Place((RectTransform)_abandon.transform, new Rect(290, top + height + 8, 232, 48));
                 return;
             }
+            status.fontSize = _showHelp ? 16 : studyingZoom || acknowledged ? 17 : 18;
+            status.color = Ink;
+            Place(status.rectTransform, new Rect(204, 42, 392, 84));
             if (acknowledged)
             {
                 status.text = _state.Mode == AppraisalMode.FailedAcknowledgement
                     ? _failureHints[_state.CurrentItem]
-                    : "按确认或点击任意处继续。";
-                Place(status.rectTransform, new Rect(192, 38, 428, 158));
-                return;
+                    : Localized("按确认或点击任意处继续。", "按確認或點擊任意處繼續。");
             }
-            Place(status.rectTransform, study && !studyingZoom ? new Rect(187, 40, 428, 158) : new Rect(192, 38, 428, 158));
-            status.text = _showHelp
-                ? "观摩：点击古董，确认开始。Tab / 手柄 X 换件。\n1 / 2、肩键或方向键选边，再确认。F / 手柄 Y 取放大镜。\n取镜后点击古董；或按住肩键再确认选择左右放大，默认左侧。\n放大时拖拽或方向键 / 手柄旋转，确认或返回恢复。"
-                : study
-                    ? studyingZoom ? _names[_state.StudyItem] + "\n" + _studyDescriptions[_state.StudyItem] : "先观摩五件真品。点击古董查看，开始鉴定后选出真品。"
-                    : _state.Mode == AppraisalMode.Magnified ? "仔细观察放大的古董，返回后继续鉴定。"
-                    : _state.Mode == AppraisalMode.MagnifierArmed ? "请选择要用放大镜观察的古董。返回可收起放大镜。"
-                    : _state.SelectedSide < 0 ? "选出真品，再按确定。放大镜可以帮助观察。" : "再次点击答案可取消选择；按确定提交鉴定。";
+            else if (_showHelp)
+            {
+                status.text = Application.isMobilePlatform
+                    ? Localized("轻触古董选出真品，再按确定。\n先点放大镜，再点古董，可拖动旋转。\n点上方小瓶换件，选错一次即结束。",
+                        "輕觸古董選出真品，再按確定。\n先點放大鏡，再點古董，可拖動旋轉。\n點上方小瓶換件，選錯一次即結束。")
+                    : Localized("Tab / 手柄 X 换件，方向键选边或旋转。\nF / 手柄 Y 取镜，点击古董放大。\n也可按住左或右肩键再确认，放大对应一侧。",
+                        "Tab / 手柄 X 換件，方向鍵選邊或旋轉。\nF / 手柄 Y 取鏡，點擊古董放大。\n也可按住左或右肩鍵再確認，放大對應一側。");
+            }
+            else if (study)
+            {
+                status.text = studyingZoom
+                    ? _studyDescriptions[_state.StudyItem]
+                    : Localized("点选古董，先观摩五件真品。\n开始鉴定后限时六十秒，选错即结束。",
+                        "點選古董，先觀摩五件真品。\n開始鑑定後限時六十秒，選錯即結束。");
+            }
+            else if (_state.Mode == AppraisalMode.Magnified)
+            {
+                status.text = Localized("拖动古董可旋转查看。\n点击返回，继续鉴定。", "拖動古董可旋轉查看。\n點擊返回，繼續鑑定。");
+            }
+            else if (_state.Mode == AppraisalMode.MagnifierArmed)
+            {
+                status.text = Localized("点选一件古董放大查看。\n点击返回可收起放大镜。", "點選一件古董放大查看。\n點擊返回可收起放大鏡。");
+            }
+            else
+            {
+                status.text = _state.SelectedSide < 0
+                    ? Localized("点选你认为的真品，再按确定。\n也可先用放大镜查看细节。", "點選你認為的真品，再按確定。\n也可先用放大鏡查看細節。")
+                    : Localized("再次点选可取消，按确定提交鉴定。", "再次點選可取消，按確定提交鑑定。");
+            }
+        }
+
+        private void ShowResult(TextMeshProUGUI status, bool overflow)
+        {
+            var rewards = new StringBuilder();
+            int successes = 0;
+            for (int index = 0; index < 5; index++)
+            {
+                if ((_state.SuccessfulMask & (1 << index)) == 0)
+                    continue;
+                successes++;
+                if (_rewardsAllowed)
+                    rewards.Append('\n').Append(_rewardNames[index]);
+            }
+            float height = 250 + (_rewardsAllowed ? 40 + Mathf.Max(1, successes) * 24 : 0) + (overflow ? 48 : 0);
+            float top = 300 - height / 2;
+            Place(_resultNote, new Rect(184, top, 432, height));
+            Place(status.rectTransform, new Rect(200, top + 18, 400, height - 94));
+            status.fontSize = 18;
+            status.color = Ivory;
+            var text = new StringBuilder("<size=24><color=#FFDC8F>");
+            text.Append(Localized("鉴定结果", "鑑定結果")).Append("</color></size>\n\n")
+                .Append(Localized("鉴定成功：", "鑑定成功：")).Append(successes).Append(" / 5\n")
+                .Append(Localized("剩余时间：", "剩餘時間：")).Append(_state.RemainingSeconds)
+                .Append(Localized(" 秒　剩余放大镜：", " 秒　剩餘放大鏡：")).Append(_state.MagnifiersRemaining)
+                .Append("\n<size=22><color=#FFDC8F>").Append(Localized("总分数：", "總分數：")).Append(_state.Score).Append("</color></size>");
+            if (_rewardsAllowed)
+            {
+                text.Append("\n\n<color=#A0E6D3>").Append(Localized("获得物品", "獲得物品")).Append("</color>")
+                    .Append(successes == 0 ? Localized("\n无", "\n無") : rewards.ToString());
+            }
+            if (overflow)
+                text.Append(Localized("\n\n<color=#FFC79A>物品数量已达上限，奖励尚未领取。</color>",
+                    "\n\n<color=#FFC79A>物品數量已達上限，獎勵尚未領取。</color>"));
+            status.text = text.ToString();
+            _claimText.text = overflow ? Localized("重试领取", "重試領取") : Localized("确定", "確定");
+            float y = top + height - 70;
+            Place((RectTransform)_claim.transform, new Rect(overflow ? 420 : 320, y, 160, 52));
+            _abandon.gameObject.SetActive(overflow);
+            Place((RectTransform)_abandon.transform, new Rect(214, y, 188, 52));
         }
 
         internal void Animate(float delta)
@@ -674,7 +841,7 @@ namespace Pal3.Game.MiniGames
 
         private void UpdateArmedCursor()
         {
-            if (_state.Mode == AppraisalMode.MagnifierArmed && _screen.Input.PointerPosition is { } pointer &&
+            if (_armedMagnifier.gameObject.activeInHierarchy && _screen.Input.PointerPosition is { } pointer &&
                 RectTransformUtility.ScreenPointToLocalPointInRectangle(_root, pointer,
                     _screen.Canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : _screen.Canvas.worldCamera, out Vector2 local))
                 _armedMagnifier.rectTransform.anchoredPosition = local;

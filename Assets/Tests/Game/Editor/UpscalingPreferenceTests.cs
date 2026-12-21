@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using Core.Utilities;
     using NUnit.Framework;
     using Settings;
+    using UnityEngine;
 
     public sealed class UpscalingPreferenceTests
     {
@@ -83,6 +84,46 @@ namespace Pal3.Game.Tests
             Assert.That(settings.ResolutionScale, Is.EqualTo(.8f));
             Assert.That(store.TryGet(nameof(GameSettings.Upscaling), out UpscalingMethod saved), Is.True);
             Assert.That(saved, Is.EqualTo(UpscalingMethod.Basic));
+        }
+
+        [TestCase(UpscalingMethod.MetalFXTemporal)]
+        [TestCase(UpscalingMethod.MetalFXSpatial)]
+        public void IosMigratesMetalFXToBasicAndKeepsThePlayersScale(UpscalingMethod method)
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set(nameof(GameSettings.Upscaling), method);
+            store.Set(nameof(GameSettings.UpscalingQuality), UpscalingQuality.Custom);
+            store.Set(nameof(GameSettings.ResolutionScale), .8f);
+            using (var settings = new GameSettings(store, "", "", RuntimePlatform.IPhonePlayer))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.AllowsUpscalingMethod(method), Is.False);
+                Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.Basic));
+                Assert.That(store.TryGet(nameof(GameSettings.Upscaling), out UpscalingMethod saved), Is.True);
+                Assert.That(saved, Is.EqualTo(UpscalingMethod.Basic));
+                settings.Upscaling = UpscalingMethod.FSR1;
+                Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.FSR1));
+                settings.Upscaling = method;
+                Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.Basic));
+                settings.SaveSettings();
+            }
+            using var restarted = new GameSettings(store, "", "", RuntimePlatform.IPhonePlayer);
+            restarted.InitOrLoadSettings();
+            Assert.That(restarted.Upscaling, Is.EqualTo(UpscalingMethod.Basic));
+            Assert.That(restarted.UpscalingQuality, Is.EqualTo(UpscalingQuality.Custom));
+            Assert.That(restarted.ResolutionScale, Is.EqualTo(.8f));
+        }
+
+        [TestCase(UpscalingMethod.MetalFXTemporal)]
+        [TestCase(UpscalingMethod.MetalFXSpatial)]
+        public void MacKeepsMetalFXPreferences(UpscalingMethod method)
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set(nameof(GameSettings.Upscaling), method);
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            Assert.That(settings.AllowsUpscalingMethod(method), Is.True);
+            Assert.That(settings.Upscaling, Is.EqualTo(method));
         }
 
         [TestCase(1, UpscalingMethod.Native)]

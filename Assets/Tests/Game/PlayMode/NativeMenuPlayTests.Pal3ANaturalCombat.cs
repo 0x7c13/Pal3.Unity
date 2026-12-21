@@ -1098,8 +1098,8 @@ namespace Pal3.Game.Tests
             try
             {
                 Assert.That(ImageConversion.LoadImage(image, bytes), Is.True);
-                Assert.That(image.width, Is.EqualTo(64));
-                Assert.That(image.height, Is.EqualTo(64));
+                Assert.That(image.width, Is.EqualTo(SaveScreenshot.Size));
+                Assert.That(image.height, Is.EqualTo(SaveScreenshot.Size));
                 Assert.That(image.GetPixels32().Select(color => (color.r, color.g, color.b)).Distinct().Take(65).Count(), Is.GreaterThan(64));
                 Pal3ANaturalWriteBytes(label + "-world.jpg", bytes);
             }

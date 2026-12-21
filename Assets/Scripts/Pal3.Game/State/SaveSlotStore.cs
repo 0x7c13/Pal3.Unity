@@ -9,6 +9,7 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
@@ -61,6 +62,12 @@ namespace Pal3.Game.State
         }
 
         internal const int ManualSlotCount = 99;
+
+        // Keep the original slot zero. Additional autosaves follow the manual range.
+        internal static readonly int[] AutoSaveSlots = { SaveManager.AutoSaveSlotIndex, 100, 101, 102, 103 };
+
+        internal static bool IsAutoSaveSlot(int slot) => Array.IndexOf(AutoSaveSlots, slot) >= 0;
+
         internal const int ReadBufferSize = 64 * 1024;
         internal const int MaximumFileBytes = 16 * 1024 * 1024;
         private const string HeaderPrefix = "PAL3SAVE ";
@@ -89,6 +96,8 @@ namespace Pal3.Game.State
 
         internal string GetSlotPath(int slot)
         {
+            if (slot > ManualSlotCount && IsAutoSaveSlot(slot))
+                return Path.Combine(_variantRoot, $"auto_{slot - ManualSlotCount}.save");
             if (slot is < 0 or > ManualSlotCount)
                 throw new ArgumentOutOfRangeException(nameof(slot));
 
@@ -209,20 +218,20 @@ namespace Pal3.Game.State
         private readonly struct SlotBytes
         {
             internal readonly byte[] Bytes;
-            private readonly DateTime _utc;
+            internal readonly DateTime ModifiedUtc;
             private readonly bool _unavailable;
 
             internal SlotBytes(byte[] bytes, DateTime utc)
             {
                 Bytes = bytes;
-                _utc = utc;
+                ModifiedUtc = utc;
                 _unavailable = bytes == null;
             }
 
-            internal DateTime Modified => Bytes == null ? default : _utc.ToLocalTime();
+            internal DateTime Modified => Bytes == null ? default : ModifiedUtc.ToLocalTime();
 
             internal string Revision => Bytes == null ? _unavailable ? UnavailableRevision : null
-                : $"{GetHash(Bytes)}:{_utc.Ticks}";
+                : $"{GetHash(Bytes)}:{ModifiedUtc.Ticks}";
         }
 
         private static SlotBytes ReadSlotBytes(string path)
@@ -286,7 +295,11 @@ namespace Pal3.Game.State
         // boundary. The game validates the previous world between these jobs.
         internal sealed class AutoSaveWrite
         {
-            private const int Slot = SaveManager.AutoSaveSlotIndex;
+            internal int Slot
+            {
+                get; private set;
+            }
+
             private readonly SaveSlotStore _store;
             private readonly GameSaveSnapshot _snapshot;
             private SlotRevision _revision;
@@ -301,33 +314,34 @@ namespace Pal3.Game.State
                 get; private set;
             }
 
-            internal AutoSaveWrite(SaveSlotStore store, GameSaveSnapshot snapshot)
+            internal AutoSaveWrite(SaveSlotStore store, GameSaveSnapshot snapshot, int[] slots)
             {
                 _store = store;
                 _snapshot = snapshot;
-                _prepare = Task.Run(Prepare);
+                _prepare = Task.Run(() => Prepare(slots));
             }
 
-            private GameSaveSnapshot Prepare()
+            private GameSaveSnapshot Prepare(int[] slots)
             {
-                string path = _store.GetSlotPath(Slot);
-                SlotBytes primary;
-                SlotBytes backup;
-                lock (SlotLock)
+                // A newer save or backup protects only its own slot after a downgrade.
+                foreach (int slot in slots.OrderBy(_store.AutoSaveProgressTime))
                 {
-                    primary = ReadSlotBytes(path);
-                    backup = ReadSlotBytes(path + ".bak");
+                    var (primary, backup) = _store.ReadSlotPair(slot);
+                    var revision = new SlotRevision(primary.Revision, backup.Revision);
+                    if (!revision.CanVerify)
+                        continue;
+
+                    var previous = ReadValidated(DecodePayload(primary.Bytes), _ => true, out bool newer);
+                    if (newer || HasNewerVersion(DecodePayload(backup.Bytes)))
+                        continue;
+
+                    Slot = slot;
+                    _revision = revision;
+                    _encoded = EncodeRecord(_snapshot);
+                    return previous;
                 }
-                _revision = new SlotRevision(primary.Revision, backup.Revision);
-                if (!_revision.CanVerify)
-                    throw new IOException("Cannot verify the automatic save slot.");
 
-                var previous = ReadValidated(DecodePayload(primary.Bytes), _ => true, out bool newer);
-                if (newer || HasNewerVersion(DecodePayload(backup.Bytes)))
-                    throw new InvalidDataException("Cannot replace a save written by a newer version.");
-
-                _encoded = EncodeRecord(_snapshot);
-                return previous;
+                throw new InvalidDataException("No automatic save slot can be safely replaced.");
             }
 
             // Poll from Update. A reader or shutdown can instead finish both
@@ -398,7 +412,7 @@ namespace Pal3.Game.State
                         throw new IOException("Automatic save slot changed during preparation.");
 
                     if (primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes))
-                        Publish(path + ".bak", primary.Bytes, Array.Empty<byte>());
+                        Publish(path + ".bak", primary.Bytes, Array.Empty<byte>(), modifiedUtc: primary.ModifiedUtc);
 
                     Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true);
                     _store.RememberIdentity(_encoded.Checksum, _snapshot);
@@ -510,7 +524,7 @@ namespace Pal3.Game.State
                         backupOnReplace = backup;
                     else
 #endif
-                        Publish(backup, primary.Bytes, Array.Empty<byte>());
+                        Publish(backup, primary.Bytes, Array.Empty<byte>(), modifiedUtc: primary.ModifiedUtc);
                 }
 
                 Publish(path, header, payload, onPrimaryOpened, replaceExisting, backupOnReplace);
@@ -675,7 +689,7 @@ namespace Pal3.Game.State
         private static string GetFileChecksum(byte[] bytes) => Utf8.GetString(bytes, HeaderPrefix.Length, HashLength);
 
         private static void Publish(string path, byte[] bytes, byte[] payload, Action onOpened = null,
-            bool replaceExisting = true, string backupOnReplace = null)
+            bool replaceExisting = true, string backupOnReplace = null, DateTime? modifiedUtc = null)
         {
             string temporaryPath = path + $".{Guid.NewGuid():N}.tmp";
             try
@@ -691,6 +705,10 @@ namespace Pal3.Game.State
                     stream.Write(payload, 0, payload.Length);
                     stream.Flush(flushToDisk: true);
                 }
+
+                // A rotated backup must retain the time of the progress it contains.
+                if (modifiedUtc.HasValue)
+                    File.SetLastWriteTimeUtc(temporaryPath, modifiedUtc.Value);
 
                 // A non-cooperating writer may have created the target during the flush.
                 if (!replaceExisting && !IsSlotEmpty(path))

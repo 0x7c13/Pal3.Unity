@@ -134,7 +134,7 @@ namespace Pal3.Game.GameSystems.Caption
                 parent.SetParent(_captionImage.rectTransform, false);
                 SetRowBounds(parent, 0f, 1f);
 
-                RawImage[] columns = BuildRow(parent, texture, numberOfLines, out RectTransform row);
+                RawImage[] columns = BuildRow(parent, texture, numberOfLines, out RectTransform row, fitColumns: !hasNextPage);
 #if PAL3A
                 _expectsNextRow = hasNextPage;
                 _firstRow = row;
@@ -166,7 +166,7 @@ namespace Pal3.Game.GameSystems.Caption
         }
 
         private static RawImage[] BuildRow(RectTransform parent, Texture texture, int numberOfLines,
-            out RectTransform row)
+            out RectTransform row, bool fitColumns = false)
         {
             var section = new GameObject("Caption row", typeof(RectTransform));
             row = (RectTransform)section.transform;
@@ -179,13 +179,11 @@ namespace Pal3.Game.GameSystems.Caption
             aspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             float width = (float)COLUMN_PIXELS / texture.width;
             int count = Mathf.Min(numberOfLines, Mathf.CeilToInt(1f / width) - 1) + 1;
-            float displayWidth = texture.width;
-#if PAL3
-            // Longer poems (including 10D) occupy the right side of a padded
-            // 1024px sheet. Fit the scripted columns, keeping the 512px layout
-            // for short poems and the original UVs and reveal timing for both.
-            displayWidth = Mathf.Min(displayWidth, Mathf.Max(512f, count * COLUMN_PIXELS));
-#endif
+            // Both 10D and S5 have unused space on the left. Fit the scripted
+            // columns while keeping the common sheet scale for paired rows.
+            float displayWidth = fitColumns
+                ? Mathf.Min(texture.width, Mathf.Max(512f, count * COLUMN_PIXELS))
+                : texture.width;
             aspect.aspectRatio = displayWidth / texture.height;
             float columnWidth = COLUMN_PIXELS / displayWidth;
             var columns = new RawImage[count];

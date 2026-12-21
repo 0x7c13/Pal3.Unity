@@ -118,9 +118,23 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new ActorShowEmoji2Command(0, 8));
             yield return null;
             yield return null;
-            var sprite = player.GetComponentsInChildren<SpriteRenderer>().Single(item => item.name == "Emoji_Bother");
-            Assert.That(Vector3.Distance(sprite.transform.localPosition, new Vector3(0f, 1.5f, -1.502f)), Is.LessThan(.01f));
-            Assert.That(Vector3.Dot(sprite.transform.forward, UnityEngine.Camera.main.transform.forward), Is.GreaterThan(.99f));
+            var overlay = Get<global::Pal3.Game.Camera.CameraManager>().SceneOverlay;
+            var icon = overlay.Find("Emoji_Bother").GetComponent<UnityEngine.UI.Image>();
+            var actor = player.GetComponent<ActorActionController>();
+            AssertHead(new Vector3(0f, 1.5f, -1.502f));
+
+            // Command 173 does not block the next action. Z13 puts the head on the other side.
+            actor.PerformAction("z13", overwrite: true);
+            AssertHead(new Vector3(-.01f, 1.01f, 1.44f));
+
+            void AssertHead(Vector3 localHead)
+            {
+                Canvas.ForceUpdateCanvases();
+                Vector3 head = actor.transform.TransformPoint(localHead) + Vector3.up * .05f;
+                Vector2 expected = UnityEngine.Camera.main.WorldToScreenPoint(head);
+                Assert.That(Vector2.Distance(icon.rectTransform.position, expected), Is.LessThan(1f));
+                Assert.That(icon.rectTransform.pivot, Is.EqualTo(new Vector2(.5f, 0f)));
+            }
         }
 
         [UnityTest, Category("LocalGameData")]

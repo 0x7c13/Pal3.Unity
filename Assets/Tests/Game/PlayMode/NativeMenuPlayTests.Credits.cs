@@ -25,6 +25,29 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CreditsFinishAfterTheLastLineLeavesTheFrame()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return Wait(() => menu.IsOpen && View().Title == "标题", "title menu ready");
+            Call(menu, "ShowNativeCredits");
+            yield return null;
+            var scroll = View().Scrolls.Single(candidate => candidate.name == "Credits");
+            var roll = scroll.GetComponent<NativeMenuAutoScroll>();
+
+            // The original starts at y=518 and ends when y+1024 reaches 36.
+            roll.Advance(65f);
+            Assert.That(View().Title, Is.EqualTo("制作群"));
+            Assert.That(scroll.content.anchoredPosition.y, Is.EqualTo(65f * 22.68f).Within(5f));
+            roll.Advance(2f);
+            yield return null;
+            Assert.That(View().Title, Is.EqualTo("标题"));
+            Assert.That(roll == null, Is.True);
+            Assert.That(ButtonFor("制作群").interactable, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator CreditsResumeAfterDeviceRemoval()
         {
             yield return BootAndEnter();
@@ -97,7 +120,9 @@ namespace Pal3.Game.Tests
 
                 Image creditsImage = scroll.content.GetComponentsInChildren<Image>()
                     .Single(image => image.sprite != null && image.name == "zzq");
-                Assert.That(creditsImage.rectTransform.rect.height, Is.GreaterThan(scroll.viewport.rect.height));
+                Assert.That(creditsImage.rectTransform.rect.size, Is.EqualTo(new Vector2(366, 1024)));
+                Assert.That(scroll.viewport.rect.height, Is.EqualTo(482));
+                Assert.That(View().Content.GetComponent<NativeMenuTitleClouds>(), Is.Not.Null);
 
                 Time.timeScale = 0f;
                 float startY = scroll.content.anchoredPosition.y;

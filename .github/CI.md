@@ -6,6 +6,12 @@ macOS, Linux, and 32-bit/64-bit Windows. The workflows run only on pull requests
 New commits cancel superseded runs for the same pull request and workflow.
 Successful desktop/Android builds upload artifacts.
 
+Unity embeds the current game's official packages from `Mods/PAL3/` or
+`Mods/PAL3A/`. After checking the actual packed assets in the Unity build
+report, the build writes `build/Pal3Packs/<game>.json`. Every PR and release
+build compares that file with the source index before uploading or signing.
+No external mod development directory is required.
+
 Android PR jobs explicitly prepare Mono with ARMv7 before starting Unity and
 verify the APK's native libraries afterward, so the job cannot silently drift
 back to IL2CPP. [Unity 6.7 supports Android Mono only on ARMv7](https://docs.unity.com/en-us/engine/6000.7/manual/programming-environment/scripting-backends/intro).

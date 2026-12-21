@@ -74,6 +74,76 @@ namespace Pal3.Game.Scene
             }
         }
 
+        // Role::UpdateRenderPos uses one floor height per cell. Interpolate only
+        // the visible model between cell centres, keeping the NAV position intact.
+        internal float WalkingModelOffset(Vector3 position, int layer)
+        {
+            var grid = ToGridPosition(position, layer);
+            var cell = GridCell(grid);
+            if (!TryGetTile(cell, layer, out var floor) || !floor.IsWalkable() ||
+                MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - position.y) > .01f)
+                return 0f;
+
+            float Delta(Vector2Int neighbour)
+            {
+                if (!TryGetTile(neighbour, layer, out var tile) || !tile.IsWalkable())
+                    return 0f;
+                float difference = tile.GameBoxYPosition - floor.GameBoxYPosition;
+                // Fade out steep drops over the next tile height. A hard cutoff
+                // makes the model jump when walking parallel to a slope edge.
+                float limit = MathF.Max(0f, 2f * NAV_TILE_SIZE - MathF.Abs(difference));
+                return Math.Clamp(difference, -limit, limit).ToUnityYPosition();
+            }
+
+            float x = grid.x - cell.x - .5f;
+            float y = grid.y - cell.y - .5f;
+            var horizontal = x < 0 ? Vector2Int.left : Vector2Int.right;
+            var vertical = y < 0 ? Vector2Int.down : Vector2Int.up;
+            float near = Delta(cell + horizontal) * MathF.Abs(x);
+            float far = UnityEngine.Mathf.Lerp(Delta(cell + vertical), Delta(cell + horizontal + vertical), MathF.Abs(x));
+            return UnityEngine.Mathf.Lerp(near, far, MathF.Abs(y));
+        }
+
+        private HashSet<Vector2Int> _towerWallMargin;
+
+        internal void RestoreTowerChestWallMargin()
+        {
+            // Box35 ends at row 21.5 outside the water chest. Row 22 touches
+            // the wall along the entire passage and lacks the usual capsule margin.
+            if (_layers.Length == 0 || _layers[0].Width <= 37 || _layers[0].Height <= 22)
+                return;
+
+            ref NavLayer layer = ref _layers[0];
+            layer.Tiles = (NavTile[])layer.Tiles.Clone();
+            for (int x = 25; x <= 37; x++)
+            {
+                ref NavTile tile = ref layer.Tiles[x + 22 * layer.Width];
+                if (tile.IsWalkable())
+                {
+                    (_towerWallMargin ??= new()).Add(new Vector2Int(x, 22));
+                    tile.DistanceToNearestObstacle = 1;
+                }
+            }
+        }
+
+        // Recover only cells that were walkable in saves made before the wall fix.
+        internal Vector3 RestoreTowerWallPosition(Vector3 position, int layer)
+        {
+            if (layer != 0 || _towerWallMargin == null)
+                return position;
+
+            var tile = GetTilePosition(position, layer);
+            var next = tile + Vector2Int.up;
+            if (!_towerWallMargin.Contains(tile) || !TryGetTile(next, layer, out var floor) || !floor.IsWalkable())
+                return position;
+
+            Vector3 exit = GetWorldPosition(next, layer);
+            if (MathF.Abs(exit.y - position.y) > .3f)
+                return position;
+            exit.x = position.x;
+            return exit;
+        }
+
         private readonly HashSet<SceneObjects.SceneObject> _monsterBarriers = new();
 
         internal void SetMonsterBarrier(SceneObjects.SceneObject obstacle, bool active)
@@ -237,8 +307,17 @@ namespace Pal3.Game.Scene
                         }
 #endif
                         if (general.UsesNavigationBarrier)
-                            CollectGeneralBarrierCells(layer, pose.Position, pose.Rotation, renderer.GetMeshBounds(),
+                        {
+                            var bounds = renderer.GetMeshBounds();
+#if PAL3
+                            // The back of each Linfeng Tower chair lies between tile centres.
+                            // Use FillMapRect's normal 1.5-tile allowance for the player's width.
+                            if (general.SceneInfo.Is("q09", "cn11") && general.ObjectInfo.Id is 3 or 4)
+                                bounds.Expand(new Vector3(1f, 0f, 1f) * (1.5f * NAV_TILE_SIZE.ToUnityDistance()));
+#endif
+                            CollectGeneralBarrierCells(layer, pose.Position, pose.Rotation, bounds,
                                 scenery ??= new(), general.NavigationOpening);
+                        }
                     }
 #if PAL3
                     else if (obstacle is SceneObjects.FallableObstacleObject && obstacle.ObjectInfo.Times != 0)

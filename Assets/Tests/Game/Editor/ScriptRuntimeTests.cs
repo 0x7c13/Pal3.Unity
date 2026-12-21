@@ -1369,6 +1369,26 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [TestCase(936)]
+        [TestCase(950)]
+        public void PenglaiOnlyStagesTheBoatInstantlyBeforeTheVisibleTrip(int codepage)
+        {
+            var patcher = new PalScriptPatcher();
+            var staging = new SceneMoveObjectCommand(10, -500f, 0f, 0f, .1f);
+            var arrival = new SceneMoveObjectCommand(10, 500f, 0f, 0f, 8f);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1601, "进入蓬莱码头",
+                56, codepage, staging, out var patched, "M06.sce"), Is.True);
+            var move = (SceneMoveObjectCommand)patched;
+            Assert.That(move.Duration, Is.Zero);
+            Assert.That(move.GameBoxXOffset, Is.EqualTo(-500f));
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1601, "进入蓬莱码头",
+                104, codepage, arrival, out _, "m06.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1601, "进入镇江码头",
+                56, codepage, staging, out _, "q03.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1602, "离开蓬莱码头",
+                56, codepage, staging, out _, "m06.sce"), Is.False);
+        }
+
         [Test]
         public void Pal3XueJianLineCorrectsOnlyTheNewImmortalRealmChoice()
         {

@@ -109,15 +109,36 @@ namespace Pal3.Game.GameSystems.Special
 
         internal void OpenCurrentView() => Open(new MiniGameStartPawnshopCommand(_lastEntryScript), waitForScript: false);
 
+        private string NewlyAvailableServices(int fromLevel, int toLevel)
+        {
+            var services = new List<string>();
+            void Add(string key, string label)
+            {
+                if (_rules.Get(fromLevel, key) == 0 && _rules.Get(toLevel, key) != 0)
+                    services.Add(label);
+            }
+
+            Add("Exhibit", "古董陈列");
+            Add("Buy", "收购死当物");
+            Add("Sale", "出售物品");
+            Add("DealIn", "经营方针");
+            Add("Rest", "休息");
+            return string.Join("、", services);
+        }
+
         private void Open(MiniGameStartPawnshopCommand command, bool waitForScript)
         {
             MainMenu menu = _menu();
 
-            void Home()
+            void Home() => RenderHome(rested: false);
+
+            void RenderHome(bool rested)
             {
                 menu.NativeRenderPawnshopHome(new MainMenu.NativePawnshopHomeModel
                 {
                     Level = _state.Level,
+                    NextServices = _state.Level < 4 ? NewlyAvailableServices(_state.Level, _state.Level + 1) : null,
+                    Rested = rested,
                     Investment = _state.Investment,
                     ModeName = Modes[_state.Manage],
                     Money = _inventory.GetTotalMoney(),
@@ -140,7 +161,7 @@ namespace Pal3.Game.GameSystems.Special
                         ? () =>
                         {
                             Pal3.Instance.Execute(new TeamSetAttributeToFullCommand());
-                            Home();
+                            RenderHome(rested: true);
                         }
                     : null,
                     Leave = () => menu.CloseServiceMenu(),
@@ -178,10 +199,8 @@ namespace Pal3.Game.GameSystems.Special
                             }
                             else
                             {
-                                menu.RenderServicePage($"当铺升至 {"EDCBA"[_state.Level]} 级", "当前开放：" + string.Join("、",
-                                    new[] { ("Sale", "出售"), ("Buy", "收购死当物"), ("DealIn", "经营"), ("Rest", "休息"), ("Exhibit", "古董陈列") }
-                                    .Where(feature => _rules.Get(_state.Level, feature.Item1) != 0).Select(feature => feature.Item2)), Home,
-                                    new[] { ("继续", (Action)Home) });
+                                menu.NativeRenderPawnshopUpgrade(_state.Level, _state.Investment,
+                                    NewlyAvailableServices(before, _state.Level), Home);
                             }
                         }
                         else
@@ -268,7 +287,6 @@ namespace Pal3.Game.GameSystems.Special
                     Quantity = 1,
                     AllowsBargaining = false,
                     SelectItem = id => Stock(id, TradingManager.ResolveOfferIndex(offers, id, activeIndex)),
-                    SetQuantity = _ => Stock(activeId, activeIndex),
                     CommitSingle = (id, _) =>
                     {
                         int previousIndex = TradingManager.ResolveOfferIndex(offers, id, activeIndex);

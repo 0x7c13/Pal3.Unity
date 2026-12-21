@@ -19,7 +19,7 @@ namespace Pal3.Game.State
 
     internal static class SaveScreenshot
     {
-        internal const int Size = 64;
+        internal const int Size = 192;
         internal const int MaximumBytes = 128 * 1024;
         private const int MaximumDimension = 512;
 
@@ -104,7 +104,7 @@ namespace Pal3.Game.State
                 RenderTexture.active = thumbnail;
                 image = new Texture2D(width, height, TextureFormat.RGB24, false);
                 image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                image.Apply(false, false);
+                // The JPEG encoder reads the CPU copy. No GPU upload is needed.
                 byte[] bytes = image.EncodeToJPG(90);
                 return IsValid(bytes) ? bytes : null;
             }

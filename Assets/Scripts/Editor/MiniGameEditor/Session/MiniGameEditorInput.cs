@@ -126,6 +126,7 @@ namespace Pal3.MiniGameEditor
             result.RightHeld |= _held.Contains(KeyCode.Alpha2);
             result.Buy |= Pressed(KeyCode.F);
             result.Rotate |= Pressed(KeyCode.R);
+            result.Toggle |= Pressed(KeyCode.I);
             result.Delete |= Pressed(KeyCode.Delete, KeyCode.Backspace);
             result.Secondary |= Pressed(KeyCode.Mouse1);
             _pressed.Clear();

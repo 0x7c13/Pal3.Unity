@@ -155,6 +155,59 @@ namespace Pal3.Game.Tests
             Assert.That(replacement == null, Is.True, "Memory pressure must prevent immediate re-caching.");
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureRetiresOnlyIdleRoomsAndKeepsTheStreet()
+        {
+            yield return BootAndEnter();
+            using var scope = new RoomCacheScope();
+            Get<Dev.MainMenu>().HideMenu();
+            var provider = Get<GameResourceProvider>();
+            var scenes = Get<SceneManager>();
+            var cache = (TextureCache)Field(provider, "_textureCache");
+            var textures = (IDictionary)Field(cache, "_textureCache");
+#if PAL3
+            const string city = "q01";
+            const string street = "b";
+            string[] rooms = { "yn02a", "bn02b", "1n06d", "bn08" };
+#elif PAL3A
+            const string city = "q02";
+            const string street = "h";
+            string[] rooms = { "hn01", "qn11", "xn08d", "qn15a" };
+#endif
+            bool Loaded(string directory) => textures.Keys.Cast<string>().Any(key =>
+                TextureProvider.IsWorldTextureInDirectory(key, directory));
+
+            string Visit(string name, bool save = true)
+            {
+                var info = scenes.LoadScene(city, name, saveCurrentScene: save).GetSceneInfo();
+                Call(Get<Script.ScriptManager>(), "ClearScripts");
+                string directory = FileConstants.GetGameObjectModelFileVirtualPath(info, string.Empty);
+                Assert.IsTrue(Loaded(directory), name);
+                return directory;
+            }
+
+            string exterior = Visit(street);
+            string first = Visit(rooms[0]);
+            string second = Visit(rooms[1]);
+            Visit(rooms[2]);
+            yield return null;
+            Assert.IsTrue(Loaded(first));
+            Assert.IsTrue(Loaded(second));
+            AssertMissingRoomKeepsCurrentScene(city);
+            Visit(rooms[0]);
+            string current = Visit(rooms[3], save: false);
+            cache.TrimUnused();
+            Assert.IsTrue(Loaded(first));
+            Assert.IsFalse(Loaded(second));
+            Assert.IsTrue(Loaded(exterior));
+            provider.ReleaseReloadableCaches();
+            yield return null;
+            Assert.IsFalse(Loaded(first));
+            Assert.IsTrue(Loaded(current));
+            Assert.AreEqual(second, Visit(rooms[1]));
+            Assert.AreEqual(exterior, Visit(street));
+        }
+
         private static void AssertMissingRoomKeepsCurrentScene(string city)
         {
             var manager = Get<SceneManager>();

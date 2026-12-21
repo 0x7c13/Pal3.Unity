@@ -11,6 +11,7 @@ namespace Pal3.Game.Settings
     using System.Runtime.CompilerServices;
     using Constants;
     using Core.Utilities;
+    using UnityEngine;
 
     /// <summary>
     /// Base class to hold all settings properties.
@@ -21,9 +22,12 @@ namespace Pal3.Game.Settings
 
         internal readonly ITransactionalKeyValueStore SettingsStore;
 
-        internal SettingsBase(ITransactionalKeyValueStore settingsStore)
+        private protected readonly RuntimePlatform _platform;
+
+        internal SettingsBase(ITransactionalKeyValueStore settingsStore, RuntimePlatform platform)
         {
             SettingsStore = Requires.IsNotNull(settingsStore, nameof(settingsStore));
+            _platform = platform;
         }
 
         private void NotifyPropertyChanged([CallerMemberName] string propertyName = null)

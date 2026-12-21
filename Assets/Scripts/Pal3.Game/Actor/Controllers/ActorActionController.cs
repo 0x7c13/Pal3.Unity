@@ -9,6 +9,7 @@ namespace Pal3.Game.Actor.Controllers
     using System.Collections;
     using System.Collections.Generic;
     using System.IO;
+    using Camera;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -25,12 +26,12 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Coroutine;
     using Engine.Extensions;
     using Engine.Logging;
-    using Engine.Renderer;
     using Engine.Services;
     using GamePlay;
     using Script.Waiter;
     using State;
     using UnityEngine;
+    using UnityEngine.UI;
 
     public abstract class ActorActionController : GameEntityScript,
         ICommandExecutor<ActorStopActionAndStandCommand>,
@@ -94,7 +95,8 @@ namespace Pal3.Game.Actor.Controllers
         private (string Path, ITexture2D Texture, bool HasAlphaChannel) _textureOverride;
         private WaitUntilCanceled _fadeWaiter;
         private WaitUntilCanceled _emojiWaiter;
-        private IGameEntity _emoji;
+        private Image _emoji;
+        private ActorEmojiType _emojiType;
         private Coroutine _emojiRoutine;
         private Rigidbody _rigidbody;
 
@@ -618,6 +620,12 @@ namespace Pal3.Game.Actor.Controllers
             _rigidbody.detectCollisions = true;
         }
 
+        protected void SetShadowHeightOffset(float height)
+        {
+            if (!_shadow.IsNullOrDisposed())
+                _shadow.Transform.LocalPosition = new Vector3(0f, .07f + height, 0f);
+        }
+
         private void RenderShadow()
         {
             _shadow = GameEntityFactory.Create("Shadow",
@@ -625,7 +633,7 @@ namespace Pal3.Game.Actor.Controllers
             ITransform shadowTransform = _shadow.Transform;
             shadowTransform.LocalRotation = Quaternion.Euler(90f, 0f, 0f);
             shadowTransform.LocalScale = new Vector3(1.4f, 1.4f, 1f);
-            shadowTransform.LocalPosition = new Vector3(0f, 0.07f, 0f);
+            SetShadowHeightOffset(0f);
 
             _shadowSpriteRenderer = _shadow.AddComponent<SpriteRenderer>();
             _shadowSpriteRenderer.sprite = _resourceProvider.GetShadowSprite().NativeObject as Sprite;
@@ -641,7 +649,12 @@ namespace Pal3.Game.Actor.Controllers
             _emojiRoutine = null;
             _emojiWaiter?.CancelWait();
             _emojiWaiter = null;
-            _emoji?.Destroy();
+            Canvas.preWillRenderCanvases -= PositionEmoji;
+            if (_emoji != null)
+            {
+                _emoji.gameObject.SetActive(false);
+                Destroy(_emoji.gameObject);
+            }
             _emoji = null;
         }
 
@@ -654,18 +667,39 @@ namespace Pal3.Game.Actor.Controllers
             _emojiRoutine = StartCoroutine(ShowEmojiAnimationAsync(emojiType, waitForAnimation));
         }
 
+        private void PositionEmoji()
+        {
+            var camera = ServiceLocator.Instance.Get<CameraManager>();
+            Vector3 head = transform.TransformPoint(GetEmojiAnchor());
+#if PAL3A
+            head.y += 1f.ToUnityDistance();
+#endif
+            if (_emojiType == ActorEmojiType.Sweat)
+                head.y -= 20f.ToUnityDistance();
+
+            // UIEmote::ComputePos aligns the bottom centre of a fixed-size frame to the head.
+            _emoji.enabled = camera.TryProjectToScreen(head, out Vector2 point);
+            if (!_emoji.enabled)
+                return;
+
+            Rect screen = camera.SceneOverlay.rect;
+            _emoji.rectTransform.sizeDelta = _emoji.sprite.rect.size * Mathf.Min(screen.width / 800f, screen.height / 600f);
+            _emoji.rectTransform.anchoredPosition = point;
+        }
+
         private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
             ISprite[] sprites = _resourceProvider.GetEmojiSprites(emojiType);
-
-            IGameEntity emojiGameEntity = GameEntityFactory.Create($"Emoji_{emojiType.ToString()}",
-                GameEntity, worldPositionStays: false);
-            _emoji = emojiGameEntity;
-            emojiGameEntity.Transform.LocalScale = new Vector3(1.5f, 1.5f, 1.5f);
-            emojiGameEntity.Transform.LocalPosition = GetEmojiAnchor();
-
-            AnimatedBillboardRenderer billboardRenderer = emojiGameEntity.AddComponent<AnimatedBillboardRenderer>();
-            billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS, followCameraPitch: true);
+            var overlay = ServiceLocator.Instance.Get<CameraManager>().SceneOverlay;
+            var image = new GameObject($"Emoji_{emojiType}", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            image.rectTransform.SetParent(overlay, false);
+            image.rectTransform.SetAsFirstSibling();
+            image.rectTransform.anchorMin = image.rectTransform.anchorMax = Vector2.zero;
+            image.rectTransform.pivot = new Vector2(.5f, 0f);
+            image.raycastTarget = false;
+            _emoji = image;
+            _emojiType = emojiType;
+            Canvas.preWillRenderCanvases += PositionEmoji;
 
             if (waitForAnimation)
             {
@@ -681,9 +715,17 @@ namespace Pal3.Game.Actor.Controllers
             }
 #endif
 
-            yield return billboardRenderer.PlayAnimationAsync(ActorEmojiConstants.AnimationLoopCountInfo[emojiType]);
+            object frame = CoroutineYieldInstruction.WaitForGameSeconds(1f / EMOJI_ANIMATION_FPS);
+            for (int loop = 0; loop < ActorEmojiConstants.AnimationLoopCountInfo[emojiType]; loop++)
+            {
+                foreach (ISprite sprite in sprites)
+                {
+                    image.sprite = (Sprite)sprite.NativeObject;
+                    yield return frame;
+                }
+            }
 
-            if (ReferenceEquals(_emoji, emojiGameEntity))
+            if (ReferenceEquals(_emoji, image))
             {
                 _emojiRoutine = null;
                 ClearEmoji();

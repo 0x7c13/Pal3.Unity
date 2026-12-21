@@ -139,7 +139,8 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Selectables.OfType<Button>().Any(button => button.name.StartsWith("抗锯齿：", StringComparison.Ordinal)), Is.False);
                 yield return Choice("帧率上限", "13-Frame-Rate");
                 var upscaling = Get<RenderingSettingsManager>().Upscaling;
-                var unavailable = UpscalingPolicy.Methods.FirstOrDefault(candidate => !string.IsNullOrEmpty(upscaling.UnavailableReason(candidate)));
+                var unavailable = UpscalingPolicy.Methods.FirstOrDefault(candidate =>
+                    settings.AllowsUpscalingMethod(candidate) && !string.IsNullOrEmpty(upscaling.UnavailableReason(candidate)));
                 if (unavailable != default)
                 {
                     settings.Upscaling = unavailable;

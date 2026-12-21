@@ -153,10 +153,52 @@ namespace Pal3.Game.Tests
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string future = BuildChecksummedSaveFile($"{{\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}");
             File.WriteAllText(path, future);
-            var write = new SaveSlotStore.AutoSaveWrite(store, new GameSaveSnapshot { City = "q01", Scene = "yn09a" });
+            var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a" };
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             Assert.Throws<InvalidDataException>(() => write.Finish(ValidateVariant, wait: true));
             Assert.That(write.PrimaryOpened, Is.False);
+
+            foreach (int slot in SaveSlotStore.AutoSaveSlots)
+            {
+                if (slot != 0)
+                    Assert.That(store.Write(slot, snapshot, IsCurrentVariant), Is.True);
+            }
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+            File.SetLastWriteTimeUtc(store.GetSlotPath(100), DateTime.UtcNow.AddDays(-1));
+            snapshot.Money = 42;
+            var next = new SaveSlotStore.AutoSaveWrite(store, snapshot, SaveSlotStore.AutoSaveSlots);
+            Assert.That(next.Finish(ValidateVariant, wait: true), Is.True);
+            Assert.That(store.Read(100, IsCurrentVariant).Snapshot.Money, Is.EqualTo(42));
             Assert.That(File.ReadAllText(path), Is.EqualTo(future));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TitleSkipsAnOlderBackupAfterAutomaticRotation(bool missing)
+        {
+            var store = new SaveSlotStore(_root);
+            var now = DateTime.UtcNow;
+            for (int i = 1; i <= 6; i++)
+            {
+                var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = i };
+                var write = new SaveSlotStore.AutoSaveWrite(store, save, SaveSlotStore.AutoSaveSlots);
+                Assert.That(write.Finish(ValidateVariant, wait: true), Is.True);
+                File.SetLastWriteTimeUtc(store.GetSlotPath(write.Slot), now.AddMinutes((i - 6) * 6));
+            }
+
+            string primary = store.GetSlotPath(0);
+            if (missing)
+                File.Delete(primary);
+            else
+                File.WriteAllText(primary, "truncated");
+
+            var recent = store.MostRecentLoadableSlot(new HashSet<int>(), default);
+            Assert.That(recent.Preview?.Entry.Money, Is.EqualTo(5));
+
+            var next = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 7 };
+            var rotation = new SaveSlotStore.AutoSaveWrite(store, next, SaveSlotStore.AutoSaveSlots);
+            Assert.That(rotation.Finish(ValidateVariant, wait: true), Is.True);
+            Assert.That(rotation.Slot, Is.Zero, "Replace progress 1, not progress 2.");
         }
 
         [Test]
@@ -165,7 +207,7 @@ namespace Pal3.Game.Tests
             var store = new SaveSlotStore(_root);
             var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
             Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
-            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             int caller = Environment.CurrentManagedThreadId;
             IEnumerable<bool> Validate(GameSaveSnapshot previous)
             {
@@ -192,7 +234,7 @@ namespace Pal3.Game.Tests
             File.Move(path, path + ".bak");
             File.WriteAllText(path, "incomplete");
             snapshot.Money = 30;
-            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             Assert.That(write.Finish(ValidateVariant, wait: true), Is.True);
             Assert.That(write.PrimaryOpened, Is.True);
             Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(30));
@@ -314,7 +356,7 @@ namespace Pal3.Game.Tests
             var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 10 };
             Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
             snapshot.Money = 20;
-            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             var seen = new List<int>();
             IEnumerable<bool> Validate(GameSaveSnapshot save)
             {
@@ -349,7 +391,7 @@ namespace Pal3.Game.Tests
             snapshot.Money = 20;
             Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
             snapshot.Money = 30;
-            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             Assert.That(write.Finish(save => new[] { true, save.Money != 20 }, wait: true), Is.True);
             Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(30));
             Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(10));
@@ -360,7 +402,7 @@ namespace Pal3.Game.Tests
         {
             var store = new SaveSlotStore(_root);
             var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a" };
-            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot);
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
             Assert.Throws<InvalidDataException>(() => write.Finish(_ => new[] { true, false }, wait: true));
             Assert.That(write.PrimaryOpened, Is.False);
             Assert.That(File.Exists(store.GetSlotPath(0)), Is.False);

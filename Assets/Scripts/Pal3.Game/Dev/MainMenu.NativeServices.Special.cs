@@ -753,7 +753,8 @@ namespace Pal3.Game.Dev
                 new Rect(336, 16, 130, 28), 18, skillColors[clampedElem]).alignment = TextAlignmentOptions.Right;
 
             Rect swordModelRect = new(306, 52, 172, 418);
-            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect, sword: true))
+            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect,
+                swordFaces: model.FacesKnown ? model.PurifiedFaces : 0))
             {
                 NativeItemIcon(6603, new Rect(338, 210, 116, 116));
             }
@@ -773,13 +774,11 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            // Longjingshi medallion (664, 24, 122, 118) with live actual inventory count.
-            string ljsArt = model.LongjingshiCount > 0
-                ? @"ui\GameMainUI\Sword\Longjingshi.tga"
-                : @"ui\GameMainUI\Sword\UnLongjingshi.tga";
-            _nativeView.Picture(ljsArt, new Rect(664, 24, 122, 118));
+            // SwordUI displays the crystal even when the counter reaches zero.
+            _nativeView.Picture(@"ui\GameMainUI\Sword\Longjingshi.tga", new Rect(668, 48, 112, 112));
+            NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\ljs.pol", new Rect(670, 47, 112, 112), crystal: true);
             _nativeView.Text("LJS count", $"龙精石 × {model.LongjingshiCount}",
-                new Rect(654, 130, 140, 24), 16, NativeAccentGold).alignment = TextAlignmentOptions.Center;
+                new Rect(656, 44, 140, 24), 16, NativeAccentGold).alignment = TextAlignmentOptions.Center;
 
             // Right Five-Element Yin/Yang purification column (684, 156, 109, 386).
             _nativeView.Picture(@"ui\GameMainUI\Sword\wulingControl.tga", new Rect(684, 156, 109, 386));

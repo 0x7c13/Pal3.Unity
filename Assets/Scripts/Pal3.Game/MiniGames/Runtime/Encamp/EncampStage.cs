@@ -48,7 +48,7 @@ namespace Pal3.Game.MiniGames
 
             try
             {
-                _stage = new MiniGameModelStage(screen, fullViewport: true);
+                _stage = new MiniGameModelStage(screen, fullViewport: true, matchScreenResolution: true);
                 _stage.InitializeEncamp(direction);
                 for (int index = 0; index < _actors.Length; index++)
                 {

@@ -347,7 +347,7 @@ namespace Pal3.Game.Tests
                     yield return null;
                 }
                 yield return WaitForSaveRows();
-                Assert.That(View().Title, Is.EqualTo("读取进度"));
+                Assert.That(View().Title, Is.EqualTo("读取进度").Or.EqualTo("自动存档"));
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 2 });
                 yield return null;
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point });

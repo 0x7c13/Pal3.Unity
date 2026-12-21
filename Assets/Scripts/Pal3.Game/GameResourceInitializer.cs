@@ -51,12 +51,13 @@ namespace Pal3.Game
 
         private CancellationTokenSource _resourceImportCancellation;
         private BattleStartupCache _battleStartupCache;
+        private Scene.Details.ScenePackStore _warmingPacks;
 
         private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation?.IsCancellationRequested == true;
 
         protected override void OnDisableGameEntity()
         {
-            _resourceImportCancellation?.Cancel();
+            CancelStartup();
             _battleStartupCache?.Dispose();
         }
 
@@ -75,7 +76,43 @@ namespace Pal3.Game
                 yield return InitResourceAsync();
             }
 
-            _resourceImportCancellation.Dispose();
+            // A failed import can end the coroutine without disabling the initializer.
+            CancelStartup();
+            ReleaseImportCancellation();
+        }
+
+        private void BeginPackWarmUp(Scene.Details.ScenePackStore store, CancellationToken cancellation)
+        {
+            // Pal3 subscribes to lowMemory only once the starting component is enabled.
+            _warmingPacks = store;
+            Application.lowMemory += store.TrimCache;
+            _ = store.WarmUpAsync(cancellation);
+        }
+
+        private void EndPackWarmUp(bool handOff)
+        {
+            if (_warmingPacks == null)
+            {
+                return;
+            }
+
+            Application.lowMemory -= _warmingPacks.TrimCache;
+            if (!handOff)
+            {
+                _warmingPacks.DiscardCache();
+            }
+            _warmingPacks = null;
+        }
+
+        private void CancelStartup()
+        {
+            _resourceImportCancellation?.Cancel();
+            EndPackWarmUp(handOff: false);
+        }
+
+        private void ReleaseImportCancellation()
+        {
+            _resourceImportCancellation?.Dispose();
             _resourceImportCancellation = null;
         }
 
@@ -98,7 +135,7 @@ namespace Pal3.Game
 #if !UNITY_WEBGL || UNITY_EDITOR
             if (gameSettings.EnhancedGraphicsActive && gameSettings.ToonSceneDetails && Scene.Details.ScenePackStore.Current.HasCapabilities)
             {
-                _ = Scene.Details.ScenePackStore.Current.PreloadAsync(_resourceImportCancellation.Token);
+                BeginPackWarmUp(Scene.Details.ScenePackStore.Current, _resourceImportCancellation.Token);
             }
 #endif
 
@@ -425,6 +462,10 @@ namespace Pal3.Game
             GameObject startingGameObject = Instantiate(startingComponent, null);
             startingGameObject.name = startingComponent.name;
 
+            // Destroying a successful initializer must not cancel pack work that can
+            // continue in the main menu. Early retirement still cancels through OnDisable.
+            EndPackWarmUp(handOff: true);
+            ReleaseImportCancellation();
             FinalizeInit();
         }
 

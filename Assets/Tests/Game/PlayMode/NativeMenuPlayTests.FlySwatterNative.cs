@@ -149,10 +149,77 @@ namespace Pal3.Game.Tests
                     yield return Pal3MiniGameSoundsFrame(screen, .25f);
                 Assert.That(FlyNativeView(screen).State.IsFinished, Is.True);
                 Assert.That(inventory.GetTotalMoney(), Is.EqualTo(overflow ? int.MaxValue : FlyNativeReward()));
+                var leave = Pal3MiniGameSoundsButton(screen, "离开");
+                Assert.That(leave.GetComponentInChildren<TMPro.TextMeshProUGUI>().text,
+                    Is.EqualTo(overflow ? "放弃并离开" : "离开"));
+                Assert.That(Pal3MiniGameSoundsButton(screen, "挥拍").GetComponentInChildren<TMPro.TextMeshProUGUI>().text,
+                    Is.EqualTo(overflow ? "重试领取" : "重新开始"));
+                Assert.That(screen.Root.GetComponentsInChildren<Button>(true).Any(button => button.name == "放弃奖励并离开"), Is.False);
                 screen.Cancel();
                 Assert.That(screen.IsOpen, Is.False);
                 Assert.That(scope.Events.Count(item => item == "loop.end:wa039"), Is.EqualTo(1));
             }
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FlySwatterRestartReplaysOnTheSameScreenAndSettlesEachRoundOnce()
+        {
+            yield return BootAndEnter();
+            using var world = new EncampM06WorldScope();
+            using var scope = new EncampNativeScope();
+            using var devices = new AppraisalNativeDevices();
+            var inventory = Get<InventoryManager>();
+            var progress = Get<PlayerProgressManager>();
+            inventory.RestoreInventory(0, inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value));
+            int health = progress.GetCurrentAttributes(0)[0];
+            var screen = FlyNativeOpen();
+            yield return FlyNativeReady(screen);
+            var primary = Pal3MiniGameSoundsButton(screen, "挥拍");
+            var label = primary.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            var owned = (List<IDisposable>)Field(screen, "_owned");
+            int initialOwners = owned.Count;
+            int reward = 0;
+
+            for (int round = 1; round <= 3; round++)
+            {
+                var flies = screen.Board.GetComponentsInChildren<RawImage>()
+                    .Where(image => image.name.EndsWith("Flyer_nor.tga", StringComparison.OrdinalIgnoreCase) ||
+                        image.name.EndsWith("Flyer_gold.tga", StringComparison.OrdinalIgnoreCase)).ToArray();
+                Assert.That(flies.Length, Is.EqualTo(1).Or.EqualTo(3));
+                Assert.That(owned.Count, Is.EqualTo(initialOwners));
+                Assert.That(label.text, Is.EqualTo("挥拍"));
+                Assert.That(FlyNativeImage(screen).enabled, Is.True);
+                Assert.That(FlyFullView(screen).State.ResultVisible, Is.False);
+                Assert.That(scope.Events.Count(item => item == "loop.begin:wa039"), Is.EqualTo(round));
+                screen.Point(Vector2.zero);
+                foreach (var fly in flies)
+                    FlyFullAssertDead(screen, fly);
+                for (int frame = 0; frame < 24 && !FlyNativeView(screen).State.IsFinished; frame++)
+                    yield return Pal3MiniGameSoundsFrame(screen, .25f);
+                yield return FlyFullResultReady(screen);
+                Assert.That(label.text, Is.EqualTo("重新开始"));
+                Assert.That(scope.Events.Count(item => item == "loop.end:wa039"), Is.EqualTo(round));
+                Assert.That(scope.Events.Count(item => item == "sound:wa040"), Is.EqualTo(round));
+                int earned = inventory.GetTotalMoney() - reward;
+                Assert.That(earned, Is.InRange(flies.Length == 1 ? 1 : 102, flies.Length == 1 ? 20 : 239));
+                reward += earned;
+                health = FlyNativeHealthAfter(health);
+                Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(health));
+                if (round == 3)
+                    break;
+
+                yield return Activate(primary, round == 1 ? "touch" : "mouse");
+                Assert.That(Get<MiniGameHost>().Current, Is.SameAs(screen));
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(reward));
+                Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(health));
+                Assert.That(flies.All(image => image == null), Is.True);
+            }
+
+            yield return Activate(Pal3MiniGameSoundsButton(screen, "离开"), "touch");
+            Assert.That(Get<MiniGameHost>().Current, Is.Null);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(reward));
+            Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(health));
             AssertQaAudioMuted();
         }
 
@@ -207,7 +274,7 @@ namespace Pal3.Game.Tests
             Action oldPrimary = screen.Primary, oldCancel = screen.Cancel;
             Action<Vector2> oldPoint = screen.Point;
             yield return FlyFullResultReady(screen); // New native Note completion/fresh-frame gate.
-            screen.Primary(); // Ordinary fresh finished acknowledgement closes the owner.
+            screen.Cancel(); // Leaving a settled round must not apply its rewards or health cost again.
             Assert.That(Get<MiniGameHost>().Current, Is.Null);
             oldPrimary();
             oldCancel();
@@ -235,7 +302,7 @@ namespace Pal3.Game.Tests
             yield return FlyFullResultReady(screen);
             screen.Primary(); // Actual capacity retry after the new confirmation gate, not an ignored early press.
             Assert.That(screen.IsOpen, Is.True);
-            Button discard = screen.Root.GetComponentsInChildren<Button>(true).Single(button => button.name == "放弃奖励并离开");
+            Button discard = Pal3MiniGameSoundsButton(screen, "离开");
             Assert.That(discard.gameObject.activeSelf, Is.True);
             yield return FlyNativeButtonReady(screen, discard);
             yield return FlyFullOverflowVisual(screen, discard);
@@ -608,6 +675,19 @@ namespace Pal3.Game.Tests
             yield return FlyFullResultReady(screen);
             Assert.That(observer.Finished, Is.Zero, "Original105 waits through the real Note expansion.");
             screen.Primary();
+            screen.Cancel(); // A second input in the restart frame must not settle the new round.
+            Assert.That(host.Current, Is.SameAs(screen));
+            Assert.That(observer.Runner.IsWaitingFor(waiter), Is.True);
+            Assert.That(observer.Finished, Is.Zero);
+            Assert.That(capture.Calls, Is.EqualTo(1));
+            Assert.That(FlyFullView(screen).State.ResultVisible, Is.False);
+            Assert.That(FlyNativeView(screen).State.IsFinished, Is.False);
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(FlyNativeReward()));
+            Assert.That(Get<PlayerProgressManager>().GetCurrentAttributes(0)[0], Is.EqualTo(FlyNativeHealthAfter(health)));
+            yield return null;
+            screen.Advance(0, new MiniGameInput { Cancel = true });
+            Assert.That(screen.IsOpen, Is.False);
+            Assert.That(Get<PlayerProgressManager>().GetCurrentAttributes(0)[0], Is.EqualTo(FlyNativeHealthAfter(FlyNativeHealthAfter(health))));
             deadline = Time.realtimeSinceStartup + 60;
             while (observer.Finished == 0 || scripts.GetNumberOfRunningScripts() != 0)
             {

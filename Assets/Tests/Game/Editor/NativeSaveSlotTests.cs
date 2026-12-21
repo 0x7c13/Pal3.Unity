@@ -40,6 +40,143 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void TitlePrefersReadableSavesUsingTheActualBackupTime()
+        {
+            var store = new SaveSlotStore(_root);
+            int Recent() => store.MostRecentLoadableSlot(new HashSet<int>(), default).Slot;
+            Assert.That(Recent(), Is.EqualTo(1));
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            store.Write(12, save, IsCurrentVariant);
+            var time = DateTime.UtcNow;
+            File.SetLastWriteTimeUtc(store.GetSlotPath(12), time.AddMinutes(-2));
+            var bad = store.GetSlotPath(99);
+            File.WriteAllText(bad, "invalid");
+            Assert.That(Recent(), Is.EqualTo(12));
+            File.Copy(store.GetSlotPath(12), bad + ".bak");
+            File.SetLastWriteTimeUtc(bad + ".bak", time.AddMinutes(-3));
+            Assert.That(Recent(), Is.EqualTo(12));
+            File.SetLastWriteTimeUtc(bad + ".bak", time.AddMinutes(-1));
+            Assert.That(Recent(), Is.EqualTo(99));
+            Assert.That(store.MostRecentLoadableSlot(new HashSet<int>(), default).Preview?.Backup, Is.True);
+            File.Copy(store.GetSlotPath(12), store.GetSlotPath(0));
+            File.SetLastWriteTimeUtc(store.GetSlotPath(0), time);
+            Assert.That(Recent(), Is.EqualTo(99), "A newer autosave must not displace a readable manual save.");
+            File.Delete(bad + ".bak");
+            File.Delete(store.GetSlotPath(12));
+            Assert.That(Recent(), Is.Zero, "A legacy automatic save is still loadable.");
+            store.Write(100, save, IsCurrentVariant);
+            File.SetLastWriteTimeUtc(store.GetSlotPath(100), time.AddMinutes(1));
+            Assert.That(Recent(), Is.EqualTo(100));
+        }
+
+        [Test]
+        public void TitleSkipsUnknownLeaderInANewerPrimary()
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2" };
+            Assert.That(store.Write(12, save, IsCurrentVariant), Is.True);
+            File.SetLastWriteTimeUtc(store.GetSlotPath(12), DateTime.UtcNow.AddMinutes(-1));
+            save.Player = 999;
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+            Assert.That(store.MostRecentLoadableSlot(new HashSet<int>(), default).Slot, Is.EqualTo(12));
+        }
+
+        [TestCase(0, 0)]
+        [TestCase(0, 101)]
+        [TestCase(0, null)]
+        [TestCase(999, 25)]
+        public void TitleRecoversBackupWhenProgressIsInvalid(int actor, int? level)
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            save.Progress[0] = new PlayerProgressManager.ActorProgress { Level = 25 };
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+            save.Progress[actor] = level.HasValue ? new PlayerProgressManager.ActorProgress { Level = level.Value } : null;
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+
+            var recent = store.MostRecentLoadableSlot(null, default);
+            Assert.That(recent.Slot, Is.EqualTo(99));
+            Assert.That(recent.Preview.Value.Backup, Is.True);
+            Assert.That(recent.Preview.Value.Entry.Progress[0].Level, Is.EqualTo(25));
+        }
+
+        [TestCase(99)]
+#if PAL3A
+        [TestCase(SaveManager.CompletionSaveSlotIndex)]
+#endif
+        public void TitleRanksOlderBackupByItsOwnTimeWhenPrimaryHasNegativeExperience(int slot)
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2" };
+            save.Progress[0] = new PlayerProgressManager.ActorProgress { Level = 25, Experience = 0 };
+            Assert.That(store.Write(12, save, IsCurrentVariant), Is.True);
+            Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
+            var now = DateTime.UtcNow;
+            var path = store.GetSlotPath(slot);
+            File.SetLastWriteTimeUtc(path, now.AddMinutes(-2));
+            File.SetLastWriteTimeUtc(store.GetSlotPath(12), now.AddMinutes(-1));
+
+            save.Progress[0].Experience = -1;
+            Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
+            Assert.That(store.MostRecentLoadableSlot(null, default).Slot, Is.EqualTo(12));
+
+            File.SetLastWriteTimeUtc(path + ".bak", now.AddSeconds(-30));
+            var recent = store.MostRecentLoadableSlot(null, default);
+            Assert.That(recent.Slot, Is.EqualTo(slot));
+            Assert.That(recent.Preview.Value.Backup, Is.True);
+            Assert.That(recent.Preview.Value.Entry.Progress[0].Experience, Is.Zero);
+        }
+
+        [TestCase(1, 1)]
+        [TestCase(1, 6)]
+        [TestCase(999, 2)]
+        public void TitleRecoversBackupWhenNewerFormationIsInvalid(int actor, int position)
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            save.Formation[0] = 1;
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+            save.Formation[actor] = position;
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+
+            var recent = store.MostRecentLoadableSlot(null, default);
+            Assert.That(recent.Slot, Is.EqualTo(99));
+            Assert.That(recent.Preview.Value.Backup, Is.True);
+            Assert.That(recent.Preview.Value.Entry.Formation.Count, Is.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TitleRespectsValidatedCardsOnlyWhileBothFilesMatch(bool hasBackup)
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            var now = DateTime.UtcNow;
+            Assert.That(store.Write(12, save, IsCurrentVariant), Is.True);
+            File.SetLastWriteTimeUtc(store.GetSlotPath(12), now.AddMinutes(-2));
+            if (hasBackup)
+            {
+                File.Copy(store.GetSlotPath(12), store.GetSlotPath(99) + ".bak");
+                File.SetLastWriteTimeUtc(store.GetSlotPath(99) + ".bak", now.AddMinutes(-3));
+            }
+            save.Money = 18;
+            Assert.That(store.Write(99, save, IsCurrentVariant), Is.True);
+            var validated = store.ReadPreview(99, snapshot => snapshot.Money != 18);
+            Assert.That(validated.RecoveredBackup, Is.EqualTo(hasBackup));
+            var cards = new SaveManager.SaveSlotCardData[SaveSlotStore.ManualSlotCount + 1];
+            cards[99] = SaveManager.BuildSlotCardData(99, validated.Revision, validated.Snapshot,
+                validated.Modified, validated.RecoveredBackup, _ => 1);
+            Assert.That(store.MostRecentLoadableSlot(null, default, cards).Slot, Is.EqualTo(12));
+
+            // Even an equally sized replacement with the same timestamp invalidates the verdict.
+            var path = store.GetSlotPath(99);
+            var time = File.GetLastWriteTimeUtc(path);
+            File.Copy(store.GetSlotPath(12), path, overwrite: true);
+            File.SetLastWriteTimeUtc(path, time);
+            Assert.That(store.MostRecentLoadableSlot(null, default, cards).Slot, Is.EqualTo(99));
+        }
+
+        [Test]
         public void ProjectedPrimaryCannotAuthorizeOperationsOnValidatedBackup()
         {
             var store = new SaveSlotStore(_root);
@@ -111,7 +248,7 @@ namespace Pal3.Game.Tests
             int lastSlot = SaveSlotStore.ManualSlotCount;
             Assert.That(Path.GetFileName(store.GetSlotPath(lastSlot)), Is.EqualTo($"slot_{lastSlot}.save"));
             Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(-1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(lastSlot + 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(lastSlot + SaveSlotStore.AutoSaveSlots.Length));
 
             var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 321 };
             Assert.That(store.Write(lastSlot, snapshot, IsCurrentVariant), Is.True);
@@ -292,6 +429,26 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TitleRejectsDamagedOrdinarySaveInCompletionSlot(bool hasBackup)
+        {
+            var store = new SaveSlotStore(_root);
+            const int slot = SaveManager.CompletionSaveSlotIndex;
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            Assert.That(store.Write(12, save, IsCurrentVariant), Is.True);
+            File.SetLastWriteTimeUtc(store.GetSlotPath(12), DateTime.UtcNow.AddMinutes(-2));
+            if (hasBackup)
+                Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
+
+            save.Money = -1;
+            Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
+            var recent = store.MostRecentLoadableSlot(new HashSet<int>(), default);
+            Assert.That(recent.Slot, Is.EqualTo(hasBackup ? slot : 12));
+            Assert.That(recent.Preview.Value.Backup, Is.EqualTo(hasBackup));
+            Assert.That(recent.Preview.Value.Entry.Money, Is.EqualTo(17));
+        }
+
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]
@@ -317,6 +474,7 @@ namespace Pal3.Game.Tests
             byte[] primary = File.ReadAllBytes(path);
             byte[] backup = File.Exists(path + ".bak") ? File.ReadAllBytes(path + ".bak") : null;
             var reopened = new SaveSlotStore(_root) { CompletionSnapshotValidator = Completion };
+            Assert.That(reopened.MostRecentLoadableSlot(new HashSet<int>(), default).Slot, Is.EqualTo(1));
             var card = reopened.ReadCompletionPreview(save => Ordinary(save) || Completion(save));
             Assert.That(card.Snapshot.CompletionSave, Is.True);
             Assert.That(card.RecoveredBackup, Is.EqualTo(layout == 1));
@@ -444,28 +602,14 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void VisibleSaveSlotRangesMatchVariantGroupsAndModes()
+        public void ManualSaveGroupsExcludeAutomaticHistory()
         {
-            int[] group0Save = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group: 0);
-            Assert.That(group0Save, Is.EqualTo(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }));
-
-            int[] group0Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 0);
-            Assert.That(group0Load[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
-            Assert.That(group0Load.Length, Is.EqualTo(10));
-            Assert.That(group0Load[^1], Is.EqualTo(9));
-
-            int[] group0Delete = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Delete, group: 0);
-            Assert.That(group0Delete[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
-            Assert.That(group0Delete[^1], Is.EqualTo(9));
-
-            int[] group9Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 9);
-            Assert.That(group9Load, Is.EqualTo(new[] { 90, 91, 92, 93, 94, 95, 96, 97, 98, 99 }));
-            int[] allManual = Enumerable.Range(0, MainMenu.SaveGroupCount)
-                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group)).ToArray();
-            Assert.That(allManual, Is.EqualTo(Enumerable.Range(1, 99)));
-            int[] allReadable = Enumerable.Range(0, MainMenu.SaveGroupCount)
-                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group)).ToArray();
-            Assert.That(allReadable, Is.EqualTo(Enumerable.Range(0, 100)));
+            Assert.That(MainMenu.GetManualSaveSlots(0), Is.EqualTo(Enumerable.Range(1, 9)));
+            Assert.That(MainMenu.GetManualSaveSlots(9), Is.EqualTo(Enumerable.Range(90, 10)));
+            int[] manual = Enumerable.Range(0, MainMenu.SaveGroupCount)
+                .SelectMany(MainMenu.GetManualSaveSlots).ToArray();
+            Assert.That(manual, Is.EqualTo(Enumerable.Range(1, 99)));
+            Assert.That(manual.Intersect(SaveSlotStore.AutoSaveSlots), Is.Empty);
         }
 
         [Test, Category("LocalGameData")]

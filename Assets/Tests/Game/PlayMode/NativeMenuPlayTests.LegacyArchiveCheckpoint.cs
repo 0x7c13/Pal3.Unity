@@ -393,7 +393,7 @@ namespace Pal3.Game.Tests
             GhostScreen(round).Root.GetComponentsInChildren<Button>(true).Single(button =>
                 button.GetComponentInChildren<TextMeshProUGUI>()?.text.StartsWith("下种", StringComparison.Ordinal) == true).onClick.Invoke();
             Assert.That((int)Field(round, "_prop"), Is.EqualTo(1));
-            ((Button)Field(round, "_buy")).onClick.Invoke();
+            ((Button)Field(round, "_use")).onClick.Invoke();
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money - 200));
             Assert.That(inventory.GetQuantity(6702), Is.EqualTo(quantity + 1));
             yield return LegacyCheckpointCloseEditing(round);

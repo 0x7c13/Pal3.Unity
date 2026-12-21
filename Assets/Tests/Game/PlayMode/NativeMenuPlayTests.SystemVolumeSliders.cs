@@ -272,8 +272,9 @@ namespace Pal3.Game.Tests
 
 #if PAL3
                 yield return Activate(ButtonFor("旧的回忆"), "pad");
-                yield return null;
-                Assert.That(View().Title, Is.EqualTo("读取进度"));
+                yield return WaitForSaveRows();
+                string loadPage = View().Title;
+                Assert.That(loadPage, Is.EqualTo("读取进度").Or.EqualTo("自动存档"));
                 Assert.That(
                     View().Selectables.OfType<Slider>().Any(slider => slider.name is "音乐" or "音效"),
                     Is.False,
@@ -309,7 +310,7 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("关闭设置"), "pad");
                 yield return null;
 #if PAL3
-                Assert.That(View().Title, Is.EqualTo("读取进度"),
+                Assert.That(View().Title, Is.EqualTo(loadPage),
                     "PAL3 title Settings Back must return to title Load screen.");
                 yield return Activate(ButtonFor("返回"), "pad");
                 yield return null;

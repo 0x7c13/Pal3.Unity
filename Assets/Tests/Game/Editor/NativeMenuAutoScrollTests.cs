@@ -82,6 +82,42 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AutoFinishWaitsForContentAndViewport(bool missingContent)
+        {
+            using var harness = new AutoScrollHarness();
+            var scroll = harness.Scroll;
+            var content = scroll.content;
+            var viewport = scroll.viewport;
+            if (missingContent)
+            {
+                scroll.content = null;
+            }
+            else
+            {
+                scroll.viewport = null;
+            }
+
+            bool finished = false;
+            var roll = harness.AutoScroll;
+            roll.Configure(scroll, 20f, onFinished: () => finished = true);
+            roll.Advance(60f);
+            roll.NotifyManualInteraction();
+            Assert.That(finished, Is.False);
+
+            scroll.content = content;
+            scroll.viewport = viewport;
+            roll.Configure(scroll, 20f, onFinished: () => finished = true);
+            roll.NotifyManualInteraction();
+            Assert.That(roll.MaxScroll, Is.EqualTo(300f).Within(0.1f));
+            roll.Configure(scroll, 20f, onFinished: () => finished = true);
+            roll.Configure(scroll, 20f, onFinished: () => finished = true);
+            Assert.That(roll.MaxScroll, Is.EqualTo(600f).Within(0.1f));
+            roll.Advance(31f);
+            Assert.That(finished, Is.True);
+        }
+
         [Test]
         public void StartsAtTopAdvancesUpwardAndClampsCleanlyAtEnd()
         {

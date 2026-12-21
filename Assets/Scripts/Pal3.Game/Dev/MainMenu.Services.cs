@@ -44,6 +44,10 @@ namespace Pal3.Game.Dev
 
         internal bool IsServiceMenuOpen => _serviceWaiter != null;
 
+#if PAL3
+        internal bool IsPawnshopOpen => IsServiceMenuOpen && _nativeServicePage == NativeMenuPage.Pawnshop;
+#endif
+
         internal bool HasNativeToolbarSession => !IsServiceMenuOpen || _nativePartySession;
 
         internal bool TryOpenServiceMenu(Action render) => TryOpenServiceMenu(render, waitForScript: true);

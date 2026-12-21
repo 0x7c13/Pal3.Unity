@@ -564,7 +564,7 @@ namespace Pal3.Game.Tests
             }
         }
 
-#if PAL3 && UNITY_EDITOR
+#if UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator BattleRepeatAfterFormationWaitsForReturningAlly()
         {
@@ -659,8 +659,18 @@ namespace Pal3.Game.Tests
         public IEnumerator BattleRepeatDuringHurtRetiresEarlierTouchPress() =>
             CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.TouchThenGamepad);
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatPressedDuringHurtReplacesTargetSelection() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.FromTargets);
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator BattleRepeatRetiresDragFromItemDescription() =>
+            CheckQueuedRepeatDuringHurt(KeyCode.None, RepeatGesture.FromItems);
+
         private enum RepeatGesture
         {
+            FromItems,
+            FromTargets,
             BeforeHurt,
             DuringHurt,
             TurnStick,
@@ -704,7 +714,36 @@ namespace Pal3.Game.Tests
                 }
 
                 if (gesture == RepeatGesture.BeforeHurt)
+                {
+                    if (manualKey == KeyCode.None)
+                    {
+                        // The presenter has no controller during gauge wait.
+                        // Each cancel device must still be able to retract R.
+                        var keyboard = CreateTestDevice<UnityEngine.InputSystem.Keyboard>();
+                        try
+                        {
+                            gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.R }, size);
+                            Assert.That(manager.HasQueuedRepeat, Is.True);
+                            gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape }, size);
+                            Assert.That(manager.HasQueuedRepeat, Is.False);
+                        }
+                        finally
+                        {
+                            // No R key-up arrives when the keyboard disconnects.
+                            UnityEngine.InputSystem.InputSystem.RemoveDevice(keyboard);
+                        }
+                        PressRepeat();
+                        Assert.That(manager.HasQueuedRepeat, Is.True);
+                        gui.SendEvent(new Event { type = EventType.MouseDown, button = 1, mousePosition = size * .5f }, size);
+                        gui.SendEvent(new Event { type = EventType.MouseUp, button = 1, mousePosition = size * .5f }, size);
+                        Assert.That(manager.HasQueuedRepeat, Is.False);
+                        Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Repeat));
+                        Assert.That(manager.HasQueuedRepeat, Is.True);
+                        Call(overlay, "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel));
+                        Assert.That(manager.HasQueuedRepeat, Is.False);
+                    }
                     PressRepeat();
+                }
                 Assert.That(session.Inputs.Any(i => i.Kind == Model.BattleInputKind.AiRepeat), Is.False);
                 string NextController()
                 {
@@ -743,7 +782,7 @@ namespace Pal3.Game.Tests
 
                     Move(new BattleEditorGamepadSnapshot(stickY: 1));
                     Move(new BattleEditorGamepadSnapshot(stickY: 1, buttons: BattleEditorGamepadButtons.Repeat));
-                    Assert.That(Field(manager, "_repeatOnReady"), Is.True);
+                    Assert.That(manager.HasQueuedRepeat, Is.True);
                     Move(new BattleEditorGamepadSnapshot(stickY: 1));
                     Move(new BattleEditorGamepadSnapshot(stickX: 1));
                     Move(new BattleEditorGamepadSnapshot());
@@ -764,6 +803,33 @@ namespace Pal3.Game.Tests
                         PressRepeat();
                     hud.SendPointer(BattlePresentation.BattleHudIntentKind.PointerUp, pointer, point, touch);
                     Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands));
+                }
+                else if (gesture is RepeatGesture.FromTargets or RepeatGesture.FromItems)
+                {
+                    bool items = gesture == RepeatGesture.FromItems;
+                    if (items)
+                        Assert.That(hud.Presenter.SetFocus("items"), Is.True);
+                    gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Return }, size);
+                    Assert.That(hud.Presenter.Page, Is.EqualTo(items ? BattlePresentation.BattleHudPage.Items : BattlePresentation.BattleHudPage.Targets));
+                    gui.Paint(size);
+                    Vector2 start = items
+                        ? Rect.NormalizedToPoint((Rect)Call(hud, "AbilityMenuViewport"), new Vector2(.5f, .9f))
+                        : size * .5f;
+                    gui.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = start }, size);
+                    Assert.That(gui.HotControl, Is.Not.Zero);
+                    Assert.That(hud.Presenter.CapturedPointerId, Is.EqualTo(items ? (int?)null : 0));
+                    PressRepeat();
+                    Assert.That(manager.HasQueuedRepeat, Is.True);
+                    Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Commands));
+
+                    // A drag started on the previous page must not change the new command.
+                    gui.Paint(size);
+                    var viewport = (BattleHudViewport)Field(hud, "_viewport");
+                    var controls = (List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
+                    Vector2 defend = viewport.ToViewport(controls.First(c => c.Id == "defend").Rect.center);
+                    gui.SendEvent(new Event { type = EventType.MouseDrag, button = 0, mousePosition = defend, delta = defend - start }, size);
+                    gui.SendEvent(new Event { type = EventType.MouseUp, button = 0, mousePosition = defend }, size);
+                    Assert.That(hud.Presenter.FocusedId, Is.EqualTo("attack"));
                 }
                 else if (gesture == RepeatGesture.DuringHurt)
                     PressRepeat();

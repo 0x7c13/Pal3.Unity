@@ -192,11 +192,8 @@ namespace Pal3.Game.Dev
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
         }
 
-        private void ShowNativeTitle()
+        private void DrawTitleLandscape()
         {
-            _nativeSettingsReturn = null;
-            NativeBegin(NativeMenuPage.Title, "标题", null, navigation: false);
-            _pageBack = null;
             _nativeView.Picture(@"ui\menu\background.tga", new Rect(0, 0, 800, 600));
             var clouds = _nativeView.Content.gameObject.AddComponent<NativeMenuTitleClouds>();
             int[] distantClouds = { 4, 5, 8, 2, 12, 9, 14, 10 };
@@ -209,6 +206,22 @@ namespace Pal3.Game.Dev
             clouds.AddLayer(_nativeView, middleClouds, 16, 136, 25, 25);
             _nativeView.Picture(@"ui\menu\mountainb.tga", new Rect(556, 204, 54, 115));
             clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
+#elif PAL3A
+            _nativeView.Picture(@"ui\menu\beijing.tga", new Rect(185, 87, 430, 430));
+            clouds.AddLayer(_nativeView, distantClouds, 10, 90, 20, 20);
+            _nativeView.Picture(@"ui\menu\mountaina.tga", new Rect(183, 211, 250, 180));
+            clouds.AddLayer(_nativeView, middleClouds, 16, 136, 25, 25);
+            clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
+#endif
+        }
+
+        private void ShowNativeTitle()
+        {
+            _nativeSettingsReturn = null;
+            NativeBegin(NativeMenuPage.Title, "标题", null, navigation: false);
+            _pageBack = null;
+            DrawTitleLandscape();
+#if PAL3
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(200, 223, 381, 143));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
             NativeButton("新的故事", new Rect(152, 0, 236, 156), NativeClick(NativeNewGame), @"ui\menu\btn_xindegushi");
@@ -218,11 +231,6 @@ namespace Pal3.Game.Dev
             NativeButton("制作群", new Rect(142, 446, 236, 154), NativeClick(ShowNativeCredits), @"ui\menu\btn_zhizuoqun");
             NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeClick(NativeQuit), @"ui\menu\btn_likaiyouxi");
 #elif PAL3A
-            _nativeView.Picture(@"ui\menu\beijing.tga", new Rect(185, 87, 430, 430));
-            clouds.AddLayer(_nativeView, distantClouds, 10, 90, 20, 20);
-            _nativeView.Picture(@"ui\menu\mountaina.tga", new Rect(183, 211, 250, 180));
-            clouds.AddLayer(_nativeView, middleClouds, 16, 136, 25, 25);
-            clouds.AddLayer(_nativeView, foregroundClouds, 22, 298, 60, 100);
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
             // Match the painted slots on the 800x600 frame. Each button's
@@ -274,15 +282,19 @@ namespace Pal3.Game.Dev
         private void ShowNativeCredits()
         {
             NativeBegin(NativeMenuPage.Title, "制作群", ShowNativeTitle, navigation: false);
-            NativeTitleBackground();
-            Sprite sprite = _nativeView.Art.Get(@"ui\UILib\zzq.tga", 1);
-            float height = sprite != null && sprite.rect.width > 0f
-                ? sprite.rect.height * 284f / sprite.rect.width
-                : 300f;
-            ScrollRect scroll = _nativeView.Scroll("Credits", new Rect(236, 162, 328, 300), height + 24f, focusScrollbar: true);
-            _nativeView.Picture(@"ui\UILib\zzq.tga", new Rect(11, 12, 284, height), scroll.content, trim: true);
+            DrawTitleLandscape();
+            _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
+            // UICoverFrm keeps the animated clouds and scrolls the complete
+            // credit sheet between the frame's top (36) and bottom (518).
+            var frame = new Rect(220, 36, 394, 482);
+            var sheet = new Rect(0, 0, 366, 1024);
+            // Leave a blank frame before and after the sheet for the automatic roll.
+            float contentHeight = 2 * frame.height + sheet.height;
+            ScrollRect scroll = _nativeView.Scroll("Credits", frame, contentHeight, focusScrollbar: true);
+            _nativeView.Picture(@"ui\UILib\zzq.tga", new Rect(0, frame.height, sheet.width, sheet.height),
+                scroll.content, crop: sheet);
             NativeMenuAutoScroll autoScroll = scroll.gameObject.AddComponent<NativeMenuAutoScroll>();
-            autoScroll.Configure(scroll, NativeCreditsScrollSpeed, NativeCreditsManualPauseSeconds);
+            autoScroll.Configure(scroll, NativeCreditsScrollSpeed, NativeCreditsManualPauseSeconds, ShowNativeTitle);
             Button backButton = NativeButton("返回", new Rect(640, 530, 130, 44), NativeClick(ShowNativeTitle));
             NativeComplete(backButton);
         }

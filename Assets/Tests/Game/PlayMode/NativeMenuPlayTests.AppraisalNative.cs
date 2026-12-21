@@ -77,6 +77,18 @@ namespace Pal3.Game.Tests
             Assert.That(AppraisalNativeSession(screen).State.CurrentItem, Is.EqualTo(item));
         }
 
+        private static IEnumerator AppraisalNativeEnd(MiniGameScreen screen)
+        {
+            yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Cancel = true });
+            Assert.That(AppraisalNativeSession(screen).State.Mode, Is.EqualTo(AppraisalMode.Comparing));
+            Button end = AppraisalNativeButton(screen, "退出鉴定");
+            Assert.That(end.isActiveAndEnabled, Is.True);
+            yield return null;
+            end.onClick.Invoke();
+            yield return Pal3MiniGameSoundsFrame(screen);
+            Assert.That(AppraisalNativeSession(screen).State.Mode, Is.EqualTo(AppraisalMode.Result));
+        }
+
         private static IEnumerator AppraisalNativeAck(MiniGameScreen screen, bool mouse = false)
         {
             AppraisalMode mode = AppraisalNativeSession(screen).State.Mode;
@@ -192,6 +204,60 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator AppraisalNativeLensClearsTheChoiceAndWideEdgesAdvanceAnAcknowledgement()
+        {
+            yield return BootAndEnter();
+            using var scope = new Pal3MiniGameSoundScope();
+            using var devices = new AppraisalNativeDevices();
+            Vector2Int size = new(1560, 720);
+            Action restore = SetRenderSize(size);
+            try
+            {
+                yield return WaitForRenderSize(size);
+                const int seed = 913;
+                using MiniGameScreen screen = Pal3MiniGameSoundsOpen(false, seed);
+                yield return Pal3MiniGameSoundsReady(screen);
+                yield return AppraisalNativeStart(screen);
+                AppraisalState state = AppraisalNativeSession(screen).State;
+                yield return AppraisalNativeUiReady();
+                yield return Activate(AppraisalNativeView(screen).ComparisonTargets[0], "touch");
+                Assert.That(state.SelectedSide, Is.Zero);
+                yield return Activate(AppraisalNativeButton(screen, "Magnifier 0"), "touch");
+                yield return Activate(AppraisalNativeButton(screen, "Answer 1"), "touch");
+                Assert.That(state.SelectedSide, Is.EqualTo(-1));
+                Assert.That(state.Mode, Is.EqualTo(AppraisalMode.MagnifierArmed));
+                Assert.That(state.MagnifiersRemaining, Is.EqualTo(3));
+                yield return Activate(AppraisalNativeButton(screen, "返回"), "touch");
+                Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Comparing));
+                Assert.That(AppraisalNativeButton(screen, "Confirm appraisal").gameObject.activeSelf, Is.False);
+
+                yield return AppraisalNativeAnswer(screen, new System.Random(seed).Next(0, 2));
+                Assert.That(state.Mode, Is.EqualTo(AppraisalMode.CorrectAcknowledgement));
+                yield return AppraisalNativeAckElapsed(screen, 601);
+                yield return AppraisalNativeUiReady();
+                Button ack = AppraisalNativeButton(screen, "Answer acknowledgement");
+                var hits = new List<RaycastResult>();
+                foreach (float x in new[] { 60f, size.x - 60f })
+                {
+                    var data = new PointerEventData(EventSystem.current) { position = new Vector2(x, size.y / 2f) };
+                    EventSystem.current.RaycastAll(data, hits);
+                    Assert.That(hits, Is.Not.Empty);
+                    Assert.That(hits[0].gameObject, Is.SameAs(ack.gameObject));
+                }
+                var point = new Vector2(60, size.y / 2f);
+                yield return AppraisalNativeMouse(devices.Mouse, point, false);
+                yield return AppraisalNativeMouse(devices.Mouse, point, true);
+                yield return AppraisalNativeMouse(devices.Mouse, point, false);
+                Assert.That(state.CompletedMask, Is.EqualTo(1));
+                Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Comparing));
+            }
+            finally
+            {
+                restore();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator AppraisalNativeActualInputsKeepTheScriptOwnerAndMirrorIdentityUntilStrictFreshAcknowledgement()
         {
@@ -240,6 +306,12 @@ namespace Pal3.Game.Tests
             yield return Pal3MiniGameSoundsFrame(screen);
             Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Comparing), "A model click without a carried mirror cannot freely zoom.");
             Assert.That(modelCamera.orthographicSize, Is.EqualTo(normalHalfHeight));
+            Assert.That(state.SelectedSide, Is.Zero);
+            Assert.That(state.MagnifiersRemaining, Is.EqualTo(3));
+            yield return Activate(view.ComparisonTargets[1], "touch");
+            Assert.That(state.SelectedSide, Is.EqualTo(1));
+            yield return Activate(view.ComparisonTargets[1], "touch");
+            Assert.That(state.SelectedSide, Is.EqualTo(-1));
             for (int slot = 0; slot < 3; slot++)
             {
                 int side = slot % 2;
@@ -312,7 +384,7 @@ namespace Pal3.Game.Tests
             Assert.That(state.Mode, Is.EqualTo(nextCorrect == 0 ? AppraisalMode.CorrectAcknowledgement : AppraisalMode.FailedAcknowledgement));
             yield return AppraisalNativeAck(screen);
             if (state.Mode == AppraisalMode.Comparing)
-                yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Cancel = true });
+                yield return AppraisalNativeEnd(screen);
             Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Result));
             yield return AppraisalNativeUiReady(); // Let newly enabled masked graphics join the actual UI raycaster.
             yield return Activate(AppraisalNativeButton(screen, "Claim appraisal result"), "mouse");
@@ -336,6 +408,9 @@ namespace Pal3.Game.Tests
             var view = AppraisalNativeView(screen);
             var state = AppraisalNativeSession(screen).State;
             var foreground = (Image)Field(view, "_timeForeground");
+            var digits = (Image[])Field(view, "_digits");
+            Assert.That(digits[0].sprite, Is.SameAs(screen.Art.Get(@"SubGame\Appraise\Number\6.tga", 0)));
+            Assert.That(digits[1].sprite, Is.SameAs(screen.Art.Get(@"SubGame\Appraise\Number\0.tga", 0)));
             view.Animate(.1f);
             for (int i = 0; i < 51; i++)
             {
@@ -443,6 +518,9 @@ namespace Pal3.Game.Tests
                     AppraisalNativeAssertArt(screen, "Zoom frame", @"SubGame\Appraise\Exhibit\ExhibitZoom.tga", "2.tga", new Rect(0, 368, 626, 467));
                     AppraisalNativeAssertArt(screen, "Native artwork", @"SubGame\Appraise\Exhibit\Do0.tga", "1.tga", new Rect(627, 738, 116, 25), AppraisalNativeButton(screen, "Begin appraisal").transform);
                     Assert.That(AppraisalNativeButton(screen, "Begin appraisal").GetComponentsInChildren<TMPro.TextMeshProUGUI>(), Is.Empty);
+                    screen.Status.ForceMeshUpdate();
+                    Assert.That(screen.Status.text, Does.Contain("拖动"));
+                    Assert.That(screen.Status.isTextTruncated, Is.False);
                     AppraisalNativeCapture(screen, "study-zoom-item4-" + size.x + "x" + size.y);
                 }
                 finally
@@ -470,6 +548,12 @@ namespace Pal3.Game.Tests
                     AppraisalNativeAssertProjected(camera, new Vector3(-11, -4, 0), new Vector2(546.66667f, 380));
                     AppraisalNativeAssertArt(screen, "Comparison frame", @"SubGame\Appraise\Do\doingBk.tga", "1.tga", new Rect(0, 89, 625, 467));
                     AppraisalNativeAssertArt(screen, "Timer background", @"SubGame\Appraise\Do\TimeBarbk.tga", "2.tga", new Rect(0, 838, 771, 91));
+                    Assert.That(AppraisalNativeButton(screen, "Queue 4").interactable, Is.False);
+                    var back = (RectTransform)AppraisalNativeButton(screen, "返回").transform;
+                    Vector2 center = RectTransformUtility.WorldToScreenPoint(null, back.TransformPoint(back.rect.center));
+                    Assert.That(Screen.safeArea.Contains(center), Is.True);
+                    if (size.x > 800)
+                        Assert.That(back.anchoredPosition.x, Is.LessThan(-400));
                     AppraisalNativeCapture(screen, "comparison-item4-" + size.x + "x" + size.y);
                     int side = ratio % 2;
                     yield return Activate(AppraisalNativeButton(screen, "Magnifier " + ratio), "mouse");
@@ -492,7 +576,7 @@ namespace Pal3.Game.Tests
             yield return Pal3MiniGameSoundsFrame(screen, 1.001953125f);
             Assert.That(AppraisalNativeSession(screen).State.Second, Is.EqualTo(59));
             Assert.That(AppraisalNativeSession(screen).State.ProgressValue, Is.EqualTo(610));
-            yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Cancel = true });
+            yield return AppraisalNativeEnd(screen);
             Assert.That(screen.Status.text, Does.Contain("剩余时间：59").And.Contain("剩余放大镜：0").And.Contain("总分数：80"));
             foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1280, 720), new Vector2Int(1560, 720) })
             {
@@ -571,7 +655,7 @@ namespace Pal3.Game.Tests
                 var oldAcknowledgement = AppraisalNativeButton(old, "Answer acknowledgement").onClick;
                 var retiredTexture = (RenderTexture)AppraisalNativeView(old).ModelsImage.texture;
                 Assert.That(retiredTexture, Is.Not.Null);
-                yield return Pal3MiniGameSoundsFrame(old, input: new MiniGameInput { Cancel = true });
+                yield return AppraisalNativeEnd(old);
                 Assert.That(AppraisalNativeSession(old).State.Mode, Is.EqualTo(AppraisalMode.Result));
                 var oldClaim = AppraisalNativeButton(old, "Claim appraisal result").onClick;
                 int soundCount = scope.Sounds.Count;

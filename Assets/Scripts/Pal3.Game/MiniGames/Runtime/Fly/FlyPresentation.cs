@@ -34,7 +34,7 @@ namespace Pal3.Game.MiniGames
 
         internal FlyPresentationState State
         {
-            get;
+            get; private set;
         }
 
         internal bool HasBackground => _snapshot != null;
@@ -135,6 +135,14 @@ namespace Pal3.Game.MiniGames
             _sprites.Add(path, sprite);
         }
 
+        internal void Restart(int healthCost)
+        {
+            ClearFlies();
+            State = new FlyPresentationState(healthCost);
+            _cost.text = $"精减少 {healthCost}";
+            Render();
+        }
+
         internal RawImage CreateFly(bool gold)
         {
             if (_disposed || !_screen.IsOpen)
@@ -227,15 +235,21 @@ namespace Pal3.Game.MiniGames
             MiniGameScreen.DestroyOwned(item);
         }
 
+        private void ClearFlies()
+        {
+            foreach (RawImage fly in _flies)
+                if (fly != null)
+                    Retire(fly.gameObject);
+            _flies.Clear();
+        }
+
         public void Dispose()
         {
             if (_disposed)
                 return;
             _disposed = true;
             Confirm = null;
-            foreach (RawImage fly in _flies)
-                if (fly != null)
-                    Retire(fly.gameObject);
+            ClearFlies();
             if (_background != null)
                 Retire(_background.gameObject);
             if (_cost != null)

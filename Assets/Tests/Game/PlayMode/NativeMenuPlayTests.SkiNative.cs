@@ -178,6 +178,54 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator SkiNativeWideViewResizesAndAcceptsInputBeyondTheOriginalFrame()
+        {
+            yield return BootAndEnter();
+            using var scope = new Pal3MiniGameSoundScope();
+            using var devices = new AppraisalNativeDevices();
+            using MiniGameScreen screen = Pal3MiniGameSoundsOpen(true, 412);
+            yield return Pal3MiniGameSoundsReady(screen);
+            yield return SkiNativeBegin(screen);
+            SkiSession session = SkiNativeSession(screen);
+            var image = (RawImage)Field(Field(session, "_stage"), "_image");
+            var original = (RenderTexture)image.texture;
+            var size = new Vector2Int(2340, 1080);
+            Action restore = SetRenderSize(size);
+            try
+            {
+                yield return WaitForRenderSize(size);
+                yield return Pal3MiniGameSoundsFrame(screen);
+                var wide = (RenderTexture)image.texture;
+                Assert.That(new Vector2Int(wide.width, wide.height), Is.EqualTo(size));
+                Assert.That(original == wide || original == null || !original.IsCreated(), Is.True);
+
+                var route = (SkiRoute)Field(session, "_route");
+                Pal3MiniGameSoundsSetSkiPosition(screen, route.Length / 2);
+                yield return Pal3MiniGameSoundsFrame(screen, .001f);
+                Assert.That(session.State.WarningVisible, Is.True);
+                foreach (int x in new[] { 24, size.x - 24 })
+                {
+                    Vector2 point = new Vector2(x, size.y / 2);
+                    yield return AppraisalNativeMouse(devices.Mouse, point, true);
+                    Assert.That((bool)Field(session, "_accelerateRequested"), Is.True);
+                    yield return AppraisalNativeMouse(devices.Mouse, point, false);
+                    yield return Pal3MiniGameSoundsFrame(screen);
+                    Assert.That((bool)Field(session, "_accelerateRequested"), Is.False);
+                }
+                yield return Activate(Pal3MiniGameSoundsButton(screen, "Ski accelerate"), "touch");
+                Assert.That((bool)Field(session, "_accelerateRequested"), Is.True);
+                Assert.That(image.texture, Is.SameAs(wide));
+            }
+            finally
+            {
+                restore();
+            }
+            yield return AppraisalNativeUiReady();
+            yield return Pal3MiniGameSoundsFrame(screen);
+            Assert.That(new Vector2Int(image.texture.width, image.texture.height), Is.EqualTo(screen.ViewportPixels));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator SkiNativeControlled107And129KeepTheirWaitersUntilAtomicOverflowRetryAndOneCallback()
         {
             yield return BootAndEnter();
@@ -359,10 +407,21 @@ namespace Pal3.Game.Tests
                     yield return new WaitForEndOfFrame();
                     Assert.That(screen.Canvas.renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
                     Assert.That(image.rectTransform.parent, Is.SameAs(screen.Root));
-                    Assert.That(image.rectTransform.sizeDelta, Is.EqualTo(new Vector2(800, 600)));
+                    var corners = new Vector3[4];
+                    void AssertFullScreen(RectTransform rect)
+                    {
+                        rect.GetWorldCorners(corners);
+                        Assert.That(Vector2.Distance(corners[0], Vector2.zero), Is.LessThan(1f), rect.name);
+                        Assert.That(Vector2.Distance(corners[2], size), Is.LessThan(1f), rect.name);
+                    }
+
+                    AssertFullScreen(image.rectTransform);
+                    AssertFullScreen((RectTransform)screen.Root.GetComponentsInChildren<MiniGamePointer>(true)
+                        .Single(pointer => pointer.name == "Ski world input").transform);
+                    AssertFullScreen((RectTransform)SkiNativeModal(screen).transform);
                     Assert.That(image.uvRect, Is.EqualTo(new Rect(0, 0, 1, 1)));
-                    Assert.That(new Vector2Int(image.texture.width, image.texture.height), Is.EqualTo(new Vector2Int(800, 600)));
-                    Assert.That(camera.aspect, Is.EqualTo(4f / 3).Within(.00001));
+                    Assert.That(new Vector2Int(image.texture.width, image.texture.height), Is.EqualTo(size));
+                    Assert.That(camera.aspect, Is.EqualTo(size.x / (float)size.y).Within(.00001));
                     Assert.That(camera.fieldOfView, Is.EqualTo(19.646858827520717).Within(.0001));
                     Assert.That(camera.nearClipPlane, Is.EqualTo(2.5f));
                     Assert.That(camera.farClipPlane, Is.EqualTo(300f));
@@ -372,16 +431,40 @@ namespace Pal3.Game.Tests
                     Assert.That(camera.transform.forward.y, Is.EqualTo(-.8290375725550417).Within(.00001));
                     Image timer = screen.Canvas.GetComponentsInChildren<Image>(true).Single(item => item.name == "Native timer");
                     Assert.That(timer.rectTransform.sizeDelta, Is.EqualTo(new Vector2(119, 92)));
-                    Assert.That(timer.rectTransform.anchoredPosition, Is.EqualTo(new Vector2(340.5f, 254)));
+                    float halfWidth = Screen.safeArea.width / (2 * screen.Canvas.scaleFactor * screen.Root.localScale.x);
+                    Assert.That(timer.rectTransform.anchoredPosition.x, Is.EqualTo(halfWidth - 59.5f).Within(.01f));
+                    Assert.That(timer.rectTransform.anchoredPosition.y, Is.EqualTo(254).Within(.01f));
                     Assert.That(timer.sprite.name, Is.EqualTo(@"subgame\skee\skeetimebk.tga"));
                     Assert.That(timer.sprite.rect.size, Is.EqualTo(new Vector2(122, 92)));
                     Image warning = screen.Canvas.GetComponentsInChildren<Image>(true).Single(item => item.name == "Snowball warning");
                     Assert.That(warning.rectTransform.sizeDelta, Is.EqualTo(new Vector2(56, 64)));
-                    Assert.That(warning.rectTransform.anchoredPosition, Is.EqualTo(new Vector2(272, 68)));
+                    Assert.That(warning.rectTransform.anchoredPosition.x, Is.EqualTo(halfWidth - 128).Within(.01f));
+                    Assert.That(warning.rectTransform.anchoredPosition.y, Is.EqualTo(68));
+                    if (phase is "instructions" or "result")
+                    {
+                        RectTransform card = screen.Root.GetComponentsInChildren<RectTransform>()
+                            .Single(rect => rect.name == "Native note");
+                        Assert.That(card.position.x, Is.EqualTo(Screen.safeArea.center.x).Within(1));
+                        if (phase == "result")
+                            Assert.That(card.position.y, Is.EqualTo(Screen.safeArea.center.y).Within(1));
+                        Assert.That(screen.Status.alignment, Is.EqualTo(TMPro.TextAlignmentOptions.Center));
+                    }
+                    else
+                    {
+                        foreach (string name in new[] { "Ski jump", "Ski accelerate", "Ski end" })
+                        {
+                            var button = Pal3MiniGameSoundsButton(screen, name);
+                            ((RectTransform)button.transform).GetWorldCorners(corners);
+                            Assert.That(Screen.safeArea.Contains(corners[0]), Is.True, name);
+                            Assert.That(Screen.safeArea.Contains(corners[2]), Is.True, name);
+                        }
+                        Assert.That(Pal3MiniGameSoundsButton(screen, "Ski accelerate").interactable,
+                            Is.EqualTo(phase.StartsWith("warning", StringComparison.Ordinal)));
+                    }
                     Assert.That(warning.sprite.rect.size, Is.EqualTo(new Vector2(64, 64)));
                     if (phase.StartsWith("warning", StringComparison.Ordinal))
                     {
-                        Assert.That(warning.gameObject.activeInHierarchy, Is.True);
+                        Assert.That(warning.gameObject.activeInHierarchy, Is.EqualTo(!Application.isMobilePlatform));
                         Assert.That(warning.sprite.name, Is.EqualTo(@"subgame\skee\sb" + SkiNativeSession(screen).State.WarningFrame + ".tga"));
                     }
                     Color32[] worldPixels = AppraisalNativeRead((RenderTexture)image.texture, "ski-world-" + phase + "-" + size.x, write: true);

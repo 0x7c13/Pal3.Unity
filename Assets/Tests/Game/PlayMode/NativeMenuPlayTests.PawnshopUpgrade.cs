@@ -20,6 +20,42 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator PawnshopPreviewsNewServicesAndShowsRestFeedbackOnlyAfterResting()
+        {
+            yield return BootAndEnter();
+            var pawnshop = Get<PawnshopManager>();
+            var menu = Get<MainMenu>();
+            PawnshopState saved = pawnshop.Capture();
+            try
+            {
+                pawnshop.Restore(new PawnshopState { Investment = 45000 });
+                pawnshop.OpenCurrentView();
+                yield return null;
+                Assert.That(OfferingText("Pawnshop grade hint"), Does.Contain($"{80000:N0}"));
+                Assert.That(OfferingText("Pawnshop unlocks"), Does.Contain("收购死当物").And.Contain("古董陈列"));
+                menu.CloseServiceMenu();
+                yield return null;
+                pawnshop.Restore(new PawnshopState { Investment = 500000 });
+                pawnshop.OpenCurrentView();
+                yield return null;
+                Assert.That(OfferingText("Pawnshop grade hint"), Does.Contain("最高等级"));
+                yield return Activate(ButtonFor("休息"), "touch");
+                Assert.That(OfferingText("Pawnshop rested"), Does.Contain("已恢复"));
+                yield return Activate(ButtonFor("经营方针"), "touch");
+                yield return Activate(ButtonFor("短"), "touch");
+                Assert.That(ButtonFor("★ 短").image.color, Is.Not.EqualTo(ButtonFor("长").image.color));
+                yield return Activate(ButtonFor("返回当铺"), "pad");
+                Assert.That(View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>()
+                    .Any(text => text.name == "Pawnshop rested"), Is.False);
+            }
+            finally
+            {
+                menu.CloseServiceMenu();
+                pawnshop.Restore(saved);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator PawnshopUpgradeFreezesAllPoliciesBeforeBrowsingAndRoundTripsStock()
         {
             yield return BootAndEnter();

@@ -306,7 +306,9 @@ namespace Pal3.Game.Effect.Runtime
         // gfxscript/Particle{1,2,3,NotBlend}.gbf: both color and alpha modulate.
         public Material SparMaterial(string texture, int shader) => shader switch
         {
-            1 => RenderMaterial(texture, BlendMode.SrcAlpha, BlendMode.DstAlpha, false, 0, CullMode.Back),
+            // Particle1 uses DESTALPHA on GameBox's XRGB back buffer (alpha is one).
+            // On RGBA, multiplying by a translucent skirt or spell darkens every overlapping quad.
+            1 => RenderMaterial(texture, BlendMode.SrcAlpha, BlendMode.One, false, 0, CullMode.Back),
             2 => RenderMaterial(texture, BlendMode.SrcAlpha, BlendMode.OneMinusSrcColor, false, 0, CullMode.Back),
             3 => RenderMaterial(texture, BlendMode.SrcColor, BlendMode.OneMinusSrcColor, false, 0, CullMode.Back),
             _ => RenderMaterial(texture, BlendMode.One, BlendMode.Zero, false, 0, CullMode.Back)

@@ -32,13 +32,14 @@ namespace Pal3.Game.State
     {
         internal Task<int[]> ListEditorSlotsAsync()
         {
-            // Slot zero may still require Unity-side validation. Only file metadata
-            // is safe to inspect on the worker, including for backup-only slots.
+            // Finish pending writes on Unity's thread before the worker reads previews.
             var store = SlotsForRead(AutoSaveSlotIndex);
-            return Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + 1)
+            return Task.Run(() => Enumerable.Range(0, SaveSlotStore.ManualSlotCount + SaveSlotStore.AutoSaveSlots.Length)
                 .Select(slot => (Slot: slot, Path: store.GetVisibleSlotPath(slot)))
                 .Where(entry => entry.Path != null)
-                .OrderByDescending(entry => File.GetLastWriteTime(entry.Path))
+                .OrderByDescending(entry => SaveSlotStore.IsAutoSaveSlot(entry.Slot)
+                    ? store.AutoSaveProgressTime(entry.Slot)
+                    : File.GetLastWriteTimeUtc(entry.Path))
                 .Select(entry => entry.Slot)
                 .ToArray());
         }

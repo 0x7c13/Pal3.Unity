@@ -60,7 +60,6 @@ namespace Pal3.Game.Rendering.Renderer
         private float _opacity = 1f;
         private bool _fieldHit;
         private Vector3[][] _sourceNormals;
-        private Vector3 _nativeLightAnchor;
 
         // A preview can keep one retired model's CPU buffers. The live model stays
         // untouched until its replacement has initialized and sampled successfully.
@@ -124,17 +123,27 @@ namespace Pal3.Game.Rendering.Renderer
 
         public float AnimationTimeScale => _animationTimeScale;
 
-        internal Vector3? GetInitialTagPosition(string name)
+        internal Bounds NativeBounds
         {
-            if (!IsInitialized || _tagNodesInfo == null)
-                return null;
-            foreach (var tag in _tagNodesInfo)
+            get; private set;
+        }
+
+#if PAL3A
+        internal Vector3? GetTagPosition(string name)
+        {
+            for (int i = 0; i < _tagNodesInfo.Length; i++)
             {
-                if (tag.TagFrames is { Length: > 0 } && string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase))
-                    return tag.TagFrames[0].GameBoxPosition.ToUnityPosition();
+                var tag = _tagNodesInfo[i];
+                if (tag.TagFrames.Length > 0 && string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!_hasSampledGeometry)
+                        return tag.TagFrames[0].GameBoxPosition.ToUnityPosition();
+                    return SampleTag(i, _lastGeometryTick, _lastGeometryEndTick).Position;
+                }
             }
             return null;
         }
+#endif
 
         public void SetAnimationTimeScale(float timeScale)
         {
@@ -182,7 +191,7 @@ namespace Pal3.Game.Rendering.Renderer
                     nativeBounds.Encapsulate(mesh.GameBoxBoundsMin.ToUnityPosition());
                     nativeBounds.Encapsulate(mesh.GameBoxBoundsMax.ToUnityPosition());
                 }
-                _nativeLightAnchor = nativeBounds.center;
+                NativeBounds = nativeBounds;
                 _tagNodesInfo = mv3File.TagNodes;
 
                 // Only allocate memory when needed, reuse memory when possible
@@ -372,7 +381,7 @@ namespace Pal3.Game.Rendering.Renderer
                 materials: _materials[index].Materials,
                 isDynamic: true);
 
-            _materials[index].Bind(meshRenderer, apply: false, anchor: _nativeLightAnchor,
+            _materials[index].Bind(meshRenderer, apply: false, anchor: NativeBounds.center,
                 vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
             _renderMeshComponents[index].Mesh = renderMesh;
             _renderMeshComponents[index].MeshRenderer = meshRenderer;
@@ -450,7 +459,7 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 RenderModelOpacity replacement = CreateMaterials(texturePath, texture, hasAlphaChannel, _gbMaterials[0]);
                 replacement.SetOpacity(_opacity, _fieldHit);
-                replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: _nativeLightAnchor,
+                replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: NativeBounds.center,
                     vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
                 _materials[0] = replacement;
                 materials.Dispose();
@@ -469,6 +478,19 @@ namespace Pal3.Game.Rendering.Renderer
                 _animationCts.Cancel();
             }
         }
+
+#if PAL3
+        private float _walkingOffset;
+
+        internal void SetWalkingOffset(float height)
+        {
+            if (!IsInitialized || height == _walkingOffset)
+                return;
+            _walkingOffset = height;
+            for (int i = 0; i < _meshCount; i++)
+                _meshEntities[i].Transform.LocalPosition = Vector3.up * height;
+        }
+#endif
 
         public Bounds GetRendererBounds()
         {
@@ -763,26 +785,31 @@ namespace Pal3.Game.Rendering.Renderer
                     if (_tagNodes[i] == null)
                         continue;
 
-                    uint[] frameTicks = _tagNodeFrameTicks[i];
-
-                    int currentFrameIndex = Math.Max(0, CoreUtility.GetFloorIndex(frameTicks, tick));
-                    uint currentFrameTick = _tagNodeFrameTicks[i][currentFrameIndex];
-                    int nextFrameIndex = currentFrameIndex < frameTicks.Length - 1 ? currentFrameIndex + 1 : 0;
-                    uint nextFrameTick = nextFrameIndex == 0 ? endTick : _tagNodeFrameTicks[i][nextFrameIndex];
-
-                    float influence = nextFrameTick > currentFrameTick
-                        ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
-
-                    Vector3 position = Vector3.Lerp(
-                        _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxPosition.ToUnityPosition(),
-                        _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxPosition.ToUnityPosition(), influence);
-                    Quaternion rotation = Quaternion.Slerp(
-                        _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(),
-                        _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(), influence);
-
-                    _tagNodes[i].Transform.SetLocalPositionAndRotation(position, rotation);
+                    var pose = SampleTag(i, tick, endTick);
+                    _tagNodes[i].Transform.SetLocalPositionAndRotation(pose.Position, pose.Rotation);
                 }
             }
+        }
+
+        private (Vector3 Position, Quaternion Rotation) SampleTag(int i, uint tick, uint endTick)
+        {
+            uint[] frameTicks = _tagNodeFrameTicks[i];
+
+            int currentFrameIndex = Math.Max(0, CoreUtility.GetFloorIndex(frameTicks, tick));
+            uint currentFrameTick = _tagNodeFrameTicks[i][currentFrameIndex];
+            int nextFrameIndex = currentFrameIndex < frameTicks.Length - 1 ? currentFrameIndex + 1 : 0;
+            uint nextFrameTick = nextFrameIndex == 0 ? endTick : _tagNodeFrameTicks[i][nextFrameIndex];
+
+            float influence = nextFrameTick > currentFrameTick
+                ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
+
+            Vector3 position = Vector3.Lerp(
+                _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxPosition.ToUnityPosition(),
+                _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxPosition.ToUnityPosition(), influence);
+            Quaternion rotation = Quaternion.Slerp(
+                _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(),
+                _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(), influence);
+            return (position, rotation);
         }
 
         public bool IsVisibleToCamera()
@@ -809,6 +836,9 @@ namespace Pal3.Game.Rendering.Renderer
             DisposeWeaponPresentation();
             _selectionBlocks.Clear();
             IsInitialized = false;
+#if PAL3
+            _walkingOffset = 0f;
+#endif
 
             PauseAnimation();
 

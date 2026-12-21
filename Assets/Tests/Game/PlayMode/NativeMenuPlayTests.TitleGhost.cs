@@ -315,8 +315,9 @@ namespace Pal3.Game.Tests
             Call(round, "Primary");
             Assert.That(Field(round, "_placingTrap"), Is.Null);
             Assert.That((int)Field(round, "_trapSpend"), Is.EqualTo(350));
-            round.GetType().GetField("_prop", Members).SetValue(round, 1);
-            Call(round, "Buy");
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Toggle = true });
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Next = true });
+            yield return TitleGhostFrame(round, input: new MiniGameInput { Buy = true });
             Assert.That((int)Field(round, "_propSpend"), Is.EqualTo(200));
             Assert.That(inventory.GetQuantity(6702), Is.EqualTo(props + 1));
             yield return TitleGhostFrame(round, input: new MiniGameInput { Cancel = true });

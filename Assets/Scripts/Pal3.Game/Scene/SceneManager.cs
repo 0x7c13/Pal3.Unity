@@ -236,8 +236,9 @@ namespace Pal3.Game.Scene
                 _sceneStateManager.ResetTransientTriggerUses(scnFile);
             }
             bool allowReuse = saveCurrentScene && !restoreCheckpointObjects && !IsOverworldSuspendedForBattle;
+            var previous = saveCurrentScene ? _currentGameScene?.GetSceneInfo() : null;
             DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
-            Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
+            Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo, previous));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
 

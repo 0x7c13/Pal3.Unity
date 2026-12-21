@@ -15,6 +15,8 @@ namespace Pal3.BattleEditor
     public sealed partial class BattleHudView
     {
         private readonly List<(string Id, Rect Rect)> _hitControls = new();
+        private (int Pointer, string Row, Vector2 Start, int Revision) _deniedPress;
+
         private readonly HashSet<string> _interactiveControls = new(StringComparer.Ordinal);
         private readonly Dictionary<(string Id, Rect Rect), SpriteHitRegion> _spriteHitRegions = new();
         private readonly Dictionary<Texture2D, SpritePixels> _spritePixels = new();
@@ -190,6 +192,9 @@ namespace Pal3.BattleEditor
 
         internal bool SendPointer(BattleHudIntentKind phase, int pointerId, Vector2 viewportPoint, bool isTouch)
         {
+            if (_deniedPress.Row != null && (phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerCancel ||
+                !isTouch && (_deniedPress.Pointer != pointerId || IsTouchDrag(_deniedPress.Start, viewportPoint))))
+                _deniedPress = default;
             // Mouse and touch edges can both precede the next repaint.
             if (_presenter.Page == BattleHudPage.Protection && phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerUp)
                 Synchronize(_battle);
@@ -263,12 +268,20 @@ namespace Pal3.BattleEditor
                 actor = _preview.PickActor(viewportPoint, _viewport.Viewport,
                     viewportClick ? actors.Select(target => target.Actor) : _battle.Actors.Select(value => value.Id));
                 if (actor == null && isTouch && _viewport.Viewport.Contains(viewportPoint))
-                    actor = actors.Where(target => _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center) && Vector2.Distance(center, viewportPoint) <= 28)
-                        .OrderBy(target =>
+                {
+                    float nearest = 28f * 28f;
+                    foreach (var target in actors)
+                    {
+                        if (!_preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center))
+                            continue;
+                        float distance = (center - viewportPoint).sqrMagnitude;
+                        if (distance < nearest || actor == null && distance == nearest)
                         {
-                            _preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center);
-                            return Vector2.Distance(center, viewportPoint);
-                        }).Select(target => target.Actor).FirstOrDefault();
+                            nearest = distance;
+                            actor = target.Actor;
+                        }
+                    }
+                }
                 // Non-target actors and empty ground both keep the highlighted mouse selection.
                 if (actor == null && viewportClick && _viewport.Viewport.Contains(viewportPoint))
                     actor = _presenter.Target;
@@ -333,6 +346,18 @@ namespace Pal3.BattleEditor
             else if (!slotsOnly)
                 id ??= HitControl(point, isTouch, inspectAbilityRows: !isTouch && AbilityMenuOpen &&
                     phase == BattleHudIntentKind.PointerMove && !_presenter.CapturedPointerId.HasValue);
+            if (!isTouch && phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerUp)
+            {
+                // Disabled abilities cannot capture or submit a command. A full
+                // click on the same visible row still deserves error feedback.
+                int revision = _presenter.MenuViewRevision;
+                string row = id == null && AbilityMenuOpen && !_presenter.CapturedPointerId.HasValue &&
+                    _paintedAbilityRevision == revision ? AbilityAt(viewportPoint) : null;
+                if (phase == BattleHudIntentKind.PointerUp && row != null && row == _deniedPress.Row &&
+                    revision == _deniedPress.Revision && IsDeniedAbility(row))
+                    PlayMenuSound("wa004");
+                _deniedPress = phase == BattleHudIntentKind.PointerDown ? (pointerId, row, viewportPoint, revision) : default;
+            }
             if (_navigationInput && phase == BattleHudIntentKind.PointerMove)
                 return false;
             if (isTouch && WorldSelectionOpen)
@@ -445,9 +470,7 @@ namespace Pal3.BattleEditor
 
         public event Action KeyboardTookControl;
 
-#if PAL3
         internal event Action ManualCommandSelected;
-#endif
 
         private bool _navigationInput;
         private Gamepad _hintGamepad;
@@ -682,6 +705,8 @@ namespace Pal3.BattleEditor
                 // Wait until the actual target, including a mouse preview, has
                 // been drawn in full. A category change can precede this input
                 // in the same frame, while the previous hit rectangles remain.
+                if (IsDeniedAbility(target))
+                    PlayMenuSound("wa004");
                 if (target != focused && !_presenter.SetFocus(target))
                     return false;
                 _scrollFocus = null;
@@ -698,7 +723,6 @@ namespace Pal3.BattleEditor
                 _scrollFocus = null;
             if (accepted || intent.Kind == BattleHudIntentKind.Back)
                 _abilityPreview = null;
-#if PAL3
             // A fresh choice takes priority over a repeat delayed by a hit.
             // Hover and held-stick navigation must not clear it.
             if (accepted && freshInput && page == BattleHudPage.Commands &&
@@ -708,7 +732,6 @@ namespace Pal3.BattleEditor
             {
                 ManualCommandSelected?.Invoke();
             }
-#endif
             PlayInputSounds(intent, page, controller, focused, category, accepted);
             if (_battle.RecordedInputCount != before)
                 _changed?.Invoke();
@@ -754,7 +777,11 @@ namespace Pal3.BattleEditor
 
         private void CancelGestures(bool keepPressedPreview)
         {
+            // A press on panel padding can belong to IMGUI alone.
+            if (_guiCapturedControl != 0 || _nativeScrollbarControl != 0)
+                _retiredPointers.Add(0);
             ReleaseOwnedGuiHotControls();
+            _deniedPress = default;
             _pointerTarget = null;
             if (_touchCandidatePointer is int touch)
                 _retiredPointers.Add(touch);

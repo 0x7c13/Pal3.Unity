@@ -9,6 +9,10 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Threading;
+    using Core.Contract.Constants;
+    using Core.Contract.Enums;
+    using GameSystems.Team;
     using Newtonsoft.Json;
     using UnityEngine.Scripting;
 
@@ -33,6 +37,24 @@ namespace Pal3.Game.State
             [JsonIgnore] public string CompletionLabel;
 #endif
 
+            internal bool IsValidOrdinarySave()
+            {
+                if (Money < 0 || !Enum.IsDefined(typeof(PlayerActorId), Player) ||
+                    !SaveManager.IsResourceName(City) || !SaveManager.IsResourceName(Scene) ||
+                    !SaveManager.IsValidFormation(Formation) || !SaveScreenshot.IsValid(Screenshot))
+                    return false;
+
+                // A missing entry uses the actor's initial level. A present but
+                // invalid entry would make the full load reject this file.
+                foreach (var pair in Progress)
+                {
+                    if (pair.Value is not { Level: >= 1 and <= PlayerProgressManager.MaximumLevel, Experience: >= 0 } ||
+                        !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)pair.Key))
+                        return false;
+                }
+                return true;
+            }
+
             internal static ListEntry FromSnapshot(GameSaveSnapshot snapshot)
             {
                 return snapshot == null ? null : new ListEntry
@@ -43,7 +65,7 @@ namespace Pal3.Game.State
                     Player = snapshot.Player,
                     Formation = snapshot.Formation,
                     Progress = snapshot.Progress?.ToDictionary(pair => pair.Key,
-                        pair => pair.Value == null ? null : new Member { Level = pair.Value.Level }),
+                        pair => pair.Value == null ? null : new Member { Level = pair.Value.Level, Experience = pair.Value.Experience }),
                     Screenshot = snapshot.Screenshot,
 #if PAL3A
                     CompletionSave = snapshot.CompletionSave,
@@ -55,6 +77,7 @@ namespace Pal3.Game.State
             internal sealed class Member
             {
                 [JsonProperty(Required = Required.Always)] public int Level;
+                [JsonProperty(Required = Required.Always)] public int Experience;
             }
         }
 
@@ -73,6 +96,93 @@ namespace Pal3.Game.State
                 Entry = entry;
                 Modified = modified;
                 Backup = backup;
+            }
+        }
+
+        // Called off the UI thread. A broken primary may have a much older
+        // usable backup. Sort by the newest possible time, then compare the
+        // actual loadable previews until no remaining pair can win.
+        internal (int Slot, ListPreview? Preview) MostRecentLoadableSlot(HashSet<int> itemIds,
+            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards = null)
+        {
+            var manual = FindRecent(Enumerable.Range(1, ManualSlotCount), itemIds, cancellation, cards);
+            return manual.Preview.HasValue ? manual : FindRecent(AutoSaveSlots, itemIds, cancellation, cards);
+        }
+
+        private (int Slot, ListPreview? Preview) FindRecent(IEnumerable<int> slots, HashSet<int> itemIds,
+            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards)
+        {
+            var candidates = new List<(int Slot, DateTime Latest)>();
+            foreach (int slot in slots)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string path = GetSlotPath(slot);
+                DateTime primary = Modified(path);
+                DateTime backup = Modified(path + ".bak");
+                DateTime latest = primary > backup ? primary : backup;
+                if (latest != default)
+                    candidates.Add((slot, latest));
+            }
+
+            (int Slot, ListPreview? Preview) selected = (1, null);
+            DateTime newest = default;
+            foreach (var candidate in candidates.OrderByDescending(pair => pair.Latest))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (candidate.Latest <= newest)
+                    break;
+
+                // A previous load may have rejected a structurally valid primary
+                // or selected its backup. Reuse that verdict only for the exact pair.
+                var cached = cards == null ? default : cards[candidate.Slot];
+                var preview = ReadListPreview(candidate.Slot, cached.Revision, itemIds);
+                DateTime modified;
+                if (preview.Revision.CanVerify && preview.Revision.Matches(cached.Revision))
+                {
+                    if (!cached.Readable || cached.CompletionSave)
+                        continue;
+                    modified = cached.Modified.ToUniversalTime();
+                }
+                else
+                {
+                    if (preview.Entry == null)
+                        continue;
+#if PAL3A
+                    if (preview.Entry.CompletionSave)
+                        continue;
+#endif
+                    modified = preview.Modified.ToUniversalTime();
+                }
+                if (modified > newest)
+                {
+                    selected = (candidate.Slot, preview);
+                    newest = modified;
+                }
+            }
+            return selected;
+        }
+
+        // Rotation and the editor must use the same progress as the load list.
+        // This reads save contents, so keep it on the worker.
+        internal DateTime AutoSaveProgressTime(int slot)
+        {
+            var preview = ReadListPreview(slot, null);
+            return preview.Entry == null ? default : preview.Modified.ToUniversalTime();
+        }
+
+        internal DateTime AutoSaveFileTime(int slot) =>
+            GetVisibleSlotPath(slot) is { } path ? Modified(path) : default;
+
+        private static DateTime Modified(string path)
+        {
+            try
+            {
+                var file = new FileInfo(path);
+                return file.Exists ? file.LastWriteTimeUtc : default;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return default;
             }
         }
 
@@ -146,7 +256,8 @@ namespace Pal3.Game.State
                     save.Formation.Count > 5 || !save.Actors.ContainsKey(save.Player)))
                     return new ListEntry { CompletionLabel = "通关继承记录", CompletionSave = true, Money = save.Money };
 
-                return ListEntry.FromSnapshot(save);
+                var card = ListEntry.FromSnapshot(save);
+                return save.CompletionSave || card.IsValidOrdinarySave() ? card : null;
             }
 #endif
             try
@@ -160,9 +271,7 @@ namespace Pal3.Game.State
                 var serializer = new JsonSerializer { MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
                 ListEntry entry = serializer.Deserialize<ListEntry>(reader);
                 if (entry == null || reader.Read() || !GameSaveSnapshot.SupportsVersion(entry.Version) ||
-                    entry.Game != GameSaveSnapshot.CurrentGame || entry.Money < 0 ||
-                    !SaveManager.IsResourceName(entry.City) || !SaveManager.IsResourceName(entry.Scene) ||
-                    entry.Formation.Count > 5 || !SaveScreenshot.IsValid(entry.Screenshot))
+                    entry.Game != GameSaveSnapshot.CurrentGame || !entry.IsValidOrdinarySave())
                     return null;
 
                 lock (SlotLock)

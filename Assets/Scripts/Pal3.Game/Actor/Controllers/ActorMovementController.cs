@@ -304,12 +304,25 @@ namespace Pal3.Game.Actor.Controllers
             return _activeColliders.Count > 0;
         }
 
-        private bool IsNearOrOnTopOfPlatform()
+        private bool IsNearOrOnTopOfPlatform() => TryGetLastEnteredStandingPlatform(out _);
+
+        private bool SupportsCurrentRider(ActiveStandingPlatformInfo info)
         {
-            foreach (ActiveStandingPlatformInfo info in _activeStandingPlatforms)
-                if (info.Platform != null && info.Platform.AllowsStandingAt(Transform.Position, _currentLayerIndex))
-                    return true;
-            return false;
+            var platform = info.Platform;
+            // A disabled deck can remain in the contact list until the next physics step.
+            if (platform == null || platform.GetCollider() == null)
+                return false;
+#if PAL3
+            // The lift commits its layer before LateUpdate carries the rider.
+            // Check the final foot position, including the last vertical delta.
+            if (platform.CarriesAcrossLayers && platform.LayerIndex != _currentLayerIndex && platform.DeckOverhang != null)
+            {
+                Vector3 carried = Transform.Position + (platform.Transform.Position - info.PlatformLastKnownPosition);
+                return platform.ShouldTransferRiderLayer(_actor.Id, carried) &&
+                    platform.AllowsStandingAt(carried, platform.LayerIndex);
+            }
+#endif
+            return platform.AllowsStandingAt(Transform.Position, _currentLayerIndex);
         }
 
         internal bool IsRidingPlatform(StandingPlatformController platform) =>
@@ -324,10 +337,8 @@ namespace Pal3.Game.Actor.Controllers
 
             foreach (ActiveStandingPlatformInfo info in _activeStandingPlatforms)
             {
-                if (info.Platform == null || !info.Platform.AllowsStandingAt(Transform.Position, _currentLayerIndex))
-                {
-                    continue; // In case the platform is destroyed
-                }
+                if (!SupportsCurrentRider(info))
+                    continue;
 
                 if (info.TimeWhenEntered > latestTime)
                 {
@@ -528,6 +539,16 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnLateUpdateGameEntity(float deltaTime)
         {
+#if PAL3
+            if (_actor?.Info.Type == ActorType.MainActor && _actionController is VertexAnimationActorActionController model)
+            {
+                string action = model.GetCurrentAction();
+                bool onFoot = CanRecoverOnFoot && _savingPointMovementOwner == null &&
+                    (model.IsCurrentActionIdleAction() || action == _actor.GetMovementAction(MovementMode.Walk) ||
+                        action == _actor.GetMovementAction(MovementMode.Run));
+                model.SetWalkingOffset(onFoot ? _tilemap.WalkingModelOffset(Transform.Position, _currentLayerIndex) : 0f);
+            }
+#endif
             if (_savingPointMovementOwner != null)
             {
                 // Native ground sampling already includes platform height.
@@ -552,8 +573,7 @@ namespace Pal3.Game.Actor.Controllers
             }
 #endif
             // To sync with the platform movement
-            if (IsNearOrOnTopOfPlatform() && TryGetLastEnteredStandingPlatform(
-                    out ActiveStandingPlatformInfo platformInfo))
+            if (TryGetLastEnteredStandingPlatform(out ActiveStandingPlatformInfo platformInfo))
             {
                 Vector3 currentPlatformPosition = platformInfo.Platform.Transform.Position;
 #if PAL3A
@@ -975,10 +995,12 @@ namespace Pal3.Game.Actor.Controllers
             // Ordinary carriers need contact movement. A native bridge
             // is part of the navigation surface, even for a platform hit.
 #if PAL3
-            bool contact = current.isPlatform || IsNearOrOnTopOfPlatform();
+            bool riding = TryGetLastEnteredStandingPlatform(out var rider);
+            bool contact = current.isPlatform || riding;
 #elif PAL3A
             bool riding = TryGetLastEnteredStandingPlatform(out var rider) && !rider.Platform.HasGroundHeightOverride;
             bool contact = riding || current.isPlatform && !TryGetNativeRoadDestination(current.point, layer, out _, out _);
+#endif
             // A bank-to-deck tap has no rider yet. On the way back the hit is ordinary ground.
             if (contact)
             {
@@ -989,12 +1011,17 @@ namespace Pal3.Game.Actor.Controllers
                     !_tilemap.HasDirectWalkingRoute(layer, Transform.Position, current.point))
                     append(Transform.Position, current.point, _tapWayPoints);
             }
-#endif
             if (current.isPlatform)
                 tappedPlatform?.Carrier?.AppendBoardingApproach(_tilemap, Transform.Position, _tapWayPoints);
             if (contact ||
                 !_tilemap.AppendStairRoute(layer, Transform.Position, current.point, _movementMaxYDifferential, _tapWayPoints))
+            {
+#if PAL3
+                if (!contact)
+                    Scene.SceneObjects.RotatingBridgeObject.AppendBankCrossing(layer, Transform.Position, current.point, _tapWayPoints);
+#endif
                 _tapWayPoints.Add(current.point);
+            }
 #if PAL3A
             _tapReplansLeft = contact ? 0 : MaxSurfaceReplans;
 #endif
@@ -1607,12 +1634,9 @@ namespace Pal3.Game.Actor.Controllers
 #if PAL3A
                     if (platformInfo.Platform.HasGroundHeightOverride)
                         continue; // The actual native owner was resolved above.
-                    if (!platformInfo.Platform.CanStepOnDeck(currentPosition, newPosition, _currentLayerIndex))
-                        continue;
-#elif PAL3
-                    if (!platformInfo.Platform.AllowsStandingAt(newPosition, _currentLayerIndex))
-                        continue;
 #endif
+                    if (!platformInfo.Platform.CanStepOnDeck(currentPosition, newPosition, _currentLayerIndex, _tilemap))
+                        continue;
                     float targetYPosition = platformInfo.Platform.GetPlatformHeight(Transform.Position);
 
                     if ((platformInfo.Platform.StandablePositionPredicate != null ||
@@ -1741,6 +1765,10 @@ namespace Pal3.Game.Actor.Controllers
                 position == new Vector3(SpawnPosition.x, oldHeight, SpawnPosition.z))
                 return SpawnPosition;
 
+#if PAL3
+            if (_actor.Info.Type == ActorType.MainActor)
+                return _tilemap.RestoreTowerWallPosition(position, _currentLayerIndex);
+#endif
             return RestoreMonsterPosition(position);
         }
 

@@ -200,10 +200,7 @@ namespace Pal3.Game.Camera
         private Quaternion? _initRotationOnSceneLoad = null;
         private int? _initTransformOptionOnSceneLoad = null;
 
-        private const int CAMERA_LAST_KNOWN_STATE_LIST_MAX_LENGTH = 1;
-        private readonly List<(ScnSceneInfo sceneInfo,
-            Quaternion cameraRotation,
-            int transformOption)> _cameraLastKnownState = new();
+        private (ScnSceneInfo Scene, Quaternion Rotation, int TransformOption)? _lastOutdoorCamera;
 
         private sealed class ScriptCameraMotionWaiter : IScriptRunnerWaiter
         {
@@ -856,6 +853,16 @@ namespace Pal3.Game.Camera
         public int GetCurrentAppliedDefaultTransformOption()
         {
             return _currentAppliedDefaultTransformOption;
+        }
+
+        // Scene overlays belong under the fade curtain and the dialogue UI.
+        internal RectTransform SceneOverlay => (RectTransform)_curtainImage.transform.parent;
+
+        internal bool TryProjectToScreen(Vector3 position, out Vector2 point)
+        {
+            Vector3 screen = _camera.WorldToScreenPoint(position);
+            point = screen;
+            return _camera.isActiveAndEnabled && screen.z >= _camera.nearClipPlane && screen.z <= _camera.farClipPlane;
         }
 
         internal Ray GetScreenPointRay(Vector2 point)
@@ -1520,15 +1527,8 @@ namespace Pal3.Game.Camera
             // Remember the current scene's camera position and rotation
             if (_cameraFollowPlayer && currentScene.GetSceneInfo().SceneType != SceneType.InDoor)
             {
-                _cameraLastKnownState.Add((
-                    currentScene.GetSceneInfo(),
-                    _cameraTransform.Rotation,
-                    _currentAppliedDefaultTransformOption));
-
-                if (_cameraLastKnownState.Count > CAMERA_LAST_KNOWN_STATE_LIST_MAX_LENGTH)
-                {
-                    _cameraLastKnownState.RemoveAt(0);
-                }
+                _lastOutdoorCamera = (currentScene.GetSceneInfo(), _cameraTransform.Rotation,
+                    _currentAppliedDefaultTransformOption);
             }
         }
 
@@ -1560,20 +1560,25 @@ namespace Pal3.Game.Camera
             Quaternion? initRotation = _initRotationOnSceneLoad;
             int? initTransformOption = _initTransformOptionOnSceneLoad;
 
-            // Use the last known camera rotation based on last known state found in record.
-            if (_cameraFollowPlayer && notification.NewSceneInfo.SceneType != SceneType.InDoor)
+            // A scripted or restored pose takes priority over the last outdoor view.
+            if (!initRotation.HasValue && !initTransformOption.HasValue && _cameraFollowPlayer &&
+                notification.NewSceneInfo.SceneType != SceneType.InDoor &&
+                _lastOutdoorCamera is { } previous && previous.Scene.ModelEquals(notification.NewSceneInfo))
             {
-                if (_cameraLastKnownState.Count > 0 && _cameraLastKnownState.Any(_ =>
-                        _.sceneInfo.ModelEquals(notification.NewSceneInfo)))
-                {
-                    (ScnSceneInfo _, Quaternion cameraRotation, int transformOption) =
-                        _cameraLastKnownState.Last(_ => _.sceneInfo.ModelEquals(notification.NewSceneInfo));
-
-                    initRotation = cameraRotation;
-                    initTransformOption = transformOption;
-                }
+                initRotation = previous.Rotation;
+                initTransformOption = previous.TransformOption;
             }
 
+#if PAL3A
+            // Script 1003 places the party at (173,83) under the outer shell.
+            // Face into the niche on entry, including returns with a cached rear view.
+            if (notification.PreviousSceneInfo?.Is("m07", "2") == true && notification.NewSceneInfo.Is("m07", "3") &&
+                !_initRotationOnSceneLoad.HasValue && !_initTransformOptionOnSceneLoad.HasValue)
+            {
+                initRotation = Quaternion.AngleAxis(180f, Vector3.up) * DefaultCameraRotations[0];
+                initTransformOption = 0;
+            }
+#endif
             ApplySceneSettings(notification.NewSceneInfo, initTransformOption, initRotation);
 
             // Reset
@@ -1648,7 +1653,7 @@ namespace Pal3.Game.Camera
             _currentAppliedDefaultTransformOption = 0;
             _initTransformOptionOnSceneLoad = null;
             _initRotationOnSceneLoad = null;
-            _cameraLastKnownState.Clear();
+            _lastOutdoorCamera = null;
             _cameraFollowPlayer = true;
         }
 

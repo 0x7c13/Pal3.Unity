@@ -1,0 +1,162 @@
+{
+  "base-bamboo": {
+    "hash": "39b7f86a933fe16ee285f47d91321fd2ccd96b887bd5cc18fe7863bbe11a4bd0",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "竹林重制",
+    "description": "细化竹节与垂叶，丰富竹林的疏密层次。",
+    "entries": [
+      {
+        "target": "scene:/current/bamboo",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-borders": {
+    "hash": "66cd66586a1fab93de595719978af887dde6db4a32e0905c3fc0af177ec21c2d",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "墙角植被",
+    "description": "沿墙脚和地形边缘点缀草丛与藤蔓。",
+    "entries": [
+      {
+        "target": "scene:/current/borders",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-cliffs": {
+    "hash": "24faccc5c752e6f2ad3920d333fb8509f4eac58dfc3679bdb55ab4550ca182f1",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "山崖与建筑轮廓",
+    "description": "柔化岩壁、屋檐和台阶的生硬转角。",
+    "entries": [
+      {
+        "target": "scene:/current/geometry",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-flowers": {
+    "hash": "607180c53cf5d1d63516ffe0590482ea3060b2e1b24156205eea85faf5e5ab8f",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "山野繁花",
+    "description": "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。",
+    "entries": [
+      {
+        "target": "scene:/current/flowers",
+        "mode": "replace"
+      },
+      {
+        "target": "scene:/current/herbs",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-landform": {
+    "hash": "c25db3ddd770e92a79ad9e2a81f369f347a45a6d219146fd38d11c5479e3ed94",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "山川重塑",
+    "description": "按场景加载细分的山岩、坡地和河岸，保留行走与交互区域。",
+    "entries": [
+      {
+        "target": "scene:/current/landform",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-litter": {
+    "hash": "23c858d3431739ac16acaaa3ab834030e0da56f2b143e4db5657e100ecd8217d",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "林间落叶",
+    "description": "在林地散布落叶、枯枝与松针。",
+    "entries": [
+      {
+        "target": "scene:/current/litter",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-meadow": {
+    "hash": "ae7e4eb08a41af5bf925eb545b3ea9419f79b2891f068537eafe930eec1ffc62",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "风动草地",
+    "description": "让高低错落的野草随风轻摆。",
+    "entries": [
+      {
+        "target": "scene:/current/grass",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-stones": {
+    "hash": "db7a727fb700d7200e9a4a2066c70d805292d623e7afe9ee1cf7ff615c7f05dd",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "山野碎石",
+    "description": "依地形散布大小不一的石块与卵石。",
+    "entries": [
+      {
+        "target": "scene:/current/stones",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-surfaceart": {
+    "hash": "d937782269960f8e1912a341d174a5637a84d86d351c530fee0e6d861c8cd271",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "材质光影",
+    "description": "为地表、建筑、竹木和枝叶增加有层次的纹理与受光变化。",
+    "entries": [
+      {
+        "target": "scene:/current/surfaceart",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-terrain": {
+    "hash": "2ece66fbd05155146d35e3bde3dfed6d58dfa6160f8f83954aef33806ba7ec70",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "地表与建筑材质",
+    "description": "细化地表过渡、瓦片、砖墙和木纹。",
+    "entries": [
+      {
+        "target": "scene:/current/textures",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-trees": {
+    "hash": "c46d060aba614bc4b199d6b29fafd046aacb1ce8886428f467b9c3a4262c3ea6",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "树木重制",
+    "description": "重塑树干与枝叶，保留原有树形和色调。",
+    "entries": [
+      {
+        "target": "scene:/current/trees",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-understory": {
+    "hash": "2e3c34db1060c9f4bbe781eb4c3ea75ab0f5274dfe23f59a98e93fa282812e65",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "林下草木",
+    "description": "为林下增添灌木、蕨类和蘑菇。",
+    "entries": [
+      {
+        "target": "scene:/current/understory",
+        "mode": "replace"
+      }
+    ]
+  }
+}

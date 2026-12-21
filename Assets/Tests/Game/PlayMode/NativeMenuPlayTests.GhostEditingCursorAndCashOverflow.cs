@@ -220,6 +220,9 @@ namespace Pal3.Game.Tests
                 try
                 {
                     yield return ReadyTitleGhost(round);
+                    bool touchLayout = mode.StartsWith("touch");
+                    if (touchLayout)
+                        round.ApplyTouchLayout(Screen.safeArea.size);
                     FinishTitleGhostFixture(round, true);
                     yield return TitleGhostFrame(round, GhostHuntResultFlow.VictoryCameraSeconds);
                     Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.AwaitConfirmation));
@@ -231,6 +234,8 @@ namespace Pal3.Game.Tests
 
                     Button forfeit = (Button)Field(round, "_forfeit");
                     Assert.That(forfeit.gameObject.activeInHierarchy && forfeit.interactable, Is.True);
+                    Assert.That(forfeit.GetComponentInChildren<TMPro.TextMeshProUGUI>().text,
+                        Is.EqualTo(touchLayout ? "放弃本次现金" : "放弃本次现金 · Y"));
 
                     // Restore live MiniGameDriver so real Unity EventSystem (-1000) -> MiniGameDriver (0) order runs.
                     screen.Canvas.GetComponent<MiniGameDriver>().enabled = true;

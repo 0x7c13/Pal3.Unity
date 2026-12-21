@@ -22,7 +22,7 @@ namespace Pal3.Game.MiniGames
         private int _pressedFrame = int.MinValue;
         private bool _disposed;
 
-        internal FlySwatterState State { get; } = new();
+        internal FlySwatterState State { get; private set; } = new();
 
         internal FlySwatterPresentation(MiniGameScreen screen)
         {
@@ -97,6 +97,14 @@ namespace Pal3.Game.MiniGames
             // immediately deduct it from newly admitted visual feedback.
             if (_pressedFrame != _screen.InputFrame)
                 State.Advance(deltaTime);
+            Render();
+        }
+
+        internal void Restart()
+        {
+            State = new FlySwatterState();
+            _pressedFrame = int.MinValue;
+            _image.transform.SetAsLastSibling();
             Render();
         }
 

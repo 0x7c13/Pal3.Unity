@@ -23,6 +23,8 @@ REPO = Path(__file__).resolve().parents[2]
 DEFAULT_CACHE = REPO.parent / "workspace" / "Deployment" / "auto-ios"
 HELPER = Path("Assets/Editor/Pal3LocalIosDeploy.cs")
 VARIANTS = ("PAL3", "PAL3A")
+PROJECT_FOLDERS = ("Assets", "Packages", "ProjectSettings", "Mods")
+GENERATED_PACKS = Path("Assets/Resources/Pal3Packs")
 
 
 class DeployError(RuntimeError):
@@ -70,10 +72,12 @@ def settings(repo):
 def source_manifest(repo):
     """Include local shader/assets as well as uncommitted code; exclude original game data."""
     result = {}
-    for folder in ("Assets", "Packages", "ProjectSettings"):
+    for folder in PROJECT_FOLDERS:
         for path in sorted((repo / folder).rglob("*")):
             rel = path.relative_to(repo)
             if ".DS_Store" in rel.parts or "StreamingAssets" in rel.parts:
+                continue
+            if rel == GENERATED_PACKS or GENERATED_PACKS in rel.parents or rel == GENERATED_PACKS.with_suffix(".meta"):
                 continue
             if path.is_symlink():
                 raise DeployError("构建输入包含符号链接，请先改为本地文件：" + str(path))
@@ -261,9 +265,11 @@ def sync_project(repo, cache, runner, expected):
     ensure_project_idle(project)
     if (repo / HELPER).exists():
         raise DeployError("主工程与工具的临时构建脚本重名：" + str(HELPER))
-    for folder in ("Assets", "Packages", "ProjectSettings"):
+    for folder in PROJECT_FOLDERS:
+        # Hide generated Resources on the sender only, so --delete also clears stale cached variants.
+        generated = ["--filter=H /Resources/Pal3Packs", "--filter=H /Resources/Pal3Packs.meta"] if folder == "Assets" else []
         runner.run("sync-" + folder, ["rsync", "-a", "--checksum", "--delete", "--exclude=.DS_Store",
-                                     "--exclude=/StreamingAssets", str(repo / folder) + "/",
+                                     "--exclude=/StreamingAssets", *generated, str(repo / folder) + "/",
                                      str(project / folder) + "/"])
     verify_source(repo, expected)
     if source_manifest(project) != expected:
@@ -348,7 +354,11 @@ def build_apps(repo, cache, runner, unity, team, variants, device):
             env = dict(os.environ, PAL3_IOS_VARIANT=variant, PAL3_IOS_BUNDLE_ID=bundle,
                        PAL3_IOS_VERSION=version, PAL3_IOS_BUILD_NUMBER=build, PAL3_IOS_TEAM=team,
                        PAL3_IOS_XCODE_OUTPUT=str(output))
+            receipt = project / "build/Pal3Packs" / (variant + ".json")
+            receipt.unlink(missing_ok=True)
             unity_run(runner, unity, project, variant + "-export", "Pal3.LocalDeployment.IosExport.Export", env, ios=True)
+            if not receipt.is_file() or digest(receipt) != expected.get(f"Mods/{variant}/index.json"):
+                raise DeployError(f"{variant} 导出缺少有效的内置插件校验结果。")
             runner.run(variant + "-xcode", ["xcrun", "xcodebuild", "-project", output / "Unity-iPhone.xcodeproj",
                        "-scheme", "Unity-iPhone", "-configuration", "Release", "-destination", "generic/platform=iOS",
                        "-derivedDataPath", cache / "DerivedData" / variant, "-jobs", "6",

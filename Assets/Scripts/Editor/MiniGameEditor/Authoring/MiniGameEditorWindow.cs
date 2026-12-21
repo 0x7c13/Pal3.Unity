@@ -284,8 +284,10 @@ namespace Pal3.MiniGameEditor
                     }
                     else
                         GUI.Label(viewport, "选择资源目录与小游戏，然后点击运行。\n无需打开 Game.unity 或进入 Play Mode。", new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter });
+#if PAL3A
+                    EditorGUILayout.HelpBox("WASD / 方向键移动，空格确认，Esc 返回，Tab 开始，I 切换商店，Q/E 切换物品，F 购买，R 转向，Delete 拆除。手柄左摇杆移动，右摇杆瞄准，Start 切换商店。失焦自动暂停。", MessageType.None);
+#elif PAL3
                     EditorGUILayout.HelpBox("点击画面操作触屏按钮；WASD / 方向键移动，空格确认，Esc 返回，Tab 切换，Q/E 或 1/2 选项，F 购买，R 转向。手柄：左摇杆移动，右摇杆瞄准，A/B/X/Y 与肩键。失焦自动暂停。", MessageType.None);
-#if PAL3
                     if (_kind == MiniGameKind.Sailing)
                         EditorGUILayout.HelpBox("行船复用正式航行物理与地图。宝箱、接战、停靠作为独立事件显示；接战后确认按模拟胜利继续，完整剧情和战斗在正式入口验收。", MessageType.Info);
 #endif

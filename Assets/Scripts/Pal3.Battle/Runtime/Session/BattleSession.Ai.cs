@@ -221,6 +221,9 @@ namespace Pal3.Battle
             !IsPal3ATransformed(actor.Initial.InstanceId) ||
             !_aiLastCommands.TryGetValue(NativeActorIndex(actor), out BattleAiCommand command) || command.Kind != 0x10f;
 
+        public bool CanRepeatInCurrentForm(string actorId) =>
+            actorId != null && _byId.TryGetValue(actorId, out Actor actor) && CanRepeatInCurrentForm(actor);
+
         public bool CanRequestAiRepeat(string actorId) =>
             Definitions != null && actorId != null && WaitingActor == actorId && _byId.TryGetValue(actorId, out Actor actor) &&
             Status == BattleSessionStatus.Running && !_resolvingOutcome && ActiveFormationController == null &&

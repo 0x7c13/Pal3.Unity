@@ -281,9 +281,25 @@ namespace Pal3.Game.MiniGames
             _encampFireMaterial.mainTexture = texture;
 
             ComputeEncampCamera(out Vector3 eye, out Vector3 forward, out Vector3 up);
-            _preview.SetHorizontalCameraOrientation(eye, forward, up, 50);
+            // Preserve the 4:3 framing. On wide displays give the extra space to the
+            // fire and the party, keeping the unfinished left edge of the camp out of view.
+            Vector2Int pixels = _resolutionSource.ViewportPixels;
+            float aspect = pixels.x / (float)pixels.y;
+            float vertical = Camera.HorizontalToVerticalFieldOfView(50, 4f / 3);
+            float horizontal = Mathf.Clamp(Camera.VerticalToHorizontalFieldOfView(vertical, aspect), 50, 70);
+            float pan = (horizontal - 50) * .5f;
+            _preview.SetHorizontalCameraOrientation(eye, Quaternion.AngleAxis(pan, up) * forward, up, horizontal);
             _preview.SetClipPlanes(50f.ToUnityDistance(), 6000f.ToUnityDistance());
-            _image.texture = _preview.RenderIsolated(800, 600, Color.black);
+            _image.texture = _preview.RenderIsolated(pixels.x, pixels.y, Color.black);
+
+            // The board is fitted to the safe area, but the scene extends behind the insets.
+            RectTransform root = _resolutionSource.Root;
+            float scale = root.localScale.x;
+            if (!_resolutionSource.IsManual && scale > 0)
+            {
+                var canvas = (RectTransform)_resolutionSource.Canvas.transform;
+                ResizeView(canvas.rect.size / scale, -root.anchoredPosition / scale);
+            }
         }
 
         internal static void ComputeEncampCamera(out Vector3 eye, out Vector3 forward, out Vector3 up)

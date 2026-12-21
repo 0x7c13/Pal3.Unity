@@ -62,6 +62,9 @@ namespace Pal3.Game.Tests
             yield return EditorTask(listing);
             Assert.That(listing.Result.Where(slot => slot is 0 or 99), Is.EqualTo(new[] { 0, 99 }));
 
+            // Fill the other slots so the next publication replaces the selected save.
+            foreach (int slot in SaveSlotStore.AutoSaveSlots.Skip(1))
+                File.Copy(store.GetSlotPath(0), store.GetSlotPath(slot));
             var previous = saves.GetSlotCardData(0).Revision;
             Pal3.Instance.Execute(new InventoryAddMoneyCommand(3));
             Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
