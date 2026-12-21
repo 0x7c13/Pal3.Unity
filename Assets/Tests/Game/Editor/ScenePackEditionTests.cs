@@ -7,7 +7,9 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.IO;
+    using System.IO.Compression;
     using System.Linq;
+    using Newtonsoft.Json;
     using NUnit.Framework;
     using Scene.Details;
     using UnityEditor;
@@ -32,6 +34,53 @@ namespace Pal3.Game.Tests
             }
             Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidatePackedAssets(
                 files.Append("Assets/Resources/Pal3Packs/stale.bytes"), bundle));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BuildValidatesDeferredScenePages(bool corrupt)
+        {
+            byte[] page = { 1, 2, 3 };
+            var manifest = new
+            {
+                formatVersion = 1,
+                id = "deferred",
+                version = "1.0.0",
+                games = new[] { Constants.GameConstants.AppName },
+                entries = new[] { new { target = "scene:/current/trees", mode = "disable" } },
+                load = new
+                {
+                    scene = new[] { "page" }
+                },
+                sha256 = new
+                {
+                    page = ScenePack.Digest(page)
+                }
+            };
+            using var buffer = new MemoryStream();
+            using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                using (var writer = new StreamWriter(zip.CreateEntry("manifest.json").Open()))
+                {
+                    writer.Write(JsonConvert.SerializeObject(manifest));
+                }
+                if (corrupt)
+                {
+                    page[0]++;
+                }
+                using var output = zip.CreateEntry("page").Open();
+                output.Write(page, 0, page.Length);
+            }
+            var bytes = buffer.ToArray();
+            Assert.IsTrue(ScenePack.Parse(bytes, preview: false).HasSceneFiles);
+            if (corrupt)
+            {
+                Assert.Throws<InvalidDataException>(() => ScenePack.ReadForBuild(bytes));
+            }
+            else
+            {
+                Assert.IsTrue(ScenePack.ReadForBuild(bytes).HasSceneFiles);
+            }
         }
 
         [Test]

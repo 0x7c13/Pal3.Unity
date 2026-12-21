@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.Details
     using System;
     using System.Collections.Generic;
     using System.IO;
+    using System.IO.Compression;
     using System.Linq;
     using Constants;
     using UnityEditor;
@@ -68,7 +69,11 @@ namespace Pal3.Game.Scene.Details
             }
             var included = report.packedAssets.SelectMany(group => group.contents)
                 .Select(item => item.sourceAssetPath);
-            byte[] index = File.ReadAllBytes(Path.Combine(Library, "index.json"));
+            byte[] index = File.ReadAllBytes(Path.Combine(Embedded, Game + ".json"));
+            if (!index.SequenceEqual(File.ReadAllBytes(Path.Combine(Library, "index.json"))))
+            {
+                throw new BuildFailedException("构建期间内置插件清单发生变化，请重新构建 " + Game);
+            }
             var bundle = ReadIndex(index);
             ValidatePackedAssets(included, bundle);
             // A postprocessor exception can be logged without failing the Unity process.
@@ -195,7 +200,7 @@ namespace Pal3.Game.Scene.Details
                 checksums.Add(bundle.Hash(id) + "  " + name);
                 byte[] bytes = ScenePack.ReadFile(Path.Combine(library, name));
                 bundle.Verify(id, bytes);
-                var pack = ScenePack.Parse(bytes, preview: false);
+                var pack = ScenePack.ReadForBuild(bytes);
                 var info = bundle.Inspect(id);
                 if (pack.Target.Id != id || pack.Rules.edition != Game || !info.Supported || info.Universal ||
                     pack.Version != info.Version || pack.Rules.title != info.Title || pack.Rules.description != info.Description)
@@ -224,6 +229,27 @@ namespace Pal3.Game.Scene.Details
                     throw new BuildFailedException("内置插件依赖缺失或循环 " + string.Join(", ", dependencies.Keys.Except(ready)));
                 }
             }
+        }
+    }
+
+    internal sealed partial class ScenePack
+    {
+        // Players load scene pages on demand. Validate those pages before shipping too.
+        internal static ScenePack ReadForBuild(byte[] bytes)
+        {
+            using var stream = new MemoryStream(bytes, false);
+            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+            var pack = ReadArchive(archive, Catalog);
+            foreach (var page in pack._sceneFiles)
+            {
+                var entry = archive.GetEntry(page.Key);
+                using var input = entry.Open();
+                if (Digest(ReadExact(input, (int)entry.Length)) != page.Value)
+                {
+                    throw new InvalidDataException($"内置插件 {pack.Target.Id} 场景资源摘要不符 {page.Key}");
+                }
+            }
+            return pack;
         }
     }
 }
