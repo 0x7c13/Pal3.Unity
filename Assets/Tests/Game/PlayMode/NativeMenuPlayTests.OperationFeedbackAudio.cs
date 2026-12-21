@@ -367,7 +367,9 @@ namespace Pal3.Game.Tests
                 sounds.ExpectOnce("wa001");
                 Assert.That(inventory.GetTotalMoney(), Is.Zero);
                 Assert.That(View().Title, Is.EqualTo("当铺升至 D 级"));
-                yield return Activate(ButtonFor("继续"), "touch");
+                Assert.That(View().Content.GetComponentsInChildren<UnityEngine.UI.Button>().Single(),
+                    Is.SameAs(ButtonFor("返回当铺")));
+                yield return Activate(ButtonFor("返回当铺"), "touch");
                 sounds.ExpectOnce("wa001");
                 yield return Activate(ButtonFor("投资"), "touch");
                 sounds.ExpectOnce("wa003");
@@ -1133,6 +1135,8 @@ namespace Pal3.Game.Tests
                 // Committed pawnshop purchase dispatches exactly one wa001 and no wa006.
                 yield return Activate(ButtonFor("收购死当物"), "touch");
                 sounds.ExpectOnce("wa001");
+                Assert.That(View().Content.GetComponentsInChildren<UnityEngine.UI.Button>()
+                    .Any(button => button.name.StartsWith("数量 ") || button.name is "增加 1" or "减少 1" or "最大 1"), Is.False);
                 yield return Activate(ButtonFor(buyItem1.Name), "touch");
                 Assert.That(sounds.Commands, Is.Empty);
                 yield return Activate(ButtonFor("确认购买"), "touch");

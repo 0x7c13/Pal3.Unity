@@ -1166,7 +1166,14 @@ namespace Pal3.Game.Tests
             yield return Activate(maximum, "pad");
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.Not.Null,
                 "Disabling the selected boundary button must restore gamepad focus");
-            yield return Activate(ButtonFor("确认投资 100000 文"), "pad");
+            Assert.That(OfferingText("Invest guide"), Does.Contain($"还差 {25000:N0} 文"));
+            Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "升至 D 级").interactable, Is.False);
+            Button invest = ButtonFor($"确认投资 {100000:N0} 文");
+            Assert.That(invest.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo(invest.name));
+            Assert.That(OfferingText("Invest cash"), Is.EqualTo($"{100000:N0}"));
+            Assert.That(OfferingText("Invest existing"), Is.EqualTo("0"));
+            Assert.That(OfferingText("Investment preview"), Does.Contain("投资后余钱 0 文"));
+            yield return Activate(invest, "pad");
             Assert.That(confirmed, Is.EqualTo(100000));
             menu.HideMenu();
         }

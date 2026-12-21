@@ -639,6 +639,17 @@ namespace Pal3.Game.Dev
             summaryText.overflowMode = TextOverflowModes.Ellipsis;
 
 #if PAL3
+            if (model.Page == NativeMenuPage.Pawnshop && model.Purchase && maximum == 1)
+            {
+                _nativeView.Text("Pawnshop stock limit", "此物仅有一件",
+                    new Rect(panel.x + 12, panel.y + 40, 108, 28), 16, NativeLight).alignment = TextAlignmentOptions.MidlineLeft;
+                var balance = _nativeView.Text("Pawnshop balance", $"购后余钱 {model.Money - selected.UnitPrice:N0} 文",
+                    new Rect(panel.x + 120, panel.y + 40, panel.width - 132, 28), 15, NativeAccentCyan);
+                ConfigureTradeCellLabel(balance, TextAlignmentOptions.MidlineRight, 15, 12, TextOverflowModes.Truncate);
+                return NativeArtLabelButton("确认购买", new Rect(panel.x + 12, panel.y + 84, 146, 32),
+                    () => model.CommitSingle(selected.ItemId, 1), NativeRawBtnPrefix, NativeInk, 16);
+            }
+
             if (showCartHint)
             {
                 _nativeView.Text("Cart hint", $"待购 {model.CartItemCount} 件",
