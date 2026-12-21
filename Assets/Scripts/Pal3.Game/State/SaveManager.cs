@@ -6,6 +6,7 @@
 namespace Pal3.Game.State
 {
     using System;
+    using System.Linq;
     using Audio;
     using Camera;
     using Command;
@@ -37,7 +38,7 @@ namespace Pal3.Game.State
         public const int AutoSaveSlotIndex = 0;
         public bool IsAutoSaveEnabled { get; set; } = false;
 
-        private const float AUTO_SAVE_MIN_DURATION = 120f; // 2 minutes
+        internal const int AutoSaveIntervalMinutes = 5;
 
         private readonly SceneManager _sceneManager;
         private readonly Data.GameResourceProvider _resources;
@@ -59,7 +60,7 @@ namespace Pal3.Game.State
         private readonly AudioManager _audioManager;
         private readonly PostProcessManager _postProcessManager;
 
-        private double _lastAutoSaveTime = -AUTO_SAVE_MIN_DURATION;
+        private double _lastAutoSaveTime;
 
         public SaveManager(SceneManager sceneManager,
             Data.GameResourceProvider resources,
@@ -84,6 +85,9 @@ namespace Pal3.Game.State
             _resources = Requires.IsNotNull(resources, nameof(resources));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _slots = new SaveSlotStore(System.IO.Path.Combine(UnityEngine.Application.persistentDataPath, "Saves"));
+            // Relaunching the game should not exhaust the history with near-identical saves.
+            var elapsed = DateTime.UtcNow - SaveSlotStore.AutoSaveSlots.Max(_slots.AutoSaveFileTime);
+            _lastAutoSaveTime = GameTimeProvider.Instance.RealTimeSinceStartup - Math.Max(0, elapsed.TotalSeconds);
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
             _teamManager = Requires.IsNotNull(teamManager, nameof(teamManager));
             _inventoryManager = Requires.IsNotNull(inventoryManager, nameof(inventoryManager));
@@ -124,7 +128,7 @@ namespace Pal3.Game.State
                 _scriptManager.GetNumberOfRunningScripts() == 0 &&
                 _playerActorManager.IsPlayerInputEnabled() &&
                 _playerActorManager.IsPlayerActorControlEnabled() &&
-                GameTimeProvider.Instance.RealTimeSinceStartup - _lastAutoSaveTime > AUTO_SAVE_MIN_DURATION)
+                GameTimeProvider.Instance.RealTimeSinceStartup - _lastAutoSaveTime >= AutoSaveIntervalMinutes * 60)
             {
                 TryAutoSave();
             }

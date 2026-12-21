@@ -539,6 +539,16 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnLateUpdateGameEntity(float deltaTime)
         {
+#if PAL3
+            if (_actor?.Info.Type == ActorType.MainActor && _actionController is VertexAnimationActorActionController model)
+            {
+                string action = model.GetCurrentAction();
+                bool onFoot = CanRecoverOnFoot && _savingPointMovementOwner == null &&
+                    (model.IsCurrentActionIdleAction() || action == _actor.GetMovementAction(MovementMode.Walk) ||
+                        action == _actor.GetMovementAction(MovementMode.Run));
+                model.SetWalkingOffset(onFoot ? _tilemap.WalkingModelOffset(Transform.Position, _currentLayerIndex) : 0f);
+            }
+#endif
             if (_savingPointMovementOwner != null)
             {
                 // Native ground sampling already includes platform height.

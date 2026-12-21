@@ -32,6 +32,64 @@ namespace Pal3.Game.Tests
             TapCarrierBothWays("m17", "7", 19, new Vector2Int(108, 138));
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeLeizhouWalkingModelInterpolatesWithoutChangingNavigationHeight()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q09", "ca");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            foreach (var start in new[] { new Vector2Int(50, 66), new Vector2Int(57, 96) })
+            {
+                var mode = start.x == 50 ? MovementMode.Run : MovementMode.Walk;
+                player.GetComponent<ActorActionController>().PerformAction(scene.GetActor(0).GetMovementAction(mode));
+                yield return null;
+                var root = (Transform)player.Transform.NativeObject;
+                var mesh = root.GetComponentInChildren<MeshRenderer>().transform;
+                var shadow = root.Find("Shadow");
+                player.Transform.Position = map.GetWorldPosition(start, 0);
+                var goal = map.GetWorldPosition(start + Vector2Int.up * 10, 0);
+                float previous = player.Transform.Position.y;
+                for (int step = 0; step < 48; step++)
+                {
+                    movement.MoveTowards(goal, mode, false, .125f, Mathf.PI);
+                    Call(movement, "OnLateUpdateGameEntity", 1f / 60f);
+                    var position = player.Transform.Position;
+                    Assert.That(position.y, Is.EqualTo(map.GetWorldPosition(map.GetTilePosition(position, 0), 0).y).Within(.001f));
+                    Assert.That(Mathf.Abs(mesh.position.y - previous), Is.LessThan(.1f));
+                    if (shadow != null)
+                        Assert.That(shadow.position.y - mesh.position.y, Is.EqualTo(.07f).Within(.001f));
+                    previous = mesh.position.y;
+                }
+                Assert.That(previous, Is.EqualTo(goal.y).Within(.01f));
+            }
+
+            // The two neighbouring tiles below this step straddle the height cutoff.
+            var from = map.GetWorldPosition(new Vector2Int(53, 64), 0) + new Vector3(-.2375f, 0, -.288f);
+            var to = map.GetWorldPosition(new Vector2Int(54, 64), 0) + new Vector3(.2375f, 0, -.288f);
+            float before = from.y + map.WalkingModelOffset(from, 0);
+            float after = to.y + map.WalkingModelOffset(to, 0);
+            Assert.That(Mathf.Abs(after - before), Is.LessThan(.1f), "Walking across the slope edge");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeLinfengChairsBlockTheBackrestButLeaveTheAisleOpen()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q09", "cn11");
+            var map = scene.GetTilemap();
+            foreach (var (id, row, direction) in new[] { (3, 24, -1), (4, 9, 1) })
+            {
+                var from = map.GetWorldPosition(new Vector2Int(11, row), 0);
+                var back = map.GetWorldPosition(new Vector2Int(11, row + direction), 0);
+                Assert.That(map.TryResolvePlayerStep(0, from, back, out _), Is.False, $"chair {id}");
+                Assert.That(map.TryResolvePlayerStep(0, back, from, out _), Is.True, "An old save can walk out.");
+                var aisle = map.GetWorldPosition(new Vector2Int(16, row), 0);
+                Assert.That(map.TryResolvePlayerStep(0, aisle, aisle + back - from, out _), Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeCarrierTapPassesTheNearRaftAndBoardsTheSelectedOne() =>
             TapCarrierBothWays("m17", "7", 18, new Vector2Int(123, 138));
 
@@ -604,6 +662,48 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark");
                 Assert.That(Vector3.Distance(deck.Transform.Position, stop), Is.LessThan(.1f));
             }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeYangmingEmptyCarrierFollowsItsOwnBendsAndCanReverse()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m07", "2");
+            var source = scene.GetSceneObject(9);
+            var other = (MovableCarrierObject)scene.GetSceneObject(10);
+            var deck = other.GetGameEntity().Transform;
+            var start = deck.Position;
+            var path = other.ObjectInfo.Path.GameBoxWaypoints;
+            var corner = path[1].ToUnityPosition();
+            var ctx = new InteractionContext
+            {
+                CurrentScene = scene,
+                InitObjectId = 9,
+                PlayerActorGameEntity = scene.GetActorGameEntity(0),
+            };
+            void Trigger()
+            {
+                var trip = source.InteractAsync(ctx);
+                Assert.That(trip.MoveNext(), Is.True);
+                (trip as System.IDisposable)?.Dispose();
+            }
+
+            Trigger();
+            Assert.That(deck.Position, Is.EqualTo(start));
+            Assert.That(other.CanBoard(), Is.False);
+            other.TickEmptyTrip(1f);
+            Assert.That(deck.Position.z, Is.EqualTo(corner.z).Within(.02f));
+            Assert.That(Vector3.Distance(deck.Position, corner), Is.InRange(3f, 3.2f));
+            var midway = deck.Position;
+            Trigger();
+            Assert.That(deck.Position, Is.EqualTo(midway));
+            other.TickEmptyTrip(2f);
+            Assert.That(deck.Position, Is.EqualTo(start));
+            Assert.That(other.CanBoard(), Is.True);
+            Trigger();
+            other.TickEmptyTrip(.2f);
+            var reloaded = ObjectMovementLoad("m07", "2").GetSceneObject(10);
+            ObjectMovementAssertPosition(reloaded, path[3].ToUnityPosition());
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]

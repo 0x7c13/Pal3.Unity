@@ -374,7 +374,7 @@ namespace Pal3.Game.Dev
 
         private (string Label, SaveSlotStore.SlotRevision Revision, bool Readable) GetSlotLabel(int slot)
         {
-            string label = slot == SaveManager.AutoSaveSlotIndex ? "自动存档" : $"存档位 {slot}";
+            string label = SaveSlotStore.IsAutoSaveSlot(slot) ? "自动存档" : $"存档位 {slot}";
             var (revision, preview) = _saveManager.GetSlotPreview(slot);
             if (preview is not { } saved)
                 return ($"{label} · {(revision.Occupied ? "无法读取" : "空")}", revision, false);
@@ -538,7 +538,7 @@ namespace Pal3.Game.Dev
             }
 
             if (slotChanged)
-                SetupLoadMenuButtons();
+                ShowNativeSaveSlots(SaveSlotStore.IsAutoSaveSlot(slot) ? NativeSaveMode.Auto : NativeSaveMode.Load);
             Pal3.Instance.Execute(new UIDisplayNoteCommand(slotChanged
                 ? "存档位已变化，请重新选择"
                 : "存档文件不存在或读取失败"));

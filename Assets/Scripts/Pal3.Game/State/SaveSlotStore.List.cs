@@ -105,8 +105,15 @@ namespace Pal3.Game.State
         internal (int Slot, ListPreview? Preview) MostRecentLoadableSlot(HashSet<int> itemIds,
             CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards = null)
         {
+            var manual = FindRecent(Enumerable.Range(1, ManualSlotCount), itemIds, cancellation, cards);
+            return manual.Preview.HasValue ? manual : FindRecent(AutoSaveSlots, itemIds, cancellation, cards);
+        }
+
+        private (int Slot, ListPreview? Preview) FindRecent(IEnumerable<int> slots, HashSet<int> itemIds,
+            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards)
+        {
             var candidates = new List<(int Slot, DateTime Latest)>();
-            for (int slot = SaveManager.AutoSaveSlotIndex; slot <= ManualSlotCount; slot++)
+            foreach (int slot in slots)
             {
                 cancellation.ThrowIfCancellationRequested();
                 string path = GetSlotPath(slot);
@@ -153,18 +160,29 @@ namespace Pal3.Game.State
                 }
             }
             return selected;
+        }
 
-            static DateTime Modified(string path)
+        // Rotation and the editor must use the same progress as the load list.
+        // This reads save contents, so keep it on the worker.
+        internal DateTime AutoSaveProgressTime(int slot)
+        {
+            var preview = ReadListPreview(slot, null);
+            return preview.Entry == null ? default : preview.Modified.ToUniversalTime();
+        }
+
+        internal DateTime AutoSaveFileTime(int slot) =>
+            GetVisibleSlotPath(slot) is { } path ? Modified(path) : default;
+
+        private static DateTime Modified(string path)
+        {
+            try
             {
-                try
-                {
-                    var file = new FileInfo(path);
-                    return file.Exists ? file.LastWriteTimeUtc : default;
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    return default;
-                }
+                var file = new FileInfo(path);
+                return file.Exists ? file.LastWriteTimeUtc : default;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return default;
             }
         }
 

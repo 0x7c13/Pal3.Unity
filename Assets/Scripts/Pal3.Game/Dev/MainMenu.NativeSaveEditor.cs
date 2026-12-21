@@ -222,7 +222,7 @@ namespace Pal3.Game.Dev
             foreach (int slot in slots.Skip(_editSourcePage * pageSize).Take(pageSize))
             {
                 int y = 188 + row++ * 58;
-                string title = slot == 0 ? "自动存档" : $"存档 {slot:00}";
+                string title = SaveSlotStore.IsAutoSaveSlot(slot) ? "自动存档" : $"存档 {slot:00}";
                 Action select = null;
                 var button = SettingsButton(title, new Rect(52, y, 696, 49), () => select());
                 Pal3.Instance.StartCoroutine(FillEditorSlot(slot, title, button, action => select = action));

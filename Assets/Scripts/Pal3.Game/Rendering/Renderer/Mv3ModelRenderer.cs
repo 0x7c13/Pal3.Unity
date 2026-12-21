@@ -479,6 +479,19 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
+#if PAL3
+        private float _walkingOffset;
+
+        internal void SetWalkingOffset(float height)
+        {
+            if (!IsInitialized || height == _walkingOffset)
+                return;
+            _walkingOffset = height;
+            for (int i = 0; i < _meshCount; i++)
+                _meshEntities[i].Transform.LocalPosition = Vector3.up * height;
+        }
+#endif
+
         public Bounds GetRendererBounds()
         {
             if (_renderMeshComponents.Length == 0)
@@ -823,6 +836,9 @@ namespace Pal3.Game.Rendering.Renderer
             DisposeWeaponPresentation();
             _selectionBlocks.Clear();
             IsInitialized = false;
+#if PAL3
+            _walkingOffset = 0f;
+#endif
 
             PauseAnimation();
 

@@ -26,6 +26,7 @@ namespace Pal3.Game.Dev
         {
             Save,
             Load,
+            Auto,
             Delete,
 #if PAL3A
             Completion,
@@ -93,31 +94,17 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        internal static int[] GetVisibleSaveSlots(NativeSaveMode mode, int group)
+        internal static int[] GetManualSaveSlots(int group)
         {
             int clamped = Math.Clamp(group, 0, SaveGroupCount - 1);
             int start = Math.Max(1, clamped * SaveSlotsPerGroup);
             int end = Math.Min(SaveSlotStore.ManualSlotCount, (clamped + 1) * SaveSlotsPerGroup - 1);
-            bool includeAuto = clamped == 0 && mode != NativeSaveMode.Save;
-            int manualCount = Math.Max(0, end - start + 1);
-            int[] slots = new int[manualCount + (includeAuto ? 1 : 0)];
-            int cursor = 0;
-            if (includeAuto)
-            {
-                slots[cursor++] = SaveManager.AutoSaveSlotIndex;
-            }
-
-            for (int slot = start; slot <= end; slot++)
-            {
-                slots[cursor++] = slot;
-            }
-
-            return slots;
+            return Enumerable.Range(start, end - start + 1).ToArray();
         }
 
         internal static string FormatNativeSlotConfirmSummary(SaveManager.SaveSlotCardData card)
         {
-            string title = card.Slot == SaveManager.AutoSaveSlotIndex
+            string title = SaveSlotStore.IsAutoSaveSlot(card.Slot)
                 ? "自动存档"
                 : $"存档位 {card.Slot:00}";
             if (!card.Readable)
@@ -178,7 +165,7 @@ namespace Pal3.Game.Dev
                 NativeSaveMode.Completion => NativeMenuPage.Save,
                 NativeSaveMode.Inherit => NativeMenuPage.Load,
 #endif
-                NativeSaveMode.Load => NativeMenuPage.Load,
+                NativeSaveMode.Load or NativeSaveMode.Auto => NativeMenuPage.Load,
                 _ => NativeMenuPage.System,
             };
             string title = mode switch
@@ -189,6 +176,7 @@ namespace Pal3.Game.Dev
                 NativeSaveMode.Inherit => "继承通关进度",
 #endif
                 NativeSaveMode.Load => "读取进度",
+                NativeSaveMode.Auto => "自动存档",
                 _ => "删除进度",
             };
 
@@ -249,6 +237,8 @@ namespace Pal3.Game.Dev
                 hoverArtPath: SystemArt + "Loadon.tga",
                 activeArtPath: SystemArt + "Load1.tga");
 
+            NativeButton("自动存档", new Rect(277, 7, 108, 28), SelectSaveMode(NativeSaveMode.Auto),
+                enabled: mode != NativeSaveMode.Auto);
             DrawNativeSaveGroupNavigation(mode, 504);
             Rect listBounds = new(12, 40, 633, 460);
             const float rowWidth = 609f;
@@ -262,7 +252,7 @@ namespace Pal3.Game.Dev
 
             NativeSavePushButton(
                 "储存进度",
-                new Rect(62, 500, 116, 32),
+                new Rect(completion || inherit ? 62 : 24, 500, 116, 32),
                 SelectSaveMode(NativeSaveMode.Save),
                 SystemArt + "save",
                 active: mode == NativeSaveMode.Save,
@@ -272,7 +262,7 @@ namespace Pal3.Game.Dev
                 disabledArtPath: SystemArt + "save3.tga");
             Button inheritanceLoad = NativeSavePushButton(
                 "读取进度",
-                new Rect(258, 500, 116, 32),
+                new Rect(completion || inherit ? 258 : 174, 500, 116, 32),
                 inherit ? LoadSelectedInheritance : SelectSaveMode(NativeSaveMode.Load),
                 SystemArt + "load",
                 active: mode == NativeSaveMode.Load || inherit,
@@ -290,7 +280,7 @@ namespace Pal3.Game.Dev
             }
             NativeSavePushButton(
                 "删除进度",
-                new Rect(454, 500, 116, 32),
+                new Rect(completion || inherit ? 454 : 484, 500, 116, 32),
                 SelectSaveMode(NativeSaveMode.Delete),
                 SystemArt + "scjd",
                 active: mode == NativeSaveMode.Delete,
@@ -299,12 +289,16 @@ namespace Pal3.Game.Dev
                 activeArtPath: SystemArt + "scjd2.tga",
                 disabledArtPath: SystemArt + "scjd3.tga");
 
+            if (!completion && !inherit)
+                NativeButton("自动存档", new Rect(330, 502, 112, 28), SelectSaveMode(NativeSaveMode.Auto),
+                    enabled: mode != NativeSaveMode.Auto);
+
             Rect listBounds = new(6, 55, 621, 445);
             const float rowWidth = 597f;
             const float rowHeight = 89f;
 #endif
 
-            int[] slots = GetVisibleSaveSlots(mode, _nativeSaveGroup);
+            int[] slots = mode == NativeSaveMode.Auto ? SaveSlotStore.AutoSaveSlots : GetManualSaveSlots(_nativeSaveGroup);
             ScrollRect list = _nativeView.Scroll("Save slots", listBounds, slots.Length * rowHeight);
             var saveList = (NativeMenuScrollRect)list;
             saveList.RowStep = rowHeight;
@@ -317,7 +311,7 @@ namespace Pal3.Game.Dev
                 int slot = slots[i];
                 Button row = NativeButton(string.Empty, new Rect(0, i * rowHeight, rowWidth, rowHeight),
                     () => actions[index]?.Invoke(), GetSaveRowArtPrefix(), parent: list.content);
-                row.name = slot == SaveManager.AutoSaveSlotIndex ? "SaveSlot_Auto" : $"SaveSlot_{slot:00}";
+                row.name = mode == NativeSaveMode.Auto ? $"SaveSlot_Auto_{i + 1}" : $"SaveSlot_{slot:00}";
                 // A pointer press on a pending row must not turn into a click when its data arrives.
                 row.enabled = false;
                 row.interactable = false;
@@ -358,7 +352,7 @@ namespace Pal3.Game.Dev
                 NativeButton("设置", settingsBounds, NativeClick(() => ShowSettingsFromSavePage(returnToPage)));
 
             if (showBack)
-                NativeButton("返回", backBounds, NativeClick(NativeSystemBack));
+                NativeButton("返回", backBounds, NativeClick(back));
 #elif PAL3A
             if (!_isInInitView && !_settingsSaveBrowser)
                 NativeButton("设置", NativeSaveSettingsRect, NativeClick(() => ShowSettingsFromSavePage(returnToPage)));
@@ -420,7 +414,7 @@ namespace Pal3.Game.Dev
                     {
                         if (!rows[i].enabled)
                         {
-                            string label = slots[i] == SaveManager.AutoSaveSlotIndex ? "自动" : $"{slots[i]:00}";
+                            string label = mode == NativeSaveMode.Auto ? "自动" : $"{slots[i]:00}";
                             pending[i] = _nativeView.Text("Pending", $"{label}  读取中…",
                                 new Rect(96, 27, 360, 34), 15, NativeSaveSubtle, rows[i].transform);
                         }
@@ -457,6 +451,11 @@ namespace Pal3.Game.Dev
                 else if (_nativeView.DeferInitialSelection)
                 {
                     (_nativeSelectedSaveSlot, recent) = lookup.Result;
+                    if (SaveSlotStore.IsAutoSaveSlot(_nativeSelectedSaveSlot))
+                    {
+                        BuildNativeSaveSlots(NativeSaveMode.Auto, recent);
+                        yield break;
+                    }
                     int group = lookup.Result.Slot / SaveSlotsPerGroup;
                     if (group != _nativeSaveGroup)
                     {
@@ -493,6 +492,9 @@ namespace Pal3.Game.Dev
 #endif
             }
 
+            // A broken primary can be newer than the backup actually shown.
+            // Bind the five automatic rows together once their previews are resolved.
+            var history = mode == NativeSaveMode.Auto ? new List<SaveManager.SaveSlotCardData>() : null;
             var cancellation = list.destroyCancellationToken;
             for (int offset = 0; offset < slots.Length; offset += visible)
             {
@@ -525,9 +527,24 @@ namespace Pal3.Game.Dev
                         if (work.IsFaulted)
                             Debug.LogException(work.Exception);
                         var result = work.IsFaulted ? SaveSlotStore.UnavailableListPreview : work.Result;
-                        SaveManager.SaveSlotCardData card = _saveManager.ResolveListCard(slot, result, InheritanceOnly(slot));
+                        var card = _saveManager.ResolveListCard(slot, result, InheritanceOnly(slot));
+                        if (history != null)
+                            history.Add(card);
+                        else
+                            BindRow(index, card);
+                    }
+
+                    if (history?.Count == slots.Length)
+                    {
+                        int rowIndex = 0;
+                        foreach (var card in history.OrderByDescending(item => item.Modified.ToUniversalTime()))
+                            BindRow(rowIndex++, card);
+                    }
+
+                    void BindRow(int index, SaveManager.SaveSlotCardData card)
+                    {
 #if PAL3A
-                        if (mode == NativeSaveMode.Inherit && slot == SaveManager.CompletionSaveSlotIndex)
+                        if (mode == NativeSaveMode.Inherit && card.Slot == SaveManager.CompletionSaveSlotIndex)
                         {
                             _inheritanceCard = card;
                             _inheritanceLoadButton.interactable = CanLoadSelectedInheritance();
@@ -543,7 +560,7 @@ namespace Pal3.Game.Dev
                         if (enabled)
                         {
                             actions[index] = BuildSlotRowAction(mode, card);
-                            if (preferred == null || index == selected)
+                            if (preferred == null || card.Slot == _nativeSelectedSaveSlot)
                                 preferred = row;
                         }
 
@@ -581,7 +598,7 @@ namespace Pal3.Game.Dev
                     card.Revision.CanVerify && (!card.Revision.Occupied || card.Readable),
                 NativeSaveMode.Inherit => card.Readable,
 #endif
-                NativeSaveMode.Load => card.Readable && !card.CompletionSave,
+                NativeSaveMode.Load or NativeSaveMode.Auto => card.Readable && !card.CompletionSave,
                 NativeSaveMode.Delete => card.Readable && !card.CompletionSave && card.Revision.CanVerify,
                 _ => false,
             };
@@ -615,6 +632,15 @@ namespace Pal3.Game.Dev
 
         private void DrawNativeSaveGroupNavigation(NativeSaveMode mode, float y)
         {
+            if (mode == NativeSaveMode.Auto)
+            {
+                var bounds = new Rect(52, y, 252, 26);
+                SettingsFill("Auto save background", bounds, new Color32(12, 37, 58, 195));
+                _nativeView.Text("Auto save history",
+                    $"保留最近 {SaveSlotStore.AutoSaveSlots.Length} 次 · 至少间隔 {SaveManager.AutoSaveIntervalMinutes} 分钟",
+                    bounds, 16, NativeLight).alignment = TextAlignmentOptions.Center;
+                return;
+            }
             _nativeSaveGroup = Math.Clamp(_nativeSaveGroup, 0, SaveGroupCount - 1);
             _nativeView.ActorRequested = delta => ChangeNativeSaveGroup(mode,
                 (_nativeSaveGroup + SaveGroupCount + delta) % SaveGroupCount);
@@ -657,7 +683,7 @@ namespace Pal3.Game.Dev
 #if PAL3A
             slotInfo += $" · {SaveManager.CompletionSaveSlotIndex} 号为通关档";
 #endif
-            _nativeView.Text("Save group count", slotInfo + " · 自动存档位于第一组", new Rect(128, 156, 544, 24), 16, NativeLight);
+            _nativeView.Text("Save group count", slotInfo, new Rect(128, 156, 544, 24), 16, NativeLight);
             Button preferred = null;
             for (int group = 0; group < SaveGroupCount; group++)
             {
@@ -707,6 +733,7 @@ namespace Pal3.Game.Dev
                         UpdateInheritanceSelection(slot);
                         break;
 #endif
+                    case NativeSaveMode.Auto:
                     case NativeSaveMode.Load:
                         if (_isInInitView)
                         {
@@ -718,7 +745,7 @@ namespace Pal3.Game.Dev
                             NativeConfirm(
                                 confirmSummary,
                                 "读取此存档",
-                                () => ShowNativeSaveSlots(NativeSaveMode.Load),
+                                () => ShowNativeSaveSlots(mode),
                                 () => LoadSlot(slot, revision));
                         }
 
@@ -818,8 +845,7 @@ namespace Pal3.Game.Dev
         private void PopulateNativeSaveRow(Button button, NativeSaveMode mode, SaveManager.SaveSlotCardData card, bool enabled)
         {
             Transform parent = button.transform;
-            bool isAuto = card.Slot == SaveManager.AutoSaveSlotIndex;
-            bool isThreeDigits = !isAuto && card.Slot >= 100;
+            bool isAuto = SaveSlotStore.IsAutoSaveSlot(card.Slot);
             string slotLabel = isAuto ? "自\n动" : card.Slot.ToString("00", CultureInfo.InvariantCulture);
 
 #if PAL3
@@ -831,14 +857,14 @@ namespace Pal3.Game.Dev
                 "SlotNumber",
                 slotLabel,
                 numberRect,
-                isAuto ? 12 : isThreeDigits ? 12 : 14,
+                isAuto ? 12 : 14,
                 enabled ? NativeLight : NativeSaveMuted,
                 parent);
             numberText.alignment = TextAlignmentOptions.Center;
             numberText.overflowMode = TextOverflowModes.Overflow;
             numberText.enableAutoSizing = true;
             numberText.fontSizeMin = 11.5f;
-            numberText.fontSizeMax = isAuto ? 12.5f : isThreeDigits ? 12.5f : 15f;
+            numberText.fontSizeMax = isAuto ? 12.5f : 15f;
             numberText.margin = Vector4.zero;
             numberText.raycastTarget = false;
             if (isAuto)
@@ -848,10 +874,6 @@ namespace Pal3.Game.Dev
             else
             {
                 numberText.textWrappingMode = TextWrappingModes.NoWrap;
-                if (isThreeDigits)
-                {
-                    numberText.characterSpacing = -6f;
-                }
             }
 
             _nativeView.Picture(
@@ -929,14 +951,14 @@ namespace Pal3.Game.Dev
                 "SlotNumber",
                 slotLabel,
                 numberRect,
-                isAuto ? 13 : isThreeDigits ? 12 : 14,
+                isAuto ? 13 : 14,
                 enabled ? NativeLight : NativeSaveMuted,
                 parent);
             numberText.alignment = TextAlignmentOptions.Center;
             numberText.overflowMode = TextOverflowModes.Overflow;
             numberText.enableAutoSizing = true;
             numberText.fontSizeMin = 11.5f;
-            numberText.fontSizeMax = isAuto ? 14f : isThreeDigits ? 12.5f : 15f;
+            numberText.fontSizeMax = isAuto ? 14f : 15f;
             numberText.margin = Vector4.zero;
             numberText.raycastTarget = false;
             if (isAuto)
@@ -946,10 +968,6 @@ namespace Pal3.Game.Dev
             else
             {
                 numberText.textWrappingMode = TextWrappingModes.NoWrap;
-                if (isThreeDigits)
-                {
-                    numberText.characterSpacing = -6f;
-                }
             }
 
             if (!card.Readable)

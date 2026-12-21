@@ -620,6 +620,12 @@ namespace Pal3.Game.Actor.Controllers
             _rigidbody.detectCollisions = true;
         }
 
+        protected void SetShadowHeightOffset(float height)
+        {
+            if (!_shadow.IsNullOrDisposed())
+                _shadow.Transform.LocalPosition = new Vector3(0f, .07f + height, 0f);
+        }
+
         private void RenderShadow()
         {
             _shadow = GameEntityFactory.Create("Shadow",
@@ -627,7 +633,7 @@ namespace Pal3.Game.Actor.Controllers
             ITransform shadowTransform = _shadow.Transform;
             shadowTransform.LocalRotation = Quaternion.Euler(90f, 0f, 0f);
             shadowTransform.LocalScale = new Vector3(1.4f, 1.4f, 1f);
-            shadowTransform.LocalPosition = new Vector3(0f, 0.07f, 0f);
+            SetShadowHeightOffset(0f);
 
             _shadowSpriteRenderer = _shadow.AddComponent<SpriteRenderer>();
             _shadowSpriteRenderer.sprite = _resourceProvider.GetShadowSprite().NativeObject as Sprite;

@@ -272,24 +272,41 @@ namespace Pal3.Game.Scene.SceneObjects
                 return false;
 
             // M11/5 sends an empty carrier along the route (0x43741E).
-            // Reserve its stop with the one-use switch even if the room is
-            // unloaded during travel. Only the model moves after this point.
-            bool forward = IsNearFirstWaypoint();
-            int stop = forward ? path.NumberOfWaypoints - 1 : 0;
-            Vector3 destination = path.GameBoxWaypoints[stop].ToUnityPosition();
             if (ObjectInfo.SwitchState == 0)
                 FlipAndSaveSwitchState();
+            StartEmptyTrip(scene);
+            return true;
+        }
+
+        private void StartEmptyTrip(GameScene scene)
+        {
+            var path = ObjectInfo.Path;
+            // M07/2 carriers 9 and 10 have very different route lengths. The
+            // player can return on the short one while the other is still moving.
+            if (_emptyTrip?.IsCurrent == true)
+            {
+                _nextWaypoint -= _travelDirection;
+                _travelDirection = -_travelDirection;
+                _emptyTrip.Commit();
+            }
+            else
+            {
+                bool forward = IsNearFirstWaypoint();
+                _travelDirection = forward ? 1 : -1;
+                _nextWaypoint = forward ? 1 : path.NumberOfWaypoints - 2;
+            }
+
+            // Reserve the destination even if the room is unloaded mid-trip.
+            int stop = _travelDirection > 0 ? path.NumberOfWaypoints - 1 : 0;
+            Vector3 destination = path.GameBoxWaypoints[stop].ToUnityPosition();
             NativeCarrierAtEnd = null;
             SavePosition(destination, updateAnchor: true);
             _emptyTrip = new PendingMotion(this, destination);
-            _travelDirection = forward ? 1 : -1;
-            _nextWaypoint = forward ? 1 : path.NumberOfWaypoints - 2;
             _platformController.GetCollider().enabled = false;
             // Disabling a trigger does not guarantee OnTriggerExit. Drop existing
             // riders before the first empty step, even if the trip finishes this frame.
             foreach (var actor in scene.GetAllActorGameEntities().Values)
                 actor.GetComponent<ActorMovementController>()?.LeaveStandingPlatform(_platformController);
-            return true;
         }
 
         internal void TickEmptyTrip(float deltaTime)
@@ -384,29 +401,18 @@ namespace Pal3.Game.Scene.SceneObjects
                 MoveToOppositeStop(isNearFirstWaypoint);
                 yield break;
             }
-            else
-            {
 #if PAL3A
-                // PAL3A has additional interaction logic for grouped objects
-                // This is to sync moving carriers in m07-2 scene
-                if (SceneInfo.Is("m07", "2") &&
-                    ObjectInfo.LinkedObjectGroupId != 0)
+            // 0x43205C starts same-group carriers without a passenger.
+            if (SceneInfo.Is("m07", "2") && ObjectInfo.LinkedObjectGroupId != 0)
+            {
+                foreach (var obj in ctx.CurrentScene.GetAllSceneObjects().Values)
                 {
-                    Dictionary<int, SceneObject> allObjects = ctx.CurrentScene.GetAllSceneObjects();
-                    foreach (SceneObject otherObject in allObjects.Values)
-                    {
-                        if (ObjectInfo.Id != otherObject.ObjectInfo.Id &&
-                            ObjectInfo.Type == otherObject.ObjectInfo.Type &&
-                            ObjectInfo.LinkedObjectGroupId == otherObject.ObjectInfo.LinkedObjectGroupId &&
-                            otherObject.IsActivated)
-                        {
-                            yield return otherObject.InteractAsync(ctx);
-                        }
-
-                    }
+                    if (obj is MovableCarrierObject other && other != this && other.IsActivated &&
+                        other.ObjectInfo.LinkedObjectGroupId == ObjectInfo.LinkedObjectGroupId)
+                        other.StartEmptyTrip(ctx.CurrentScene);
                 }
-#endif
             }
+#endif
 
             ActorMovementController actorMovementController = ctx.PlayerActorGameEntity.GetComponent<ActorMovementController>();
             List<Vector3> waypoints = new();

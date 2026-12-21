@@ -150,11 +150,11 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [TestCase(1, UnityEngine.Rendering.BlendMode.SrcAlpha, UnityEngine.Rendering.BlendMode.DstAlpha)]
+        [TestCase(1, UnityEngine.Rendering.BlendMode.SrcAlpha, UnityEngine.Rendering.BlendMode.One)]
         [TestCase(2, UnityEngine.Rendering.BlendMode.SrcAlpha, UnityEngine.Rendering.BlendMode.OneMinusSrcColor)]
         [TestCase(3, UnityEngine.Rendering.BlendMode.SrcColor, UnityEngine.Rendering.BlendMode.OneMinusSrcColor)]
         [TestCase(0, UnityEngine.Rendering.BlendMode.One, UnityEngine.Rendering.BlendMode.Zero)]
-        public void SparMaterialMatchesOriginalGbfAndSurvivesLiveCacheTrim(int shader, UnityEngine.Rendering.BlendMode source, UnityEngine.Rendering.BlendMode destination)
+        public void SparMaterialMatchesOriginalBackBufferAndSurvivesLiveCacheTrim(int shader, UnityEngine.Rendering.BlendMode source, UnityEngine.Rendering.BlendMode destination)
         {
             using var resources = Open();
             Material material = resources.SparMaterial("effect\\trans.tga", shader);

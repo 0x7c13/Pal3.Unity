@@ -66,7 +66,7 @@ namespace Pal3.Game.State
 
         private SaveSlotStore SlotsForRead(int slot)
         {
-            if (slot == AutoSaveSlotIndex)
+            if (SaveSlotStore.IsAutoSaveSlot(slot))
                 FlushAutoSave();
             return _slots;
         }
@@ -163,7 +163,7 @@ namespace Pal3.Game.State
 
         private SaveSlotCardData ReadValidatedCard(int slot)
         {
-            if (slot == AutoSaveSlotIndex)
+            if (SaveSlotStore.IsAutoSaveSlot(slot))
                 FlushAutoSave();
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
@@ -188,13 +188,13 @@ namespace Pal3.Game.State
                 actorId => _playerProgress.CreateInitialProgress(actorId).Level);
         }
 
-        private readonly SaveSlotCardData[] _listCards = new SaveSlotCardData[SaveSlotStore.ManualSlotCount + 1];
+        private readonly SaveSlotCardData[] _listCards = new SaveSlotCardData[SaveSlotStore.ManualSlotCount + SaveSlotStore.AutoSaveSlots.Length];
 
         private readonly SemaphoreSlim _listReaders = new(3);
 
         internal Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
         {
-            if (slot == AutoSaveSlotIndex)
+            if (SaveSlotStore.IsAutoSaveSlot(slot))
                 FlushAutoSave();
             var revision = _listCards[slot].Revision;
             HashSet<int> itemIds = null;
@@ -586,11 +586,7 @@ namespace Pal3.Game.State
         internal bool SaveGameStateToSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
         {
             slotChanged = false;
-#if PAL3A
-            if (slotIndex == CompletionSaveSlotIndex)
-                return false;
-#endif
-            if (!CanSave())
+            if (!IsManualSaveSlot(slotIndex) || !CanSave())
                 return false;
             return CaptureAndWriteSlot(slotIndex, expectedRevision, out slotChanged);
         }
@@ -609,7 +605,7 @@ namespace Pal3.Game.State
                 GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
 
                 _autoSaveStarted = GameTimeProvider.Instance.RealTimeSinceStartup;
-                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot);
+                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots);
                 _autoPublication = publication;
                 _sceneStateManager.NativeArchiveQueries.FinishPendingSave = FlushAutoSave;
                 return true;
@@ -634,7 +630,7 @@ namespace Pal3.Game.State
                     return;
 
                 _lastAutoSaveTime = _autoSaveStarted;
-                EngineLogger.Log($"Game state auto-saved to slot {AutoSaveSlotIndex}");
+                EngineLogger.Log($"Game state auto-saved to slot {_autoSave.Slot}");
             }
             catch (Exception exception)
             {
@@ -705,10 +701,8 @@ namespace Pal3.Game.State
         internal bool TryDeleteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision,
             out SaveSlotStore.DeleteOutcome outcome)
         {
-            if (slotIndex == AutoSaveSlotIndex)
-                FlushAutoSave();
             outcome = SaveSlotStore.DeleteOutcome.NotOccupied;
-            if (_isRestoring || expectedRevision == null)
+            if (SaveSlotStore.IsAutoSaveSlot(slotIndex) || _isRestoring || expectedRevision == null)
                 return false;
 
             try

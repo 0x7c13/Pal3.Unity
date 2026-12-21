@@ -109,7 +109,13 @@ namespace Pal3.Game.Tests
                 menu.ShowInitView();
                 yield return null;
                 Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
-                yield return null;
+                // Title lookup may replace the whole panel with automatic history.
+                yield return WaitForSaveRows();
+                if (View().Title == "自动存档")
+                {
+                    yield return Activate(ButtonFor("读取进度"), "touch");
+                    yield return WaitForSaveRows();
+                }
 #if PAL3
                 Rect back = GetStageRect((RectTransform)ButtonFor("返回").transform);
                 Rect settings = GetStageRect((RectTransform)ButtonFor("设置").transform);
@@ -145,6 +151,8 @@ namespace Pal3.Game.Tests
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             var slots = (SaveSlotStore)Field(saves, "_slots");
             File.SetLastWriteTimeUtc(slots.GetSlotPath(99), DateTime.UtcNow.AddMinutes(1));
+            File.Copy(slots.GetSlotPath(99), slots.GetSlotPath(0));
+            File.SetLastWriteTimeUtc(slots.GetSlotPath(0), DateTime.UtcNow.AddMinutes(2));
             var menu = Get<MainMenu>();
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return Wait(() => menu.IsOpen && View().Title == "标题", "title menu ready");

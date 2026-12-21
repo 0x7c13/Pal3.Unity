@@ -60,7 +60,13 @@ namespace Pal3.Game.Tests
             Assert.That(store.MostRecentLoadableSlot(new HashSet<int>(), default).Preview?.Backup, Is.True);
             File.Copy(store.GetSlotPath(12), store.GetSlotPath(0));
             File.SetLastWriteTimeUtc(store.GetSlotPath(0), time);
-            Assert.That(Recent(), Is.Zero);
+            Assert.That(Recent(), Is.EqualTo(99), "A newer autosave must not displace a readable manual save.");
+            File.Delete(bad + ".bak");
+            File.Delete(store.GetSlotPath(12));
+            Assert.That(Recent(), Is.Zero, "A legacy automatic save is still loadable.");
+            store.Write(100, save, IsCurrentVariant);
+            File.SetLastWriteTimeUtc(store.GetSlotPath(100), time.AddMinutes(1));
+            Assert.That(Recent(), Is.EqualTo(100));
         }
 
         [Test]
@@ -105,14 +111,13 @@ namespace Pal3.Game.Tests
             save.Progress[0] = new PlayerProgressManager.ActorProgress { Level = 25, Experience = 0 };
             Assert.That(store.Write(12, save, IsCurrentVariant), Is.True);
             Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
-            save.Progress[0].Experience = -1;
-            Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
-
             var now = DateTime.UtcNow;
             var path = store.GetSlotPath(slot);
-            File.SetLastWriteTimeUtc(path, now);
+            File.SetLastWriteTimeUtc(path, now.AddMinutes(-2));
             File.SetLastWriteTimeUtc(store.GetSlotPath(12), now.AddMinutes(-1));
-            File.SetLastWriteTimeUtc(path + ".bak", now.AddMinutes(-2));
+
+            save.Progress[0].Experience = -1;
+            Assert.That(store.Write(slot, save, IsCurrentVariant), Is.True);
             Assert.That(store.MostRecentLoadableSlot(null, default).Slot, Is.EqualTo(12));
 
             File.SetLastWriteTimeUtc(path + ".bak", now.AddSeconds(-30));
@@ -243,7 +248,7 @@ namespace Pal3.Game.Tests
             int lastSlot = SaveSlotStore.ManualSlotCount;
             Assert.That(Path.GetFileName(store.GetSlotPath(lastSlot)), Is.EqualTo($"slot_{lastSlot}.save"));
             Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(-1));
-            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(lastSlot + 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => store.GetSlotPath(lastSlot + SaveSlotStore.AutoSaveSlots.Length));
 
             var snapshot = new GameSaveSnapshot { City = "q01", Scene = "yn09a", Money = 321 };
             Assert.That(store.Write(lastSlot, snapshot, IsCurrentVariant), Is.True);
@@ -597,28 +602,14 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void VisibleSaveSlotRangesMatchVariantGroupsAndModes()
+        public void ManualSaveGroupsExcludeAutomaticHistory()
         {
-            int[] group0Save = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group: 0);
-            Assert.That(group0Save, Is.EqualTo(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }));
-
-            int[] group0Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 0);
-            Assert.That(group0Load[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
-            Assert.That(group0Load.Length, Is.EqualTo(10));
-            Assert.That(group0Load[^1], Is.EqualTo(9));
-
-            int[] group0Delete = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Delete, group: 0);
-            Assert.That(group0Delete[0], Is.EqualTo(SaveManager.AutoSaveSlotIndex));
-            Assert.That(group0Delete[^1], Is.EqualTo(9));
-
-            int[] group9Load = MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group: 9);
-            Assert.That(group9Load, Is.EqualTo(new[] { 90, 91, 92, 93, 94, 95, 96, 97, 98, 99 }));
-            int[] allManual = Enumerable.Range(0, MainMenu.SaveGroupCount)
-                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Save, group)).ToArray();
-            Assert.That(allManual, Is.EqualTo(Enumerable.Range(1, 99)));
-            int[] allReadable = Enumerable.Range(0, MainMenu.SaveGroupCount)
-                .SelectMany(group => MainMenu.GetVisibleSaveSlots(MainMenu.NativeSaveMode.Load, group)).ToArray();
-            Assert.That(allReadable, Is.EqualTo(Enumerable.Range(0, 100)));
+            Assert.That(MainMenu.GetManualSaveSlots(0), Is.EqualTo(Enumerable.Range(1, 9)));
+            Assert.That(MainMenu.GetManualSaveSlots(9), Is.EqualTo(Enumerable.Range(90, 10)));
+            int[] manual = Enumerable.Range(0, MainMenu.SaveGroupCount)
+                .SelectMany(MainMenu.GetManualSaveSlots).ToArray();
+            Assert.That(manual, Is.EqualTo(Enumerable.Range(1, 99)));
+            Assert.That(manual.Intersect(SaveSlotStore.AutoSaveSlots), Is.Empty);
         }
 
         [Test, Category("LocalGameData")]

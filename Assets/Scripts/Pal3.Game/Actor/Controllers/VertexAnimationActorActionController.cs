@@ -61,6 +61,12 @@ namespace Pal3.Game.Actor.Controllers
         private bool _isHoldAnimationStarted = false;
 
 #if PAL3
+        internal void SetWalkingOffset(float height)
+        {
+            _mv3ModelRenderer?.SetWalkingOffset(height);
+            SetShadowHeightOffset(height);
+        }
+
         private VertexAnimationActorActionController _skillCompanion;
         private int _presentationSuppressions;
         private WaitUntilCanceled _completedActionWaiter;
