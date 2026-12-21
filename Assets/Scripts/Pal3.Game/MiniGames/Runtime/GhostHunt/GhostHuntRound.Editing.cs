@@ -84,8 +84,8 @@ namespace Pal3.Game.MiniGames
             // Direction preview begins only after the cursor leaves the first
             // placement rectangle (515BF8).
             _hint.text = trap.Type is 0 or 2
-                ? "移到机关区域外选择朝向，再次布置确认；取消可退还本件费用。"
-                : "选择触发位置后再次布置确认；取消可退还本件费用。";
+                ? "移到机关外选择朝向，再按确认。取消布置可退款，切换机关不退款。"
+                : "选好触发位置再按确认。取消布置可退款，切换机关不退款。";
         }
 
         private bool ConfirmPendingPlacement()

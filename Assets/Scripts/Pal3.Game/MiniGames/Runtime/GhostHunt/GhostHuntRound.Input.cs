@@ -32,8 +32,7 @@ namespace Pal3.Game.MiniGames
 
         private void PreparePropInput(float delta)
         {
-            if (Application.isMobilePlatform)
-                ApplyTouchLayout(Screen.safeArea.size);
+            UpdateViewport();
 
             // Only Screen.Advance calls this hook, after assigning this frame's
             // complete device snapshot. UI button callbacks use their explicit
@@ -47,7 +46,7 @@ namespace Pal3.Game.MiniGames
                 else if (!_aimOnly && pointer != _lastPropPointer)
                 {
                     Vector2 ndc = PointerPropNdc(pointer.Value);
-                    if (_touchWidth > 0 && IsOverTouchControl(pointer.Value))
+                    if (IsOverControl(pointer.Value))
                         _virtualPropPointer = true;
                     else if (InsidePropView(ndc))
                     {
@@ -77,21 +76,21 @@ namespace Pal3.Game.MiniGames
 
         private static bool InsidePropView(Vector2 ndc) => ndc.x >= -1f && ndc.x <= 1f && ndc.y >= -1f && ndc.y <= 1f;
 
+        private UnityEngine.Camera PointerCamera => _screen.IsManual ? _screen.Canvas.worldCamera : null;
+
         private Vector2 PointerPropNdc(Vector2 pointer)
         {
-            Canvas canvas = _screen.Canvas;
-            UnityEngine.Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Board, pointer, camera, out Vector2 boardPoint);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Board, pointer, PointerCamera, out Vector2 boardPoint);
             return _stage.ProjectionNdc(boardPoint);
         }
 
-        private bool IsOverTouchControl(Vector2 pointer)
+        private bool IsOverControl(Vector2 pointer)
         {
-            // The mobile overlay overlaps the board, especially on tablets.
             // Keep the last field target when a mouse moves onto a button.
+            var camera = PointerCamera;
             foreach (var button in _buttons)
                 if (button.isActiveAndEnabled &&
-                    RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer))
+                    RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer, camera))
                     return true;
             return false;
         }

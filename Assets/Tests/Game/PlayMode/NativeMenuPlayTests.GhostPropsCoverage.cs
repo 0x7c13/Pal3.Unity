@@ -70,7 +70,7 @@ namespace Pal3.Game.Tests
                 var eye = new Vector3(7, 11, -13);
                 camera.nearClipPlane = .75f;
                 stage.Render(eye, eye + Vector3.forward, 60f);
-                const float aspect = 960f / 540f;
+                float aspect = Screen.width / (float)Screen.height;
                 Assert.That(camera.aspect, Is.EqualTo(aspect).Within(.00001f));
                 float halfHeight = (float)(.75d * Math.Tan(Math.PI / 6d));
                 var local = new Vector3(ndc.x * halfHeight * aspect, ndc.y * halfHeight, .75f);

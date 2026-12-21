@@ -24,12 +24,14 @@ namespace Pal3.Game.MiniGames
         private readonly ResourceModelPreview _preview;
         private readonly RawImage _image;
         private readonly bool _fullViewport;
+        private readonly MiniGameScreen _resolutionSource;
 
-        internal MiniGameModelStage(MiniGameScreen screen, bool fullViewport = false)
+        internal MiniGameModelStage(MiniGameScreen screen, bool fullViewport = false, bool matchScreenResolution = false)
         {
             _resources = screen.Resources;
             _catalog = _resources.Catalog;
             _fullViewport = fullViewport;
+            _resolutionSource = matchScreenResolution ? screen : null;
             try
             {
                 _preview = new ResourceModelPreview(_catalog, false);
@@ -119,7 +121,9 @@ namespace Pal3.Game.MiniGames
         internal void Render(Vector3 position, Vector3 target, float fov)
         {
             _preview.SetCamera(position, target, fov);
-            _image.texture = _preview.RenderIsolated(_fullViewport ? 800 : 960, _fullViewport ? 600 : 540);
+            Vector2Int size = _resolutionSource?.ViewportPixels ??
+                (_fullViewport ? new Vector2Int(800, 600) : new Vector2Int(960, 540));
+            _image.texture = _preview.RenderIsolated(size.x, size.y);
 #if PAL3A
             _preview.CaptureNativeRenderFrustum();
 #endif
