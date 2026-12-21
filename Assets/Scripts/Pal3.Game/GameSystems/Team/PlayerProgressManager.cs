@@ -63,7 +63,7 @@ namespace Pal3.Game.GameSystems.Team
 #endif
 
         internal const int NoNativePoison = 31; // FS_NUM in both archives
-        private const int MaximumLevel = 100;
+        internal const int MaximumLevel = 100;
         private const int WholeTeamActorId = 6;
 
         // This state owns its arrays. The cached resource records are read-only inputs.

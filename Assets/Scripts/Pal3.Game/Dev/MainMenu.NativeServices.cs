@@ -1149,7 +1149,7 @@ namespace Pal3.Game.Dev
             _ => null,
         };
 
-        private static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
+        internal static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
         {
             // Equipment already lists its bonuses in the description. Only the
             // ancient value belongs on a separate line in the shop and forge.
@@ -1164,11 +1164,9 @@ namespace Pal3.Game.Dev
             {
                 void Append(ActorAttributeType attr, string label)
                 {
-                    if (item.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact) && impact.Value != 0)
-                    {
-                        string sign = impact.Value > 0 ? "+" : string.Empty;
-                        parts.Add($"{label}{sign}{impact.Value}");
-                    }
+                    if (item.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact) &&
+                        NativeAttributeImpact(label, impact) is { } effect)
+                        parts.Add(effect);
                 }
 
                 Append(ActorAttributeType.Attack, "武");

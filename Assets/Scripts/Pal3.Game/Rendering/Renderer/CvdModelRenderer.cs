@@ -116,6 +116,13 @@ namespace Pal3.Game.Rendering.Renderer
         }
 #endif
 
+        internal void DisableShadows()
+        {
+            foreach (var node in _renderers)
+                foreach (var (_, section) in node.Sections)
+                    section.MeshRenderer.DisableShadows();
+        }
+
         public float GetCurrentAnimationTime()
         {
             return _currentAnimationTime;

@@ -74,6 +74,46 @@ namespace Pal3.Game.Scene
             }
         }
 
+        private HashSet<Vector2Int> _towerWallMargin;
+
+        internal void RestoreTowerChestWallMargin()
+        {
+            // Box35 ends at row 21.5 outside the water chest. Row 22 touches
+            // the wall along the entire passage and lacks the usual capsule margin.
+            if (_layers.Length == 0 || _layers[0].Width <= 37 || _layers[0].Height <= 22)
+                return;
+
+            ref NavLayer layer = ref _layers[0];
+            layer.Tiles = (NavTile[])layer.Tiles.Clone();
+            for (int x = 25; x <= 37; x++)
+            {
+                ref NavTile tile = ref layer.Tiles[x + 22 * layer.Width];
+                if (tile.IsWalkable())
+                {
+                    (_towerWallMargin ??= new()).Add(new Vector2Int(x, 22));
+                    tile.DistanceToNearestObstacle = 1;
+                }
+            }
+        }
+
+        // Recover only cells that were walkable in saves made before the wall fix.
+        internal Vector3 RestoreTowerWallPosition(Vector3 position, int layer)
+        {
+            if (layer != 0 || _towerWallMargin == null)
+                return position;
+
+            var tile = GetTilePosition(position, layer);
+            var next = tile + Vector2Int.up;
+            if (!_towerWallMargin.Contains(tile) || !TryGetTile(next, layer, out var floor) || !floor.IsWalkable())
+                return position;
+
+            Vector3 exit = GetWorldPosition(next, layer);
+            if (MathF.Abs(exit.y - position.y) > .3f)
+                return position;
+            exit.x = position.x;
+            return exit;
+        }
+
         private readonly HashSet<SceneObjects.SceneObject> _monsterBarriers = new();
 
         internal void SetMonsterBarrier(SceneObjects.SceneObject obstacle, bool active)

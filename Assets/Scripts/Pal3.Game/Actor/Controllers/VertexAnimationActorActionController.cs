@@ -278,16 +278,23 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
-#if PAL3A
         protected override UnityEngine.Vector3 GetEmojiAnchor()
         {
-            // Q04/1027 uses J04's fixed head tag while Nangong is lying down.
-            if (string.Equals(GetCurrentAction(), ActorConstants.ActionToNameMap[ActorActionType.Sleep], StringComparison.OrdinalIgnoreCase) &&
-                _mv3ModelRenderer != null && _mv3ModelRenderer.GetInitialTagPosition("tag_headpos") is { } head)
+            if (_mv3ModelRenderer == null || !_mv3ModelRenderer.IsInitialized)
+                return base.GetEmojiAnchor();
+#if PAL3A
+            if (_mv3ModelRenderer.GetTagPosition("tag_headpos") is { } head)
                 return head;
-            return base.GetEmojiAnchor();
-        }
 #endif
+            // Role::GetHeadPos uses the action box height. A floating model
+            // such as B16 starts above its origin, so keep the anchor at its top.
+            Bounds bounds = _mv3ModelRenderer.NativeBounds;
+            float height = bounds.size.y;
+            // Standing poses such as Nangong's C01 can start a fraction of a unit off the floor.
+            if (bounds.min.y >= 1f.ToUnityDistance())
+                height = Math.Max(height, GetMeshBounds().max.y);
+            return new UnityEngine.Vector3(0f, height, 0f);
+        }
 
         public override float GetActorHeight()
         {

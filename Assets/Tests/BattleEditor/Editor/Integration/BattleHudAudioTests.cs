@@ -47,10 +47,7 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(_session.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
             _session.StartBattle(scenario);
             BattleAudioPreview audio = _session.Preview.Audio;
-            audio.Stop();
-            var clips = (IDictionary<string, AudioClip>)typeof(BattleAudioPreview).GetField("_clips", Members).GetValue(audio);
-            foreach (string cue in new[] { "wa001", "wa002", "wa003", "wa004" })
-                clips.Add(cue + ".wav", AudioClip.Create("silent HUD route: " + cue, 48000, 1, 48000, false));
+            PrepareSilentClips(audio);
             audio.PlaybackEnabled = true;
             audio.Muted = false;
             _sounds.Clear();
@@ -121,13 +118,18 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(_sounds, Is.Empty);
         }
 
-        private void PrepareReplacementAudio()
+        internal static void PrepareSilentClips(BattleAudioPreview audio)
         {
-            BattleAudioPreview audio = _session.Preview.Audio;
             audio.Stop();
             var clips = (IDictionary<string, AudioClip>)typeof(BattleAudioPreview).GetField("_clips", Members).GetValue(audio);
             foreach (string cue in new[] { "wa001", "wa002", "wa003", "wa004" })
-                clips.Add(cue + ".wav", AudioClip.Create("silent replacement route: " + cue, 48000, 1, 48000, false));
+                clips.Add(cue + ".wav", AudioClip.Create("silent HUD route: " + cue, 48000, 1, 48000, false));
+        }
+
+        private void PrepareReplacementAudio()
+        {
+            BattleAudioPreview audio = _session.Preview.Audio;
+            PrepareSilentClips(audio);
             _sounds.Clear();
             audio.SoundPlayed += _sounds.Add;
         }

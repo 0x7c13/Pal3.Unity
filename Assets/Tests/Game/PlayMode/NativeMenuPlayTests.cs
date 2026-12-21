@@ -1031,10 +1031,12 @@ namespace Pal3.Game.Tests
             menu.ShowNativeInventory(selected: medicine);
             yield return null;
             yield return Activate(ButtonFor("使用"), "touch");
+            Assert.That(NativeLabel("Target quantity"), Is.EqualTo($"持有 {quantity}"));
             Capture(View(), "Medicine-targets");
             yield return Activate(ButtonFor(progress.GetName(0)), "touch");
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.GreaterThan(1));
             Assert.That(inventory.GetQuantity(medicine), Is.EqualTo(quantity - 1));
+            Assert.That(NativeLabel("Target quantity"), Is.EqualTo($"持有 {quantity - 1}"));
             yield return Activate(ButtonFor("返回"), "pad");
             Assert.That(View().Title, Is.EqualTo("物品"));
             menu.HideMenu();
@@ -2585,6 +2587,60 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SwordOverviewShowsOwnedCrystalAndOnlyPurifiedBands()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                var model = new MainMenu.NativeSwordOverviewModel
+                {
+                    FacesKnown = true,
+                    HasSword = true,
+                    SkillName = "残影剑",
+                    LongjingshiCount = 1,
+                    PurifiedFaces = 0x3fd
+                };
+                menu.NativeRenderSwordOverview(model);
+                yield return null;
+                ResourceModelPreview SwordAndCrystal()
+                {
+                    var previews = View().Content.GetComponentsInChildren<NativeMenuModelPreview>();
+                    Assert.That(previews.Length, Is.EqualTo(2));
+                    var crystal = previews.Single(p => p.name.EndsWith("ljs.pol", StringComparison.OrdinalIgnoreCase));
+                    Assert.That(Field(crystal, "_rotationSpeed"), Is.EqualTo(98f));
+                    var sword = previews.Single(p => p.name.EndsWith("Sword.pol", StringComparison.OrdinalIgnoreCase));
+                    return (ResourceModelPreview)Field(sword, "_preview");
+                }
+
+                var preview = SwordAndCrystal();
+                const string folder = @"basedata.cpk\ui\GameMainUI\Sword\Data\";
+                var blade = preview.GetTexture(folder + "J131Src.tga");
+                var textures = (System.Collections.IDictionary)Field(preview, "_textures");
+                Assert.That(textures.Contains(folder + "J131Dst.tga"), Is.False,
+                    "The marking sheet is only a pixel source and must not remain as a GPU texture.");
+                var marks = preview.GetTexture(folder + "J131Dst.tga");
+                var water = marks.GetPixels(0, 0, 110, 35);
+                Assert.That(blade.GetPixels(326, 102, 110, 35), Is.EqualTo(water));
+                Assert.That(blade.GetPixels(69, 102, 110, 35), Is.Not.EqualTo(water));
+                Assert.That(blade.GetPixels(69, 213, 110, 24), Is.EqualTo(marks.GetPixels(0, 111, 110, 24)));
+                Capture(View(), "SwordPurified", overlayOnly: true);
+                model.LongjingshiCount = 0;
+                model.PurifiedFaces = 0;
+                menu.NativeRenderSwordOverview(model);
+                yield return null;
+                var original = SwordAndCrystal();
+                Assert.That(original.GetTexture(folder + "J131Src.tga").GetPixels(326, 102, 110, 35), Is.Not.EqualTo(water));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SwordOverviewKeepsOriginalOrthographicSizeDuringRotation()
         {
             yield return BootAndEnter();
@@ -2594,7 +2650,8 @@ namespace Pal3.Game.Tests
             Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
             try
             {
-                var component = View().Content.GetComponentInChildren<NativeMenuModelPreview>();
+                var component = View().Content.GetComponentsInChildren<NativeMenuModelPreview>()
+                    .Single(p => p.name.EndsWith("Sword.pol", StringComparison.OrdinalIgnoreCase));
                 var preview = (ResourceModelPreview)Field(component, "_preview");
                 var host = (RectTransform)component.transform;
                 var bounds = preview.Root.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
@@ -3198,11 +3255,13 @@ namespace Pal3.Game.Tests
 
         private static IEnumerator WaitForSaveRows()
         {
-            Button[] rows = View().Selectables.OfType<Button>()
-                .Where(button => button.name.StartsWith("SaveSlot_", StringComparison.Ordinal)).ToArray();
-            Assert.That(rows.Length, Is.GreaterThanOrEqualTo(5));
-            yield return Wait(() => rows.All(button => button != null && button.transform.Find("SlotNumber") != null),
-                "asynchronous save cards");
+            // Title entry may change the group before the first cards arrive.
+            yield return Wait(() =>
+            {
+                var rows = View().Selectables.OfType<Button>()
+                    .Where(button => button.name.StartsWith("SaveSlot_", StringComparison.Ordinal)).ToArray();
+                return rows.Length >= 5 && rows.All(button => button.transform.Find("SlotNumber") != null);
+            }, "asynchronous save cards");
         }
 
         private static IEnumerator Activate(Button button, string input)

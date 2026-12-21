@@ -24,7 +24,7 @@ namespace Pal3.Core.Contract.Constants
             { ActorEmojiType.Cry,         (49,  40,  8) },
             { ActorEmojiType.Dizzy,       (70,  42,  6) },
             #if PAL3A
-            { ActorEmojiType.Speechless,  (64,  46,  4) },
+            { ActorEmojiType.Speechless,  (64,  45,  4) },
             #endif
         };
 

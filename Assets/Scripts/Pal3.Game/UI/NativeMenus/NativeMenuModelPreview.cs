@@ -7,6 +7,7 @@ namespace Pal3.Game.UI.NativeMenus
 {
     using System;
     using System.IO;
+    using System.Runtime.InteropServices;
     using Data;
     using Engine.Extensions;
     using global::Pal3.ResourceBrowser;
@@ -34,7 +35,7 @@ namespace Pal3.Game.UI.NativeMenus
         private bool _freezeAtEnd;
         private bool _book;
         private bool _nativeTitle;
-        private Rect? _swordViewport;
+        private (Rect Viewport, float HalfWidth, float OriginY)? _swordProjection;
 
         internal static bool TryCreate(
             GameResourceProvider resources,
@@ -46,7 +47,7 @@ namespace Pal3.Game.UI.NativeMenus
             string textureOverride = null,
             bool book = false,
             bool nativeTitle = false,
-            Rect? swordViewport = null)
+            (Rect Viewport, float HalfWidth, float OriginY)? swordProjection = null, int purifiedFaces = 0)
         {
             if (resources == null || art == null || string.IsNullOrWhiteSpace(path) || host == null)
             {
@@ -70,11 +71,13 @@ namespace Pal3.Game.UI.NativeMenus
 
                 component._preview = new ResourceModelPreview(catalog, false);
                 component._preview.Load(entry, decoded, resolvedTextureOverride);
+                if (swordProjection.HasValue && purifiedFaces != 0)
+                    ApplySwordMarkings(component._preview, purifiedFaces);
                 component._rotationSpeed = book || nativeTitle ? 0f : rotationSpeed;
                 component._freezeAtEnd = freezeAtEnd || book || nativeTitle;
                 component._book = book;
                 component._nativeTitle = nativeTitle;
-                component._swordViewport = swordViewport;
+                component._swordProjection = swordProjection;
                 component._baseYaw = DefaultPreviewYaw;
                 component._pitch = DefaultPreviewPitch;
 
@@ -101,7 +104,7 @@ namespace Pal3.Game.UI.NativeMenus
                 {
                     component._preview.FrameOrthographicFront(JusticeBookTiltXDegrees, JusticeBookFitMargin);
                 }
-                else if (!swordViewport.HasValue)
+                else if (!swordProjection.HasValue)
                 {
                     float aspect = targetSize.x / (float)Mathf.Max(1, targetSize.y);
                     component._preview.FramePerspective(component._baseYaw, component._pitch, aspect);
@@ -127,6 +130,51 @@ namespace Pal3.Game.UI.NativeMenus
         private static bool IsMissingOrUnsupportedResource(Exception exception)
         {
             return exception is IOException or InvalidDataException or NotSupportedException;
+        }
+
+        private static void ApplySwordMarkings(ResourceModelPreview preview, int faces)
+        {
+            // SwordUI uses five bands on each side of the blade. Both TGA
+            // sheets use bottom-up rows, as do Unity's texture pixel APIs.
+            const string folder = @"basedata.cpk\ui\GameMainUI\Sword\Data\";
+            Texture2D blade = preview.GetTexture(folder + "J131Src.tga");
+            if (blade.width != 512 || blade.height != 256 || !blade.isReadable || blade.format != TextureFormat.RGBA32)
+                return;
+
+            const string sheetPath = folder + "J131Dst.tga";
+            using var sheet = preview.ReadArchivedTga(sheetPath);
+            ReadOnlySpan<Color32> source;
+            if (sheet != null)
+            {
+                if (sheet.Width != 128 || sheet.Height != 256)
+                    return;
+                source = MemoryMarshal.Cast<byte, Color32>(sheet.GetMipData(0).AsSpan());
+            }
+            else
+            {
+                // Loose files and DDS overrides still use the model texture loader.
+                var marks = preview.GetTexture(sheetPath);
+                if (marks.width != 128 || marks.height != 256 || !marks.isReadable || marks.format != TextureFormat.RGBA32)
+                    return;
+                source = marks.GetPixelData<Color32>(0).AsSpan();
+            }
+
+            var destination = blade.GetPixelData<Color32>(0).AsSpan();
+            ReadOnlySpan<int> offsets = stackalloc int[] { 0, 35, 60, 86, 111, 135 };
+            for (int face = 0; face < 10; face++)
+            {
+                if ((faces & (1 << face)) == 0)
+                    continue;
+
+                int band = face / 2;
+                int y = offsets[band];
+                int height = offsets[band + 1] - y;
+                int x = face % 2 == 0 ? 326 : 69;
+                for (int row = y; row < y + height; row++)
+                    source.Slice(row * 128, 110).CopyTo(destination.Slice((102 + row) * blade.width + x));
+            }
+            // The preview owns this texture. Other menus and saves stay untouched.
+            blade.Apply(updateMipmaps: false);
         }
 
         internal static string ResolveTextureOverride(ResourceCatalog catalog, string modelPath, string textureOverride)
@@ -178,7 +226,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             _time += Time.unscaledDeltaTime;
-            if (hasRotation && !_swordViewport.HasValue)
+            if (hasRotation && !_swordProjection.HasValue)
             {
                 _preview.SetOrbit(_baseYaw + _time * _rotationSpeed, _pitch);
             }
@@ -262,14 +310,13 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
-        private void ConfigureSwordProjection(Rect viewport)
+        private void ConfigureSwordProjection(Rect viewport, float nativeHalfWidth, float nativeOriginY)
         {
-            // SwordUI sets orthosize 100 and origin (392, 400). UI3DCtrl scales
-            // both origin components by the half-width before the 4:3 projection.
-            const float halfWidth = 100f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
-            const float unitsPerPixel = 2 * halfWidth / NativeMenuView.LogicalWidth;
-            const float originY = NativeMenuView.LogicalHeight / 2 +
-                (400 - NativeMenuView.LogicalHeight / 2) * NativeMenuView.LogicalWidth / NativeMenuView.LogicalHeight;
+            // UI3DCtrl scales both origin components by the half-width before the 4:3 projection.
+            float halfWidth = nativeHalfWidth / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            float unitsPerPixel = 2 * halfWidth / NativeMenuView.LogicalWidth;
+            float originY = NativeMenuView.LogicalHeight / 2 +
+                (nativeOriginY - NativeMenuView.LogicalHeight / 2) * NativeMenuView.LogicalWidth / NativeMenuView.LogicalHeight;
             var center = new Vector3(0, (originY - viewport.center.y) * unitsPerPixel, 0);
             Vector3 offset = Quaternion.Euler(0, _time * _rotationSpeed, 0) * new Vector3(0, 0, 80);
             _preview.SetFixedOrthographicCamera(center + offset, center, Vector3.up,
@@ -278,8 +325,8 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void Render(Vector2Int size)
         {
-            if (_swordViewport is { } viewport)
-                ConfigureSwordProjection(viewport);
+            if (_swordProjection is { } projection)
+                ConfigureSwordProjection(projection.Viewport, projection.HalfWidth, projection.OriginY);
             _lastSize = size;
             _image.texture = _preview.RenderIsolated(size.x, size.y);
         }

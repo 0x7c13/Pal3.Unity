@@ -26,6 +26,29 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TitleLoadConsumesOnlyTheSecondMousePressOnTheSameSpot()
+        {
+            yield return BootAndEnter();
+            var gameplay = Get<PlayerGamePlayManager>();
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                Vector2 point = new(400, 300);
+                gameplay.RememberLoadClick(mouse, point, 1);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point + Vector2.one, 1.1), Is.True);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point, 1.15), Is.False);
+                gameplay.RememberLoadClick(mouse, point, 2);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point + Vector2.right * 50, 2.1), Is.False);
+                gameplay.RememberLoadClick(mouse, point, 3);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point, 4), Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator VirtualInvestigationUsesTheFarSideOfThePointerBox()
         {
@@ -340,6 +363,45 @@ namespace Pal3.Game.Tests
             finally
             {
                 InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorLoadReleaseCannotUpgradeTheNextGroundClickToRun()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                Vector2 point = world.FrameLeft(NpcPointerOwnershipGround(world));
+                Vector2 row = point + Vector2.right * 60f;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = row });
+                yield return null;
+                double time = Time.realtimeSinceStartupAsDouble;
+                Get<PlayerGamePlayManager>().RememberLoadClick(mouse, row, time - .04);
+                foreach (var position in new[] { row, point })
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = 1 }, time);
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = position }, time + .01);
+                    time += .02;
+                }
+                yield return null;
+                var movement = world.Player.GetComponent<ActorMovementController>();
+                var path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Walk));
+
+                // The first real click must still start its own double click.
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 }, time);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point }, time + .01);
+                yield return null;
+                path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Run));
+            }
+            finally
+            {
                 InputSystem.RemoveDevice(mouse);
             }
         }

@@ -527,8 +527,12 @@ namespace Pal3.Game.Dev
         {
             if (!CheckLoadLocation())
                 return;
+            // Loading can replace the page and its input arbiter.
+            var mouseClick = _nativeView.Highlights.Presses.CurrentMouseClick;
             if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
             {
+                if (mouseClick is { } click)
+                    ServiceLocator.GetExisting<GamePlay.PlayerGamePlayManager>()?.RememberLoadClick(click.Device, click.Position, click.Time);
                 PlayNativeUiFeedbackSfx(NativeSfxLoad);
                 return;
             }

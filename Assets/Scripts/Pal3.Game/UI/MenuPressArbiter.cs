@@ -12,6 +12,7 @@ namespace Pal3.Game.UI
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.UI;
     using UnityEngine.UI;
 
     // Non-selectable press targets share the same eligibility check
@@ -300,24 +301,59 @@ namespace Pal3.Game.UI
             return DeferClick(button, data);
         }
 
-        internal bool DeferClick(MonoBehaviour target, PointerEventData data, Action afterClick = null, Func<bool> confirm = null)
+        private bool TakeWaitingClick(PointerEventData data) =>
+            _clickFrame == Time.frameCount && _waitingClicks?.Remove(data.PressId()) == true;
+
+        internal (Mouse Device, Vector2 Position, double Time)? CurrentMouseClick
         {
-            if (_clickFrame != Time.frameCount || _waitingClicks?.Remove(data.PressId()) != true)
+            get; private set;
+        }
+
+        internal void DispatchNativeClick(NativeMenuButton button, PointerEventData data, Action afterClick, Func<bool> confirm)
+        {
+            // uGUI reuses its event data. Keep the source of this click even if
+            // another pointer delays dispatch. Submit never enters this path.
+            (Mouse Device, Vector2 Position, double Time)? click = data is ExtendedPointerEventData { device: Mouse mouse }
+                ? (mouse, data.position, mouse.lastUpdateTime) : null;
+            if (TakeWaitingClick(data))
+                Defer(data.Gesture(_group.Input).Up, Apply);
+            else
+                Apply();
+
+            void Apply()
+            {
+                if (button == null)
+                    return;
+
+                var previous = CurrentMouseClick;
+                CurrentMouseClick = click;
+                try
+                {
+                    button.ApplyClick(afterClick, confirm);
+                }
+                finally
+                {
+                    CurrentMouseClick = previous;
+                }
+            }
+        }
+
+        internal bool DeferClick(MonoBehaviour target, PointerEventData data)
+        {
+            if (!TakeWaitingClick(data))
                 return false;
             // Standalone buttons outside a native page have no page driver.
             if (target is MenuTapButton && target.GetComponentInParent<NativeMenuViewDriver>() == null)
                 return false;
-            Defer(data.Gesture(_group.Input).Up, () => ApplyClick(target, afterClick, confirm));
+            Defer(data.Gesture(_group.Input).Up, () => ApplyClick(target));
             return true;
         }
 
-        private void ApplyClick(MonoBehaviour target, Action afterClick, Func<bool> confirm)
+        private void ApplyClick(MonoBehaviour target)
         {
             if (target == null || !target.isActiveAndEnabled)
                 return;
-            if (target is NativeMenuButton native)
-                native.ApplyClick(afterClick, confirm);
-            else if (target is Button button && button.IsInteractable())
+            if (target is Button button && button.IsInteractable())
                 button.onClick.Invoke();
             else if (target is NativeMenuViewDriver backdrop && backdrop.AcceptsBackdrop(_group))
                 backdrop.View.Back?.Invoke();

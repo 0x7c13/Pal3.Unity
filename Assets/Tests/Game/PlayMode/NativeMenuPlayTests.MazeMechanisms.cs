@@ -442,6 +442,136 @@ namespace Pal3.Game.Tests
             Assert.That(map.TryGetTile(new Vector2Int(214, 111), 0, out var jump) && jump.IsWalkable(), Is.False);
             Assert.That(map.TryGetTile(new Vector2Int(224, 233), 0, out var margin) && margin.IsWalkable(), Is.False);
         }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeTowerBaguaBasesAndLiftEdgesKeepTheirPhysicalBounds()
+        {
+            yield return BootAndEnter();
+            foreach (var room in new[] { "4", "6" })
+            {
+                var scene = LoadMazeWithoutCombatNpcs("m17", room);
+                foreach (int id in room == "4" ? new[] { 1 } : new[] { 3, 5, 6 })
+                {
+                    var panel = scene.GetSceneObject(id);
+                    var box = panel.GetGameEntity().GetComponent<BoxCollider>();
+                    bool alongWall = room == "6" && id == 3;
+                    Assert.That(box.size.x, Is.GreaterThan(alongWall ? 5.9f : 7f), $"{room}/{id}");
+                    Assert.That(box.size.z, Is.GreaterThan(alongWall ? 1.4f : 1.8f));
+                    Assert.That(panel.IsDirectlyInteractable(2f), Is.True);
+                    var indicator = box.transform.Find("Switch_Interaction_Indicator");
+                    Assert.That(indicator, Is.Not.Null);
+                    var meshes = indicator.GetComponentsInChildren<MeshRenderer>(true);
+                    Assert.That(meshes, Is.Not.Empty);
+                    Assert.That(meshes.All(mesh => mesh.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off), Is.True);
+                }
+            }
+            var lifts = LoadMazeWithoutCombatNpcs("m17", "7");
+            Physics.SyncTransforms();
+            for (int id = 3; id <= 8; id++)
+            {
+                var deck = lifts.GetSceneObject(id).GetGameEntity().GetComponent<StandingPlatformController>();
+                var pose = deck.GetCollider().transform;
+                var inside = pose.TransformPoint(6.8f, 0f, 0f);
+                var outside = pose.TransformPoint(7.2f, 0f, 0f);
+                Assert.That(deck.AllowsStandingAt(inside, 0), Is.True);
+                Assert.That(deck.CanStepOnDeck(inside, outside, 0, lifts.GetTilemap()), Is.False);
+                Assert.That(deck.CanStepOnDeck(outside, inside, 0, lifts.GetTilemap()), Is.True);
+                if (id == 3)
+                {
+                    var player = lifts.GetActorGameEntity(0);
+                    var movement = player.GetComponent<ActorMovementController>();
+                    movement.SetNavLayer(1);
+                    outside.y = deck.GetPlatformHeight();
+                    player.Transform.Position = outside;
+                    ((LiftingPlatformObject)lifts.GetSceneObject(id)).RestoreLegacyRiderLayer(lifts, 0);
+                    Assert.That(movement.GetCurrentLayerIndex(), Is.Zero);
+                    Assert.That(deck.AllowsStandingAt(player.Transform.Position, 0), Is.True);
+                    Assert.That(Vector3.Distance(player.Transform.Position, outside), Is.LessThan(.5f));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeTowerChestWallAndRaisedStonesKeepTheCrossingOpen()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m17", "3");
+            var map = scene.GetTilemap();
+            for (int x = 25; x <= 37; x++)
+            {
+                Assert.That(map.TryGetTile(new Vector2Int(x, 22), 0, out var wall) && wall.IsWalkable(), Is.False);
+                Assert.That(map.TryGetTile(new Vector2Int(x, 23), 0, out var path) && path.IsWalkable(), Is.True);
+            }
+            var leader = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            leader.SetNavLayer(0);
+            foreach (float offset in new[] { 0f, -.27f })
+            {
+                var old = map.GetWorldPosition(new Vector2Int(30, 22), 0) + Vector3.forward * offset;
+                var recovered = leader.RestoreSavedPosition(old);
+                Assert.That(map.GetTilePosition(recovered, 0), Is.EqualTo(new Vector2Int(30, 23)));
+                Assert.That(leader.RestoreSavedPosition(recovered), Is.EqualTo(recovered));
+            }
+
+            // M17/1503 swaps the submerged scenery for two rotating bridges.
+            foreach (int id in new[] { 1, 2 })
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+            foreach (int id in new[] { 23, 24 })
+            {
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                var deck = scene.GetSceneObject(id).GetGameEntity().GetComponent<StandingPlatformController>();
+                var pose = deck.GetCollider().transform;
+                Assert.That(deck.AllowsStandingAt(pose.TransformPoint(1.8f, 0, 0), 1), Is.False);
+                Assert.That(deck.AllowsStandingAt(pose.TransformPoint(1.1f, 0, 1.8f), 1), Is.False);
+                Assert.That(deck.AllowsStandingAt(pose.TransformPoint(0, 0, 1.8f), 1), Is.True);
+                var actor = scene.GetActorGameEntity(0);
+                var movement = actor.GetComponent<ActorMovementController>();
+                movement.SetNavLayer(1);
+                Vector3 bank = map.GetWorldPosition(new Vector2Int(87, id == 23 ? 90 : 49), 1);
+                Vector3 other = map.GetWorldPosition(new Vector2Int(87, id == 23 ? 123 : 81), 1);
+                actor.Transform.Position = bank;
+                Physics.SyncTransforms();
+                yield return new WaitForFixedUpdate();
+                var target = pose.TransformPoint(1f, 0, 0);
+                target.y = deck.GetPlatformHeight();
+                var center = pose.TransformPoint(Vector3.zero);
+                center.y = target.y;
+                var offsetBank = map.GetWorldPosition(id == 23 ? new Vector2Int(88, 123) : new Vector2Int(85, 81), 1);
+                var offsetStart = map.GetWorldPosition(id == 23 ? new Vector2Int(89, 90) : new Vector2Int(86, 49), 1);
+                var startSide = map.GetWorldPosition(new Vector2Int(88, id == 23 ? 90 : 49), 1);
+                var farSide = map.GetWorldPosition(new Vector2Int(88, id == 23 ? 123 : 81), 1);
+                // Both hits are ordinary bank tiles. Neither supplies a tapped platform.
+                foreach (var goal in new[] { target, other, center, offsetBank, center, offsetStart, center, startSide, farSide, startSide, bank })
+                {
+                    bool onDeck = goal == target || goal == center;
+                    Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                    {
+                        [1] = (goal, onDeck)
+                    }, true, onDeck ? deck : null), Is.True);
+                    yield return Wait(() => !movement.IsMovementInProgress(), "tower bridge tap");
+                    Assert.That(Vector3.Distance(actor.Transform.Position, goal), Is.LessThan(.25f),
+                        $"{id} stopped at {pose.InverseTransformPoint(actor.Transform.Position)}, goal {pose.InverseTransformPoint(goal)}");
+                }
+
+                // Older saves could leave the rider beside the narrow link between stones.
+                var edge = pose.TransformPoint(1.2f, 0f, 1.775f);
+                edge.y = deck.GetPlatformHeight();
+                var farStone = pose.TransformPoint(1.2f, 0f, 7.206f);
+                farStone.y = deck.GetPlatformHeight();
+                foreach (var goal in new[] { farStone, farSide, bank })
+                {
+                    actor.Transform.Position = movement.RestoreSavedPosition(edge);
+                    Physics.SyncTransforms();
+                    yield return new WaitForFixedUpdate();
+                    bool onDeck = goal == farStone;
+                    Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+                    {
+                        [1] = (goal, onDeck)
+                    }, false, onDeck ? deck : null), Is.True);
+                    yield return Wait(() => !movement.IsMovementInProgress(), "leave old stone edge");
+                    Assert.That(Vector3.Distance(actor.Transform.Position, goal), Is.LessThan(.25f));
+                }
+            }
+        }
 #elif PAL3A
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeCarrierYangmingCanReboardFromTheUpperLanding()
@@ -474,6 +604,32 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark");
                 Assert.That(Vector3.Distance(deck.Transform.Position, stop), Is.LessThan(.1f));
             }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeYangmingThirdEntranceFacesIntoTheNiche()
+        {
+            yield return BootAndEnter();
+            LoadMazeWithoutCombatNpcs("m07", "2");
+            var scene = LoadMazeWithoutCombatNpcs("m07", "3");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(-1, 173, 83));
+            yield return null;
+            var camera = Camera.main;
+            Vector3 player = scene.GetActorGameEntity(0).Transform.Position;
+            Assert.That(camera.transform.position.x, Is.GreaterThan(player.x));
+            Assert.That(camera.transform.position.z, Is.LessThan(player.z));
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(camera.transform.eulerAngles.y, 307.35f)), Is.LessThan(.1f));
+            ScreenEffectsPlayTests.CaptureCamera(camera, "Yangming-third-entrance");
+
+            // Reload the same model so the cached entrance view competes with the explicit pose.
+            Pal3.Instance.Execute(new CameraSetInitialStateOnNextSceneLoadCommand(30f, 127f, 0f, 0));
+            LoadMazeWithoutCombatNpcs("m07", "3");
+            yield return null;
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(camera.transform.eulerAngles.y, 127f)), Is.LessThan(.1f));
+            LoadMazeWithoutCombatNpcs("m07", "2");
+            LoadMazeWithoutCombatNpcs("m07", "3");
+            yield return null;
+            Assert.That(Mathf.Abs(Mathf.DeltaAngle(camera.transform.eulerAngles.y, 307.35f)), Is.LessThan(.1f));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
@@ -667,8 +823,8 @@ namespace Pal3.Game.Tests
                 Assert.That(Allows(halfWidth + .2f, 0f), Is.False, room);
                 Vector3 outside = pose.TransformPoint(halfWidth + .3f, 0f, 0f);
                 Vector3 inward = pose.TransformPoint(halfWidth + .2f, 0f, 0f);
-                Assert.That(deck.CanStepOnDeck(outside, inward, 0), Is.True, "old save on padded edge");
-                Assert.That(deck.CanStepOnDeck(inward, outside, 0), Is.False);
+                Assert.That(deck.CanStepOnDeck(outside, inward, 0, scene.GetTilemap()), Is.True, "old save on padded edge");
+                Assert.That(deck.CanStepOnDeck(inward, outside, 0, scene.GetTilemap()), Is.False);
                 Vector3 raised = pose.position;
                 raised.y = scene.GetSceneObject(id).ObjectInfo.GetParameterValue(0).ToUnityYPosition();
                 pose.position = raised;
@@ -692,6 +848,35 @@ namespace Pal3.Game.Tests
             }
         }
 #endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeTowerDeactivatedStonesReleaseTheirDeckImmediately()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadMazeWithoutCombatNpcs("m17", "3");
+            const int id = 23;
+#elif PAL3A
+            var scene = LoadMazeWithoutCombatNpcs("m11", "8");
+            const int id = 5;
+#endif
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+            var deck = scene.GetSceneObject(id).GetGameEntity().GetComponent<StandingPlatformController>();
+            var pose = deck.GetCollider().transform;
+            var middle = pose.position;
+            var edge = pose.TransformPoint(1f, 0, 0);
+            var far = pose.TransformPoint(1f, 0, 7.2f);
+            var turns = new System.Collections.Generic.List<Vector3>();
+            Assert.That(deck.AllowsStandingAt(middle, deck.LayerIndex), Is.True);
+            deck.AppendTapWayPoints(edge, far, turns);
+            Assert.That(turns, Is.Not.Empty);
+
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+            Assert.That(deck.AllowsStandingAt(middle, deck.LayerIndex), Is.False);
+            turns.Clear();
+            deck.AppendTapWayPoints?.Invoke(edge, far, turns);
+            Assert.That(turns, Is.Empty);
+        }
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator LooseItemsWithMissingNormalsHaveLitFacesAndKeepTheirSceneAnchors()
@@ -2387,6 +2572,25 @@ namespace Pal3.Game.Tests
                 Assert.That(carried.ObjectInfo.LayerIndex, Is.EqualTo(1 - layer));
                 Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeTowerDisabledLiftReleasesRiderDuringLayerChange()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m17", "7");
+            var rider = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            yield return StandOnMazePlatform(scene, 3);
+            var deck = scene.GetSceneObject(3).GetGameEntity().GetComponent<StandingPlatformController>();
+            Assert.That(rider.IsRidingPlatform(deck), Is.True);
+
+            // Disable the lift before LateUpdate reconciles the two layers.
+            byte layer = (byte)(1 - deck.LayerIndex);
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(3, 0));
+            Assert.That(rider.CanRecoverOnFoot, Is.True);
+            yield return null;
+            Assert.That(rider.GetCurrentLayerIndex(), Is.EqualTo(layer));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]

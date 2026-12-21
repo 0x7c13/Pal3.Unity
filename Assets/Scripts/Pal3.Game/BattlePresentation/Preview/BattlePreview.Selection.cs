@@ -24,11 +24,14 @@ namespace Pal3.BattleEditor
             return bounds;
         }
 
+        private static Bounds? BodyBounds(ActorView actor) =>
+            actor.Renderer != null && actor.Renderer.IsInitialized ? actor.Renderer.GetMeshBounds() : null;
+
         public bool TryActorSelectionPoint(string id, Rect viewport, out Vector2 point)
         {
             point = default;
             return _actors.TryGetValue(id, out var actor) && actor.Visible && actor.Model?.Meshes.Length > 0 &&
-                View.Project(actor.Object.transform.TransformPoint(ActorSelectionBounds(actor).center), viewport, out point);
+                View.Project(actor.Object.transform.TransformPoint((BodyBounds(actor) ?? ActorSelectionBounds(actor)).center), viewport, out point);
         }
 
         public string PickActor(Vector2 point, Rect viewport, IEnumerable<string> candidates)
@@ -38,18 +41,25 @@ namespace Pal3.BattleEditor
             Ray ray = View.ScreenRay(point, viewport);
             float nearest = float.PositiveInfinity;
             string picked = null;
+            bool pickedBody = false;
             foreach (string id in candidates)
             {
                 if (!_actors.TryGetValue(id, out var actor) || !actor.Visible || actor.Model?.Meshes.Length is not > 0)
                     continue;
                 Transform transform = actor.Object.transform;
                 var localRay = new Ray(transform.InverseTransformPoint(ray.origin), transform.InverseTransformVector(ray.direction));
-                if (!ActorSelectionBounds(actor).IntersectRay(localRay, out float distance))
+                // Prefer the visible pose over a neighbouring actor's empty
+                // animation envelope. Retain the header box as a fallback
+                // for small poses. The body bounds exclude equipped weapons.
+                float distance = 0f;
+                bool body = BodyBounds(actor) is { } bounds && bounds.IntersectRay(localRay, out distance);
+                if (!body && (pickedBody || !ActorSelectionBounds(actor).IntersectRay(localRay, out distance)))
                     continue;
-                float depth = Vector3.Distance(ray.origin, transform.TransformPoint(localRay.GetPoint(distance)));
-                if (depth < nearest)
+                float depthSquared = (transform.TransformPoint(localRay.GetPoint(distance)) - ray.origin).sqrMagnitude;
+                if (body && !pickedBody || depthSquared < nearest)
                 {
-                    nearest = depth;
+                    pickedBody = body;
+                    nearest = depthSquared;
                     picked = id;
                 }
             }

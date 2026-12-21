@@ -695,7 +695,7 @@ namespace Pal3.Game.Dev
 
                 PlayNativeSfx(NativeSfxOk);
                 DrawRecoveryTargets(item.Name, item.TargetRangeType, back,
-                    target => IsAvailable() && _progress.CanUseFieldItem(itemId, target), Use, ItemSparkColor(item));
+                    target => IsAvailable() && _progress.CanUseFieldItem(itemId, target), Use, ItemSparkColor(item), itemId: itemId);
 
                 (bool Used, string Upgrade, PlayerActorId[] EffectTargets) Use(PlayerActorId? target)
                 {
@@ -710,6 +710,19 @@ namespace Pal3.Game.Dev
 
             PlayNativeSfx(NativeSfxError);
             NativeMessage(item.Name, "此物品无法在战斗外直接使用。", back);
+        }
+
+        internal static string NativeAttributeImpact(string label, AttributeImpact impact)
+        {
+            if (impact.Type == AttributeImpactType.RecoverToMax)
+                return $"{label}全满";
+            if (impact.Value == 0)
+                return null;
+
+            string suffix = impact.Type == AttributeImpactType.IncreaseMax ? "上限" : string.Empty;
+            string sign = impact.Value > 0 ? "+" : string.Empty;
+            string unit = impact.Type == AttributeImpactType.Percentage ? "%" : string.Empty;
+            return $"{label}{suffix}{sign}{impact.Value}{unit}";
         }
 
         private static Color32 ItemSparkColor(GameItemInfo item)
@@ -764,21 +777,8 @@ namespace Pal3.Game.Dev
                         continue;
                     }
 
-                    AttributeImpact impact = pair.Value;
-                    if (impact.Type == AttributeImpactType.RecoverToMax)
-                    {
-                        sb.Append($"{attrNames[idx]}全满 ");
-                    }
-                    else if (impact.Type == AttributeImpactType.Percentage && impact.Value != 0)
-                    {
-                        sb.Append($"{attrNames[idx]}+{impact.Value}% ");
-                    }
-                    else if (impact.Value != 0)
-                    {
-                        string sign = impact.Value > 0 ? "+" : string.Empty;
-                        string suffix = impact.Type == AttributeImpactType.IncreaseMax ? "上限" : string.Empty;
-                        sb.Append($"{attrNames[idx]}{suffix}{sign}{impact.Value} ");
-                    }
+                    if (NativeAttributeImpact(attrNames[idx], pair.Value) is { } effect)
+                        sb.Append(effect).Append(' ');
                 }
             }
 

@@ -31,6 +31,15 @@ namespace Pal3.Game.Tests
             var decoded = new Texture2D(2, 2, TextureFormat.RGB24, false);
             try
             {
+                var legacy = new Texture2D(64, 64, TextureFormat.RGB24, false);
+                try
+                {
+                    Assert.That(SaveScreenshot.IsValid(legacy.EncodeToJPG()), Is.True);
+                }
+                finally
+                {
+                    Object.Destroy(legacy);
+                }
                 camera.clearFlags = CameraClearFlags.SolidColor;
                 camera.backgroundColor = Color.red;
                 camera.cullingMask = 0;
@@ -40,9 +49,9 @@ namespace Pal3.Game.Tests
                 Assert.That(SaveScreenshot.IsValid(card.Screenshot), Is.True);
                 Assert.That(card.Screenshot, Is.Not.Null);
                 Assert.That(ImageConversion.LoadImage(decoded, card.Screenshot), Is.True);
-                Assert.That(decoded.width, Is.EqualTo(64));
-                Assert.That(decoded.height, Is.EqualTo(64));
-                Color pixel = decoded.GetPixel(32, 32);
+                Assert.That(decoded.width, Is.EqualTo(SaveScreenshot.Size));
+                Assert.That(decoded.height, Is.EqualTo(SaveScreenshot.Size));
+                Color pixel = decoded.GetPixel(decoded.width / 2, decoded.height / 2);
                 Assert.That(pixel.r, Is.GreaterThan(.8f));
                 Assert.That(pixel.g + pixel.b, Is.LessThan(.15f), "The menu must not appear in the saved scene image.");
                 Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
@@ -50,7 +59,7 @@ namespace Pal3.Game.Tests
                 var thumbnail = View().Content.GetComponentsInChildren<RawImage>().Single(image =>
                     image.name == "SaveScreenshot" && image.GetComponentInParent<Button>().name == "SaveSlot_02");
                 Assert.That(thumbnail.raycastTarget, Is.False);
-                Assert.That(thumbnail.texture.width, Is.EqualTo(64));
+                Assert.That(thumbnail.texture.width, Is.EqualTo(SaveScreenshot.Size));
                 Texture old = thumbnail.texture;
                 Capture(View(), "Records-save-screenshots");
                 Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);

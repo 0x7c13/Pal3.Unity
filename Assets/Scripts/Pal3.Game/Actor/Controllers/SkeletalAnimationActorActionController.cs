@@ -161,6 +161,9 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        // Use the bind pose captured before playback, as in gbBoneActor::ComputeBoundingInfo.
+        protected override UnityEngine.Vector3 GetEmojiAnchor() => UnityEngine.Vector3.up * _meshBounds.size.y;
+
         public override float GetActorHeight()
         {
             if (_skeletalModelRenderer == null || !_skeletalModelRenderer.IsInitialized)

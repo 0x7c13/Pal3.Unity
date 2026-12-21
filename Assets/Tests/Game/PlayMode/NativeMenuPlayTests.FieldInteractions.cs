@@ -29,6 +29,35 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanLibraryCaptionFitsTheFourteenVisibleColumns()
+        {
+            yield return BootAndEnter();
+            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            try
+            {
+                captions.Execute(new UIDisplayCaptionCommand("S5", 13, 0));
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var page = (GameObject)Field(captions, "_page");
+                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                Assert.That(columns.Length, Is.EqualTo(14));
+                Assert.That(columns[0].texture.width, Is.GreaterThanOrEqualTo(588));
+                Assert.That(columns[13].uvRect.xMin, Is.GreaterThanOrEqualTo(0f));
+                Assert.That(columns[0].uvRect.xMax, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(columns[13].uvRect.xMin, Is.EqualTo(1f - 588f / columns[0].texture.width).Within(.0001f));
+                Assert.That(columns[13].rectTransform.anchorMin.x, Is.EqualTo(0f).Within(.0001f));
+                Assert.That(columns[0].rectTransform.rect.width / columns[0].rectTransform.rect.height,
+                    Is.EqualTo(42f / columns[0].texture.height).Within(.001f));
+            }
+            finally
+            {
+                captions.Execute(new ResetGameStateCommand());
+            }
+        }
+#endif
+
 #if PAL3
         [UnityTest, Category("LocalGameData")]
         public IEnumerator StairWallSlideCannotRotateInputIntoTheUpperFloor()
@@ -1769,6 +1798,26 @@ namespace Pal3.Game.Tests
                 Assert.That(actor.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(24, 125)));
                 Assert.That(((Transform)actor.Transform.NativeObject).GetComponentsInChildren<Renderer>().Any(r => r.enabled), Is.True);
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LeizhouFlyingActorShowsHeartAboveItsBody()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q09", "ca");
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 1));
+            yield return null;
+            var actor = scene.GetActorGameEntity(11).GetComponent<ActorActionController>();
+            Bounds bounds = actor.GetMeshBounds();
+            Assert.That(bounds.min.y, Is.GreaterThan(0f));
+            actor.Execute(new ActorShowEmojiCommand(11, 6));
+            Canvas.ForceUpdateCanvases();
+            var overlay = Get<global::Pal3.Game.Camera.CameraManager>().SceneOverlay;
+            var heart = overlay.Find("Emoji_Heart").GetComponent<UnityEngine.UI.Image>();
+            var camera = UnityEngine.Camera.main;
+            Vector2 expected = camera.WorldToScreenPoint(actor.transform.TransformPoint(Vector3.up * bounds.max.y));
+            Assert.That(heart.enabled, Is.True);
+            Assert.That(Vector2.Distance(heart.rectTransform.position, expected), Is.LessThan(1f));
         }
 
         [UnityTest, Category("LocalGameData")]

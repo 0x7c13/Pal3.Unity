@@ -86,49 +86,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 player.GetComponent<ActorMovementController>().IsRidingPlatform(_platformController);
         }
 
-        internal void RestoreLegacyRiderLayer(GameScene scene, int playerId)
-        {
-            // Old saves can put the player at the carried switch's new height
-            // but on the previous layer. Trigger contacts are not rebuilt yet.
-            if (_platformController == null || ObjectInfo.Parameters[1] == 0 || ObjectInfo.Parameters[2] == 0 ||
-                ScriptMovementSpecialState is not (0 or 2))
-                return;
-
-            var player = scene.GetActorGameEntity(playerId);
-            var movement = player.GetComponent<ActorMovementController>();
-            bool wrongLayer = movement.GetCurrentLayerIndex() != ObjectInfo.LayerIndex;
-            bool towerLift = SceneInfo.Is("m11", "4");
-            if (!wrongLayer && !towerLift)
-                return;
-
-            // Native replay may have just moved the collider to the upper stop.
-            // Its bounds can still describe the lower stop until the next physics tick.
-            Physics.SyncTransforms();
-            var position = player.Transform.Position;
-            if (!_platformController.IsPlayerOnDeck(playerId, position) ||
-                !_platformController.ContainsStandingPoint(position))
-                return;
-
-            if (wrongLayer)
-                movement.SetNavLayer(ObjectInfo.LayerIndex);
-
-            // Older saves could leave the rider on the padded trigger over the
-            // shaft. From there the switch still works but the lift leaves alone.
-            if (!towerLift || _platformController.AllowsStandingAt(position, ObjectInfo.LayerIndex) ||
-                (scene.GetTilemap().TryGetTile(position, ObjectInfo.LayerIndex, out var floor) && floor.IsWalkable() &&
-                 MathF.Abs(floor.GameBoxYPosition.ToUnityYPosition() - position.y) <= scene.MaxWalkingStep))
-                return;
-
-            var pose = _platformController.GetCollider().transform;
-            Bounds deck = GetMeshBounds();
-            // Stay just inside the edge after converting back to world space.
-            deck.Expand(new Vector3(-.02f, 0f, -.02f));
-            Vector3 restored = pose.TransformPoint(deck.ClosestPoint(pose.InverseTransformPoint(position)));
-            restored.y = _platformController.GetPlatformHeight();
-            if (_platformController.AllowsStandingAt(restored, ObjectInfo.LayerIndex))
-                player.Transform.Position = restored;
-        }
-
         internal void TickNativePlatform(GameScene scene, float deltaTime)
         {
             if (!IsActivated || GetGameEntity().IsNullOrDisposed() || ScriptMovementSpecialState is not (1 or 3))

@@ -119,6 +119,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     textureProvider,
                     materialManager,
                     tintColor);
+                _upperInteractionIndicatorRenderer.DisableShadows();
                 _upperInteractionIndicatorRenderer.LoopAnimation();
             }
 
@@ -136,6 +137,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     textureProvider,
                     materialManager,
                     tintColor);
+                _lowerInteractionIndicatorRenderer.DisableShadows();
                 _lowerInteractionIndicatorRenderer.LoopAnimation();
             }
 

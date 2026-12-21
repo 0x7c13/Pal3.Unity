@@ -222,6 +222,8 @@ namespace Pal3.Game.Scene
 #if PAL3
             if (ScnFile.SceneInfo.Is("m01", "1"))
                 Tilemap.RestoreBishanLotusBank();
+            else if (ScnFile.SceneInfo.Is("m17", "3"))
+                Tilemap.RestoreTowerChestWallMargin();
 #endif
         }
 

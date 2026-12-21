@@ -99,7 +99,7 @@ namespace Pal3.BattleEditor
                 }
                 if (_browsingRows)
                 {
-                    string row = AbilityUnderFinger(point);
+                    string row = AbilityAt(point);
                     if (_abilityPreview != row)
                     {
                         _abilityPreview = row;
@@ -130,17 +130,18 @@ namespace Pal3.BattleEditor
 
             if (enabled)
                 Dispatch(new BattleHudIntent(BattleHudIntentKind.Confirm, pressed));
-            else
+            else if (IsDeniedAbility(pressed))
             {
                 // Inspect a denied row without running the mouse hover action,
                 // which can change the magic formation.
                 _abilityPreview = pressed;
+                PlayMenuSound("wa004");
                 _repaint?.Invoke();
             }
             return true;
         }
 
-        private string AbilityUnderFinger(Vector2 point)
+        private string AbilityAt(Vector2 point)
         {
             if (!_touchPanel.Contains(point))
                 return null;

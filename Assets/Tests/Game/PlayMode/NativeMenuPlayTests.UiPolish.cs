@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+    using Core.DataReader.Gdb;
     using Data;
     using Dev;
     using GameSystems.Inventory;
@@ -129,6 +130,150 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator TitleLoadOpensTheNewestSaveGroup()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+#if PAL3
+            var maze = LoadMazeWithoutCombatNpcs("m02", "1");
+            PositionForSavingPoint(maze, 3f, 4f);
+#endif
+            var current = Get<Scene.SceneManager>().GetCurrentScene();
+            var location = current.GetSceneInfo();
+            var savedPosition = current.GetActorGameEntity(0).Transform.Position;
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            File.SetLastWriteTimeUtc(slots.GetSlotPath(99), DateTime.UtcNow.AddMinutes(1));
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return Wait(() => menu.IsOpen && View().Title == "标题", "title menu ready");
+            // A modal picker must hold the page, and subsequent manual
+            // selection must win even when a newer group has been found.
+            ButtonFor("旧的回忆").onClick.Invoke();
+            var group = (CanvasGroup)Field(menu, "_mainMenuCanvasGroup");
+            var page = View().Content;
+            group.interactable = false;
+            yield return new WaitForSecondsRealtime(.2f);
+            Assert.That(View().Content, Is.SameAs(page));
+            Assert.That(group.interactable, Is.False);
+            group.interactable = true;
+            var back = ButtonFor("返回");
+            EventSystem.current.SetSelectedGameObject(back.gameObject);
+            yield return WaitForSaveRows();
+            Assert.That(View().Content, Is.SameAs(page));
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.EqualTo(back.gameObject));
+            back.onClick.Invoke();
+            yield return Wait(() => View().Title == "标题", "return from save browser");
+            yield return Activate(ButtonFor("旧的回忆"), "mouse");
+            yield return WaitForSaveRows();
+            Assert.That(Field(menu, "_nativeSaveGroup"), Is.EqualTo(9));
+            Assert.That(Field(menu, "_nativeSelectedSaveSlot"), Is.EqualTo(99));
+            var row = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                Vector2 point = ScreenCenter((RectTransform)row.transform);
+                // Timestamp the click pair before loading blocks the main thread.
+                double time = Time.realtimeSinceStartupAsDouble;
+                foreach (ushort buttons in new ushort[] { 0, 1, 0, 1, 0 })
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = buttons }, time);
+                    time += .01;
+                    yield return null;
+                }
+                yield return Wait(() => !saves.IsRestoring, "title double-click load");
+                yield return new WaitForSecondsRealtime(.5f);
+                var restored = Get<Scene.SceneManager>().GetCurrentScene();
+                Assert.That(restored.GetSceneInfo().Is(location.CityName, location.SceneName), Is.True);
+                Assert.That(Vector3.Distance(restored.GetActorGameEntity(0).Transform.Position, savedPosition), Is.LessThan(.05f));
+                Assert.That(menu.IsOpen, Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GamepadLoadDoesNotConsumeMouseClickAfterUnrelatedRelease()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            File.SetLastWriteTimeUtc(store.GetSlotPath(99), DateTime.UtcNow.AddMinutes(1));
+            var menu = Get<MainMenu>();
+            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+            yield return Wait(() => menu.IsOpen && View().Title == "标题", "title menu ready");
+            var mouse = CreateTestDevice<Mouse>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+#if PAL3
+                ButtonFor("把臂同游").Select();
+#elif PAL3A
+                ButtonFor("游戏信息").Select();
+#endif
+                // Releasing the horizontal axis of Up-Left after Submit still means Up.
+                var up = new GamepadState { leftStick = new Vector2(-.63f, .75f) };
+                InputSystem.QueueStateEvent(pad, up);
+                yield return null;
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(ButtonFor("旧的回忆").gameObject));
+                InputSystem.QueueStateEvent(pad, up.WithButton(GamepadButton.South));
+                yield return null;
+                up.leftStick = new Vector2(-.4f, .73f);
+                InputSystem.QueueStateEvent(pad, up.WithButton(GamepadButton.South));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return WaitForSaveRows();
+                Assert.That(EventSystem.current.currentSelectedGameObject.name, Is.EqualTo("SaveSlot_99"));
+
+                Vector2 point = new(5, 5);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                yield return null;
+                var row = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_99");
+                EventSystem.current.SetSelectedGameObject(row.gameObject);
+                yield return null;
+                double time = Time.realtimeSinceStartupAsDouble;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 0 }, time);
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South), time + .001);
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(menu.IsOpen, Is.False);
+                var gameplay = Get<GamePlay.PlayerGamePlayManager>();
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point, time + .15), Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(pad);
+            }
+        }
+
+        [TestCase(AttributeImpactType.Absolute, 12, "精+12")]
+        [TestCase(AttributeImpactType.Percentage, -10, "精-10%")]
+        [TestCase(AttributeImpactType.IncreaseMax, 8, "精上限+8")]
+        [TestCase(AttributeImpactType.RecoverToMax, 0, "精全满")]
+        public void HealingTargetImpactUnits(AttributeImpactType type, int value, string expected)
+        {
+            var impact = new AttributeImpact { Type = type, Value = (short)value };
+            Assert.That(MainMenu.NativeAttributeImpact("精", impact), Is.EqualTo(expected));
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator HealingTargetServiceDetailsPreservePercentageUnits()
+        {
+            yield return BootAndEnter();
+            Assert.That(Get<InventoryManager>().TryGetItemInfo(6208, out var elixir), Is.True);
+            Assert.That(MainMenu.NativeServiceItemDetails(elixir).Stats, Does.Contain("神+100%"));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator UiPolishSystemSaveLoadLayoutAndAtlasIsolation()
         {
             yield return BootAndEnter();
@@ -144,10 +289,26 @@ namespace Pal3.Game.Tests
                 yield return WaitForSaveRows();
                 AssertSystemLayoutInvariants(expectSaveMode: canSave);
 
+                if (canSave)
+                {
+#if PAL3
+                    AssertSelectedTab("存储进度");
+#elif PAL3A
+                    AssertSelectedTab("储存进度");
+#endif
+                }
                 // Exercise real mouse switch to Load mode and Settings round-trip.
                 yield return Activate(ButtonFor("读取进度"), "mouse");
                 yield return WaitForSaveRows();
                 AssertSystemLayoutInvariants(expectSaveMode: false);
+                AssertSelectedTab("读取进度");
+
+                void AssertSelectedTab(string label)
+                {
+                    var button = ButtonFor(label);
+                    Assert.That(button.spriteState.highlightedSprite, Is.SameAs(button.image.sprite));
+                    Assert.That(button.spriteState.selectedSprite, Is.SameAs(button.image.sprite));
+                }
 
                 yield return Activate(ButtonFor("设置"), "mouse");
                 yield return null;

@@ -137,8 +137,11 @@ namespace Pal3.Game.Dev
             return $"{title} · {card.Location}{level}\n金钱 {money} · {date}{backup}";
         }
 
-        private void ShowNativeSaveSlots(NativeSaveMode mode)
+        private void ShowNativeSaveSlots(NativeSaveMode mode) => BuildNativeSaveSlots(mode, null);
+
+        private void BuildNativeSaveSlots(NativeSaveMode mode, SaveSlotStore.ListPreview? recent)
         {
+            bool findRecent = mode == NativeSaveMode.Load && _isInInitView && _nativePage == NativeMenuPage.Title;
             bool canSaveMode = !_isInInitView && _saveManager.CanSave();
 #if PAL3A
             bool completion = mode == NativeSaveMode.Completion && _completionSaveActive;
@@ -379,7 +382,7 @@ namespace Pal3.Game.Dev
             // (e.g. Previous group). Do not route a second Submit to it during loading.
             _nativeView.DeferInitialSelection = true;
             NativeComplete();
-            Pal3.Instance.StartCoroutine(FillSaveRows(mode, canSaveMode, list, slots, rows, actions));
+            Pal3.Instance.StartCoroutine(FillSaveRows(mode, canSaveMode, list, slots, rows, actions, findRecent, recent));
 #if PAL3A
             if (inherit)
                 EnableInheritanceSpace();
@@ -387,17 +390,92 @@ namespace Pal3.Game.Dev
         }
 
         private IEnumerator FillSaveRows(NativeSaveMode mode, bool canSaveMode, ScrollRect list, int[] slots,
-            Button[] rows, Action[] actions)
+            Button[] rows, Action[] actions, bool findRecent, SaveSlotStore.ListPreview? recent)
         {
             Transform page = _nativeView.Content;
             var move = _eventSystem.GetComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>()?.move?.action;
+            MoveDirection previousMove = ReadDirection();
+            float showPendingAt = Time.realtimeSinceStartup + .1f;
+            var pending = new TextMeshProUGUI[rows.Length];
+            float initialScroll = 0f;
+
+            MoveDirection ReadDirection()
+            {
+                Vector2 input = move?.ReadValue<Vector2>() ?? Vector2.zero;
+                if (input.sqrMagnitude <= 0.25f)
+                    return MoveDirection.None;
+
+                // Match InputSystemUIInputModule: diagonals with equal axes move vertically.
+                if (Mathf.Abs(input.x) > Mathf.Abs(input.y))
+                    return input.x > 0 ? MoveDirection.Right : MoveDirection.Left;
+                return input.y > 0 ? MoveDirection.Up : MoveDirection.Down;
+            }
+
+            bool CanApplyResults()
+            {
+                if (Time.realtimeSinceStartup >= showPendingAt)
+                {
+                    showPendingAt = float.PositiveInfinity;
+                    for (int i = 0; i < rows.Length; i++)
+                    {
+                        if (!rows[i].enabled)
+                        {
+                            string label = slots[i] == SaveManager.AutoSaveSlotIndex ? "自动" : $"{slots[i]:00}";
+                            pending[i] = _nativeView.Text("Pending", $"{label}  读取中…",
+                                new Rect(96, 27, 360, 34), 15, NativeSaveSubtle, rows[i].transform);
+                        }
+                    }
+                }
+
+                MoveDirection currentMove = ReadDirection();
+                bool navigated = currentMove != MoveDirection.None && currentMove != previousMove;
+                previousMove = currentMove;
+
+                if (!_mainMenuCanvasGroup.interactable)
+                    return false;
+                if (_nativeView.DeferInitialSelection && (_eventSystem.currentSelectedGameObject != null ||
+                    Mathf.Abs(list.content.anchoredPosition.y - initialScroll) >= 0.5f || navigated))
+                {
+                    _nativeView.DeferInitialSelection = false;
+                    _nativeView.RefreshNavigation();
+                }
+                return true;
+            }
+
+            if (findRecent)
+            {
+                var lookup = _saveManager.MostRecentSlotAsync(list.destroyCancellationToken);
+                do
+                {
+                    yield return null;
+                    if (page == null || _nativeView?.Content != page || !IsOpen || lookup.IsCanceled)
+                        yield break;
+                } while (!CanApplyResults() || !lookup.IsCompleted);
+
+                if (lookup.IsFaulted)
+                    Debug.LogException(lookup.Exception);
+                else if (_nativeView.DeferInitialSelection)
+                {
+                    (_nativeSelectedSaveSlot, recent) = lookup.Result;
+                    int group = lookup.Result.Slot / SaveSlotsPerGroup;
+                    if (group != _nativeSaveGroup)
+                    {
+                        _nativeSaveGroup = group;
+                        BuildNativeSaveSlots(mode, recent);
+                        yield break;
+                    }
+                }
+            }
+
             int selected = Array.IndexOf(slots, _nativeSelectedSaveSlot);
             const int visible = 5;
             int start = Math.Max(0, selected - visible + 1);
             float rowHeight = ((RectTransform)rows[0].transform).sizeDelta.y;
-            list.content.anchoredPosition = new Vector2(0, start * rowHeight);
-            float showPendingAt = Time.realtimeSinceStartup + .1f;
-            var pending = new TextMeshProUGUI[rows.Length];
+            if (_nativeView.DeferInitialSelection)
+            {
+                initialScroll = start * rowHeight;
+                list.content.anchoredPosition = new Vector2(0, initialScroll);
+            }
 
             // Prioritize the preferred card, then the visible window. Only immutable data crosses threads.
             var order = new int[slots.Length];
@@ -422,7 +500,9 @@ namespace Pal3.Game.Dev
                 for (int i = 0; i < batch.Length; i++)
                 {
                     int slot = slots[order[offset + i]];
-                    batch[i] = _saveManager.ReadListCardAsync(slot, cancellation, InheritanceOnly(slot));
+                    batch[i] = recent.HasValue && order[offset + i] == selected
+                        ? Task.FromResult(recent.Value)
+                        : _saveManager.ReadListCardAsync(slot, cancellation, InheritanceOnly(slot));
                 }
 
                 int next = 0;
@@ -431,30 +511,7 @@ namespace Pal3.Game.Dev
                     yield return null;
                     if (page == null || _nativeView?.Content != page)
                         yield break;
-                    if (Time.realtimeSinceStartup >= showPendingAt)
-                    {
-                        showPendingAt = float.PositiveInfinity;
-                        for (int i = 0; i < rows.Length; i++)
-                        {
-                            if (!rows[i].enabled)
-                            {
-                                string label = slots[i] == SaveManager.AutoSaveSlotIndex ? "自动" : $"{slots[i]:00}";
-                                pending[i] = _nativeView.Text("Pending", $"{label}  读取中…",
-                                    new Rect(96, 27, 360, 34), 15, NativeSaveSubtle, rows[i].transform);
-                            }
-                        }
-                    }
-
-                    if (!_mainMenuCanvasGroup.interactable)
-                        continue;
-                    if (_nativeView.DeferInitialSelection && (_eventSystem.currentSelectedGameObject != null ||
-                        Mathf.Abs(list.content.anchoredPosition.y - start * rowHeight) >= 0.5f ||
-                        move != null && move.ReadValue<Vector2>().sqrMagnitude > 0.25f))
-                    {
-                        _nativeView.DeferInitialSelection = false;
-                        _nativeView.RefreshNavigation();
-                    }
-                    if (!batch[next].IsCompleted)
+                    if (!CanApplyResults() || !batch[next].IsCompleted)
                         continue;
 
                     Button preferred = null;
@@ -1081,7 +1138,7 @@ namespace Pal3.Game.Dev
                 bounds,
                 action,
                 normalPath,
-                hoverPath: hoverArtPath,
+                hoverPath: active ? activeArtPath : hoverArtPath,
                 pressedPath: activeArtPath,
                 disabledPath: disabledArtPath,
                 enabled: enabled);

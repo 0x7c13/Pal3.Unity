@@ -73,6 +73,25 @@ namespace Pal3.Game.State
 
         public bool SaveSlotExists(int slotIndex) => SlotsForRead(slotIndex).GetVisibleSlotPath(slotIndex) != null;
 
+#if PAL3A
+        // Snapshot once on the main thread. List workers only read the item IDs.
+        private HashSet<int> _listItemIds;
+
+        private HashSet<int> ListItemIds => _listItemIds ??= new HashSet<int>(_resources.GetGameItemInfos().Keys);
+#endif
+
+        internal Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        {
+            FlushAutoSave();
+#if PAL3A
+            var itemIds = ListItemIds;
+#elif PAL3
+            HashSet<int> itemIds = null;
+#endif
+            var cards = (SaveSlotCardData[])_listCards.Clone();
+            return Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation);
+        }
+
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
             File.GetLastWriteTime(SlotsForRead(slotIndex).GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
 
@@ -181,7 +200,7 @@ namespace Pal3.Game.State
             HashSet<int> itemIds = null;
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
-                itemIds = new HashSet<int>(_resources.GetGameItemInfos().Keys);
+                itemIds = ListItemIds;
 #endif
             return Task.Run(async () =>
             {
@@ -1127,6 +1146,23 @@ namespace Pal3.Game.State
             return true;
         }
 
+        internal static bool IsValidFormation(Dictionary<int, int> formation)
+        {
+            int occupied = 0;
+            foreach (var pair in formation)
+            {
+                if (pair.Value is < 0 or > 5 ||
+                    !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)pair.Key))
+                    return false;
+
+                int slot = 1 << pair.Value;
+                if ((occupied & slot) != 0)
+                    return false;
+                occupied |= slot;
+            }
+            return true;
+        }
+
         private bool ValidateSnapshotState(GameSaveSnapshot save)
         {
             if (save == null || !GameSaveSnapshot.SupportsVersion(save.Version) ||
@@ -1156,10 +1192,7 @@ namespace Pal3.Game.State
                     !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)entry.Key))) ||
                 !save.Actors.TryGetValue(save.Player, out SavedSceneActor leader) ||
                 leader is not { Active: true, Layer: not null, X: not null, Y: not null, Z: not null, Facing: not null } ||
-                save.Formation.Count > ActorConstants.MainActorCombatActorIdMap.Count ||
-                save.Formation.Values.Distinct().Count() != save.Formation.Count ||
-                save.Formation.Any(entry => entry.Value is < 0 or > 5 ||
-                    !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)entry.Key)) ||
+                !IsValidFormation(save.Formation) ||
                 save.Progress.Any(entry => !_playerProgress.IsValidProgress(entry.Key, entry.Value)) ||
                 save.Variables.Keys.Any(id => (id & ScriptConstants.GlobalVariableFlag) == 0) ||
                 save.Items.Any(entry => entry.Key <= 0 || entry.Value <= 0 ||
@@ -1866,6 +1899,13 @@ namespace Pal3.Game.State
                     RestoreActor(scene, actor, state);
 #if PAL3
                 Scene.SceneObjects.PushableObject.RestoreRoomPositions(scene, snapshot.Player, snapshot.RoomBoxPositions);
+                if (scene.GetSceneInfo().Is("m17", "7"))
+                {
+                    UnityEngine.Physics.SyncTransforms();
+                    foreach (var obj in scene.GetAllSceneObjects().Values)
+                        if (obj is Scene.SceneObjects.LiftingPlatformObject lift)
+                            lift.RestoreLegacyRiderLayer(scene, snapshot.Player);
+                }
 #elif PAL3A
                 foreach (var obj in scene.GetAllSceneObjects().Values)
                 {

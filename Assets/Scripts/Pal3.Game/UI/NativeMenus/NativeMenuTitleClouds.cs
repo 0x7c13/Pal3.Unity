@@ -35,12 +35,12 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 int index = textures[i < textures.Length ? i : _random.Next(textures.Length)];
                 string path = $@"ui\menu\yun{index}.tga";
-                Sprite sprite = view.Art?.Get(path);
-                if (sprite == null)
+                Image image = view.Picture(path, default);
+                if (image == null)
                     continue;
                 var cloud = new Cloud
                 {
-                    Image = view.Picture(path, new Rect(0, 0, sprite.rect.width, sprite.rect.height)),
+                    Image = image,
                     LayerY = y,
                     SpreadAbove = spreadAbove,
                     SpreadBelow = spreadBelow,

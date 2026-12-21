@@ -1111,9 +1111,10 @@ namespace Pal3.Game.UI.NativeMenus
             // double click must follow the same ordering as row selection.
             Action afterClick = RowAction?.Invoke(eventData);
             Func<bool> confirm = ConfirmTouch != null && eventData.IsTouch() ? ConfirmTouch : null;
-            if (TryGetComponent(out MenuHighlight item) && item.Group.Presses.DeferClick(this, eventData, afterClick, confirm))
-                return;
-            ApplyClick(afterClick, confirm);
+            if (TryGetComponent(out MenuHighlight item))
+                item.Group.Presses.DispatchNativeClick(this, eventData, afterClick, confirm);
+            else
+                ApplyClick(afterClick, confirm);
         }
 
         internal void ApplyClick(Action afterClick, Func<bool> confirm)

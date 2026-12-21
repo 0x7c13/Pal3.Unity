@@ -380,7 +380,7 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        private static BattleEditorSession Create(bool toon, out string enemy)
+        private static BattleEditorSession Create(bool toon, out string enemy, int? enemyId = null)
         {
             var session = new BattleEditorSession();
             session.Load(Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT"), 936);
@@ -394,7 +394,7 @@ namespace Pal3.BattleEditor.Tests
                 Music = "NONE"
             };
             scenario.Participants.Add(session.Data.CreateTestParticipant(101, BattleSide.Ally, BattleSlot.Water));
-            int id = session.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(session.Data, id));
+            int id = enemyId ?? session.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(session.Data, id));
             scenario.Participants.Add(session.Data.CreateParticipant(id, BattleSide.Enemy, BattleSlot.Water));
             enemy = scenario.Participants[1].InstanceId;
             session.StartBattle(scenario);
@@ -590,6 +590,66 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(hud.Presenter.Target, Is.EqualTo(survivor.InstanceId));
             Assert.That(hud.Presenter.SelectTarget(defeated), Is.False);
             Assert.That(hud.Presenter.SelectTarget(survivor.InstanceId), Is.True);
+        }
+
+        [TestCase(null)]
+#if PAL3
+        [TestCase(7305)]
+        [TestCase(7306)]
+#endif
+        public void ActorPickingIncludesRenderedBodyOutsideTheMv3Header(int? enemyId)
+        {
+            using var session = Create(false, out string enemy, enemyId);
+            var preview = session.Preview;
+            var viewport = new Rect(0, 0, 800, 600);
+            preview.View.SetViewportContext(viewport);
+            var actors = (IDictionary)typeof(BattlePreview).GetField("_actors", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(preview);
+            object actor = actors[enemy];
+            var model = actor.GetType().GetField("Model");
+            var body = (GameObject)actor.GetType().GetField("Object").GetValue(actor);
+            var bounds = body.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
+            Vector3 lowerBody = bounds.center - Vector3.up * (bounds.extents.y * .65f);
+            Assert.That(preview.View.Project(body.transform.TransformPoint(lowerBody), viewport, out Vector2 point), Is.True);
+            Assert.That(preview.PickActor(point, viewport, new[] { enemy }), Is.EqualTo(enemy));
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var center), Is.True);
+            // Simulate a bad header without changing the shared model cache.
+            model.SetValue(actor, new Mv3File(0, null, null, new[] { new Mv3Mesh() }, null));
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var after), Is.True);
+            Assert.That(after, Is.EqualTo(center));
+            Assert.That(preview.PickActor(point, viewport, new[] { enemy }), Is.EqualTo(enemy));
+        }
+
+        [Test]
+        public void ActorPickingPrefersNearestBodyOverEmptyAnimationBoundsInEitherOrder()
+        {
+            using var session = Create(false, out string enemy);
+            var preview = session.Preview;
+            var viewport = new Rect(0, 0, 800, 600);
+            preview.View.SetViewportContext(viewport);
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var point), Is.True);
+            Ray ray = preview.View.ScreenRay(point, viewport);
+            var actors = (IDictionary)typeof(BattlePreview).GetField("_actors", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(preview);
+            string ally = actors.Keys.Cast<string>().Single(id => id != enemy);
+            object front = actors[ally];
+            var body = (GameObject)front.GetType().GetField("Object").GetValue(front);
+            var center = body.GetComponentInChildren<MeshFilter>().sharedMesh.bounds.center;
+            body.transform.position += ray.GetPoint(8) - body.transform.TransformPoint(center);
+            CheckBothOrders(ally);
+
+            // Only the broad animation box stays in front of the enemy.
+            body.transform.position += Vector3.Cross(ray.direction, Vector3.up).normalized * 3;
+            var mesh = new Mv3Mesh { GameBoxBoundsMin = new(-100, -100, -100), GameBoxBoundsMax = new(100, 100, 100) };
+            front.GetType().GetField("Model").SetValue(front, new Mv3File(0, null, null, new[] { mesh }, null));
+            Assert.That(preview.PickActor(point, viewport, new[] { ally }), Is.EqualTo(ally));
+            CheckBothOrders(enemy);
+
+            void CheckBothOrders(string expected)
+            {
+                Assert.That(preview.PickActor(point, viewport, new[] { ally, enemy }), Is.EqualTo(expected));
+                Assert.That(preview.PickActor(point, viewport, new[] { enemy, ally }), Is.EqualTo(expected));
+            }
         }
 
         [Test]

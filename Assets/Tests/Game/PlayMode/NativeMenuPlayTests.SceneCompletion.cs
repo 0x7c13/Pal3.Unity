@@ -304,11 +304,26 @@ namespace Pal3.Game.Tests
             int speed = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed];
             crafting.OpenWishPool();
             yield return null;
-            ButtonFor("投入 100 文").onClick.Invoke();
+            var donation = ButtonFor("投入 100 文");
+            var text = donation.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            text.ForceMeshUpdate();
+            Assert.That(text.isTextTruncated, Is.False);
+            Assert.That(text.textInfo.characterInfo[text.textInfo.characterCount - 1].character, Is.EqualTo('文'));
+            donation.onClick.Invoke();
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100));
             Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
             Capture(View(), "SceneCompletion-wish-reward");
-            ButtonFor("速增加 2").onClick.Invoke();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                yield return null;
+                yield return Activate(ButtonFor("速增加 2"), "touch");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(touch);
+            }
+
             Assert.That(Get<MainMenu>().IsOpen, Is.False);
             Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(speed + 2));
             crafting.OpenWishPool();
@@ -357,8 +372,11 @@ namespace Pal3.Game.Tests
             {
                 var label = choice.GetComponentInChildren<TMPro.TextMeshProUGUI>();
                 label.ForceMeshUpdate();
-                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True,
-                    "Native 20-pixel rows must render their choice labels: " + label.text);
+                Assert.That(label.isTextTruncated, Is.False);
+                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True);
+                Assert.That(choice.image.sprite, Is.Not.Null);
+                Assert.That(choice.colors.normalColor.a, Is.GreaterThan(.5f), label.text);
+                Assert.That(choice.image.rectTransform.rect.height, Is.GreaterThanOrEqualTo(40f));
             }
             var renderers = fairy.GetComponentsInChildren<Renderer>();
             Assert.That(renderers, Is.Not.Empty);

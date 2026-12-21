@@ -851,17 +851,58 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator EmojiSizeStaysFixedAndSweatSitsLowerWhenZooming()
+        {
+            yield return BootAndEnter();
+            int id = Get<PlayerActorManager>().GetPlayerActorId();
+            var actor = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(id).GetComponent<ActorActionController>();
+            var overlay = Get<CameraManager>().SceneOverlay;
+            var camera = UnityEngine.Camera.main;
+            float fov = camera.fieldOfView;
+            try
+            {
+                actor.PerformAction("c01", overwrite: true);
+                actor.Execute(new ActorShowEmojiCommand(id, 2));
+                Canvas.ForceUpdateCanvases();
+                var shock = overlay.Find("Emoji_Shock").GetComponent<Image>();
+                var bounds = actor.GetComponent<Rendering.Renderer.Mv3ModelRenderer>().NativeBounds;
+                Vector3 head = actor.transform.TransformPoint(Vector3.up * bounds.size.y);
+#if PAL3A
+                head.y += .05f;
+#endif
+                Vector2 size = new Vector2(25f, 57f) * Mathf.Min(overlay.rect.width / 800f, overlay.rect.height / 600f);
+                Assert.That(shock.rectTransform.rect.size, Is.EqualTo(size));
+                Assert.That(shock.raycastTarget, Is.False);
+
+                camera.fieldOfView = fov * 1.5f;
+                Canvas.ForceUpdateCanvases();
+                Assert.That(shock.rectTransform.rect.size, Is.EqualTo(size));
+                Assert.That(Vector2.Distance(shock.transform.position, camera.WorldToScreenPoint(head)), Is.LessThan(1f));
+
+                actor.Execute(new ActorShowEmojiCommand(id, 7));
+                Canvas.ForceUpdateCanvases();
+                var sweat = overlay.Find("Emoji_Sweat");
+                Assert.That(Vector2.Distance(sweat.position, camera.WorldToScreenPoint(head - Vector3.up)), Is.LessThan(1f));
+            }
+            finally
+            {
+                camera.fieldOfView = fov;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ReplacingOrDisablingAnEmojiReleasesOnlyItsOwnWaiter()
         {
             yield return BootAndEnter();
             int id = Get<PlayerActorManager>().GetPlayerActorId();
             var controller = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(id).GetComponent<ActorActionController>();
+            var overlay = Get<CameraManager>().SceneOverlay;
             var field = typeof(ActorActionController).GetField("_emojiWaiter", Members);
             bool enabled = controller.enabled;
             try
             {
                 controller.Execute(new ActorShowEmojiCommand(id, 2));
-                Assert.That(controller.transform.Find("Emoji_Shock"), Is.Not.Null);
+                Assert.That(overlay.Find("Emoji_Shock"), Is.Not.Null);
                 var first = (Script.Waiter.WaitUntilCanceled)field.GetValue(controller);
                 Assert.That(first.ShouldWait(), Is.True);
                 controller.Execute(new ActorShowEmojiCommand(id, 3));
@@ -869,12 +910,12 @@ namespace Pal3.Game.Tests
                 Assert.That(first.ShouldWait(), Is.False);
                 yield return null;
                 Assert.That(second.ShouldWait(), Is.True);
-                Assert.That(controller.transform.Find("Emoji_Shock"), Is.Null);
-                Assert.That(controller.transform.Find("Emoji_Doubt"), Is.Not.Null);
+                Assert.That(overlay.Find("Emoji_Shock"), Is.Null);
+                Assert.That(overlay.Find("Emoji_Doubt"), Is.Not.Null);
                 controller.enabled = false;
                 Assert.That(second.ShouldWait(), Is.False);
                 yield return null;
-                Assert.That(controller.transform.Find("Emoji_Doubt"), Is.Null);
+                Assert.That(overlay.Find("Emoji_Doubt"), Is.Null);
             }
             finally
             {
