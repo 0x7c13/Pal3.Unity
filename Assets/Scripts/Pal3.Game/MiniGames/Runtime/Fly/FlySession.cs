@@ -66,13 +66,8 @@ namespace Pal3.Game.MiniGames
 
         internal static void Open(MiniGameRuntimeHost host) => host.Open("打苍蝇", Initialize);
 
-        private static void Initialize(MiniGameScreen screen)
+        private static Fly[] CreateFlies(MiniGameScreen screen, FlyPresentation view)
         {
-            IDisposable buzzing = screen.PlayLoop("wa039");
-            var _inventory = screen.Context.Economy;
-            var _actors = screen.Context.Party;
-            int healthCost = HealthCost(_actors.GetCurrentAttributes(0)[0]);
-            var view = screen.Own(new FlyPresentation(screen, healthCost));
             int count = screen.Random.Value < .1f ? 3 : 1;
             var flies = new Fly[count];
             for (int index = 0; index < count; index++)
@@ -85,40 +80,76 @@ namespace Pal3.Game.MiniGames
                     Reward = gold ? screen.Random.Range(100, 200) : screen.Random.Range(1, 21),
                 };
             }
+            return flies;
+        }
+
+        private static void Initialize(MiniGameScreen screen)
+        {
+            var inventory = screen.Context.Economy;
+            var actors = screen.Context.Party;
+            int healthCost = HealthCost(actors.GetCurrentAttributes(0)[0]);
+            var view = screen.Own(new FlyPresentation(screen, healthCost));
+            var flies = CreateFlies(screen, view);
             var swatter = screen.Own(new FlySwatterPresentation(screen));
             int money = 0, killed = 0;
             bool finished = false, settled = false, overflow = false;
-            Button abandon = null, primary = null;
+            var primary = screen.Button("挥拍", new Vector2(0, -270), () => screen.Primary());
+            var leave = screen.Button("离开", new Vector2(220, -270), () => screen.Cancel());
+            var primaryLabel = primary.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            var leaveLabel = leave.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            int restartFrame = int.MinValue;
+            // Only the current round owns a loop. Do not retain retired sounds until the game closes.
+            IDisposable buzzing = screen.Context.LoopSound?.Invoke("wa039");
+            screen.Closing += _ => StopBuzzing();
+
             void StopBuzzing()
             {
                 buzzing?.Dispose();
                 buzzing = null;
             }
+
             void BeginResult()
             {
                 view.BeginResult(killed, money);
-                primary.GetComponentInChildren<TMPro.TextMeshProUGUI>().text = "继续";
+                primaryLabel.text = overflow ? "重试领取" : "重新开始";
+                leaveLabel.text = overflow ? "放弃并离开" : "离开";
             }
+
             void Settle(bool discard = false)
             {
                 if (!screen.IsOpen || settled)
                     return;
                 StopBuzzing();
-                if (!discard && !_inventory.TryApplyInventoryChanges(new System.Collections.Generic.Dictionary<int, long>(), money))
+                if (!discard && !inventory.TryApplyInventoryChanges(new System.Collections.Generic.Dictionary<int, long>(), money))
                 {
                     overflow = true;
-                    abandon.gameObject.SetActive(true);
-                    view.SetMessage("金钱已达上限。可选择放弃奖励，或按取消放弃并离开。");
+                    view.SetMessage("金钱已达上限，离开将放弃本次奖励。");
                     return;
                 }
                 settled = true;
-                int health = _actors.GetCurrentAttributes(0)[0];
-                _actors.SetAttribute(0, 0, health <= 0 ? 0 : Math.Max(1, health - healthCost));
+                int health = actors.GetCurrentAttributes(0)[0];
+                actors.SetAttribute(0, 0, health <= 0 ? 0 : Math.Max(1, health - healthCost));
                 view.SetMessage(null);
             }
+
+            void Restart()
+            {
+                // Stay in the original script's mini-game and keep its frozen world snapshot.
+                restartFrame = screen.InputFrame;
+                healthCost = HealthCost(actors.GetCurrentAttributes(0)[0]);
+                money = killed = 0;
+                finished = settled = overflow = false;
+                primaryLabel.text = "挥拍";
+                leaveLabel.text = "离开";
+                view.Restart(healthCost);
+                flies = CreateFlies(screen, view);
+                swatter.Restart();
+                buzzing = screen.Context.LoopSound?.Invoke("wa039");
+            }
+
             void Swat(Vector2 point)
             {
-                if (!screen.IsOpen)
+                if (!screen.IsOpen || screen.InputFrame == restartFrame)
                     return;
                 if (finished)
                 {
@@ -143,7 +174,14 @@ namespace Pal3.Game.MiniGames
                 if (flies.All(fly => fly.Dead || fly.Gone))
                     StopBuzzing();
             }
-            screen.Primary = () => Swat(swatter.State.Aim);
+
+            screen.Primary = () =>
+            {
+                if (finished && settled && view.CanConfirm)
+                    Restart();
+                else
+                    Swat(swatter.State.Aim);
+            };
             view.Confirm = () => Swat(swatter.State.Aim);
             screen.PointerMoved = point =>
             {
@@ -154,7 +192,7 @@ namespace Pal3.Game.MiniGames
             screen.Point = Swat;
             screen.Cancel = () =>
             {
-                if (!screen.IsOpen)
+                if (!screen.IsOpen || screen.InputFrame == restartFrame)
                     return;
                 finished = true;
                 swatter.Finish();
@@ -164,21 +202,11 @@ namespace Pal3.Game.MiniGames
                 else
                     BeginResult();
             };
-            primary = screen.Button("挥拍", new Vector2(0, -270), () => screen.Primary());
-            screen.Button("离开", new Vector2(220, -270), () => screen.Cancel());
-            abandon = screen.Button("放弃奖励并离开", new Vector2(0, -225), () =>
-            {
-                if (!screen.IsOpen)
-                    return;
-                Settle(discard: true);
-                screen.Close();
-            }, 240);
-            abandon.gameObject.SetActive(false);
             screen.DirectionButton("◀", new Vector2(-275, -270), Vector2.left);
             screen.DirectionButton("▶", new Vector2(-195, -270), Vector2.right);
             screen.Tick = delta =>
             {
-                if (!screen.IsOpen)
+                if (!screen.IsOpen || screen.InputFrame == restartFrame)
                     return;
                 view.Advance(delta);
                 if (finished)
@@ -223,8 +251,8 @@ namespace Pal3.Game.MiniGames
                 {
                     finished = true;
                     swatter.Finish();
-                    BeginResult();
                     Settle();
+                    BeginResult();
                 }
             };
         }
