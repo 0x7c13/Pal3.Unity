@@ -38,6 +38,8 @@ namespace Pal3.Game.Actor.Controllers
         private int? _pendingCatchPlayer;
         private readonly HashSet<int> _contactActors = new();
 
+        internal bool IsEscaping => _actor.IsActive && _phase == 3;
+
         protected override void OnDisableGameEntity()
         {
             _contactActors.Clear();

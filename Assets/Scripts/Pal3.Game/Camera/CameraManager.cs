@@ -197,6 +197,10 @@ namespace Pal3.Game.Camera
         private readonly ScriptManager _scripts;
         private PalScriptRunner _scriptFadeOwner;
 
+#if PAL3
+        private bool _isStarForest;
+#endif
+
         private Quaternion? _initRotationOnSceneLoad = null;
         private int? _initTransformOptionOnSceneLoad = null;
 
@@ -887,6 +891,9 @@ namespace Pal3.Game.Camera
         private void ApplySceneSettings(ScnSceneInfo sceneInfo,
             int? initTransformOption = null, Quaternion? initRotation = null)
         {
+#if PAL3
+            _isStarForest = sceneInfo.Is("m26", "1");
+#endif
             switch (sceneInfo.SceneType)
             {
                 case SceneType.OutDoor:
@@ -933,6 +940,12 @@ namespace Pal3.Game.Camera
                     _freeToRotate = true;
                     cameraFov = HorizontalToVerticalFov(26.0f, 4f / 3f);
                     cameraDistance = CAMERA_DEFAULT_DISTANCE;
+#if PAL3
+                    // Old M26 checkpoints store the previous default explicitly.
+                    // Preserve any other distance supplied by a script or archive.
+                    if (_isStarForest && (!distance.HasValue || Mathf.Approximately(distance.Value, CAMERA_DEFAULT_DISTANCE)))
+                        distance = 1144f.ToUnityDistance();
+#endif
                     break;
                 case 1:
                     _freeToRotate = false;
@@ -1654,6 +1667,9 @@ namespace Pal3.Game.Camera
             _initTransformOptionOnSceneLoad = null;
             _initRotationOnSceneLoad = null;
             _lastOutdoorCamera = null;
+#if PAL3
+            _isStarForest = false;
+#endif
             _cameraFollowPlayer = true;
         }
 

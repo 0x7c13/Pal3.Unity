@@ -31,6 +31,70 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator StarForestCameraAndFoliageStayLocalAcrossReloads()
+        {
+            yield return BootAndEnter();
+            var camera = Get<global::Pal3.Game.Camera.CameraManager>();
+            var scene = SceneStorageLoad("m26", "1");
+            var player = scene.GetActorGameEntity(0);
+            Assert.That(camera.GetCheckpointDistance(), Is.EqualTo(57.2f).Within(.001f));
+            var rotation = camera.GetCameraTransform().EulerAngles;
+            camera.RestoreCheckpointView(player.Transform.Position, rotation, 0, 46f, null);
+            Assert.That(camera.GetCheckpointDistance(), Is.EqualTo(57.2f).Within(.001f));
+            camera.RestoreCheckpointView(player.Transform.Position, rotation, 0, 51f, null);
+            Assert.That(camera.GetCheckpointDistance(), Is.EqualTo(51f).Within(.001f));
+
+            scene = SceneStorageLoad("m26", "1");
+            var view = scene.GetComponentInChildren<Scene.StarForestView>();
+            Assert.That(view, Is.Not.Null);
+            var filters = view.GetComponentsInChildren<MeshFilter>();
+            Mesh Card(string name) => filters.Single(f => f.name == name).sharedMesh;
+            Assert.That(Card("Plane316").GetIndexCount(0), Is.EqualTo(6), "Keep original POL meshes intact.");
+            Assert.That(Card("Star Forest ink").GetIndexCount(0), Is.GreaterThan(0));
+            Assert.That(Card("Plane317").GetIndexCount(0), Is.EqualTo(6), "Keep the original high-tree mesh intact.");
+
+            var willow = filters.Single(f => f.name == "Plane1266").GetComponent<MeshRenderer>();
+            var star = scene.GetAllActors().Values.Single(actor => actor.Name == "415");
+            var runner = scene.GetActorGameEntity(star.Id).GetComponent<StarForestController>();
+            var focus = scene.GetTilemap().GetWorldPosition(new Vector2Int(44, 112), 0);
+            scene.GetActorGameEntity(0).Transform.Position = focus;
+            runner.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(50, 109), 0);
+            var cam = (Camera)Field(camera, "_camera");
+            var props = new MaterialPropertyBlock();
+            float Opacity(MeshRenderer renderer, float yaw)
+            {
+                var orbit = Quaternion.Euler(30.37f, yaw, 0);
+                cam.transform.SetPositionAndRotation(focus + orbit * Vector3.back * 57.2f, orbit);
+                Call(view, "BeforeCamera", default(UnityEngine.Rendering.ScriptableRenderContext), cam);
+                renderer.GetPropertyBlock(props);
+                return props.isEmpty ? 1f : props.GetColor("_TintColor").a;
+            }
+
+            var tint = new Color(.8f, .9f, 1f, .75f);
+            props.SetColor("_TintColor", tint);
+            props.SetFloat("_LightmapScale", 1.25f);
+            willow.SetPropertyBlock(props);
+            Assert.That(Opacity(willow, 135f), Is.EqualTo(tint.a * .15f).Within(.001f));
+            Assert.That(props.GetColor("_TintColor").r, Is.EqualTo(tint.r).Within(.001f));
+            Assert.That(props.GetFloat("_LightmapScale"), Is.EqualTo(1.25f));
+            Assert.That(Opacity(willow, 0f), Is.EqualTo(tint.a).Within(.001f));
+            Assert.That(props.GetFloat("_LightmapScale"), Is.EqualTo(1.25f));
+            Assert.That(props.HasFloat("_Threshold"), Is.False);
+            willow.SetPropertyBlock(null);
+
+            var bank = filters.Single(f => f.name == "Plane1291").GetComponent<MeshRenderer>();
+            Assert.That(Opacity(bank, 225f), Is.EqualTo(1f));
+            typeof(StarForestController).GetField("_phase", Members).SetValue(runner, 3);
+            Assert.That(Opacity(bank, 225f), Is.LessThan(.3f));
+            Pal3.Instance.Execute(new ActorActivateCommand(star.Id, 0));
+            Assert.That(Opacity(bank, 225f), Is.EqualTo(1f));
+
+            var grassSea = SceneStorageLoad("m18", "1");
+            Assert.That(grassSea.GetComponentInChildren<Scene.StarForestView>(), Is.Null);
+            Assert.That(camera.GetCheckpointDistance(), Is.EqualTo(46f).Within(.001f));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator StarForestActiveDialogueSceneLeaveClearsOnlyItsUiAndReleasesCutscene()
         {
             yield return BootAndEnter();

@@ -290,6 +290,14 @@ namespace Pal3.Game.Scene
             timer.Restart();
 
             InitActorObjects(actorTintColor, Tilemap);
+#if PAL3
+            if (ScnFile.SceneInfo.Is("m26", "1"))
+            {
+                var view = _sceneModel.GetComponent<StarForestView>() ?? _sceneModel.gameObject.AddComponent<StarForestView>();
+                view.Bind(this, _cameraEntity.GetComponent<UnityEngine.Camera>(), _sceneModel);
+            }
+#endif
+
             EngineLogger.Log($"Actors initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
 
