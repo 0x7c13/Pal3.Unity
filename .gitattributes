@@ -25,3 +25,6 @@
 
 # Unity writes a space after empty platform-icon m_SubKind scalars.
 ProjectSettings/ProjectSettings.asset whitespace=-blank-at-eol
+
+/Mods/**/*.pal3pack binary
+/Mods/**/SHA256SUMS text eol=lf

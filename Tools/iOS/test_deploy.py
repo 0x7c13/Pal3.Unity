@@ -23,7 +23,7 @@ class DeploymentTests(unittest.TestCase):
         for relative in (False, True):
             with self.subTest(relative=relative):
                 source = self.root / ("relative-source" if relative else "absolute-source")
-                for folder in ("Assets", "Packages", "ProjectSettings"):
+                for folder in deploy.PROJECT_FOLDERS:
                     (source / folder).mkdir(parents=True)
                     (source / folder / "input.txt").write_text(folder)
                 data = self.root / ("relative-data" if relative else "absolute-data")
@@ -92,12 +92,18 @@ class DeploymentTests(unittest.TestCase):
     def test_source_snapshot_and_repeat_sync_preserve_main(self):
         repo = self.root / "source with spaces"
         for name in ["Assets/Scripts/New.cs", "Assets/Editor/ProjectHelper.cs", "Packages/manifest.json",
-                     "ProjectSettings/ProjectSettings.asset", "Assets/StreamingAssets/original.cpk"]:
+                     "ProjectSettings/ProjectSettings.asset", "Assets/StreamingAssets/original.cpk",
+                     "Mods/PAL3/example.pal3pack", "Mods/PAL3A/index.json",
+                     "Assets/Resources/Pal3Packs/PAL3.json", "Assets/Resources/Pal3Packs.meta"]:
             path = repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(name)
         snapshot = deploy.source_manifest(repo)
         self.assertNotIn("Assets/StreamingAssets/original.cpk", snapshot)
+        self.assertNotIn("Assets/Resources/Pal3Packs/PAL3.json", snapshot)
+        self.assertNotIn("Assets/Resources/Pal3Packs.meta", snapshot)
+        self.assertIn("Mods/PAL3/example.pal3pack", snapshot)
+        self.assertIn("Mods/PAL3A/index.json", snapshot)
         cache = self.root / "cache"
         cache.mkdir()
         logs = self.root / "logs"
@@ -107,10 +113,23 @@ class DeploymentTests(unittest.TestCase):
             for _ in range(2):
                 project = deploy.sync_project(repo, cache, runner, snapshot)
                 self.assertTrue((project / deploy.HELPER).exists())
+                self.assertEqual((project / "Mods/PAL3/example.pal3pack").read_text(), "Mods/PAL3/example.pal3pack")
+                self.assertTrue((project / "Mods/PAL3A/index.json").is_file())
+                generated = project / "Assets/Resources/Pal3Packs"
+                self.assertFalse(generated.exists())
+                self.assertFalse(generated.with_suffix(".meta").exists())
+                generated.mkdir(parents=True)
+                (generated / "stale.bytes").write_bytes(b"stale")
+                generated.with_suffix(".meta").write_text("generated")
                 self.assertFalse((project / "Assets/StreamingAssets/original.cpk").exists())
                 self.assertEqual((project / "Assets/Editor/ProjectHelper.cs").read_text(),
                                  (repo / "Assets/Editor/ProjectHelper.cs").read_text())
         deploy.verify_source(repo, snapshot)
+        package = repo / "Mods/PAL3/example.pal3pack"
+        package.write_bytes(b"changed")
+        with self.assertRaises(deploy.DeployError):
+            deploy.verify_source(repo, snapshot)
+        package.write_text("Mods/PAL3/example.pal3pack")
         (repo / "Assets/Scripts/New.cs").write_text("changed while building")
         with self.assertRaises(deploy.DeployError):
             deploy.verify_source(repo, snapshot)
@@ -307,6 +326,12 @@ class DeploymentTests(unittest.TestCase):
         self.assertFalse(json.loads(result_files[0].read_text())["success"])
 
     def test_build_apps_records_verified_team_in_receipt(self):
+        self.check_export(write_receipt=True)
+
+    def test_export_must_not_reuse_a_stale_pack_receipt(self):
+        self.check_export(write_receipt=False)
+
+    def check_export(self, write_receipt):
         repo = self.root / "repo"
         (repo / "ProjectSettings").mkdir(parents=True)
         (repo / "Assets").mkdir()
@@ -320,6 +345,19 @@ class DeploymentTests(unittest.TestCase):
         logs = self.root / "logs"
         cache.mkdir()
         logs.mkdir()
+        index = repo / "Mods/PAL3/index.json"
+        index.parent.mkdir(parents=True)
+        index.write_text('{"example":{}}')
+        receipt = cache / "UnityProject/build/Pal3Packs/PAL3.json"
+        receipt.parent.mkdir(parents=True)
+        shutil.copyfile(index, receipt)
+
+        def fake_unity(runner, unity, project, label, *args, **kwargs):
+            if label == "PAL3-export":
+                self.assertFalse(receipt.exists())
+                if write_receipt:
+                    shutil.copyfile(index, receipt)
+
         runner = deploy.Runner(logs)
         built_app = cache / "DerivedData/PAL3/Build/Products/Release-iphoneos/PAL3.app"
 
@@ -334,11 +372,17 @@ class DeploymentTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(deploy, "installed_apps", return_value={}))
             stack.enter_context(patch.object(deploy, "sync_project", return_value=cache / "UnityProject"))
-            stack.enter_context(patch.object(deploy, "unity_run"))
-            stack.enter_context(patch.object(runner, "run", side_effect=fake_run))
+            stack.enter_context(patch.object(deploy, "unity_run", side_effect=fake_unity))
+            commands = stack.enter_context(patch.object(runner, "run", side_effect=fake_run))
             stack.enter_context(patch.object(deploy, "signing_team", return_value="4997CKN8MT"))
             stack.enter_context(patch.object(deploy, "say"))
-            report = deploy.build_apps(repo, cache, runner, Path("/usr/bin/true"), "4997CKN8MT", ["PAL3"], {"id": "phone"})
+            args = (repo, cache, runner, Path("/usr/bin/true"), "4997CKN8MT", ["PAL3"], {"id": "phone"})
+            if not write_receipt:
+                with self.assertRaisesRegex(deploy.DeployError, "内置插件"):
+                    deploy.build_apps(*args)
+                commands.assert_not_called()
+                return
+            report = deploy.build_apps(*args)
         self.assertEqual(report["team"], "4997CKN8MT")
         self.assertEqual(report["apps"]["PAL3"]["team"], "4997CKN8MT")
         saved = json.loads((logs / "build.json").read_text())

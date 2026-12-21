@@ -12,6 +12,12 @@
 
 问情篇使用 `PAL3A` 前缀。两作合计 10 个 ZIP，所有发布构建均使用 IL2CPP。Windows x64 和 ARM64 在 Windows runner 上分别使用对应的 MSVC 工具链，Linux x86-64 使用 GameCI 的 linux-il2cpp 镜像。各包都附带 `LICENSE`，Android 也附带安装说明。首次启动时使用玩家本地的原版游戏数据。
 
+## 内置插件
+
+本地构建、PR 构建和发布矩阵都通过 Unity 的 `ScenePackEdition` 构建回调加载仓库中的 `Mods/<作品>/`。每个目录包含按作品裁剪的正式 `.pal3pack`、`index.json` 和 `SHA256SUMS`。构建无需访问制作环境。请将更新后的成品、索引、摘要和所需的客户端处理器一起提交。
+
+切换作品并重新编译后，编辑器将本作索引写为 `Assets/Resources/Pal3Packs/<作品>.json`，将每个包写为该目录下的 `<SHA-256>.bytes`，并清除旧作资源。此目录由 Unity 工程自动生成。构建前重新校验源包、作品、版本、依赖、处理器和实际导入内容。发布矩阵启动前先检查两作成品的 SHA-256。构建后根据 Unity 的 BuildReport 核对实际打入的索引、每个包、Shader 和图集。如果增量构建复用了上次的资源，使用 Unity 记录的来源构建 ID 加载原始打包报告并执行同样的检查。若来源报告已被清理，请使用 Clean Build 重建。批处理构建校验成功后写出 `build/Pal3Packs/<作品>.json`。CI/CD 会在上传或签名前将它与仓内索引逐字节比对，缺失或不一致时停止。日志中的 `[ScenePackEdition]` 记录作品、校验包数和打入包数。可运行 EditMode 测试 `ScenePackEditionTests` 检查当前作品的内置包加载与默认启用状态。
+
 ## README 下载入口
 
 中英文 README 的版本标签和跳转页由 GitHub Pages 托管。发布工作流在正式 Release 公开后调用 `download-pages.yml`，用同一份最新正式版清单生成两种语言的标签、10 个 ZIP 入口和 SHA-256 校验入口。点击标签会跳到 GitHub 上带版本号的原始 ZIP，浏览器未自动下载时可点击页面上的文件名。试跑不会部署。

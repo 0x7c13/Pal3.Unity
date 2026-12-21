@@ -54,6 +54,8 @@ jobs:
           versioning: None
           containerRegistryImageVersion: '4'
           cliVersion: v0.1.77
+      - name: Verify built-in packages in the Unity player report
+        run: cmp Mods/PAL3A/index.json build/Pal3Packs/PAL3A.json
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: PAL3A-Mono-${{ matrix.targetPlatform }}
