@@ -16,7 +16,6 @@ namespace Pal3.Game.MiniGames
     using Core.DataReader.Mv3;
     using Core.DataReader.Pol;
     using UnityEngine;
-    using UnityEngine.UI;
 
     internal sealed class SkiSession
     {
@@ -87,7 +86,8 @@ namespace Pal3.Game.MiniGames
         }
 
         internal static void Open(MiniGameRuntimeHost host, uint endCallback = 0) =>
-            host.Open("滑雪 · 冰风谷", screen => _ = new SkiSession(screen, endCallback));
+            host.Open(host.Resources.Codepage == 950 ? "滑雪 · 冰風谷" : "滑雪 · 冰风谷",
+                screen => _ = new SkiSession(screen, endCallback));
 
         private SkiSession(MiniGameScreen screen, uint endCallback)
         {
@@ -99,7 +99,7 @@ namespace Pal3.Game.MiniGames
             _baseSpeed = BaseSpeed * screen.Options.SkiSpeedScale;
             _maximumSpeed = MaximumSpeed * screen.Options.SkiSpeedScale;
             _speed = _baseSpeed;
-            _stage = screen.Own(new MiniGameModelStage(screen, fullViewport: true));
+            _stage = screen.Own(new MiniGameModelStage(screen, fullViewport: true, matchScreenResolution: true));
             _route = new SkiRoute(screen.Resources.ReadBaseDataText("Skee_path.ASE"));
             _stage.AddPol(@"basedata.cpk\SubGame\Skee\SkeeScene\Scene\m22-6.POL");
             _skier = _stage.AddCharacter("101", "h02", @"basedata.cpk\SubGame\Skee\Weapon\J13.POL");
@@ -132,11 +132,6 @@ namespace Pal3.Game.MiniGames
             _ballRadius = SkiCollisionGeometry.SingleNodePol(screen.Resources.GetGameResourceFile<PolFile>(
                 @"basedata.cpk\SubGame\Skee\SkeeScene\Ball\Ball.POL")).extents.magnitude;
             MiniGameModelStage.SetVisible(_ball, false);
-            var pointer = MiniGameScreen.Rect("Ski world input", screen.Root, new Vector2(800, 600), Vector2.zero);
-            pointer.gameObject.AddComponent<Image>().color = Color.clear;
-            var worldPointer = pointer.gameObject.AddComponent<MiniGamePointer>();
-            worldPointer.IsInputBlocked = () => screen.IsInputBlocked;
-            worldPointer.Pressed = _ => Accelerate();
             string language = screen.Resources.ReadBaseDataText("AssisLang.lang");
             string Text(int id)
             {
@@ -145,8 +140,7 @@ namespace Pal3.Game.MiniGames
                     throw new InvalidDataException("Missing native Ski text: " + id);
                 return match.Groups[1].Value;
             }
-            _view = screen.Own(new SkiPresentation(screen, _state,
-                Enumerable.Range(254, 4).Select(Text).ToArray(),
+            _view = screen.Own(new SkiPresentation(screen, _stage, _state,
                 new[] { 246, 188, 189, 190, 192, 74 }.Select(Text).ToArray(), Text(157), id => items[id].Name,
                 new SkiActions
                 {

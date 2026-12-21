@@ -22,6 +22,9 @@ namespace Pal3.Game.MiniGames
             SelectedGear,
             Marker,
             Cursor,
+            Jump,
+            Boost,
+            Dialog,
         }
 
         private Style _style;
@@ -82,12 +85,25 @@ namespace Pal3.Game.MiniGames
                 Diamond(mesh, Vector2.zero, 3, ink);
                 return;
             }
+            if (_style == Style.Dialog)
+            {
+                Plate(mesh, half, 20, ink, ink);
+                Plate(mesh, half - Vector2.one * 2, 19, gold, new Color32(155, 122, 78, 255));
+                Plate(mesh, half - Vector2.one * 3.5f, 18, new Color32(29, 58, 85, 255), new Color32(10, 22, 42, 255));
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector2 center = new(side * 111, half.y - 46);
+                    Diamond(mesh, center, 5, gold);
+                    Diamond(mesh, center + Vector2.right * (side * 12), 2, gold);
+                }
+                return;
+            }
             if (_style == Style.Caption)
             {
                 Plate(mesh, half, 9, new Color32(17, 35, 57, 216), ink);
                 return;
             }
-            bool accent = _style is Style.Primary or Style.SelectedGear;
+            bool accent = _style is Style.Primary or Style.SelectedGear or Style.Jump;
             float cut = _style == Style.Arrow ? 14 : 10;
             Plate(mesh, half, cut, ink, ink);
             Plate(mesh, half - Vector2.one * 1.5f, cut - 1, accent ? gold : new Color32(165, 198, 228, 255),
@@ -95,7 +111,14 @@ namespace Pal3.Game.MiniGames
             Plate(mesh, half - Vector2.one * 3, cut - 2, ink, ink);
             Plate(mesh, half - Vector2.one * 5, cut - 3, accent ? new Color32(43, 142, 142, 255) : new Color32(52, 80, 121, 255),
                 accent ? new Color32(13, 74, 88, 255) : new Color32(20, 38, 69, 255));
-            if (_style is Style.Arrow or Style.Rudder)
+            if (_style is Style.Jump or Style.Boost)
+            {
+                Vector2 direction = _style == Style.Jump ? Vector2.up : Vector2.right;
+                Vector2 origin = Vector2.left * (half.x - 28);
+                Chevron(mesh, origin - direction * 4, direction, gold);
+                Chevron(mesh, origin + direction * 4, direction, gold);
+            }
+            else if (_style is Style.Arrow or Style.Rudder)
             {
                 Vector2 side = new(_direction.y, -_direction.x);
                 bool rudder = _style == Style.Rudder;
@@ -121,6 +144,23 @@ namespace Pal3.Game.MiniGames
 
         private void AddVertex(VertexHelper mesh, Vector2 position, Color32 tint) =>
             mesh.AddVert(position, color * (Color)tint, Vector2.zero);
+
+        private void Chevron(VertexHelper mesh, Vector2 center, Vector2 direction, Color32 tint)
+        {
+            Vector2 side = new(direction.y, -direction.x);
+            int start = mesh.currentVertCount;
+            for (int i = -1; i <= 1; i++)
+            {
+                Vector2 tip = center + side * (i * 10) + direction * (i == 0 ? 5 : -1);
+                AddVertex(mesh, tip, tint);
+                AddVertex(mesh, tip - direction * 4, tint);
+            }
+            for (int i = start; i <= start + 2; i += 2)
+            {
+                mesh.AddTriangle(i, i + 2, i + 1);
+                mesh.AddTriangle(i + 1, i + 2, i + 3);
+            }
+        }
 
         private void Diamond(VertexHelper mesh, Vector2 center, float size, Color32 tint)
         {
