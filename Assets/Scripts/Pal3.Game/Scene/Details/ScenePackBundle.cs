@@ -73,16 +73,16 @@ namespace Pal3.Game.Scene.Details
 
         internal string PathFor(string id) => Path.Combine(_cache, id, _hashes[id] + ScenePackTarget.Suffix);
 
-        // Only called on the main thread. The preloader can read existing files but never uses Resources.
-        internal byte[] ReadVerified(string id)
+        // Only the main thread can acquire bytes from Resources. Both synchronous
+        // recovery and startup staging verify this private snapshot before decoding.
+        internal byte[] ReadBytes(string id) => _read(_hashes[id]);
+
+        internal void Verify(string id, byte[] bytes)
         {
-            string hash = _hashes[id];
-            byte[] bytes = _read(hash);
-            if (bytes == null || bytes.Length > ScenePack.MaximumBytes || ScenePack.Digest(bytes) != hash)
+            if (bytes == null || bytes.Length > ScenePack.MaximumBytes || ScenePack.Digest(bytes) != _hashes[id])
             {
                 throw new InvalidDataException("内置插件缺失或内容不符 " + id);
             }
-            return bytes;
         }
     }
 }

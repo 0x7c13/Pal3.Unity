@@ -48,8 +48,55 @@ namespace Pal3.Game.Scene.Details
             }
         }
 
-        private Task<ScenePackStore> _preload;
-        private volatile bool _underPressure;
+        private sealed class PreloadBatch
+        {
+            internal ScenePackStore Worker;
+            internal CancellationToken Cancellation;
+            internal readonly List<ScenePackTarget> Missing = new();
+            internal Task Reading;
+        }
+
+        private PreloadBatch _preload;
+        private Task _warmUp;
+        private CancellationToken _warmUpCancellation;
+        private bool _underPressure;
+        private volatile int _preloadGeneration;
+
+        private void ClearDecodedCache()
+        {
+            _loaded.Clear();
+            _recency.Clear();
+            _cacheBytes = 0;
+        }
+
+        private void StopPreload(bool transferring = false)
+        {
+            _preloadGeneration++;
+            var worker = _preload?.Worker;
+            _preload = null;
+            _warmUp = null;
+            _warmUpCancellation = default;
+            if (worker != null)
+            {
+                lock (worker._loaded)
+                {
+                    // A decode already in progress must not refill the retired cache.
+                    worker.CacheBudget = 0;
+                    if (!transferring)
+                    {
+                        worker.ClearDecodedCache();
+                    }
+                }
+            }
+        }
+
+        private void DiscardCanceledPreload()
+        {
+            if (_warmUpCancellation.IsCancellationRequested || _preload?.Cancellation.IsCancellationRequested == true)
+            {
+                StopPreload();
+            }
+        }
 
         internal static void TrimCurrent() => _current?.TrimCache();
 
@@ -57,38 +104,160 @@ namespace Pal3.Game.Scene.Details
         {
             // Drop only reloadable references. Never publish a worker's old cache after a warning.
             _underPressure = true;
-            _preload = null;
-            _loaded.Clear();
-            _summaries.Clear();
-            _recency.Clear();
-            _cacheBytes = 0;
             CacheBudget = 16 * 1024 * 1024;
+            DiscardCache();
+        }
+
+        internal void DiscardCache()
+        {
+            StopPreload();
+            ClearDecodedCache();
+            _summaries.Clear();
+        }
+
+        // Called on Unity's main thread. First reuse revisions already on disk, then
+        // acquire one missing built-in at a time. No Resources access on the worker.
+        internal Task WarmUpAsync(CancellationToken cancellation)
+        {
+            DiscardCanceledPreload();
+            if (_warmUp is { IsCompleted: false })
+            {
+                return _warmUp;
+            }
+            var reading = PreloadAsync(cancellation);
+            if (_preload == null || SynchronizationContext.Current == null)
+            {
+                return reading;
+            }
+            _warmUpCancellation = cancellation;
+            return _warmUp = FinishWarmUpAsync(_preload, cancellation);
+        }
+
+        private async Task FinishWarmUpAsync(PreloadBatch batch, CancellationToken cancellation)
+        {
+            int generation = _preloadGeneration;
+            bool Stopped() => generation != _preloadGeneration || cancellation.IsCancellationRequested ||
+                batch.Cancellation.IsCancellationRequested;
+
+            int mainThread = Environment.CurrentManagedThreadId;
+            // Publish the in-flight task before any resource callback can reenter,
+            // including when the disk read finishes just as this method starts.
+            await Task.Yield();
+            await batch.Reading;
+            if (generation != _preloadGeneration || Environment.CurrentManagedThreadId != mainThread)
+            {
+                return;
+            }
+            if (Stopped())
+            {
+                StopPreload();
+                return;
+            }
+            CollectPreload();
+            foreach (var target in batch.Missing)
+            {
+                if (Stopped() || Environment.CurrentManagedThreadId != mainThread)
+                {
+                    return;
+                }
+                if (_loaded.ContainsKey(target.Id))
+                {
+                    continue;
+                }
+
+                string temp = null;
+                try
+                {
+                    var staged = await StageBuiltInAsync(target, Stopped);
+                    temp = staged.Temp;
+                    if (Stopped() || Environment.CurrentManagedThreadId != mainThread)
+                    {
+                        return;
+                    }
+                    // A synchronous reader may already have restored this revision.
+                    if (!_loaded.ContainsKey(target.Id))
+                    {
+                        string path = staged.Pack.InstalledPath;
+                        Publish(temp, path, null);
+                        temp = null;
+                        string hash = _bundle.Hash(target.Id);
+                        Remember(target.Id, hash, new FileInfo(path), staged.Pack);
+                        CleanDirectory(Path.GetDirectoryName(path), hash);
+                    }
+                }
+                catch (Exception)
+                {
+                    // Best effort. Active will retry and report any persistent error.
+                }
+                finally
+                {
+                    if (temp != null)
+                    {
+                        DeleteUnused(temp);
+                    }
+                }
+            }
+        }
+
+        private Task<(ScenePack Pack, string Temp)> StageBuiltInAsync(ScenePackTarget target, Func<bool> stopped)
+        {
+            byte[] bytes = _bundle.ReadBytes(target.Id);
+            return Task.Run(() =>
+            {
+                if (stopped())
+                {
+                    return default;
+                }
+                var pack = DecodeBuiltIn(target, bytes);
+                pack.InstalledPath = _bundle.PathFor(target.Id);
+                if (stopped())
+                {
+                    return default;
+                }
+                string temp = WriteTemporary(pack.InstalledPath, bytes);
+                if (stopped())
+                {
+                    DeleteUnused(temp);
+                    return default;
+                }
+                return (pack, temp);
+            });
         }
 
         // Work in an isolated, read-only store. Do not publish selection, fire events,
         // recover a broken index or allocate scene objects on the worker.
         internal Task PreloadAsync(CancellationToken cancellation)
         {
-            if (_underPressure || _preload != null || _loaded.Count != 0 || (_bundle == null && !Directory.Exists(_directory)))
+            DiscardCanceledPreload();
+            if (_underPressure || _preload != null || _warmUp is { IsCompleted: false } ||
+                _loaded.Count != 0 || (_bundle == null && !Directory.Exists(_directory)))
             {
-                return _preload ?? Task.CompletedTask;
+                return _preload?.Reading ?? Task.CompletedTask;
             }
+            int generation = _preloadGeneration;
             var worker = new ScenePackStore(_root, _catalog, _bundle, preloading: true) { CacheBudget = CacheBudget };
-            _preload = Task.Run(() =>
+            var batch = new PreloadBatch { Worker = worker, Cancellation = cancellation };
+            _preload = batch;
+            batch.Reading = Task.Run(() =>
             {
                 try
                 {
                     foreach (var row in worker.Profile(worker.ReadProfile())["packs"])
                     {
-                        if (_underPressure || cancellation.IsCancellationRequested)
+                        if (generation != _preloadGeneration || cancellation.IsCancellationRequested)
                         {
-                            return null;
+                            return;
                         }
                         if ((bool)row["enabled"])
                         {
+                            var target = ScenePackTarget.FromDirectory((string)row["id"]);
                             try
                             {
-                                worker.Read(ScenePackTarget.FromDirectory((string)row["id"]));
+                                worker.Read(target);
+                            }
+                            catch (Exception error) when (IsBuiltIn(target) && error is IOException or InvalidDataException)
+                            {
+                                batch.Missing.Add(target);
                             }
                             catch (Exception)
                             {
@@ -96,32 +265,48 @@ namespace Pal3.Game.Scene.Details
                             }
                         }
                     }
-                    return worker;
                 }
                 catch (Exception)
                 {
                     // The main thread reports malformed profiles.
-                    return null;
                 }
             });
-            return _preload;
+            return batch.Reading;
         }
 
-        private void CollectPreload()
+        private void CollectPreload(bool takeOver = false)
         {
-            if (_preload == null || !_preload.IsCompleted)
+            var batch = _preload;
+            if (takeOver)
+            {
+                StopPreload(transferring: true);
+            }
+            if (batch == null || !takeOver && !batch.Reading.IsCompleted)
             {
                 return;
             }
-            var worker = _preload.Result;
             _preload = null;
-            if (worker == null)
+            // Take a bounded snapshot even if the worker is decoding the next revision.
+            // Only its LRU update shares this lock. Disk access and decoding stay outside.
+            var worker = batch.Worker;
+            (string Id, string Hash, DateTime Stamp, long Length, ScenePack Pack)[] ready;
+            lock (worker._loaded)
             {
-                return;
+                if (batch.Cancellation.IsCancellationRequested)
+                {
+                    worker.ClearDecodedCache();
+                    return;
+                }
+                ready = worker._recency.Select(id =>
+                {
+                    var cached = worker._loaded[id];
+                    return (id, cached.Hash, cached.Stamp, cached.Length, cached.Pack);
+                }).ToArray();
+                worker.ClearDecodedCache();
             }
-            foreach (string id in worker._recency)
+            foreach (var entry in ready)
             {
-                var entry = worker._loaded[id];
+                string id = entry.Id;
                 var file = new FileInfo(entry.Pack.InstalledPath);
                 // The game or installer can have already touched a revision.
                 if (!_loaded.ContainsKey(id) && file.Exists && file.Length == entry.Length &&
@@ -374,6 +559,7 @@ namespace Pal3.Game.Scene.Details
             _notifying = true;
             try
             {
+                StopPreload();
                 change(Write);
                 for (; applied < listeners.Length; applied++)
                 {
@@ -455,6 +641,8 @@ namespace Pal3.Game.Scene.Details
             {
                 RequireUserPack(preview.Target);
             }
+            // Take over all remaining loads without waiting for or retaining a second cache.
+            CollectPreload(takeOver: true);
             List<(string Id, bool Enabled)> rows;
             try
             {
@@ -470,7 +658,6 @@ namespace Pal3.Game.Scene.Details
                 rows.Add((preview.Target.Id, true));
             }
             // Reuse warm packs before a cache miss can evict them. Emit in profile order below.
-            CollectPreload();
             var loaded = new Dictionary<string, ScenePack>();
             foreach (var (id, enabled) in rows.OrderByDescending(row => _loaded.ContainsKey(row.Id)))
             {
@@ -656,13 +843,25 @@ namespace Pal3.Game.Scene.Details
             _cacheBytes += bytes;
         }
 
+        private ScenePack DecodeBuiltIn(ScenePackTarget target, byte[] bytes)
+        {
+            _bundle.Verify(target.Id, bytes);
+            var pack = ScenePack.Parse(bytes, catalog: _catalog, preview: false);
+            if (pack.Target.Id != target.Id)
+            {
+                throw new InvalidDataException("安装位置与场景不匹配");
+            }
+            return pack;
+        }
+
         private ScenePack Load(ScenePackTarget target, string hash)
         {
             bool builtIn = IsBuiltIn(target);
             var path = builtIn ? _bundle.PathFor(target.Id) : PackagePath(target, hash);
             var file = new FileInfo(path);
             CollectPreload();
-            if (_loaded.TryGetValue(target.Id, out var cached) &&
+            // Profile IDs are unique. The worker only writes the handoff cache.
+            if (!_preloading && _loaded.TryGetValue(target.Id, out var cached) &&
                 cached.Hash == hash && file.Exists && file.LastWriteTimeUtc == cached.Stamp && file.Length == cached.Length)
             {
                 _recency.Remove(cached.Node);
@@ -679,8 +878,8 @@ namespace Pal3.Game.Scene.Details
             {
                 // Decode the exact bytes verified against the build index. Avoid a second
                 // full read and hash on first use. Deferred entries are checked when opened.
-                restored = _bundle.ReadVerified(target.Id);
-                pack = ScenePack.Parse(restored, catalog: _catalog, preview: false);
+                restored = _bundle.ReadBytes(target.Id);
+                pack = DecodeBuiltIn(target, restored);
             }
             if (pack.Target.Id != target.Id)
             {
@@ -693,7 +892,18 @@ namespace Pal3.Game.Scene.Details
                 CleanDirectory(Path.GetDirectoryName(path), hash);
             }
             pack.InstalledPath = path;
-            Remember(target.Id, hash, file, pack);
+            if (_preloading)
+            {
+                file.Refresh();
+                lock (_loaded)
+                {
+                    Remember(target.Id, hash, file, pack);
+                }
+            }
+            else
+            {
+                Remember(target.Id, hash, file, pack);
+            }
             return pack;
         }
 

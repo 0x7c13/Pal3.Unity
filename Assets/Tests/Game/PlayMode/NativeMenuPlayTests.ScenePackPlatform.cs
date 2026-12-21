@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.IO.Compression;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
     using Dev;
     using Newtonsoft.Json.Linq;
@@ -162,6 +163,220 @@ namespace Pal3.Game.Tests
                 Assert.AreSame(restored, store.Read(target));
                 Assert.AreEqual(1, calls);
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(restored.InstalledPath));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator ScenePackStartupStagesEnabledBuiltInsOnTheMainContext()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                int mainThread = Environment.CurrentManagedThreadId;
+                int readThread = 0;
+                int decoded = 0;
+                int decoderThread = 0;
+                var handler = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) =>
+                {
+                    decoderThread = Environment.CurrentManagedThreadId;
+                    decoded++;
+                });
+                var catalog = new SceneCatalog(new[] { handler });
+                var bytes = ProbePackage("official");
+                var target = ScenePackTarget.FromDirectory("official");
+                ScenePackStore store = null;
+                Task reentered = null;
+                var bundle = ProbeBundle(root, bytes, () =>
+                {
+                    readThread = Environment.CurrentManagedThreadId;
+                    reentered = store.WarmUpAsync(default);
+                });
+                store = new ScenePackStore(root, catalog, bundle);
+                store.SetEnabled(target, false);
+                var pending = store.WarmUpAsync(default);
+                while (!pending.IsCompleted)
+                {
+                    yield return null;
+                }
+                pending.GetAwaiter().GetResult();
+                Assert.Zero(readThread);
+                Assert.IsFalse(File.Exists(bundle.PathFor(target.Id)));
+
+                store.SetEnabled(target, true);
+                using var cancellation = new CancellationTokenSource();
+                var retired = store.WarmUpAsync(cancellation.Token);
+                cancellation.Cancel();
+                _ = store.PreloadAsync(default);
+                pending = store.WarmUpAsync(default);
+                Assert.AreNotSame(retired, pending);
+                Assert.AreSame(pending, store.WarmUpAsync(default));
+                while (!pending.IsCompleted)
+                {
+                    yield return null;
+                }
+                pending.GetAwaiter().GetResult();
+                while (!retired.IsCompleted)
+                {
+                    yield return null;
+                }
+                retired.GetAwaiter().GetResult();
+                Assert.AreEqual(mainThread, readThread);
+                Assert.AreSame(pending, reentered);
+                Assert.AreNotEqual(mainThread, decoderThread);
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(bundle.PathFor(target.Id)));
+                Assert.AreEqual(target.Id, store.Active().Single().Target.Id);
+                Assert.AreEqual(1, decoded);
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator ScenePackInitializerReleasesFailedWarmUpAndHandsOffSuccessfulStartup()
+        {
+            var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            var host = new UnityEngine.GameObject("Pack startup probe");
+            host.SetActive(false);
+            var initializer = host.AddComponent<GameResourceInitializer>();
+            try
+            {
+                var target = new ScenePackStore(root, TestCatalog).Install(ProbePackage("startup")).Target;
+                int decodes = 0;
+                var probe = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) => decodes++);
+                var store = new ScenePackStore(root, new SceneCatalog(new[] { probe }));
+                foreach (bool handOff in new[] { false, true })
+                {
+                    Call(initializer, "BeginPackWarmUp", store, CancellationToken.None);
+                    var task = store.WarmUpAsync(default);
+                    while (!task.IsCompleted)
+                    {
+                        yield return null;
+                    }
+                    task.GetAwaiter().GetResult();
+                    Assert.AreEqual(handOff ? 2 : 1, decodes);
+                    if (handOff)
+                    {
+                        Call(initializer, "EndPackWarmUp", true);
+                    }
+                    Call(initializer, "CancelStartup");
+                    Assert.IsNull(Field(initializer, "_warmingPacks"));
+                    Assert.AreEqual(24 * 1024 * 1024, store.CacheBudget);
+                }
+
+                Assert.AreEqual(target.Id, store.Active().Single().Target.Id);
+                Assert.AreEqual(2, decodes);
+            }
+            finally
+            {
+                Call(initializer, "CancelStartup");
+                UnityEngine.Object.Destroy(host);
+                Directory.Delete(root, true);
+            }
+        }
+
+        [UnityTest, Timeout(30000)]
+        public IEnumerator ScenePackStartupRejectsBadBytesAndDiscardsRetiredWork()
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var bytes = ProbePackage("official");
+                int decoded = 0;
+                var catalog = new SceneCatalog(new[]
+                {
+                    new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) => decoded++)
+                });
+                ScenePackStore store = null;
+                foreach (string scenario in new[] { "invalid", "pressure", "cancel", "disable" })
+                {
+                    using var cancellation = new CancellationTokenSource();
+                    int reads = 0;
+                    var bundle = ProbeBundle(root, bytes, () =>
+                    {
+                        reads++;
+                        if (scenario == "pressure")
+                        {
+                            store.TrimCache();
+                        }
+                        if (scenario == "cancel")
+                        {
+                            cancellation.Cancel();
+                        }
+                        if (scenario == "disable")
+                        {
+                            store.SetEnabled(ScenePackTarget.FromDirectory("official"), false);
+                        }
+                    }, scenario == "invalid" ? ProbePackage("official", 2) : bytes);
+                    store = new ScenePackStore(root, catalog, bundle);
+                    var pending = store.WarmUpAsync(cancellation.Token);
+                    while (!pending.IsCompleted)
+                    {
+                        yield return null;
+                    }
+                    pending.GetAwaiter().GetResult();
+                    Assert.AreEqual(1, reads, scenario);
+                    Assert.Zero(decoded, scenario);
+                    Assert.IsFalse(File.Exists(bundle.PathFor("official")), scenario);
+                    Assert.IsEmpty(Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories));
+                }
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+        [TestCase(1)]
+        [TestCase(3)]
+        public void ScenePackActivationStopsOutstandingPreloadAfterCurrentRevision(int pauseAt)
+        {
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var setup = new ScenePackStore(root, TestCatalog);
+                foreach (string id in new[] { "a", "b", "c", "d" })
+                {
+                    setup.Install(ProbePackage(id));
+                }
+                using var busy = new ManualResetEventSlim();
+                using var resume = new ManualResetEventSlim();
+                int mainThread = Environment.CurrentManagedThreadId;
+                int workerCalls = 0;
+                int mainCalls = 0;
+                var probe = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) =>
+                {
+                    if (Environment.CurrentManagedThreadId == mainThread)
+                    {
+                        mainCalls++;
+                    }
+                    else if (++workerCalls == pauseAt)
+                    {
+                        busy.Set();
+                        resume.Wait(TimeSpan.FromSeconds(10));
+                    }
+                });
+                var store = new ScenePackStore(root, new SceneCatalog(new[] { probe }));
+                var pending = store.PreloadAsync(default);
+                try
+                {
+                    Assert.IsTrue(busy.Wait(TimeSpan.FromSeconds(5)));
+                    Assert.AreEqual(4, store.Active().Count());
+                    Assert.AreEqual(4 - (pauseAt - 1), mainCalls);
+                }
+                finally
+                {
+                    resume.Set();
+                    pending.GetAwaiter().GetResult();
+                }
+                Assert.AreEqual(pauseAt, workerCalls);
             }
             finally
             {

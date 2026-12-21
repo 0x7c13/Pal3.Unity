@@ -801,6 +801,62 @@ namespace Pal3.Game.Data
                 _uploadPolicy.Sample(Time.realtimeSinceStartupAsDouble);
         }
 
+        // Retain the street separately. A room may share its model directory with
+        // the active street or a different room, even when scene names differ.
+        private const int RecentRoomLimit = 2;
+        private readonly List<ScnSceneInfo> _recentRooms = new(RecentRoomLimit);
+        private ScnSceneInfo? _currentRoom;
+
+        private void TrackRoomTransition(ScnSceneInfo? previous, ScnSceneInfo next)
+        {
+            var room = _currentRoom;
+            _currentRoom = next.SceneType == SceneType.InDoor ? next : null;
+            if (previous is not { } outgoing || !outgoing.IsCity(next.CityName))
+            {
+                _recentRooms.Clear();
+                return;
+            }
+
+            // Compare actual directory names. ModelEquals also groups day/night
+            // variants that can have different files.
+            for (int i = 0; i < _recentRooms.Count; i++)
+            {
+                if (string.Equals(_recentRooms[i].Model, next.Model, StringComparison.OrdinalIgnoreCase))
+                {
+                    _recentRooms.RemoveAt(i);
+                    break;
+                }
+            }
+            if (room is not { } departed ||
+                string.Equals(departed.Model, next.Model, StringComparison.OrdinalIgnoreCase) ||
+                outgoing.SceneType == SceneType.OutDoor &&
+                string.Equals(departed.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            if (_recentRooms.Count == RecentRoomLimit)
+            {
+                RetireModel(_recentRooms[0]);
+                _recentRooms.RemoveAt(0);
+            }
+            _recentRooms.Add(departed);
+        }
+
+        private void RetireModel(ScnSceneInfo outgoing)
+        {
+            string directory = FileConstants.GetGameObjectModelFileVirtualPath(outgoing, string.Empty);
+            bool OutgoingTexture(string key) => TextureProvider.IsWorldTextureInDirectory(key, directory);
+            if (_uploadPolicy?.BudgetBytes > 0 && _textureCache is TextureCache cache)
+                cache.RetireWhere(OutgoingTexture, _uploadPolicy.TransitionBudgetBytes);
+            else
+                _textureCache?.DisposeWhere(OutgoingTexture);
+            RemoveModelFiles<PolFile>(directory);
+            RemoveModelFiles<CvdFile>(directory);
+            if (_gameResourceFileCache.TryGetValue(typeof(NavFile), out var navigation))
+                navigation.Remove(FileConstants.GetNavFileVirtualPath(outgoing.CityName, outgoing.Model).ToLower());
+        }
+
         private ScnSceneInfo? _resourceScene;
         private AsyncOperation _unload;
 
@@ -810,6 +866,7 @@ namespace Pal3.Game.Data
                 _uploadPolicy.BeginLoad(factory.UploadCount);
             ScnSceneInfo next = notification.NewSceneInfo;
             ScnSceneInfo? previous = _resourceScene;
+            TrackRoomTransition(previous, next);
             _resourceScene = next;
             if (previous is not { } outgoing)
                 return;
@@ -828,16 +885,7 @@ namespace Pal3.Game.Data
                      !string.Equals(next.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
             {
                 // The old scene is detached. Rooms sharing a model can keep reusing its resources.
-                string directory = FileConstants.GetGameObjectModelFileVirtualPath(outgoing, string.Empty);
-                bool OutgoingTexture(string key) => TextureProvider.IsWorldTextureInDirectory(key, directory);
-                if (_uploadPolicy?.BudgetBytes > 0 && _textureCache is TextureCache cache)
-                    cache.RetireWhere(OutgoingTexture, _uploadPolicy.TransitionBudgetBytes);
-                else
-                    _textureCache?.DisposeWhere(OutgoingTexture);
-                RemoveModelFiles<PolFile>(directory);
-                RemoveModelFiles<CvdFile>(directory);
-                if (_gameResourceFileCache.TryGetValue(typeof(NavFile), out var navigation))
-                    navigation.Remove(FileConstants.GetNavFileVirtualPath(outgoing.CityName, outgoing.Model).ToLower());
+                RetireModel(outgoing);
             }
 
             UnloadUnusedAssets();
@@ -855,6 +903,11 @@ namespace Pal3.Game.Data
         internal void ReleaseReloadableCaches()
         {
             RoomCache.OnLowMemory();
+            foreach (var room in _recentRooms)
+            {
+                RetireModel(room);
+            }
+            _recentRooms.Clear();
             _uploadPolicy?.OnLowMemory();
             if (_textureCache is TextureCache cache)
                 cache.TrimUnused();
