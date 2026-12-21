@@ -513,7 +513,14 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SailingSeaLandingStaysCoveredUntilTheDockCameraIsReady()
+        public IEnumerator SailingSeaLandingStaysCoveredUntilTheDockCameraIsReady() =>
+            SailingSeaLanding(false);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SailingSeaLandingReachesThePierAfterALongLoadingFrame() =>
+            SailingSeaLanding(true);
+
+        private static IEnumerator SailingSeaLanding(bool stallAfterLoad)
         {
             yield return BootAndEnter();
             var sailing = Get<SailingMiniGame>();
@@ -521,6 +528,7 @@ namespace Pal3.Game.Tests
             var story = Get<IUserVariableStore<ushort, int>>();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
             var curtain = (Image)Field(camera, "_curtainImage");
+            float previousDelta = Time.captureDeltaTime;
             int previous = story.Get(ScriptConstants.MainStoryVariableId);
             try
             {
@@ -531,18 +539,34 @@ namespace Pal3.Game.Tests
                 Call(sailing, "LoadSegment", 4);
                 yield return Wait(() => sailing.CanOpenMenu, "final sea segment ready");
                 var scene = scenes.GetCurrentScene();
+                Time.captureDeltaTime = 1f / 64;
                 PositionAtSailingExit(sailing, scene);
                 Vector3 seaCamera = camera.GetCameraTransform().Position;
                 sailing.Update(1f / 60);
                 yield return Wait(() => scenes.GetCurrentScene() != scene, "sea docking script");
                 Assert.That(scenes.GetCurrentScene().GetSceneInfo().Is("m06", "1"), Is.True);
                 Assert.That(curtain.color.a, Is.EqualTo(1f), "Hide the old sea view from the first frame in Penglai.");
+                var boat = scenes.GetCurrentScene().GetSceneObject(10);
+                var dock = Get<Data.GameResourceProvider>().GetGameResourceFile<Core.DataReader.Scn.ScnFile>(
+                    FileConstants.GetScnFileVirtualPath("m06", "1")).ObjectInfos.Single(info => info.Id == 10);
+                if (stallAfterLoad)
+                {
+                    // The first frame after loading can consume the entire 0.2 s wait in script 1601.
+                    Time.captureDeltaTime = .25f;
+                    yield return null;
+                    Assert.That(Time.deltaTime, Is.GreaterThanOrEqualTo(.2f));
+                    Time.captureDeltaTime = 1f / 64;
+                }
                 yield return Wait(() => curtain.color.a < 1f, "Penglai fade-in");
                 Assert.That(Vector3.Distance(camera.GetCameraTransform().Position, seaCamera), Is.GreaterThan(1f));
                 yield return Wait(() => curtain.color.a == 0f, "visible dock");
+                Assert.That(boat.HasPendingScriptMovement, Is.True);
+                yield return Wait(() => !boat.HasPendingScriptMovement, "boat reaches the pier");
+                Assert.That(boat.ObjectInfo.GameBoxPosition.X, Is.EqualTo(dock.GameBoxPosition.X).Within(.01f));
             }
             finally
             {
+                Time.captureDeltaTime = previousDelta;
                 Call(sailing, "Stop");
                 Call(Get<ScriptManager>(), "ClearScripts");
                 story.Set(ScriptConstants.MainStoryVariableId, previous);
