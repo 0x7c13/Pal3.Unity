@@ -1371,6 +1371,23 @@ namespace Pal3.Game.Tests
 #if PAL3
         [TestCase(936)]
         [TestCase(950)]
+        public void TangjiabaoSkipsOnlyThePlayerApproachOnEntry(int codepage)
+        {
+            var patcher = new PalScriptPatcher();
+            var walk = new ActorPathToCommand(-1, 28, 130, 0);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q05_q05",
+                1144, codepage, walk, out var patched, "Q05.sce"), Is.True);
+            Assert.That(((ScriptRunnerGotoCommand)patched).Offset, Is.EqualTo(1176));
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q06_q06",
+                1144, codepage, walk, out _, "q06.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q05_q05",
+                1144, codepage, new ActorPathToCommand(1, 28, 130, 0), out _, "q05.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1302, "毒龙胆",
+                76, codepage, new ActorPathToCommand(-1, 29, 132, 0), out _, "q05.sce"), Is.False);
+        }
+
+        [TestCase(936)]
+        [TestCase(950)]
         public void PenglaiOnlyStagesTheBoatInstantlyBeforeTheVisibleTrip(int codepage)
         {
             var patcher = new PalScriptPatcher();

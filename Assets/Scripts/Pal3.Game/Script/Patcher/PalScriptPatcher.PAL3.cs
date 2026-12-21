@@ -95,6 +95,20 @@ namespace Pal3.Game.Script.Patcher
                     positionInScript, codepage, command, out fixedCommand))
                 return true;
 
+            // Keep Tang Heng and Xuejian facing each other. Skip the player's walk and
+            // turn, resuming at the mode change before the rest of the entry script.
+            // Object 59 starts the Poison Dragon Gall scene (1302) on approach.
+            if (scriptType == PalScriptType.Scene && scriptId == 1501 && positionInScript == 1144 &&
+                string.Equals(scriptFile, "q05.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is ActorPathToCommand
+                {
+                    ActorId: ActorConstants.PlayerActorVirtualID, TileXPosition: 28, TileYPosition: 130, Mode: 0
+                })
+            {
+                fixedCommand = new ScriptRunnerGotoCommand(1176);
+                return true;
+            }
+
             // Penglai stages the boat offshore under the curtain. A long loading frame can
             // expire the 0.2 s timer before the next movement tick, so finish staging on
             // the first tick. The visible 8 s trip still starts after the original wait.

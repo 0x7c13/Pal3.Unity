@@ -45,6 +45,50 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TangjiabaoFlightLeavesPlayerAtLandingUntilTheyApproachXuejian()
+        {
+            yield return BootAndEnter();
+            var variables = Get<IUserVariableStore<ushort, int>>();
+            variables.Set(32768, 121200);
+            variables.Set(32784, 0);
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(131, isWorldMapScript: true), Is.True);
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("q05", "q05") == true &&
+                scripts.GetNumberOfRunningScripts() == 0, "Tangjiabao flight and entry scripts finish");
+
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var player = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(61, 307)));
+            Assert.That(scene.GetActor(13).IsActive && scene.GetActor(1).IsActive, Is.True);
+            Assert.That(variables.Get(32784), Is.Zero);
+
+            // Start just outside object 59 and cross its boundary with a normal tap.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 28, 130));
+            yield return null;
+            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+            var destination = scene.GetTilemap().GetWorldPosition(new Vector2Int(28, 127), 0);
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
+            try
+            {
+                Assert.That(player.MoveToTapPoint(new()
+                {
+                    [0] = (destination, false)
+                }, false), Is.True);
+                yield return Wait(() => canvas.alpha > .9f, "approaching Tang Heng and Xuejian starts dialogue");
+                Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(29, 132)));
+            }
+            finally
+            {
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator HiddenMainActorDefersPosesWithoutWaitingOrRendering()
         {
