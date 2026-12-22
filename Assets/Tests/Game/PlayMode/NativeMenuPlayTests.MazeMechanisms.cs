@@ -1081,10 +1081,16 @@ namespace Pal3.Game.Tests
             var point = new Vector3(10f, 2f, 3f);
             using var first = camera.BeginMechanismFocus(point);
             using var next = camera.BeginMechanismFocus(point);
+#if PAL3
+            first.Complete();
+#endif
             first.Dispose();
             Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
             var scripted = point.ToGameBoxPosition();
             Pal3.Instance.Execute(new CameraFocusOnPositionCommand(scripted.X, scripted.Y, scripted.Z));
+#if PAL3
+            next.Complete();
+#endif
             next.Dispose();
             Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
             Assert.That(camera.BeginMechanismFocus(Vector3.zero), Is.Null);
@@ -1106,7 +1112,167 @@ namespace Pal3.Game.Tests
             camera.ReturnToPlayer();
         }
 
+        private static IEnumerator CheckMechanismReturnPan(GameScene scene, Vector3 destination)
+        {
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "control restored");
+            bool intermediate = false;
+            yield return Wait(() =>
+            {
+                Vector3 focus = camera.CaptureCheckpointFocus().ToUnityPosition();
+                float distance = Vector3.Distance(focus, player.Transform.Position);
+                intermediate |= distance > 2f && Vector3.Distance(focus, destination) > 2f;
+                return distance < .1f;
+            }, "camera caught up with the player");
+            Assert.That(camera.IsNativeSpringActive, Is.False);
+            Assert.That(intermediate, Is.True, "Releasing the last mechanism must pan back across gameplay resume.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazePlacementAndFocusInOneFramePanFromTheNewPlayerPosition()
+        {
+            yield return BootAndEnter();
 #if PAL3
+            var scene = ObjectMovementLoad("m19", "1");
+#elif PAL3A
+            var scene = ObjectMovementLoad("m17", "2");
+#endif
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            var tile = player.GetComponent<ActorMovementController>().GetTilePosition();
+            const float step = 1f / 60f;
+            foreach (bool mechanism in new[] { true, false })
+            {
+                camera.ReturnToPlayer();
+                player.Transform.Position += Vector3.back * 20f;
+                camera.SynchronizeAfterGameplayResume();
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+                Vector3 start = player.Transform.Position;
+                Vector3 target = start + Vector3.right * (mechanism ? 40f : 5f);
+                using var focus = mechanism ? camera.BeginMechanismFocus(target) : null;
+                if (!mechanism)
+                {
+                    var point = target.ToGameBoxPosition();
+                    Pal3.Instance.Execute(new CameraFocusOnPositionCommand(point.X, point.Y, point.Z));
+                }
+
+                camera.LateUpdate(step);
+                Vector3 actual = camera.CaptureCheckpointFocus().ToUnityPosition();
+                Assert.That(actual.x, Is.InRange(start.x + .01f, start.x + 1f));
+                Assert.That(actual.z, Is.EqualTo(start.z).Within(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeMechanismReturnYieldsToPlayerTeleport()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m19", "1");
+#elif PAL3A
+            var scene = ObjectMovementLoad("m17", "2");
+#endif
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            var map = scene.GetTilemap();
+            var layer = map.GetLayer(0);
+            const float step = 1f / 60f;
+            foreach (var (nearby, afterHandoff) in new[] { (true, false), (false, false), (true, true), (false, true) })
+            {
+                Vector3 start = player.Transform.Position;
+                Vector2Int tile = Enumerable.Range(0, layer.Tiles.Length)
+                    .Where(i => layer.Tiles[i].DistanceToNearestObstacle > 1)
+                    .Select(i => new Vector2Int(i % layer.Width, i / layer.Width))
+                    .First(t =>
+                    {
+                        float distance = Vector3.Distance(start, map.GetWorldPosition(t, 0));
+                        // Stay on the intended side of the 7 m snap threshold even
+                        // when the camera still trails the player by up to 3.5 m.
+                        return nearby ? distance > .1f && distance < 3.5f : distance > 12f;
+                    });
+                camera.SynchronizeAfterGameplayResume();
+                Vector3 target = start + Vector3.right * 40f;
+#if PAL3
+                using var focus = camera.BeginMechanismFocus(target);
+#elif PAL3A
+                var point = target.ToGameBoxPosition();
+                camera.Execute(new CameraMoveToLookAtPointCommand(point.X, point.Y, point.Z, 0));
+#endif
+                for (int i = 0; i < 90; i++)
+                    camera.LateUpdate(step);
+#if PAL3
+                focus.Complete();
+#elif PAL3A
+                camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+#endif
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
+
+                // Switching twice in a single tick deactivates the original leader
+                // but does not place them on a new tile.
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True, "Leader changes must preserve the pan.");
+
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
+                Pal3.Instance.Execute(new ActorSetWorldPositionCommand(1, 100000f, 100000f));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True, "Rejected placement must preserve the pan.");
+
+                if (afterHandoff)
+                {
+                    for (int i = 0; i < 120 && camera.IsNativeSpringActive; i++)
+                        camera.LateUpdate(step);
+                    Assert.That(camera.IsNativeSpringActive, Is.False);
+                    Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), start), Is.InRange(1f, 3.5f));
+                }
+
+                // SetCtrl and SetPosition can run in the same script tick.
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                Vector3 destination = map.GetWorldPosition(tile, 0);
+                if (nearby)
+                    Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+                else
+                    Pal3.Instance.Execute(new ActorSetWorldPositionCommand(0, destination.x, destination.z));
+                Assert.That(Vector3.Distance(player.Transform.Position, destination), Is.LessThan(.01f));
+                // A stale follow velocity only moves the camera on the frame after the snap.
+                for (int frame = 0; frame < 6; frame++)
+                {
+                    camera.LateUpdate(step);
+                    Assert.That(camera.IsNativeSpringActive, Is.False);
+                    Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), destination),
+                        Is.LessThan(.01f), $"Camera drift after teleport on frame {frame}.");
+                }
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeMechanismReturnSurvivesLateControlRelease()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m19", "1");
+            var camera = Get<CameraManager>();
+            var states = Get<GameStateManager>();
+            Vector3 start = scene.GetActorGameEntity(0).Transform.Position;
+            camera.SynchronizeAfterGameplayResume();
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            using var focus = camera.BeginMechanismFocus(start + Vector3.right * 3f);
+            const float step = 1f / 60f;
+            for (int i = 0; i < 90; i++)
+                camera.LateUpdate(step);
+            focus.Complete();
+            camera.LateUpdate(step);
+            Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), start), Is.InRange(1f, 3f));
+            Assert.That(camera.IsNativeSpringActive, Is.False);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionRotatingBridgesPassFocusDirectlyToNextSpan()
         {
@@ -1126,7 +1292,9 @@ namespace Pal3.Game.Tests
                 var expected = scene.GetSceneObject(Mathf.Min(id + 1, 4)).GetGameEntity().Transform.Position;
                 Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(expected));
             }
+            Vector3 lastSpan = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
             yield return Wait(() => Field(camera, "_fixedLookAtPoint") == null, "final bridge released camera");
+            yield return CheckMechanismReturnPan(scene, lastSpan);
         }
 #elif PAL3A
         [UnityTest, Category("LocalGameData")]
@@ -1224,14 +1392,7 @@ namespace Pal3.Game.Tests
             yield return Wait(() => Field(camera, "_fixedLookAtPoint") == null, "script returned to player");
             yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "gameplay resumed");
             Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerInputEnabled(), Is.True);
-            bool pannedBack = false;
-            yield return Wait(() =>
-            {
-                pannedBack |= BetweenEndpoints();
-                return Vector3.Distance(Focus(), player.Transform.Position) < .1f;
-            }, "camera caught up with player");
-            Assert.That(pannedBack, Is.True, "Restoring control must not snap the camera back.");
-            Assert.That((bool)Field(camera, "_nativeThreePhaseSpring"), Is.False);
+            yield return CheckMechanismReturnPan(scene, destination);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -2586,6 +2747,7 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift released input");
                 Assert.That(Engine.Services.GameTimeProvider.Instance.TimeSinceStartup - arrival, Is.InRange(1.8d, 3d));
                 Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+                yield return CheckMechanismReturnPan(scene, lift.GetGameEntity().Transform.Position);
             }
         }
 

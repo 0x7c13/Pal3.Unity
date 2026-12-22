@@ -81,7 +81,10 @@ namespace Pal3.Game.GamePlay
             }
 
             if (_playerActorMovementController.PortalToPosition(hitResult.hitPoint, layerIndex, isPositionOnStandingPlatform))
+            {
+                _cameraManager.OnPlayerPlaced(_playerActorGameEntity.Transform.Position);
                 CancelPointerApproach();
+            }
         }
 
         // Raycast caches to avoid GC

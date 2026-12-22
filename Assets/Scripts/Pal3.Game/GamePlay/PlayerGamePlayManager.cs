@@ -38,8 +38,6 @@ namespace Pal3.Game.GamePlay
 
     public partial class PlayerGamePlayManager : IDisposable,
         ICommandExecutor<ActorEnablePlayerControlCommand>,
-        ICommandExecutor<ActorSetTilePositionCommand>,
-        ICommandExecutor<ActorSetWorldPositionCommand>,
         ICommandExecutor<PlayerEnableInputCommand>,
         ICommandExecutor<GameStateChangedNotification>,
 #if PAL3
@@ -556,20 +554,14 @@ namespace Pal3.Game.GamePlay
             }
         }
 
-        public void Execute(ActorSetWorldPositionCommand command)
+        internal void OnActorPlaced(int actorId, Vector3 position, bool tileCommand)
         {
-            // Ignore rejected teleports regardless of command handler order.
-            if (_playerActor?.Id == command.ActorId && _playerActorMovementController?.ResolveWorldPosition(command) != null)
-                _progress.ClearFieldPoisonPosition(command.ActorId);
-        }
+            if (actorId != _playerActorManager.GetPlayerActorId())
+                return;
 
-        public void Execute(ActorSetTilePositionCommand command)
-        {
-            if (_playerActor?.Id == command.ActorId && _playerActorMovementController?.ResolveTilePosition(command) != null)
-            {
-                _progress.ClearFieldPoisonPosition(command.ActorId);
-                _isTilePositionPendingNotify = true;
-            }
+            _progress.ClearFieldPoisonPosition(actorId);
+            _cameraManager.OnPlayerPlaced(position);
+            _isTilePositionPendingNotify |= tileCommand;
         }
 
         public void Execute(SceneLeavingCurrentSceneNotification command)

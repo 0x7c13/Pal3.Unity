@@ -3,7 +3,6 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-#if PAL3A
 namespace Pal3.Game.Tests
 {
     using System;
@@ -44,7 +43,7 @@ namespace Pal3.Game.Tests
             Vector3 direction = new Vector3(3f, -2f, 6f).normalized;
             Vector3 current = target + direction * startMeters;
 
-            Vector3 first = CameraManager.StepNativeThreePhaseSpring(current, target, dt);
+            Vector3 first = CameraManager.StepNativeSpring(current, target, dt);
             float firstDistance = Vector3.Distance(first, target);
             Assert.That(firstDistance, Is.LessThan(startMeters),
                 "Spring must strictly approach target without 1 m stall or sub-meter repulsion.");
@@ -62,7 +61,7 @@ namespace Pal3.Game.Tests
             int steps = 0;
             while (previousDistance > 0f && steps < 200)
             {
-                Vector3 next = CameraManager.StepNativeThreePhaseSpring(position, target, dt);
+                Vector3 next = CameraManager.StepNativeSpring(position, target, dt);
                 float nextDistance = Vector3.Distance(next, target);
                 Assert.That(nextDistance, Is.LessThan(previousDistance),
                     $"Step {steps} did not monotonically approach target.");
@@ -73,7 +72,7 @@ namespace Pal3.Game.Tests
 
             Assert.That(position, Is.EqualTo(target), "Spring must arrive at exact target in finite steps.");
             Assert.That(steps, Is.LessThan(200));
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(position, target, dt), Is.EqualTo(target));
+            Assert.That(CameraManager.StepNativeSpring(position, target, dt), Is.EqualTo(target));
         }
 
         [Test]
@@ -84,22 +83,23 @@ namespace Pal3.Game.Tests
             Vector3 target = new GameBoxVector3(100f, 0f, 60f).ToUnityPosition();
             Vector3 delta = start - target;
 
-            Vector3 stepped = CameraManager.StepNativeThreePhaseSpring(start, target, dt);
+            Vector3 stepped = CameraManager.StepNativeSpring(start, target, dt);
             Vector3 expected = start - delta * (SpringConst * dt);
             Assert.That(Vector3.Distance(stepped, expected), Is.LessThan(1e-5f));
             Assert.That(Vector3.Distance(stepped, target), Is.EqualTo(delta.magnitude * (1f - SpringConst * dt)).Within(1e-5f));
 
             Vector3 insideDeadzone = target + new Vector3(0.04f / 20f, 0f, 0f);
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(insideDeadzone, target, dt), Is.EqualTo(target));
+            Assert.That(CameraManager.StepNativeSpring(insideDeadzone, target, dt), Is.EqualTo(target));
 
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(start, target, 0.5f), Is.EqualTo(target),
+            Assert.That(CameraManager.StepNativeSpring(start, target, 0.5f), Is.EqualTo(target),
                 "Large frame deltaTime must snap to target rather than overshoot.");
 
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(start, target, 0f), Is.EqualTo(start));
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(start, target, -dt), Is.EqualTo(start));
-            Assert.That(CameraManager.StepNativeThreePhaseSpring(start, target, float.NaN), Is.EqualTo(start));
+            Assert.That(CameraManager.StepNativeSpring(start, target, 0f), Is.EqualTo(start));
+            Assert.That(CameraManager.StepNativeSpring(start, target, -dt), Is.EqualTo(start));
+            Assert.That(CameraManager.StepNativeSpring(start, target, float.NaN), Is.EqualTo(start));
         }
 
+#if PAL3A
         [Test]
         public void BridgeCameraUsesSceneOrderAndUpdatesTheThresholdFromNativeYw()
         {
@@ -178,6 +178,6 @@ namespace Pal3.Game.Tests
                 files.Mount(Path.GetRelativePath(root, path), 936);
             return files;
         }
+#endif
     }
 }
-#endif

@@ -437,18 +437,18 @@ namespace Pal3.Game.Camera
                 return;
             }
 
+            SnapToPlayer(targetLookAtPoint);
+        }
+
+        private void SnapToPlayer(Vector3 targetLookAtPoint)
+        {
             Vector3 followOffset = GetEffectiveFollowOffset();
             Vector3 targetPosition = targetLookAtPoint + followOffset;
+            EndReturnPan();
 #if PAL3A
-            EndScriptReturnPan();
             if (_legacyPositionLocked)
             {
                 targetPosition = _legacyConstraintPosition;
-            }
-
-            if (_nativeThreePhaseSpring)
-            {
-                _nativeThreePhaseLookAt = targetLookAtPoint;
             }
 #endif
 
@@ -468,7 +468,7 @@ namespace Pal3.Game.Camera
                 shouldLookAt = true;
                 _restoreLookDirectionAfterConstraint = false;
             }
-            else if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked || _nativeThreePhaseSpring)
+            else if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked || IsNativeSpringActive)
             {
                 shouldLookAt = true;
             }
@@ -504,13 +504,12 @@ namespace Pal3.Game.Camera
                 _lastLookAtPoint = playerPosition;
             }
 
-#if PAL3A
-            if (_nativeThreePhaseSpring)
+            if (IsNativeSpringActive)
             {
-                UpdateNativeThreePhaseSpring(deltaTime, _lastLookAtPoint, followOffset);
+                UpdateNativeSpring(deltaTime, _lastLookAtPoint, followOffset);
                 return;
             }
-#endif
+
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
             Vector3 targetPosition = _lastLookAtPoint + followOffset;
 #if PAL3A
@@ -527,11 +526,9 @@ namespace Pal3.Game.Camera
             {
                 _actualPosition = targetPosition;
                 _actualLookAtPoint = _lastLookAtPoint;
-                if (_shouldResetVelocity)
-                {
-                    _cameraMoveVelocity = Vector3.zero;
-                    _shouldResetVelocity = false;
-                }
+                // A teleport also ends any velocity inherited from a return pan.
+                _cameraMoveVelocity = Vector3.zero;
+                _shouldResetVelocity = false;
             }
             else if (deltaTime > 0f && float.IsFinite(deltaTime))
             {
@@ -1009,10 +1006,8 @@ namespace Pal3.Game.Camera
                 // focal plane with the visible scene until the camera arrives.
                 if (_mechanismFocus != null)
                     return _actualLookAtPoint;
-#if PAL3A
-                if (_nativeThreePhaseSpring && _cameraFollowPlayer && _cameraAnimationsInProgress == 0)
+                if (IsNativeSpringActive && _cameraFollowPlayer && _cameraAnimationsInProgress == 0)
                     return _actualLookAtPoint;
-#endif
                 // Ordinary follow tracks the player's feet.
                 return _cameraFollowPlayer && !_fixedLookAtPoint.HasValue && _lookAtGameEntity.IsNullOrDisposed()
                     ? _lastLookAtPoint + Vector3.up * .9f
@@ -1042,11 +1037,14 @@ namespace Pal3.Game.Camera
             Vector3 target = saved.ToUnityPosition();
             _actualLookAtPoint = target - Vector3.up * _lookAtPointYOffset;
             _actualPosition = _actualLookAtPoint + GetEffectiveFollowOffset();
+            float followLimit = CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE;
 #if PAL3A
-            if (_nativeThreePhaseSpring)
-                _nativeThreePhaseLookAt = _actualLookAtPoint;
             if (_legacyPositionLocked)
+            {
+                // A fixed position leaves no movement for SmoothDamp to turn into a pan.
                 _actualPosition = _legacyConstraintPosition;
+                followLimit = NativeSpringSnapDistance;
+            }
 #endif
             _cameraTransform.Position = _actualPosition;
 #if PAL3A
@@ -1056,6 +1054,11 @@ namespace Pal3.Game.Camera
 #endif
             _cameraMoveVelocity = Vector3.zero;
             _shouldResetVelocity = false;
+            // An autosave can land on the first frame of a long return pan.
+            // Without its spring, ordinary follow treats the gap as a teleport.
+            if (!IsNativeSpringActive && TryGetLivePlayerPosition(out Vector3 player) &&
+                Vector3.Distance(_actualLookAtPoint, player) > followLimit)
+                BindSpringPlayer(SpringMode.Returning);
             _checkpointFocusPending = true;
         }
 
@@ -1167,11 +1170,21 @@ namespace Pal3.Game.Camera
         // the view even if the previous mechanism's delayed release is still queued.
         private MechanismFocus _mechanismFocus;
 
-        private sealed class MechanismFocus : IDisposable
+        internal sealed class MechanismFocus : IDisposable
         {
             private readonly CameraManager _camera;
 
             internal MechanismFocus(CameraManager camera) => _camera = camera;
+
+#if PAL3
+            // Only a completed hold can start the return. Disposal alone also
+            // runs when a scene, script or cancelled interaction takes over.
+            internal void Complete()
+            {
+                if (ReferenceEquals(_camera._mechanismFocus, this))
+                    _camera.BindSpringPlayer(SpringMode.Returning);
+            }
+#endif
 
             public void Dispose()
             {
@@ -1180,16 +1193,16 @@ namespace Pal3.Game.Camera
             }
         }
 
-        internal IDisposable BeginMechanismFocus(Vector3 point)
+        internal MechanismFocus BeginMechanismFocus(Vector3 point)
         {
             if (!_cameraFollowPlayer || _manualViewDepth != 0 || _cameraAnimationsInProgress > 0 ||
                 !_lookAtGameEntity.IsNullOrDisposed() || (_fixedLookAtPoint.HasValue && _mechanismFocus == null))
                 return null;
 
-#if PAL3A
-            EndScriptReturnPan();
-#endif
             _checkpointFocusPending = false;
+            if (_shouldResetVelocity)
+                SynchronizeAfterGameplayResume();
+            EndReturnPan();
             _fixedLookAtPoint = point;
             _cameraMoveVelocity = Vector3.zero;
             _mechanismFocus = new MechanismFocus(this);
@@ -1216,12 +1229,7 @@ namespace Pal3.Game.Camera
             if (!preserveMechanismFocus)
             {
                 _mechanismFocus?.Dispose();
-#if PAL3A
-                // M06 shakes the view during a point lock. Resume the same
-                // spring after the shake instead of snapping to its target.
-                _returningFromScriptPoint = false;
-                _nativeThreePhaseSpring = false;
-#endif
+                _springMode = SpringMode.Off;
             }
             _checkpointFocusPending = false;
             _scriptCameraAnimationCts.Cancel();
@@ -1584,9 +1592,6 @@ namespace Pal3.Game.Camera
         public void Execute(ScenePreLoadingNotification notification)
         {
             ClearClimbCameraLease();
-#if PAL3A
-            _nativeThreePhaseSpring = false;
-#endif
             ResetSceneRotation();
             CancelScriptCameraMotion();
             _sceneVersion++;
@@ -1663,12 +1668,9 @@ namespace Pal3.Game.Camera
             if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
-#if PAL3A
-                // M10 ends the pedal script on 189. Restoring control here must
-                // leave the return pan in progress, even on the very first frame.
-                if (_returningFromScriptPoint && command.PreviousState == GameState.Cutscene)
+                // Releasing input often coincides with the first frame of a return pan.
+                if (_springMode == SpringMode.Returning && command.PreviousState == GameState.Cutscene)
                     return;
-#endif
                 if (command.PreviousState != GameState.Gameplay)
                 {
                     SynchronizeAfterGameplayResume();
@@ -1679,9 +1681,6 @@ namespace Pal3.Game.Camera
         public void Execute(ResetGameStateCommand command)
         {
             ClearClimbCameraLease();
-#if PAL3A
-            _nativeThreePhaseSpring = false;
-#endif
 #if PAL3A
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;
@@ -1826,8 +1825,7 @@ namespace Pal3.Game.Camera
         public void Execute(CameraMoveToDefaultLookAtPointCommand command)
         {
             PrepareScriptPan();
-            BindNativeThreePhasePlayer();
-            _returningFromScriptPoint = true;
+            BindSpringPlayer(SpringMode.Returning);
             SetLookAtInputState(command, command.EnableInput);
         }
 #endif

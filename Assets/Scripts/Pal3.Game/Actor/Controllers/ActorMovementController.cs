@@ -26,6 +26,7 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Navigation;
     using Engine.Services;
     using Engine.Utilities;
+    using GamePlay;
     using Scene;
     using Scene.SceneObjects.Common;
     using Script.Waiter;
@@ -2460,19 +2461,19 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorSetWorldPositionCommand command)
         {
             if (_actor.Id == command.ActorId && ResolveWorldPosition(command) is { } target)
-                PlaceOnTile(target.Layer, target.Tile);
+                PlaceOnTile(target.Layer, target.Tile, tileCommand: false);
         }
 
-        internal (int Layer, Vector2Int Tile)? ResolveWorldPosition(ActorSetWorldPositionCommand command) =>
+        private (int Layer, Vector2Int Tile)? ResolveWorldPosition(ActorSetWorldPositionCommand command) =>
             ResolvePosition(default, new Vector3(command.XPosition, 0f, command.ZPosition));
 
         public void Execute(ActorSetTilePositionCommand command)
         {
             if (_actor.Id == command.ActorId && ResolveTilePosition(command) is { } target)
-                PlaceOnTile(target.Layer, target.Tile);
+                PlaceOnTile(target.Layer, target.Tile, tileCommand: true);
         }
 
-        internal (int Layer, Vector2Int Tile)? ResolveTilePosition(ActorSetTilePositionCommand command) =>
+        private (int Layer, Vector2Int Tile)? ResolveTilePosition(ActorSetTilePositionCommand command) =>
             ResolvePosition(new Vector2Int(command.TileXPosition, command.TileYPosition));
 
         private (int Layer, Vector2Int Tile)? ResolvePosition(Vector2Int tile, Vector3? world = null)
@@ -2500,13 +2501,17 @@ namespace Pal3.Game.Actor.Controllers
             return inside || !world.HasValue ? (layer, tile) : null;
         }
 
-        private void PlaceOnTile(int layer, Vector2Int tile)
+        private void PlaceOnTile(int layer, Vector2Int tile, bool tileCommand)
         {
             CancelMovement();
             if (layer != _currentLayerIndex)
                 SetNavLayer(layer);
             Transform.Position = _tilemap.GetWorldPosition(tile, layer);
             PlacementVersion++;
+
+            // A room can restore the player's tile before the gameplay manager
+            // binds the new actor. Only this controller knows the applied position.
+            ServiceLocator.GetExisting<PlayerGamePlayManager>()?.OnActorPlaced(_actor.Id, Transform.Position, tileCommand);
 
             // Cancel current action if any
             if (_actionController.GetCurrentAction() != string.Empty)
