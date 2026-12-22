@@ -643,6 +643,67 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator DepthOfFieldTracksTheWorldCameraAndSkipsMenus()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var camera = UnityEngine.Camera.main;
+            var effects = camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>();
+            var previous = settings.DepthOfField;
+            bool toon = settings.ToonRendering;
+            var menu = Get<MainMenu>();
+            try
+            {
+                settings.ToonRendering = true;
+                settings.DepthOfField = DepthOfFieldQuality.Off;
+                Assert.That(effects.DepthOfField().Mode, Is.EqualTo(DepthOfFieldQuality.Off));
+                var original = ScreenEffectsPlayTests.CaptureCamera(camera, "game-off");
+                foreach (var mode in new[] { DepthOfFieldQuality.Light, DepthOfFieldQuality.Enhanced })
+                {
+                    settings.DepthOfField = mode;
+                    var field = effects.DepthOfField();
+                    if (!settings.EnhancedGraphicsActive)
+                    {
+                        Assert.That(field.Mode, Is.EqualTo(DepthOfFieldQuality.Off));
+                        Assert.That(settings.DepthOfField, Is.EqualTo(mode));
+                        continue;
+                    }
+                    Assert.That(field.Mode, Is.EqualTo(mode));
+                    Vector3 player = Get<Scene.SceneManager>().GetCurrentScene().GetActorGameEntity(0).Transform.Position;
+                    Assert.That(Vector3.Distance(field.Focus, player + Vector3.up * .9f), Is.LessThan(.01f));
+                    var pixels = ScreenEffectsPlayTests.CaptureCamera(camera, "game-" + mode);
+                    Assert.That(pixels.Where((p, i) => Math.Abs(p.r - original[i].r) > 5).Count(), Is.GreaterThan(100));
+                }
+                if (settings.EnhancedGraphicsActive)
+                {
+                    var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+                    Vector3 destination = effects.DepthOfField().Focus + camera.transform.forward * 20f;
+                    using var pan = manager.BeginMechanismFocus(destination);
+                    Assert.That(pan, Is.Not.Null);
+                    manager.LateUpdate(1f / 60f);
+                    Vector3 current = effects.DepthOfField().Focus;
+                    Assert.That(Vector3.Distance(current, destination), Is.GreaterThan(1f));
+                    Assert.That(current, Is.EqualTo((Vector3)Field(manager, "_actualLookAtPoint")));
+                }
+                settings.ToonRendering = false;
+                Assert.That(effects.DepthOfField().Mode, Is.EqualTo(DepthOfFieldQuality.Off));
+                Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Enhanced));
+                settings.ToonRendering = true;
+                Assert.That(effects.DepthOfField().Mode, Is.EqualTo(settings.EnhancedGraphicsActive
+                    ? DepthOfFieldQuality.Enhanced : DepthOfFieldQuality.Off));
+                menu.ShowMenu();
+                Assert.That(effects.DepthOfField().Mode, Is.EqualTo(DepthOfFieldQuality.Off));
+                Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Enhanced));
+            }
+            finally
+            {
+                settings.DepthOfField = previous;
+                settings.ToonRendering = toon;
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator SettingsExperienceCategoriesDependenciesAndBattleSwitch()
         {
@@ -652,6 +713,7 @@ namespace Pal3.Game.Tests
             bool battles = settings.IsTurnBasedCombatEnabled;
             bool toon = settings.ToonRendering;
             bool contact = settings.ToonContactShadows;
+            var depthOfField = settings.DepthOfField;
             bool vibration = settings.GamepadVibration;
             bool automatic = settings.IsAutomaticCombatEnabled;
             var method = settings.Upscaling;
@@ -712,6 +774,7 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("画面"), "touch");
                 yield return Activate(ButtonFor("视觉效果"), "pad");
                 settings.ToonRendering = true;
+                settings.DepthOfField = settings.EnhancedGraphicsActive ? DepthOfFieldQuality.Off : DepthOfFieldQuality.Light;
                 Call(menu, "ShowNativeSettings");
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
@@ -719,7 +782,24 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
                 AssertVisibleControlsFit(View(), "视觉效果");
                 yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
-                string[] effects = { "环境光遮蔽", "高级水面", "雪地足迹", "火光投影" };
+                if (settings.EnhancedGraphicsActive)
+                {
+                    yield return Activate(ButtonFor("景深：关闭"), "pad");
+                    AssertVisibleControlsFit(View(), "景深");
+                    yield return CaptureSettingsNativeFrame(captureSize, "DepthOfField");
+                    yield return Activate(ButtonFor("轻量"), "touch");
+                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Light));
+                    yield return Activate(ButtonFor("景深：轻量"), "mouse");
+                    yield return Activate(ButtonFor("增强"), "pad");
+                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Enhanced));
+                }
+                else
+                {
+                    var depthButton = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "景深：轻量");
+                    Assert.That(depthButton.interactable, Is.False);
+                    Assert.That(NativeLabel("景深 hint"), Does.Contain("重启"));
+                }
+                string[] effects = { "环境光遮蔽", "高级水面", "雪地足迹", "火光投影", "景深" };
                 bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
                     .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
                 Assert.That(effects.All(HasEffect), Is.True);
@@ -732,6 +812,12 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("画面效果：原版"), "touch");
                 Assert.That(settings.ToonRendering, Is.True);
                 Assert.That(effects.All(HasEffect), Is.True);
+                if (settings.EnhancedGraphicsActive)
+                {
+                    yield return Activate(ButtonFor("景深：增强"), "touch");
+                    yield return Activate(ButtonFor("关闭"), "mouse");
+                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Off));
+                }
                 Assert.That(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")).interactable, Is.True);
                 yield return Activate(ButtonFor("显示与清晰度"), "pad");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");
@@ -751,6 +837,7 @@ namespace Pal3.Game.Tests
                 settings.IsAutomaticCombatEnabled = automatic;
                 settings.ToonRendering = toon;
                 settings.ToonContactShadows = contact;
+                settings.DepthOfField = depthOfField;
                 settings.GamepadVibration = vibration;
                 settings.Upscaling = method;
                 settings.UpscalingQuality = quality;

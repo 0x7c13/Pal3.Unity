@@ -13,6 +13,13 @@ namespace Pal3.Game.Settings
     using Core.Utilities;
     using UnityEngine;
 
+    public enum DepthOfFieldQuality
+    {
+        Off = 0,
+        Light = 1,
+        Enhanced = 2,
+    }
+
     /// <summary>
     /// Base class to hold all settings properties.
     /// </summary>
@@ -189,6 +196,14 @@ namespace Pal3.Game.Settings
         {
             get => _gamepadVibration;
             internal set => SetBooleanOption(ref _gamepadVibration, value);
+        }
+
+        private DepthOfFieldQuality _depthOfField;
+
+        public DepthOfFieldQuality DepthOfField
+        {
+            get => _depthOfField;
+            internal set => SetEnumOption(ref _depthOfField, value);
         }
 
         private bool _toonContactShadows = true;

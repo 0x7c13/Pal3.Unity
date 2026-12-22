@@ -17,6 +17,31 @@ namespace Pal3.Game.Tests
 
     public sealed class SettingsPreferenceTests
     {
+        [TestCase(DepthOfFieldQuality.Light)]
+        [TestCase(DepthOfFieldQuality.Enhanced)]
+        public void DepthOfFieldDefaultsOffAndSurvivesRestartUntilReset(DepthOfFieldQuality mode)
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Off));
+                settings.DepthOfField = mode;
+                settings.SaveSettings();
+            }
+
+            using var restarted = new GameSettings(store);
+            restarted.InitOrLoadSettings();
+            Assert.That(restarted.DepthOfField, Is.EqualTo(mode));
+            restarted.ResetSettings();
+            Assert.That(restarted.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Off));
+            store.Set(nameof(GameSettings.DepthOfField), (DepthOfFieldQuality)99);
+            restarted.InitOrLoadSettings();
+            Assert.That(restarted.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Off));
+            Assert.That(store.TryGet(nameof(GameSettings.DepthOfField), out DepthOfFieldQuality saved), Is.True);
+            Assert.That(saved, Is.EqualTo(DepthOfFieldQuality.Off));
+        }
+
         [Test]
         public void GraphicsModeChangesOnRestartAndRetainsEnhancedPreferences()
         {
@@ -29,7 +54,10 @@ namespace Pal3.Game.Tests
             {
                 settings.InitOrLoadSettings();
                 Assert.That(settings.EnhancedGraphicsActive, Is.False);
+                settings.DepthOfField = DepthOfFieldQuality.Light;
+                Assert.That(settings.DepthOfFieldAvailable, Is.False);
                 settings.ToonRendering = true;
+                Assert.That(settings.DepthOfFieldAvailable, Is.False);
                 settings.ToonContactShadows = false;
                 settings.ToonFireShadows = false;
                 Assert.That(settings.ToonWaterReflection, Is.True);
@@ -44,7 +72,10 @@ namespace Pal3.Game.Tests
                 enhanced.InitOrLoadSettings();
                 Assert.That(enhanced.EnhancedGraphicsActive, Is.True);
                 Assert.That(enhanced.ToonCharacterLightingStrength, Is.EqualTo(.9f));
+                Assert.That(enhanced.DepthOfFieldAvailable, Is.True);
+                Assert.That(enhanced.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Light));
                 enhanced.ToonRendering = false;
+                Assert.That(enhanced.DepthOfFieldAvailable, Is.False);
                 enhanced.SaveSettings();
                 Assert.That(enhanced.EnhancedGraphicsActive, Is.True);
             }
@@ -52,6 +83,8 @@ namespace Pal3.Game.Tests
             using var original = new GameSettings(store);
             original.InitOrLoadSettings();
             Assert.That(original.EnhancedGraphicsActive, Is.False);
+            Assert.That(original.DepthOfFieldAvailable, Is.False);
+            Assert.That(original.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Light));
             Assert.That(original.ToonWaterReflection, Is.True);
             Assert.That(original.ToonSnow, Is.True);
             Assert.That(original.ToonContactShadows || original.ToonFireShadows, Is.False);

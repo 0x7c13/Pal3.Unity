@@ -7,6 +7,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 {
     using Engine.Services;
     using Engine.UI;
+    using Settings;
     using UnityEngine;
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.RenderGraphModule;
@@ -17,6 +18,10 @@ namespace Pal3.Game.Rendering.ScreenEffects
     {
         [SerializeField] private Shader distortionShader;
 
+        [SerializeField] private Shader depthOfFieldShader;
+
+        private DepthOfFieldPass _depthOfFieldPass;
+        private Material _depthOfFieldMaterial;
         private Material _distortion;
         private ScreenEffectsPass _pass;
         private NativeSnowPass _nativeSnowPass;
@@ -28,6 +33,8 @@ namespace Pal3.Game.Rendering.ScreenEffects
         public override void Create()
         {
             CoreUtils.Destroy(_distortion);
+            CoreUtils.Destroy(_depthOfFieldMaterial);
+            _depthOfFieldPass = null;
             _distortion = CoreUtils.CreateEngineMaterial(distortionShader);
             _nativeSnowPass = new NativeSnowPass
             {
@@ -56,6 +63,20 @@ namespace Pal3.Game.Rendering.ScreenEffects
             var cameraData = renderingData.cameraData;
             if (!cameraData.camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                 return;
+            if (effects.DepthOfField != null && depthOfFieldShader != null && !cameraData.camera.orthographic)
+            {
+                var (mode, focus) = effects.DepthOfField();
+                if (mode != DepthOfFieldQuality.Off && depthOfFieldShader.isSupported)
+                {
+                    if (_depthOfFieldPass == null)
+                    {
+                        _depthOfFieldMaterial = CoreUtils.CreateEngineMaterial(depthOfFieldShader);
+                        _depthOfFieldPass = new DepthOfFieldPass(_depthOfFieldMaterial);
+                    }
+                    _depthOfFieldPass.Setup(mode, focus);
+                    renderer.EnqueuePass(_depthOfFieldPass);
+                }
+            }
             if (effects.Snow && effects.ParticleSnow != null)
                 renderer.EnqueuePass(_nativeSnowPass);
             if (effects.BattleHitFlash.Mesh != null)
@@ -76,6 +97,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         protected override void Dispose(bool disposing)
         {
             CoreUtils.Destroy(_distortion);
+            CoreUtils.Destroy(_depthOfFieldMaterial);
         }
 
         private sealed class BattleHitFlashPass : ScriptableRenderPass

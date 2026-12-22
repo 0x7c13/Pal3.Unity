@@ -997,6 +997,28 @@ namespace Pal3.Game.Camera
 #endif
         }
 
+        internal Vector3? DepthOfFieldFocus
+        {
+            get
+            {
+                if (_manualViewDepth != 0)
+                    return null;
+
+                // A pan advances toward its destination over many frames. Keep the
+                // focal plane with the visible scene until the camera arrives.
+                if (_mechanismFocus != null)
+                    return _actualLookAtPoint;
+#if PAL3A
+                if (_nativeThreePhaseSpring && _cameraFollowPlayer && _cameraAnimationsInProgress == 0)
+                    return _actualLookAtPoint;
+#endif
+                // Ordinary follow tracks the player's feet.
+                return _cameraFollowPlayer && !_fixedLookAtPoint.HasValue && _lookAtGameEntity.IsNullOrDisposed()
+                    ? _lastLookAtPoint + Vector3.up * .9f
+                    : _lastLookAtPoint;
+            }
+        }
+
         internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
 
         internal GameBoxVector3 CaptureCheckpointFocus()

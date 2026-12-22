@@ -5,11 +5,18 @@
 
 namespace Pal3.Game.Rendering.ScreenEffects
 {
+    using System;
+    using Settings;
     using UnityEngine;
 
     [DisallowMultipleComponent]
     internal sealed class Pal3ScreenEffects : MonoBehaviour
     {
+        internal Func<(DepthOfFieldQuality Mode, Vector3 Focus)> DepthOfField
+        {
+            get; set;
+        }
+
         public bool Distortion { get; set; }
 
         public bool Snow { get; set; }

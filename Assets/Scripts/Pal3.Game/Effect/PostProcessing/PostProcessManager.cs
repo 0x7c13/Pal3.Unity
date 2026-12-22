@@ -13,6 +13,7 @@ namespace Pal3.Game.Effect.PostProcessing
     using Engine.Services;
     using Rendering.ScreenEffects;
     using Scene;
+    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -51,6 +52,8 @@ namespace Pal3.Game.Effect.PostProcessing
         private readonly bool _originalPostProcessing;
         private readonly bool _originalHdr;
         private readonly Pal3ScreenEffects _screenEffects;
+        private readonly Func<(DepthOfFieldQuality Mode, Vector3 Focus)> _depthOfField;
+        private readonly Func<(DepthOfFieldQuality Mode, Vector3 Focus)> _originalDepthOfField;
         private readonly bool _originalScreenEffectsEnabled;
         private readonly bool _originalDistortion;
         private readonly bool _originalSnow;
@@ -62,7 +65,8 @@ namespace Pal3.Game.Effect.PostProcessing
         private int _currentAppliedEffectMode = -1;
         private bool _disposed;
 
-        public PostProcessManager(VolumeProfile profile, Camera camera)
+        public PostProcessManager(VolumeProfile profile, Camera camera,
+            Func<(DepthOfFieldQuality Mode, Vector3 Focus)> depthOfField = null)
         {
             if (profile == null)
                 throw new ArgumentNullException(nameof(profile));
@@ -83,6 +87,8 @@ namespace Pal3.Game.Effect.PostProcessing
             _originalHdr = camera.allowHDR;
             _screenEffects = existingEffects != null ? existingEffects : camera.gameObject.AddComponent<Pal3ScreenEffects>();
             _originalScreenEffectsEnabled = existingEffects != null && existingEffects.enabled;
+            _depthOfField = depthOfField;
+            _originalDepthOfField = _screenEffects.DepthOfField;
             _originalDistortion = _screenEffects.Distortion;
             _originalSnow = _screenEffects.Snow;
             _originalParticleSnow = _screenEffects.ParticleSnow;
@@ -116,6 +122,7 @@ namespace Pal3.Game.Effect.PostProcessing
                 profile.TryGet(out _colorGrading);
                 profile.TryGet(out _vignette);
 
+                _screenEffects.DepthOfField = depthOfField;
                 _screenEffects.ParticleSnow = _snowRenderer;
                 _screenEffects.Snow = false;
 #if PAL3
@@ -203,6 +210,9 @@ namespace Pal3.Game.Effect.PostProcessing
 #elif PAL3A
                 const bool ownsUnderwater = true;
 #endif
+                bool ownsDepthOfField = ReferenceEquals(_screenEffects.DepthOfField, _depthOfField);
+                if (ownsDepthOfField)
+                    _screenEffects.DepthOfField = _originalDepthOfField;
                 if (ownsSnow)
                 {
                     _screenEffects.ParticleSnow = _originalParticleSnow;
@@ -215,7 +225,7 @@ namespace Pal3.Game.Effect.PostProcessing
 #endif
                     _screenEffects.Distortion = _originalDistortion;
                 }
-                if (ownsSnow && ownsUnderwater)
+                if (ownsSnow && ownsUnderwater && ownsDepthOfField)
                     _screenEffects.enabled = _originalScreenEffectsEnabled;
             }
 #if PAL3

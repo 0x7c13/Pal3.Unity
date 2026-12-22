@@ -297,6 +297,12 @@ namespace Pal3.Game.Dev
                     SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
                     SettingsToggle("雪地足迹", "在雪景地面铺上薄雪，行走和奔跑时留下脚印", () => _gameSettings.ToonSnow, v => _gameSettings.ToonSnow = v);
                     SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
+                    bool depthAvailable = _gameSettings.DepthOfFieldAvailable;
+                    SettingsValue("景深", depthAvailable ? "柔化近景和远景，突出镜头对焦的主体" : "重启进入增强版后生效，届时可调整",
+                        DepthOfFieldLabel(_gameSettings.DepthOfField), () =>
+                            ShowSettingsChoices("景深", Enum.GetValues(typeof(DepthOfFieldQuality)).Cast<DepthOfFieldQuality>().Select(mode =>
+                                (DepthOfFieldLabel(mode), (Action)(() => _gameSettings.DepthOfField = mode), string.Empty)).ToArray()),
+                        enabled: depthAvailable);
                 }
 
                 return;
@@ -333,6 +339,13 @@ namespace Pal3.Game.Dev
                     (rate < 0 ? "自动（跟随屏幕）" : rate + " 帧", (Action)(() => _gameSettings.TargetFrameRate = rate), string.Empty)).ToArray()));
             _settingsRuntimeLabel = SettingsText("Upscaling runtime", upscaling.Status(), new Rect(236, 538, 512, 16), 11, SettingsValueText);
         }
+
+        private static string DepthOfFieldLabel(DepthOfFieldQuality mode) => mode switch
+        {
+            DepthOfFieldQuality.Light => "轻量",
+            DepthOfFieldQuality.Enhanced => "增强",
+            _ => "关闭",
+        };
 
         private static string QualityLabel(UpscalingQuality quality) => quality switch
         {

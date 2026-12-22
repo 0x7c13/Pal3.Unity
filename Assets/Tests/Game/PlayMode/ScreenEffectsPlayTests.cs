@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Effect.PostProcessing;
     using Engine.Services;
     using NUnit.Framework;
+    using Settings;
     using UnityEngine;
     using Camera = UnityEngine.Camera;
     using UnityEngine.Rendering;
@@ -21,6 +22,149 @@ namespace Pal3.Game.Tests
 
     public sealed class ScreenEffectsPlayTests
     {
+        [UnityTest]
+        public IEnumerator DepthOfFieldSoftensBothEdgesAndRestoresTheUnmodifiedFrame()
+        {
+            ScreenEffectClockIsolation.AssertQaMuted();
+            var root = new GameObject("Depth of field test camera");
+            var camera = root.AddComponent<Camera>();
+            camera.transform.position = Vector3.one * 10000;
+            camera.allowMSAA = false;
+            var target = new RenderTexture(800, 600, 24);
+            camera.targetTexture = target;
+            var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.transform.SetParent(camera.transform, false);
+            quad.transform.localPosition = Vector3.forward * 12;
+            quad.transform.localScale = new Vector3(20, 20, 1);
+            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+            var material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            var mode = DepthOfFieldQuality.Off;
+            float distance = 4f;
+            var effects = root.AddComponent<Rendering.ScreenEffects.Pal3ScreenEffects>();
+            effects.DepthOfField = () => (mode, camera.transform.position + Vector3.forward * distance);
+            try
+            {
+                texture.SetPixels(Enumerable.Range(0, 4096).Select(i => (i + i / 64) % 2 == 0 ? Color.white : Color.black).ToArray());
+                texture.Apply();
+                material.SetTexture("_BaseMap", texture);
+                quad.GetComponent<MeshRenderer>().sharedMaterial = material;
+                yield return null;
+                Color32[] original = Read(target);
+                Color32[] light = null;
+                foreach (var option in new[] { DepthOfFieldQuality.Light, DepthOfFieldQuality.Enhanced })
+                {
+                    mode = option;
+                    distance = 4f;
+                    yield return null;
+                    Color32[] pixels = Read(target, "depth-of-field-" + option);
+                    int Changes(int start, int end) => Enumerable.Range(start * target.width, (end - start) * target.width)
+                        .Count(i => Math.Abs(pixels[i].r - original[i].r) > 8);
+                    Assert.That(Changes(0, 90), Is.GreaterThan(1000));
+                    Assert.That(Changes(510, 600), Is.GreaterThan(1000));
+                    Assert.That(Changes(220, 380), Is.Zero);
+                    if (option == DepthOfFieldQuality.Light)
+                        light = pixels;
+                    else
+                        Assert.That(Enumerable.Range(0, 90 * target.width).Count(i => Math.Abs(pixels[i].r - light[i].r) > 5),
+                            Is.GreaterThan(1000), "The two quality levels must produce different blur.");
+                    // The same quad is now a close foreground occluder, inside the central band.
+                    distance = 48f;
+                    yield return null;
+                    pixels = Read(target);
+                    Assert.That(Changes(220, 380), Is.GreaterThan(1000));
+                    distance = 12f;
+                    yield return null;
+                    Assert.That(Read(target), Is.EqualTo(original), "An in-focus surface stays sharp even at the edges.");
+                }
+                distance = 4f;
+                mode = DepthOfFieldQuality.Off;
+                yield return null;
+                Assert.That(Read(target), Is.EqualTo(original));
+
+                // A scripted view can differ from the camera transform. The quad
+                // remains at the focal point, now four units away in view space.
+                camera.worldToCameraMatrix *= Matrix4x4.Translate(Vector3.back * 8f);
+                distance = 12f;
+                yield return null;
+                var scripted = Read(target);
+                mode = DepthOfFieldQuality.Enhanced;
+                yield return null;
+                Assert.That(Read(target), Is.EqualTo(scripted));
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                UnityEngine.Object.Destroy(root);
+                UnityEngine.Object.Destroy(texture);
+                UnityEngine.Object.Destroy(material);
+                UnityEngine.Object.Destroy(target);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator DepthOfFieldOnlyEnhancedSpreadsForegroundOverFocusedBackground()
+        {
+            ScreenEffectClockIsolation.AssertQaMuted();
+            var root = new GameObject("Depth of field silhouette camera");
+            var camera = root.AddComponent<Camera>();
+            camera.transform.position = Vector3.one * 10000;
+            camera.fieldOfView = 60f;
+            camera.allowMSAA = false;
+            var target = new RenderTexture(800, 600, 24);
+            camera.targetTexture = target;
+            var mode = DepthOfFieldQuality.Light;
+            var effects = root.AddComponent<Rendering.ScreenEffects.Pal3ScreenEffects>();
+            effects.DepthOfField = () => (mode, camera.transform.position + Vector3.forward * 12f);
+            var shader = Shader.Find("Universal Render Pipeline/Unlit");
+            var background = new Material(shader);
+            var foreground = new Material(shader);
+
+            void PlaceQuad(Material material, Vector3 position, float size)
+            {
+                var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                quad.transform.SetParent(camera.transform, false);
+                quad.transform.localPosition = position;
+                quad.transform.localScale = new Vector3(size, size, 1f);
+                quad.GetComponent<MeshRenderer>().sharedMaterial = material;
+            }
+
+            try
+            {
+                background.SetColor("_BaseColor", Color.blue);
+                foreground.SetColor("_BaseColor", Color.red);
+                PlaceQuad(background, Vector3.forward * 12f, 24f);
+                PlaceQuad(foreground, new Vector3(-2f, 0f, 3f), 4f);
+                yield return null;
+
+                // The left half is a close occluder. Sample the focused blue
+                // surface just outside the silhouette and well beyond its reach.
+                int edge = target.height / 2 * target.width + target.width / 2;
+                Color32[] light = Read(target, "depth-of-field-edge-light");
+                Assert.That(light[edge - 32].r, Is.GreaterThan(240));
+                Assert.That(light[edge + 2].b, Is.GreaterThan(240));
+                Assert.That(light[edge + 2].r, Is.LessThan(10));
+                mode = DepthOfFieldQuality.Enhanced;
+                yield return null;
+                Color32[] enhanced = Read(target, "depth-of-field-edge-enhanced");
+                Assert.That(enhanced[edge + 2].r, Is.GreaterThan(light[edge + 2].r + 10));
+                Assert.That(enhanced[edge + 2].b, Is.LessThan(light[edge + 2].b - 10));
+                Assert.That(enhanced[edge + 2].g, Is.LessThan(10));
+                Assert.That(enhanced[edge + 32], Is.EqualTo(light[edge + 32]));
+
+                mode = DepthOfFieldQuality.Light;
+                yield return null;
+                Assert.That(Read(target), Is.EqualTo(light));
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                UnityEngine.Object.Destroy(root);
+                UnityEngine.Object.Destroy(background);
+                UnityEngine.Object.Destroy(foreground);
+                UnityEngine.Object.Destroy(target);
+            }
+        }
+
         [UnityTest]
         public IEnumerator WeatherAndPostEffectsRenderAcrossLongRunningSessions()
         {

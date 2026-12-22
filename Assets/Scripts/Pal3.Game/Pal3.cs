@@ -352,7 +352,7 @@ namespace Pal3.Game
             );
 
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera)
+                new PostProcessManager(postProcessProfile, mainCamera, GetDepthOfField)
             );
 
             // Bind after post-processing has installed the camera's distortion component.
@@ -695,6 +695,17 @@ namespace Pal3.Game
 #if PAL3
             _sailingMiniGame?.ClearHeldInputs();
 #endif
+        }
+
+        private (DepthOfFieldQuality Mode, Vector3 Focus) GetDepthOfField()
+        {
+            if (_gameSettings.DepthOfField == DepthOfFieldQuality.Off || !_gameSettings.DepthOfFieldAvailable ||
+                _gameStateManager.GetCurrentState() is not (GameState.Gameplay or GameState.Cutscene or GameState.Debug) ||
+                _sceneManager.IsOverworldSuspendedForBattle || _sceneManager.GetCurrentScene() == null ||
+                _mainMenu?.IsInInitView == true || IsMiniGameActive() || _cameraManager?.DepthOfFieldFocus is not { } focus)
+                return default;
+
+            return (_gameSettings.DepthOfField, focus);
         }
 
         private bool IsMiniGameActive()
