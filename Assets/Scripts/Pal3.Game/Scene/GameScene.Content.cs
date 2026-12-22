@@ -51,13 +51,13 @@ namespace Pal3.Game.Scene
 
                         if (source.Pack.HasSceneFiles &&
                             placements.TryEmit(source.Pack,
-                                ScenePlacements.Key(source, layer, ScnFile, NavFile, ScenePolyMesh.PolFile), PlaceInstance))
+                                ScenePlacements.Key(source, layer, ScnFile, NavFile, ScenePlacementSource), PlaceInstance))
                         {
                             details.BakedLayers++;
                             return;
                         }
                         automatic ??= new SceneScatter(Tilemap, ScnFile);
-                        automatic.Populate(ScenePolyMesh.PolFile, source, layer, PlaceInstance);
+                        automatic.Populate(ScenePlacementSource, source, layer, PlaceInstance);
                     }
                 }
                 var grass = plan.Get(SceneFeature.Grass, layer);

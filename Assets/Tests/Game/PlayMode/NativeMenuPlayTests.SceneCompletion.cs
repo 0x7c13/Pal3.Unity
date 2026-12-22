@@ -34,6 +34,154 @@ namespace Pal3.Game.Tests
     {
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator M10StumpsMeetTheVisibleFloorWithoutMovingLogBridges()
+        {
+            yield return BootAndEnter();
+            foreach (var (room, expected, logs, mushrooms, adjusted) in new[]
+            {
+                ("1", 5, 0, 139, 96),
+                ("2", 17, 1, 125, 66),
+                ("3", 10, 9, 23, 11),
+                ("4", 0, 0, 0, 0),
+                ("5", 12, 0, 81, 56),
+                ("2", 17, 1, 125, 66)
+            })
+            {
+                var scene = SceneStorageLoad("m10", room);
+                var (model, _) = ((PolFile, ITextureResourceProvider))Field(scene, "ScenePolyMesh");
+                var source = Get<Data.GameResourceProvider>().GetGameResourceFile<PolFile>($@"m10.cpk\{room}\{room}.pol");
+                Assert.That(Field(scene, "ScenePlacementSource"), Is.SameAs(source));
+                Assert.That(M10Timber.Ground(room, model), Is.SameAs(model), "Already corrected");
+                int count = 0;
+                int movedLogs = 0;
+                int mushroomCount = 0;
+                int movedMushrooms = 0;
+                for (int i = 0; i < model.Meshes.Length; i++)
+                {
+                    var mesh = model.Meshes[i];
+                    var name = model.NodeDescriptions[i].Name;
+                    var part = mesh.Textures.FirstOrDefault();
+                    string texture = part.Material.TextureFileNames?.LastOrDefault()?.ToLowerInvariant();
+                    bool stump = texture == "shugan2.tga";
+                    bool moved = mesh.VertexInfo.GameBoxPositions != source.Meshes[i].VertexInfo.GameBoxPositions;
+                    bool mushroom = texture == "mogu.tga" ||
+                        (mesh.VertexInfo.GameBoxPositions.Length == 17 && part.GameBoxTriangles.Length == 30 &&
+                            texture is "tieshu.tga" or "shugan.tga");
+                    if (!stump && !mushroom && !moved)
+                    {
+                        continue;
+                    }
+
+                    string label = $"M10/{room} {name}";
+                    var positions = mesh.VertexInfo.GameBoxPositions;
+                    Assert.That(positions.Min(p => p.Y), Is.EqualTo(mesh.GameBoxBoundsMin.Y).Within(.001f), label);
+                    if (stump)
+                    {
+                        count++;
+                        var center = (mesh.GameBoxBoundsMin + mesh.GameBoxBoundsMax) * .5f;
+                        float floor = M10Floor(model, center);
+                        Assert.That(floor - mesh.GameBoxBoundsMin.Y, Is.InRange(0f, 8f), label);
+                        // Even the downhill side of the root ring needs support.
+                        float radius = Mathf.Min(center.X - mesh.GameBoxBoundsMin.X, center.Z - mesh.GameBoxBoundsMin.Z);
+                        for (int j = 0; j < 8; j++)
+                        {
+                            float angle = j * Mathf.PI / 4;
+                            var edge = center + new GameBoxVector3(Mathf.Cos(angle), 0, Mathf.Sin(angle)) * radius;
+                            Assert.That(M10Floor(model, edge) - mesh.GameBoxBoundsMin.Y, Is.GreaterThan(2f), label);
+                        }
+
+                        if (room == "2" && name == "Object115")
+                        {
+                            Assert.That(source.Meshes[i].GameBoxBoundsMin.Y, Is.EqualTo(27.52f).Within(.01f));
+                            Assert.That(M10Floor(model, mesh.GameBoxBoundsMax), Is.EqualTo(floor).Within(.1f), label);
+                        }
+                    }
+                    else if (mushroom)
+                    {
+                        mushroomCount++;
+                        if (moved)
+                        {
+                            movedMushrooms++;
+                        }
+
+                        // Each triangular stem has three side quads with duplicated
+                        // vertices. Check all three corners, including tilted stems.
+                        Assert.That(positions.Length, Is.EqualTo(room == "3" ? 20 : 17), label);
+                        foreach (var foot in new[] { positions[^12], positions[^11], positions[^7] })
+                        {
+                            float depth = M10Floor(model, foot) - foot.Y;
+                            Assert.That(depth, Is.Positive, label);
+                            if (moved)
+                            {
+                                float minimum = room == "2" ? 1.4f : 0f;
+                                Assert.That(depth, Is.InRange(minimum, room == "3" ? 10f : 4f), label);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        Assert.That(texture, Is.EqualTo("shugan.tga"), label);
+                        Assert.That(positions.Length, Is.EqualTo(133), label);
+                        movedLogs++;
+                        var foot = positions.OrderBy(p => p.Y).First();
+                        Assert.That(foot.Y, Is.LessThanOrEqualTo(M10Floor(model, foot)), label);
+                    }
+                }
+                Assert.That(movedLogs, Is.EqualTo(logs), room);
+                Assert.That(mushroomCount, Is.EqualTo(mushrooms), room);
+                Assert.That(movedMushrooms, Is.EqualTo(adjusted), room);
+                Assert.That(count, Is.EqualTo(expected), room);
+                yield return null;
+            }
+        }
+
+        private static float M10Floor(PolFile model, GameBoxVector3 point)
+        {
+            foreach (var mesh in model.Meshes)
+            {
+                if (point.X < mesh.GameBoxBoundsMin.X || point.X > mesh.GameBoxBoundsMax.X ||
+                    point.Z < mesh.GameBoxBoundsMin.Z || point.Z > mesh.GameBoxBoundsMax.Z)
+                {
+                    continue;
+                }
+
+                var vertices = mesh.VertexInfo.GameBoxPositions;
+                foreach (var part in mesh.Textures)
+                {
+                    string texture = part.Material.TextureFileNames.LastOrDefault()?.ToLowerInvariant() ?? "";
+                    if (!texture.StartsWith("dimian-") && !texture.StartsWith("shidi-") && !texture.StartsWith("po-") &&
+                        texture != "shuikeng.tga" && !texture.StartsWith("hudi"))
+                    {
+                        continue;
+                    }
+
+                    var indices = part.GameBoxTriangles;
+                    for (int i = 0; i < indices.Length; i += 3)
+                    {
+                        var a = vertices[indices[i]];
+                        var u = vertices[indices[i + 1]] - a;
+                        var v = vertices[indices[i + 2]] - a;
+                        float area = GameBoxVector3.Cross(u, v).Y;
+                        if (Mathf.Abs(area) < .0001f)
+                        {
+                            continue;
+                        }
+
+                        float x = GameBoxVector3.Cross(point - a, v).Y / area;
+                        float z = GameBoxVector3.Cross(u, point - a).Y / area;
+                        if (x >= 0 && z >= 0 && x + z <= 1)
+                        {
+                            return a.Y + x * u.Y + z * v.Y;
+                        }
+                    }
+                }
+            }
+
+            Assert.Fail($"No ground beneath {point}");
+            return float.NaN;
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator M25CorridorRoofJoinsAtTheCrossbeamWithoutChangingCachedGeometry()
         {
             yield return BootAndEnter();

@@ -44,6 +44,7 @@ namespace Pal3.Game.Scene
         protected NavFile NavFile;
         //protected LgtFile LgtFile;
 
+        protected PolFile ScenePlacementSource;
         protected (PolFile PolFile, ITextureResourceProvider TextureProvider) ScenePolyMesh;
         protected (CvdFile CvdFile, ITextureResourceProvider TextureProvider)? SceneCvdMesh;
 
@@ -149,6 +150,15 @@ namespace Pal3.Game.Scene
 #if PAL3
             if (ScnFile.SceneInfo.Is("m25", "2"))
                 polFile = AlignM25CorridorRoof(polFile);
+#endif
+            // Baked vegetation keys use the original POL digest, even when the
+            // scene and the tree renderer share a corrected copy of its timber.
+            ScenePlacementSource = polFile;
+#if PAL3
+            if (ScnFile.SceneInfo.IsCity("m10"))
+            {
+                polFile = M10Timber.Ground(ScnFile.SceneInfo.Model, polFile);
+            }
 #endif
             ScenePolyMesh = (polFile, sceneTextureProvider);
 
