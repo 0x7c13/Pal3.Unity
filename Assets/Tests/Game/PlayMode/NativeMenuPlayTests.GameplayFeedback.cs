@@ -89,6 +89,68 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GaoYongKeepsHisScriptedIdleAfterTalking()
+        {
+            yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 50300);
+            var scene = SceneStorageLoad("q07", "n02");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(1505), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Gao Yong's entry script finishes");
+
+            var entity = scene.GetActorGameEntity(11);
+            var action = entity.GetComponent<ActorActionController>();
+            Assert.That(scene.GetActor(11).GetScriptId(), Is.EqualTo(1007));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            bool finished = false;
+            IEnumerator Interact()
+            {
+                yield return (IEnumerator)Call(Get<PlayerGamePlayManager>(), "InteractWithActorAsync", 11, entity);
+                finished = true;
+            }
+
+            Pal3.Instance.StartCoroutine(Interact());
+            yield return Wait(() =>
+            {
+                Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                return finished;
+            }, "Gao Yong finishes speaking");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScriptedIdleReplacesThePausedScenePose()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q04", "nn03y");
+            var entity = scene.GetActorGameEntity(13);
+            var action = entity.GetComponent<ActorActionController>();
+            var controller = entity.GetComponent<ActorController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c12"));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(13, "c01", -1));
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c01"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            using var capture = new WaiterCapture();
+            Pal3.Instance.Execute(new ActorPerformActionCommand(13, "c01", 1));
+            var waiter = capture.LastWaiter;
+            Assert.That(waiter, Is.Not.Null);
+            yield return Wait(() => !waiter.ShouldWait(), "finite idle finishes");
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c01"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator StoryNpcKeepsRunningScriptLoopAcrossVisibilityChangesUntilStopped()
         {

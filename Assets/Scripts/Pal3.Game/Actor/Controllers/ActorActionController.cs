@@ -66,10 +66,14 @@ namespace Pal3.Game.Actor.Controllers
         private float? _pendingActionTimeScale;
         private bool _fieldMonsterOwnsWalk;
         private bool _isFieldMonsterWalkPaused;
-        private bool _isScriptOwnedAction;
         private bool _startingScriptOwnedAction;
         private (string Name, int Loops)? _pendingPose;
         private WaitUntilCanceled _currentActionWaiter;
+
+        internal bool IsPerformingScriptAction
+        {
+            get; private set;
+        }
 
         public int CurrentActionLoopCount
         {
@@ -379,8 +383,7 @@ namespace Pal3.Game.Actor.Controllers
             _pendingPose = null;
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
-            _isScriptOwnedAction = _startingScriptOwnedAction &&
-                !string.Equals(actionName, _actor.GetIdleAction(), StringComparison.OrdinalIgnoreCase);
+            IsPerformingScriptAction = _startingScriptOwnedAction;
             _currentActionWaiter = waiter;
             _currentAction = actionName.ToLower();
             ApplyPendingActionTimeScale();
@@ -401,7 +404,9 @@ namespace Pal3.Game.Actor.Controllers
 
         internal bool CanFieldMonsterControlAction()
         {
-            if (_currentActionWaiter?.ShouldWait() == true || _isScriptOwnedAction)
+            // A scripted idle can yield to patrol, but it still replaces a scene pose.
+            if (_currentActionWaiter?.ShouldWait() == true ||
+                (IsPerformingScriptAction && !IsCurrentActionIdleAction()))
                 return false;
 
             if (string.IsNullOrEmpty(_currentAction))
@@ -497,7 +502,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
-            _isScriptOwnedAction = false;
+            IsPerformingScriptAction = false;
             _currentActionWaiter = null;
             _currentAction = string.Empty;
             _actionTimeScale = 1f;
@@ -510,7 +515,7 @@ namespace Pal3.Game.Actor.Controllers
             // Keep only the action name, never the renderer or a script waiter.
             if (!preserveScriptLoop)
                 ClearPendingPose();
-            else if (_isScriptOwnedAction && CurrentActionLoopCount == -1)
+            else if (IsPerformingScriptAction && CurrentActionLoopCount == -1)
                 _pendingPose = (_currentAction, -1);
 
             DisposeCurrentAction();
@@ -853,7 +858,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             // A finite script action replaces the scene pose. Playing a paused
             // NPC animation during ordinary interaction does not.
-            if (_isScriptOwnedAction && CurrentActionLoopCount > 0 && !DefaultAutoStand &&
+            if (IsPerformingScriptAction && CurrentActionLoopCount > 0 && !DefaultAutoStand &&
                 _actor is GameActor { Info: { InitBehaviour: ActorBehaviourType.Hold } })
                 GameEntity.GetComponent<ActorController>()?.ReleaseScenePose();
 

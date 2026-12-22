@@ -676,11 +676,11 @@ namespace Pal3.Game.GamePlay
                 shouldResetFacingAfterInteraction = true;
             }
 
-            // Resume animation of the target actor if it is set to hold and loop action is set to 0
+            // Q07/N02 replaces Gao Yong's paused pose with a scripted idle loop.
+            // Only the original paused animation should play once on interaction.
             if (canTurn && behaviourBeforeInteraction == ActorBehaviourType.Hold &&
-                targetActor.Info.LoopAction == 0)
+                targetActor.Info.LoopAction == 0 && !actionController.IsPerformingScriptAction)
             {
-                // PerformAction internally checks if the target actor is already performing the action
                 actionController.PerformAction(actionController.GetCurrentAction(), false, 1);
             }
 
