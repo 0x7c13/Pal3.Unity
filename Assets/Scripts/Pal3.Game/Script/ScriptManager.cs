@@ -136,13 +136,7 @@ namespace Pal3.Game.Script
                 return false;
 
             PalScriptType type = isWorldMapScript ? PalScriptType.WorldMap : GetSystemOrSceneScriptType(scriptId);
-            SceFile file = type switch
-            {
-                PalScriptType.System => _systemSceFile,
-                PalScriptType.WorldMap => _worldMapSceFile,
-                _ => _currentSceFile,
-            };
-
+            SceFile file = GetScriptFile(type);
             if (file == null || !file.ScriptBlocks.ContainsKey(scriptId))
             {
                 EngineLogger.LogError($"Script not found: {type} {scriptId}");
@@ -156,6 +150,19 @@ namespace Pal3.Game.Script
             _pendingScripts.Enqueue(scriptRunner);
             return true;
         }
+
+        private SceFile GetScriptFile(PalScriptType type) => type switch
+        {
+            PalScriptType.System => _systemSceFile,
+            PalScriptType.WorldMap => _worldMapSceFile,
+            _ => _currentSceFile,
+        };
+
+        // A restored party member can still carry a talk ID from another scene.
+        // Probe without queueing a runner or reporting a failed script invocation.
+        internal bool HasInteractionScript(uint scriptId) =>
+            scriptId != ScriptConstants.InvalidScriptId &&
+            GetScriptFile(GetSystemOrSceneScriptType(scriptId))?.ScriptBlocks.ContainsKey(scriptId) == true;
 
         internal WaitUntilScriptFinished CreateInteractionScriptWaiter(uint scriptId)
         {

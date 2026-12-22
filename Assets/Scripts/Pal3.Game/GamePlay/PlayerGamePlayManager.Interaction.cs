@@ -371,14 +371,14 @@ namespace Pal3.Game.GamePlay
             // surround the player and win every angle comparison at zero.
             if (investigating && SelectNativeInteractionActor() is { } speaker)
             {
-                var actor = speaker.Entity.GetComponent<ActorController>().GetActor();
+                var controller = speaker.Entity.GetComponent<ActorController>();
                 // Nearby party members pass native selection even to the side.
                 // Only the normal forward cone takes priority over an object.
                 Vector3 toward = speaker.Entity.Transform.Position - _playerActorGameEntity.Transform.Position;
                 toward.y = 0f;
                 Vector3 forward = actorFacingDirection;
                 forward.y = 0f;
-                if (actor.Info.Type != ActorType.CombatNpc && actor.GetScriptId() != ScriptConstants.InvalidScriptId &&
+                if (controller.GetActor().Info.Type != ActorType.CombatNpc && controller.HasInteractionScript &&
                     speaker.Entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == currentLayerIndex &&
                     Vector3.Dot(forward.normalized, toward.normalized) > .87f)
                 {
@@ -429,7 +429,7 @@ namespace Pal3.Game.GamePlay
                 // Extend the interaction key only on the customer side of
                 // a counter, with the player actually facing the keeper.
                 if (actorController.IsDirectlyInteractable(distance) ||
-                    facingAngle < 30f && actorController.GetActor().GetScriptId() != ScriptConstants.InvalidScriptId &&
+                    facingAngle < 30f && actorController.HasInteractionScript &&
                     CanTalkAcrossCounter(_sceneManager.GetCurrentScene(), currentLayerIndex, actorInfo.Value,
                         _playerActorGameEntity.Transform.Position))
                 {

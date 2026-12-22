@@ -1063,6 +1063,31 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ActorScriptLookupFollowsTheCurrentSceneAndDoesNotStartScripts()
+        {
+            _host = new Host(Block(51, Array.Empty<byte>()), Block(1044, Array.Empty<byte>()));
+            var manager = _host.Manager;
+            Assert.That(manager.HasInteractionScript(0), Is.False);
+            Assert.That(manager.HasInteractionScript(51), Is.True);
+            Assert.That(manager.HasInteractionScript(1044), Is.False);
+
+            var scene = new SceFile(Array.Empty<SceIndex>(), new[]
+            {
+                Block(52, Array.Empty<byte>()),
+                Block(1044, Array.Empty<byte>())
+            }, 936);
+            manager.TryAddSceneScript(scene, "no initializer", out _);
+            Assert.That(manager.HasInteractionScript(52), Is.False);
+            Assert.That(manager.HasInteractionScript(1044), Is.True);
+            manager.TryAddSceneScript(new SceFile(Array.Empty<SceIndex>(), Array.Empty<SceScriptBlock>(), 936),
+                "no initializer", out _);
+            Assert.That(manager.HasInteractionScript(1044), Is.False);
+            Assert.That(manager.HasInteractionScript(51), Is.True);
+            Assert.That(manager.GetNumberOfRunningScripts(), Is.Zero);
+            Assert.That(_host.Failures, Is.Zero);
+        }
+
+        [Test]
         public void InteractionWaitFollowsTheSystemScriptEvenWhenStartedTwice()
         {
             _host = new Host(Block(51, Bytes(w =>

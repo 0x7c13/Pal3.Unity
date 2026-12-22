@@ -20,6 +20,7 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Services;
     using Input;
     using GamePlay;
+    using Script;
     using Script.Waiter;
     using State;
 
@@ -136,11 +137,10 @@ namespace Pal3.Game.Actor.Controllers
             return center;
         }
 
-        public bool IsDirectlyInteractable(float distance)
-        {
-            if (distance > _actor.GetInteractionMaxDistance()) return false;
-            return _actor.GetScriptId() != ScriptConstants.InvalidScriptId;
-        }
+        internal bool HasInteractionScript => ServiceLocator.Instance.Get<ScriptManager>().HasInteractionScript(_actor.GetScriptId());
+
+        public bool IsDirectlyInteractable(float distance) =>
+            distance <= _actor.GetInteractionMaxDistance() && HasInteractionScript;
 
         public GameActor GetActor()
         {

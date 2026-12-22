@@ -8,7 +8,6 @@ namespace Pal3.Game.GamePlay
     using System.Collections;
     using System.Collections.Generic;
     using Actor.Controllers;
-    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
@@ -89,8 +88,8 @@ namespace Pal3.Game.GamePlay
 
         private bool CanTalkToPointerTarget(IGameEntity entity)
         {
-            var actor = entity.GetComponent<ActorController>().GetActor();
-            return actor.Info.Type != ActorType.CombatNpc && actor.GetScriptId() != ScriptConstants.InvalidScriptId &&
+            var controller = entity.GetComponent<ActorController>();
+            return controller.GetActor().Info.Type != ActorType.CombatNpc && controller.HasInteractionScript &&
                 entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == _playerActorMovementController.GetCurrentLayerIndex();
         }
 
