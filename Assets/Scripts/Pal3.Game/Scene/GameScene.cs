@@ -330,6 +330,7 @@ namespace Pal3.Game.Scene
             BindCreatedPlatformObjects(ownership);
             ApplyNativeObjectRecords(ownership);
 #if PAL3A
+            RestoreShushanTreasurePortals();
             CaptureNativeWaterStates();
 #endif
 #if PAL3A
@@ -833,6 +834,36 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3A
+        // The original archive keeps the tree and the invisible return triggers,
+        // but not the three portal effects. Read their progress after record copy.
+        private void RestoreShushanTreasurePortals()
+        {
+            if (!ScnFile.SceneInfo.Is("q02", "ht") ||
+                GetSceneObject(29)?.ObjectInfo is not { ScriptId: 1301, Times: 0 } tree)
+                return;
+
+            // 1302 disables the tree upon transfer. 1303 disables both fallback
+            // triggers on return, after which none of the portals should reopen.
+            if (tree.InitActive != 0)
+            {
+                OpenPortal(30, 1302);
+            }
+            else if (GetSceneObject(33)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 } &&
+                GetSceneObject(34)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 })
+            {
+                OpenPortal(31, 1303);
+                OpenPortal(32, 1303);
+            }
+
+            void OpenPortal(int id, uint scriptId)
+            {
+                if (GetSceneObject(id) is AutoTriggerObject { IsActivated: false } portal &&
+                    portal.ObjectInfo.ScriptId == scriptId && portal.ObjectInfo.Times > 0 &&
+                    !NativeArchiveQueryEligibility.IsEligible(portal.ObjectInfo))
+                    Execute(new SceneActivateObjectCommand(id, 1));
+            }
+        }
+
         private bool TryGetProgressActivation(in ScnObjectInfo info, out bool active)
         {
             int id = info.Id;

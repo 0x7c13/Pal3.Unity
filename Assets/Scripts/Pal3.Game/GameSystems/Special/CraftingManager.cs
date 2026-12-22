@@ -378,7 +378,7 @@ namespace Pal3.Game.GameSystems.Special
             ShowCatalogueRace(initialRace, Math.Max(0, page), back);
         }
 
-        private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back)
+        private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back, int pageDirection = 0)
         {
             var allRecorded = GetCatalogueEntries();
 
@@ -413,7 +413,25 @@ namespace Pal3.Game.GameSystems.Special
                 })
                 .ToArray();
 
-            ShowEntry(entryIndex, 0);
+            ShowEntry(Math.Clamp(entryIndex, 0, Math.Max(0, entries.Length - 1)), pageDirection);
+
+            void TurnPage(int index, int direction)
+            {
+                int next = index + direction;
+                if (next >= 0 && next < entries.Length)
+                {
+                    ShowEntry(next, direction);
+                    return;
+                }
+
+                // Empty bookmarks have a page of their own in the original book.
+                int race = raceIndex + direction;
+                if (race < 0 || race >= raceCounts.Length)
+                    return;
+
+                int page = direction < 0 ? Math.Max(0, raceCounts[race] - 1) : 0;
+                ShowCatalogueRace(race, page, back, direction);
+            }
 
             void ShowEntry(int index, int direction)
             {
@@ -425,7 +443,7 @@ namespace Pal3.Game.GameSystems.Special
                     RaceCounts = raceCounts,
                     Entries = entries,
                     SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
-                    SelectEntry = next => ShowEntry(next, next - index),
+                    TurnPage = step => TurnPage(index, step),
                     Back = back,
                 });
             }

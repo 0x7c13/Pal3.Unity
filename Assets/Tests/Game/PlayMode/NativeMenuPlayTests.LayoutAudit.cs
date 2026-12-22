@@ -265,17 +265,34 @@ namespace Pal3.Game.Tests
             var battle = Get<GameSystems.Battle.BattleManager>().Progress;
             var original = battle.Capture();
             var progress = battle.Capture();
-            progress.RecordMonsters(Get<GameResourceProvider>().GetCombatActorInfos().Values
-                .Where(actor => actor.Type == CombatActorType.Monster).Take(3).Select(actor => (int)actor.Id));
+            progress.DefeatedMonsters.Clear();
+            var actors = Get<GameResourceProvider>().GetCombatActorInfos().Values;
+            progress.RecordMonsters(actors.Where(actor => actor.Type == CombatActorType.Monster).Take(3).Select(actor => (int)actor.Id));
+            progress.RecordMonsters(actors.Where(actor => actor.Type == CombatActorType.Human).Take(1).Select(actor => (int)actor.Id));
             battle.Restore(progress, recalculateAttributes: false);
             try
             {
                 menu.ShowMenu();
-                Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", 3, 0, (Action)menu.HideMenu);
+                Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", 3, 0, (Action)menu.HideMenu, 0);
                 yield return null;
-                foreach (var (arrow, focus) in new[] { ("下一页", "下一页"), ("下一页", "上一页"), ("上一页", "上一页"), ("上一页", "下一页") })
+                foreach (var (arrow, race, page, focus) in new[]
+                {
+                    ("下一页", "妖", "2 / 3", "下一页"),
+                    ("下一页", "妖", "3 / 3", "下一页"),
+                    ("下一页", "人", "1 / 1", "下一页"),
+                    ("下一页", "魔", null, "上一页"),
+                    ("上一页", "人", "1 / 1", "上一页"),
+                    ("上一页", "妖", "3 / 3", "上一页"),
+                    ("上一页", "妖", "2 / 3", "上一页"),
+                    ("上一页", "妖", "1 / 3", "上一页"),
+                    ("上一页", "鬼", null, "上一页"),
+                    ("上一页", "仙", null, "上一页"),
+                    ("上一页", "神", null, "下一页")
+                })
                 {
                     yield return Activate(ButtonFor(arrow), "pad");
+                    Assert.That(View().Content.Find("JB left hdr").GetComponent<TMP_Text>().text, Does.StartWith(race));
+                    Assert.That(View().Content.Find("JB page num")?.GetComponent<TMP_Text>().text, Is.EqualTo(page));
                     Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(ButtonFor(focus).gameObject));
                 }
             }
@@ -302,6 +319,8 @@ namespace Pal3.Game.Tests
             {
                 yield return null;
                 var view = View();
+                Assert.That(view.Selectables.OfType<Button>().Where(button => button.name is "上一页" or "下一页")
+                    .Any(button => button.interactable), Is.False);
                 var exit = view.Selectables.OfType<Button>().Single(button => button.name == "离开");
                 var icon = view.Art.Get(@"ui\Menu\Sub_Exit0.tga");
                 Assert.That(icon, Is.Not.Null);
@@ -976,7 +995,7 @@ namespace Pal3.Game.Tests
                     var entries = monsters.Where(actor => actor.Type == races[race]).OrderBy(actor => actor.Id).ToArray();
                     for (int entry = 0; entry < Math.Max(1, entries.Length); entry++)
                     {
-                        Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", race, entry, (Action)(() => { }));
+                        Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", race, entry, (Action)(() => { }), 0);
                         yield return null;
                         string name = "Catalogue-entry-" + race + "-" + (entries.Length > 0 ? entries[entry].Id.ToString() : "empty");
                         CaptureLayoutScreenshot(View(), name);

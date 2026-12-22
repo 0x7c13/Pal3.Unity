@@ -368,7 +368,7 @@ namespace Pal3.BattleEditor.Tests
             var profiles = new (bool touch, float? menuScale, float scale)[]
             {
                 (false, null, 1f),
-                (true, null, 1.4f),
+                (true, null, 1.2f),
                 (true, 1.3f, 1.3f)
             };
             foreach (var (touch, menuScale, scale) in profiles)
@@ -606,10 +606,17 @@ namespace Pal3.BattleEditor.Tests
                         canvas.Area = area;
                         canvas.View.Presenter.Open(page);
                         canvas.Paint();
+                        var viewport = new BattleHudViewport(area, canvas.SafeInsets);
+                        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                        var menu = (Rect)typeof(BattleHudView).GetMethod("AbilityMenuViewport", flags).Invoke(canvas.View, null);
+                        var list = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
+                        float listWidth = BattleHudText.ListBounds(page, BattleData.Variant == "PAL3A").width;
+                        Assert.That(list.width, Is.EqualTo(listWidth * viewport.Scale * (touch ? 1.5f : 1f)).Within(.001f));
+                        Assert.That(viewport.SafeRect.Contains(menu.min) && viewport.SafeRect.Contains(menu.max), Is.True);
+                        Assert.That(menu.Contains(list.center), Is.True);
                         var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(canvas.View);
                         Assert.That(controls.Any(control => control.Id == "back"), Is.False);
                         Assert.That(canvas.View.Presenter.FocusItems().Any(control => control.Id == "back"), Is.False);
-                        var viewport = new BattleHudViewport(area, new Vector4(13, 9, 17, 11));
                         Vector2 outside = viewport.ToViewport(new Vector2(viewport.CanvasSize.x - 20, 150));
                         int inputs = editor.Battle.Inputs.Count;
                         Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 71, outside), Is.True);
@@ -864,7 +871,8 @@ namespace Pal3.BattleEditor.Tests
             canvas.Paint();
             float scrollBeforeTouch = ((Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View)).y;
             Rect touchPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
-            Assert.That(touchPanel.height, Is.GreaterThanOrEqualTo(desktopPanel.height * 1.5f));
+            Assert.That(touchPanel.width, Is.EqualTo(desktopPanel.width * 1.5f).Within(.001f));
+            Assert.That(touchPanel.height, Is.EqualTo(desktopPanel.height * 1.5f).Within(.001f));
             // Drag by one and a half rows so fixed grid lines would cross the text.
             float rowHeight = touchPanel.width / list.width * 19f;
             Vector2 start = touchPanel.center;
@@ -1092,9 +1100,21 @@ namespace Pal3.BattleEditor.Tests
                 Is.EqualTo(new[] { ally2Id, ally1Id, enemy1Id, enemy2Id }),
                 "Multi-target selection must keep unfocused lowest, controller middle, and selected targets on top in stable order.");
 
-            // 6. Targets page with mouse not hovering any actor (VisiblePointerActors empty): controller remains elevated.
+            // 6. All-target spells can be confirmed anywhere in the viewport, including empty space.
             Vector2 emptyCorner = canvas.Area.position + new Vector2(2f, 2f);
+            Assert.That(editor.Preview.PickActor(emptyCorner, canvas.Area, allSameSlot.Keys), Is.Null);
             canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 0, emptyCorner);
+            canvas.Paint();
+
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
+            Assert.That(canvas.View.VisiblePointerActors(editor.Battle), Is.EqualTo(new[] { enemy1Id, enemy2Id }));
+            AssertPreparedPointers(canvas.View, editor.Battle, editor.Preview, enemy1Id, enemy2Id);
+            Assert.That(SequenceControls(canvas.View), Is.EqualTo(painted),
+                "Moving to empty space in the viewport must preserve selected portraits and their slots.");
+
+            // Leaving the viewport hides the target preview but keeps the controller elevated.
+            Vector2 outside = emptyCorner - new Vector2(4f, 0f);
+            canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 0, outside);
             canvas.Paint();
 
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Targets));
@@ -1103,7 +1123,7 @@ namespace Pal3.BattleEditor.Tests
             painted = SequenceControls(canvas.View);
             Assert.That(painted.Select(entry => entry.ActorId).ToArray(),
                 Is.EqualTo(new[] { ally2Id, enemy1Id, enemy2Id, ally1Id }),
-                "Even when no world target is hovered on Targets page, the current controller must remain elevated.");
+                "With the pointer outside the viewport, the current controller must remain elevated.");
 
             // 7. Non-overlapping distinct gauge slots keep exact unchanged AttackPortrait coordinates and independent hit boxes.
             canvas.View.Presenter.Back();

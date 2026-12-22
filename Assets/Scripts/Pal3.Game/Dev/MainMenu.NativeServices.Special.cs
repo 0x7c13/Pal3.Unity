@@ -169,7 +169,7 @@ namespace Pal3.Game.Dev
             internal int[] RaceCounts;
             internal IReadOnlyList<NativeCatalogueEntry> Entries;
             internal Action<int> SelectRace;
-            internal Action<int> SelectEntry;
+            internal Action<int> TurnPage;
             internal Action Back;
         }
 
@@ -1229,13 +1229,13 @@ namespace Pal3.Game.Dev
             }
 
             // Original left / right page turn arrows.
-            bool canPrev = currentIdx > 0;
-            bool canNext = currentIdx >= 0 && currentIdx + 1 < total;
+            bool canPrev = model.TurnPage != null && (currentIdx > 0 || activeRace > 0);
+            bool canNext = model.TurnPage != null && (currentIdx + 1 < total || activeRace + 1 < races.Length);
             Button previousPage = NativeButton("上一页", new Rect(64, 372, 22, 38),
-                NativeClick(() => model.SelectEntry(currentIdx - 1), NativeSfxPage),
+                NativeClick(() => model.TurnPage(-1), NativeSfxPage),
                 canPrev ? jbFolder + "Pgup" : jbFolder + "UnUp.tga", enabled: canPrev);
             Button nextPage = NativeButton("下一页", new Rect(694, 372, 22, 38),
-                NativeClick(() => model.SelectEntry(currentIdx + 1), NativeSfxPage),
+                NativeClick(() => model.TurnPage(1), NativeSfxPage),
                 canNext ? jbFolder + "Pgdw" : jbFolder + "UnDw.tga", enabled: canNext);
             if (!canPrev)
             {

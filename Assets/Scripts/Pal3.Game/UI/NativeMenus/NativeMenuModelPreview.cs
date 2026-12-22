@@ -35,6 +35,7 @@ namespace Pal3.Game.UI.NativeMenus
         private bool _freezeAtEnd;
         private bool _book;
         private bool _nativeTitle;
+        private bool _supersampleSword;
         private (Rect Viewport, float HalfWidth, float OriginY)? _swordProjection;
 
         internal static bool TryCreate(
@@ -47,7 +48,7 @@ namespace Pal3.Game.UI.NativeMenus
             string textureOverride = null,
             bool book = false,
             bool nativeTitle = false,
-            (Rect Viewport, float HalfWidth, float OriginY)? swordProjection = null, int purifiedFaces = 0)
+            (Rect Viewport, float HalfWidth, float OriginY)? swordProjection = null, int? purifiedFaces = null)
         {
             if (resources == null || art == null || string.IsNullOrWhiteSpace(path) || host == null)
             {
@@ -71,8 +72,14 @@ namespace Pal3.Game.UI.NativeMenus
 
                 component._preview = new ResourceModelPreview(catalog, false);
                 component._preview.Load(entry, decoded, resolvedTextureOverride);
-                if (swordProjection.HasValue && purifiedFaces != 0)
-                    ApplySwordMarkings(component._preview, purifiedFaces);
+                // The crystal shares the sword projection but has no blade faces.
+                if (swordProjection.HasValue && purifiedFaces is int faces)
+                {
+                    component._supersampleSword = true;
+                    if (faces != 0)
+                        ApplySwordMarkings(component._preview, faces);
+                }
+
                 component._rotationSpeed = book || nativeTitle ? 0f : rotationSpeed;
                 component._freezeAtEnd = freezeAtEnd || book || nativeTitle;
                 component._book = book;
@@ -251,6 +258,15 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             float maxEdge = _nativeTitle ? SystemInfo.maxTextureSize : _book ? 1024f : 512f;
+            if (_supersampleSword)
+            {
+                // Bilinear downsampling smooths the rotating edges without
+                // changing the original orthographic framing or other previews.
+                rawWidth *= 2f;
+                rawHeight *= 2f;
+                maxEdge = Mathf.Min(2048, SystemInfo.maxTextureSize);
+            }
+
             float maxCurrent = Mathf.Max(rawWidth, rawHeight);
             if (maxCurrent > maxEdge)
             {

@@ -2781,14 +2781,28 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
             var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+            var size = new Vector2Int(2360, 1640);
+            Action restoreSize = SetRenderSize(size);
             try
             {
+                yield return WaitForRenderSize(size);
+                menu.ShowMenu();
+                Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+                yield return null;
                 var component = View().Content.GetComponentsInChildren<NativeMenuModelPreview>()
                     .Single(p => p.name.EndsWith("Sword.pol", StringComparison.OrdinalIgnoreCase));
                 var preview = (ResourceModelPreview)Field(component, "_preview");
                 var host = (RectTransform)component.transform;
+                var crystal = View().Content.GetComponentsInChildren<NativeMenuModelPreview>()
+                    .Single(p => p.name.EndsWith("ljs.pol", StringComparison.OrdinalIgnoreCase));
+                var crystalRect = (RectTransform)crystal.transform;
+                Assert.That(crystal.GetComponent<RawImage>().texture.height,
+                    Is.EqualTo(Mathf.RoundToInt(crystalRect.rect.height * crystalRect.lossyScale.y)));
+                var texture = (RenderTexture)component.GetComponent<RawImage>().texture;
+                Assert.That(texture.filterMode, Is.EqualTo(FilterMode.Bilinear));
+                Assert.That(texture.antiAliasing, Is.EqualTo(1));
+                Assert.That(texture.height, Is.GreaterThan(1024).And.LessThanOrEqualTo(2048));
+                Assert.That(texture.width / (float)texture.height, Is.EqualTo(host.rect.width / host.rect.height).Within(.002f));
                 var bounds = preview.Root.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
                 float firstOffset = 0f;
                 foreach (float time in new[] { 0f, 3.75f, 7.5f })
@@ -2818,6 +2832,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 menu.HideMenu();
+                restoreSize();
             }
         }
 

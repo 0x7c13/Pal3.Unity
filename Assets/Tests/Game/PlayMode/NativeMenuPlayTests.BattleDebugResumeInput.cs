@@ -122,7 +122,25 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator RuntimeBattleTouchLayoutSurvivesFieldJoystickAndReturnsAfterGamepadRemoval()
+        public IEnumerator RuntimeBattleTouchLayoutStaysStableAcrossDeviceAndPageChanges() =>
+            CheckBattleTouchLayout(BattleTouchEntry.FieldJoystick);
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleTouchLayoutStaysStableWithGamepadOnEntry() =>
+            CheckBattleTouchLayout(BattleTouchEntry.Gamepad);
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleTouchLayoutHandlesScreenConnectedDuringBattle() =>
+            CheckBattleTouchLayout(BattleTouchEntry.LateScreen);
+
+        private enum BattleTouchEntry
+        {
+            FieldJoystick,
+            Gamepad,
+            LateScreen,
+        }
+
+        private IEnumerator CheckBattleTouchLayout(BattleTouchEntry entry)
         {
             yield return BootAndEnter();
             var states = Get<GameStateManager>();
@@ -132,45 +150,108 @@ namespace Pal3.Game.Tests
             var previousDevice = input.GetLastActiveInputDevice();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
             bool previousAuto = settings.IsAutomaticCombatEnabled;
-            var screen = CreateTestDevice<Touchscreen>();
+            var screen = entry == BattleTouchEntry.LateScreen ? null : CreateTestDevice<Touchscreen>();
+            Touchscreen disabledScreen = null;
             var pad = CreateTestDevice<Gamepad>();
+            var keyboard = CreateTestDevice<Keyboard>();
+            var mouse = CreateTestDevice<Mouse>();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
                 settings.IsAutomaticCombatEnabled = false;
                 uint enemyId = PrepareRuntimeBattleField(states);
-                input.RecordActiveDevice(screen);
-                var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
-                Canvas.ForceUpdateCanvases();
-                var pointer = new PointerEventData(EventSystem.current)
+                if (entry == BattleTouchEntry.Gamepad)
                 {
-                    pointerId = 5,
-                    position = new Vector2(Screen.width * .25f, Screen.height * .5f),
-                };
-                view.Joystick.OnPointerDown(pointer);
-                pointer.position += Vector2.right * 90;
-                view.Joystick.OnDrag(pointer);
-                InputSystem.Update();
-                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(view.Joystick.control.device));
+                    // The current touchscreen need not be the one that can accept touches.
+                    disabledScreen = CreateTestDevice<Touchscreen>();
+                    InputSystem.DisableDevice(disabledScreen);
+                    disabledScreen.MakeCurrent();
+                }
+
+                if (entry != BattleTouchEntry.FieldJoystick)
+                {
+                    input.RecordActiveDevice(pad);
+                }
+                else
+                {
+                    input.RecordActiveDevice(screen);
+                    var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+                    Canvas.ForceUpdateCanvases();
+                    var pointer = new PointerEventData(EventSystem.current)
+                    {
+                        pointerId = 5,
+                        position = new Vector2(Screen.width * .25f, Screen.height * .5f),
+                    };
+                    view.Joystick.OnPointerDown(pointer);
+                    pointer.position += Vector2.right * 90;
+                    view.Joystick.OnDrag(pointer);
+                    InputSystem.Update();
+                    Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(view.Joystick.control.device));
+                }
 
                 Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
                 MuteRuntimeBattleAudio(manager);
                 var overlay = (BattleGameOverlay)Field(manager, "_overlay");
-                bool onEntry = (bool)Field(overlay, "_touchInput");
+                Model.BattleSession session = manager.Session;
+                session.SetAutomatic(Model.BattleSide.Ally, false);
+                session.SetAutomatic(Model.BattleSide.Enemy, false);
+                for (int step = 0; step < 600 && session.WaitingActor == null; step++)
+                    session.Step();
+                Assert.That(session.WaitingActor, Is.Not.Null);
+
+                var hud = (BattleHudView)Field(overlay, "_hud");
                 Call(overlay, "LateUpdate");
                 using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
                 Vector2 size = new(Screen.width, Screen.height);
-                gui.Paint(size);
-                bool afterPaint = (bool)Field(overlay, "_touchInput");
+
+                Rect PaintAttack()
+                {
+                    gui.Paint(size);
+                    var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
+                    return controls.Single(control => control.Id == "attack").Rect;
+                }
+
+                if (entry == BattleTouchEntry.LateScreen)
+                {
+                    float initialScale = InputSystem.devices.Any(device => device is Touchscreen && device.enabled) ? 1.2f : 1f;
+                    Assert.That(PaintAttack().width, Is.EqualTo(46 * initialScale).Within(.001f));
+                    gui.RunOutsidePass(() => GUIUtility.hotControl = 137);
+                    screen = CreateTestDevice<Touchscreen>();
+                    Assert.That(PaintAttack().width, Is.EqualTo(46 * initialScale).Within(.001f),
+                        "A new screen must wait for the pressed control to be released.");
+                    gui.RunOutsidePass(() => GUIUtility.hotControl = 0);
+                }
+
+                Rect attack = PaintAttack();
+                Assert.That(attack.width, Is.EqualTo(46 * 1.2f).Within(.001f));
                 input.RecordActiveDevice(pad);
+                Assert.That(PaintAttack(), Is.EqualTo(attack), "A gamepad must not resize or move the wheel.");
+                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(pad));
+
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
                 gui.Paint(size);
-                Assert.That((bool)Field(overlay, "_touchInput"), Is.False);
+                var panel = (Rect)Field(hud, "_touchPanel");
+                Assert.That(panel.width, Is.GreaterThan(0));
+                input.RecordActiveDevice(screen);
+                gui.Paint(size);
+                Assert.That(Field(hud, "_touchPanel"), Is.EqualTo(panel));
+                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(screen));
+
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Commands);
+                Assert.That(PaintAttack(), Is.EqualTo(attack));
+                input.RecordActiveDevice(keyboard);
+                Assert.That(PaintAttack(), Is.EqualTo(attack));
+                input.RecordActiveDevice(mouse);
+                Assert.That(PaintAttack(), Is.EqualTo(attack));
+                input.RecordActiveDevice(pad);
+                InputSystem.RemoveDevice(screen);
+                Assert.That(PaintAttack(), Is.EqualTo(attack), "Losing touch support must not move the wheel mid-battle.");
+                InputSystem.ResetDevice(pad);
+                Assert.That(PaintAttack(), Is.EqualTo(attack));
+                input.RecordActiveDevice(pad);
                 InputSystem.RemoveDevice(pad);
                 Assert.That(input.GetLastActiveInputDevice(), Is.Null);
-                gui.Paint(size);
-                bool afterRemoval = (bool)Field(overlay, "_touchInput");
-                Assert.That((onEntry, afterPaint, afterRemoval), Is.EqualTo((true, true, true)),
-                    "Touch sizing must apply on entry, on repaint and after losing the active gamepad.");
+                Assert.That(PaintAttack(), Is.EqualTo(attack));
             }
             finally
             {
@@ -178,7 +259,12 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 if (pad.added)
                     InputSystem.RemoveDevice(pad);
-                InputSystem.RemoveDevice(screen);
+                InputSystem.RemoveDevice(mouse);
+                InputSystem.RemoveDevice(keyboard);
+                if (disabledScreen != null)
+                    InputSystem.RemoveDevice(disabledScreen);
+                if (screen is { added: true })
+                    InputSystem.RemoveDevice(screen);
                 input.RecordActiveDevice(previousDevice);
                 settings.IsTurnBasedCombatEnabled = previousCombat;
                 settings.IsAutomaticCombatEnabled = previousAuto;

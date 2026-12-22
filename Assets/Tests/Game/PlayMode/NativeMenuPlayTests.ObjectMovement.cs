@@ -453,6 +453,85 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanTreasurePortalSurvivesReloadAndReentryUntilUsed()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            Get<Script.IUserVariableStore<ushort, int>>().Set(ScriptConstants.MainStoryVariableId, 90100);
+            var scene = ObjectMovementLoad("q02", "ht");
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.False);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 131, 172));
+            var movement = scene.GetActorGameEntity(0).GetComponent<Actor.Controllers.ActorMovementController>();
+            var tree = scene.GetTilemap().GetWorldPosition(new Vector2Int(135, 172), 0);
+            Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (tree, false) }, true), Is.True);
+            yield return Wait(() => scene.GetSceneObject(30).IsActivated, "Tree trigger runs Q02/1301");
+            Assert.That(scene.GetSceneObject(29).ObjectInfo.Times, Is.Zero);
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var revision = saves.GetSlotCardData(99).Revision;
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.True, "Reload before entering the portal");
+            Assert.That(revision.Matches(saves.GetSlotCardData(99).Revision), Is.True);
+
+            ObjectMovementLoad("q02", "hl");
+            scene = ObjectMovementLoad("q02", "ht");
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.True, "Return after changing rooms");
+            Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(147, 160, 0, false));
+            yield return Wait(() => scene.GetSceneObject(31).IsActivated && !scene.GetSceneObject(30).IsActivated,
+                "Q02/1302 transfers the player and opens the return route");
+            Assert.That(scene.GetSceneObject(29).IsActivated, Is.False);
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<Actor.Controllers.ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(591, 148)));
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(31).IsActivated, Is.True, "Reload on the treasure side");
+            Assert.That(scene.GetSceneObject(32).IsActivated, Is.True);
+            Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(591, 155, 0, false));
+            yield return Wait(() => !scene.GetSceneObject(31).IsActivated, "Q02/1303 closes the return route");
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<Actor.Controllers.ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(148, 154)));
+            Assert.That(Get<MainMenu>().TryOpenSavingPointMenu(), Is.True);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            yield return ObjectMovementRestore99();
+            scene = Get<SceneManager>().GetCurrentScene();
+            Assert.That(scene.GetSceneObject(30).IsActivated || scene.GetSceneObject(31).IsActivated ||
+                scene.GetSceneObject(32).IsActivated, Is.False, "Returning completes the one-time route");
+
+            ObjectMovementLoad("q02", "hl");
+            scene = ObjectMovementLoad("q02", "ht");
+            Assert.That(scene.GetSceneObject(29).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(31).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(32).IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanTreasurePortalUsesTheImportedTreeRecordAfterRestore()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            // The importer sets ScriptMoved even when its native DWORD is zero.
+            var tree = new SavedSceneObject { City = "q02", Scene = "ht", Id = 29 };
+            tree.State.TimesCount = 0;
+            tree.State.ScriptMoved = 0;
+            tree.State.ScriptMovementRecordEligible = true;
+            Get<SceneStateManager>().RestoreOverrides(new[] { tree });
+            var scene = ObjectMovementLoad("q02", "ht");
+            Assert.That(scene.GetSceneObject(29).ObjectInfo.Times, Is.Zero);
+            Assert.That(scene.GetSceneObject(30).IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(30).ObjectInfo.InitActive, Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(31).IsActivated, Is.False);
+            Assert.That(scene.GetSceneObject(32).IsActivated, Is.False);
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator LegacyAutoTriggerRecoversOnlyAfterAnUnarchivedRoomVisit()
         {

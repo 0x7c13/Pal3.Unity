@@ -272,7 +272,7 @@ namespace Pal3.Game.Dev
                 rotationSpeed: crystal ? 98f : 24f,
                 textureOverride: swordFaces.HasValue ? "J131Src.tga" : null,
                 swordProjection: crystal ? (bounds, 460f, 152f) : swordFaces.HasValue ? (bounds, 100f, 400f) : null,
-                purifiedFaces: swordFaces.GetValueOrDefault()))
+                purifiedFaces: swordFaces))
                 return true;
             host.gameObject.SetActive(false);
             host.gameObject.Destroy();
