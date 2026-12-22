@@ -14,6 +14,9 @@ namespace Pal3.Game.Scene.Details
     // character models, painted signs and light maps must remain untouched.
     internal sealed partial class SceneDetailTextures : MonoBehaviour
     {
+        internal const string SurfaceShader = "SceneSurfaceDetail";
+        internal const string SurfaceShaderName = "Hidden/Pal3/" + SurfaceShader;
+
         private readonly Dictionary<Texture, (RenderTexture Detail, float Style)> _targets = new();
         private readonly List<(MeshFilter Filter, Mesh Source, Mesh Revised)> _trim = new();
         private Material _filter;
@@ -74,7 +77,7 @@ namespace Pal3.Game.Scene.Details
                         }
                         if (landscape == null)
                         {
-                            revised = owner.CreateMaterial("Woodland");
+                            revised = owner.CreateMaterial(SurfaceShader);
                             landscape = revised.shader;
                         }
                         else
@@ -105,7 +108,7 @@ namespace Pal3.Game.Scene.Details
                         materials.Add(original, revised);
                         _reliefCount++;
                     }
-                    _woodland.Add((target, original, revised));
+                    _surfaceBindings.Add((target, original, revised));
                     if (style == 12)
                     {
                         joinery?.Scan(target, source);
@@ -136,7 +139,7 @@ namespace Pal3.Game.Scene.Details
                     replacement.SetTexture("_MainTex", surface.Detail);
                     resampled.Add(basic, replacement);
                 }
-                _woodland.Add((target, basic, replacement));
+                _surfaceBindings.Add((target, basic, replacement));
             }
             joinery?.Bake(owner, _trim);
             _finishes = profile.finishes?.Bake(owner, model, materials.Values);
@@ -199,7 +202,7 @@ namespace Pal3.Game.Scene.Details
                     filter.sharedMesh = revised;
                 }
             }
-            foreach (var binding in _woodland)
+            foreach (var binding in _surfaceBindings)
             {
                 if (binding.renderer != null && binding.renderer.sharedMaterial == binding.original)
                 {
@@ -217,7 +220,7 @@ namespace Pal3.Game.Scene.Details
                     filter.sharedMesh = original;
                 }
             }
-            foreach (var binding in _woodland)
+            foreach (var binding in _surfaceBindings)
             {
                 if (binding.renderer != null && binding.renderer.sharedMaterial == binding.detailed)
                 {

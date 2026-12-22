@@ -11,6 +11,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
     internal sealed class Pal3ScreenEffects : MonoBehaviour
     {
         public bool Distortion { get; set; }
+
         public bool Snow { get; set; }
 
         internal (Mesh Mesh, Material Material) BattleHitFlash
@@ -29,7 +30,5 @@ namespace Pal3.Game.Rendering.ScreenEffects
             get; set;
         }
 #endif
-
-        internal bool UsesScreenSpaceSnow => Snow && ParticleSnow == null;
     }
 }

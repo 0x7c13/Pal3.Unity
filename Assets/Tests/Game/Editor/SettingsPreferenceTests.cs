@@ -33,6 +33,7 @@ namespace Pal3.Game.Tests
                 settings.ToonContactShadows = false;
                 settings.ToonFireShadows = false;
                 Assert.That(settings.ToonWaterReflection, Is.True);
+                Assert.That(settings.ToonSnow, Is.True);
                 Assert.That(settings.ToonSceneDetails, Is.True);
                 settings.SaveSettings();
                 Assert.That(settings.EnhancedGraphicsActive, Is.False);
@@ -52,6 +53,7 @@ namespace Pal3.Game.Tests
             original.InitOrLoadSettings();
             Assert.That(original.EnhancedGraphicsActive, Is.False);
             Assert.That(original.ToonWaterReflection, Is.True);
+            Assert.That(original.ToonSnow, Is.True);
             Assert.That(original.ToonContactShadows || original.ToonFireShadows, Is.False);
             original.ResetSettings();
             Assert.That(store.TryGet<bool>("BloomEnabled", out _), Is.False);
@@ -167,6 +169,7 @@ namespace Pal3.Game.Tests
                     Assert.That(settings.TargetFrameRate, Is.EqualTo(-1));
                     Assert.That(settings.ToonSceneDetails, Is.True);
                     Assert.That(settings.ToonWaterReflection, Is.True);
+                    Assert.That(settings.ToonSnow, Is.True);
                     Assert.That(settings.ToonRealtimeShadows && settings.ToonBakedShadows && settings.ToonFireLighting, Is.True);
                     Assert.That(settings.ToonEnvironmentContrast, Is.True);
                     Assert.That(settings.ToonContactShadows && settings.ToonCharacterLightingStrength > 0f &&
@@ -190,6 +193,7 @@ namespace Pal3.Game.Tests
                     stillDefault.ToonContactShadows = false;
                     stillDefault.ToonSceneDetails = false;
                     stillDefault.ToonWaterReflection = false;
+                    stillDefault.ToonSnow = false;
                     store.Set(nameof(GameSettings.IsVoiceOverEnabled), true);
                     stillDefault.ResolutionScale = .5f;
                     stillDefault.SaveSettings();
@@ -204,6 +208,7 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.ToonContactShadows, Is.False);
                 Assert.That(reloaded.ToonSceneDetails, Is.False);
                 Assert.That(reloaded.ToonWaterReflection, Is.False);
+                Assert.That(reloaded.ToonSnow, Is.False);
                 Assert.That(reloaded.IsVoiceOverEnabled, Is.True, "The reserved voice preference must persist even while its UI is hidden.");
                 Assert.That(reloaded.ResolutionScale, Is.EqualTo(.5f));
 
@@ -211,6 +216,7 @@ namespace Pal3.Game.Tests
                 Assert.That(reloaded.ToonContactShadows, Is.True);
                 Assert.That(reloaded.ToonSceneDetails, Is.True);
                 Assert.That(reloaded.ToonWaterReflection, Is.True);
+                Assert.That(reloaded.ToonSnow, Is.True);
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.True);
                 Assert.That(reloaded.IsDebugInfoDetailed, Is.False);
                 Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1));

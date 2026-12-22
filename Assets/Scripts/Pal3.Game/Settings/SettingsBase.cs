@@ -223,6 +223,14 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonSceneDetails, value);
         }
 
+        private bool _toonSnow;
+
+        public bool ToonSnow
+        {
+            get => _toonSnow;
+            internal set => SetBooleanOption(ref _toonSnow, value);
+        }
+
         private bool _toonWaterReflection;
 
         public bool ToonWaterReflection

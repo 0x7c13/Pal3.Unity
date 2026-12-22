@@ -16,10 +16,8 @@ namespace Pal3.Game.Rendering.ScreenEffects
     public sealed class Pal3ScreenEffectsFeature : ScriptableRendererFeature
     {
         [SerializeField] private Shader distortionShader;
-        [SerializeField] private Shader snowShader;
 
         private Material _distortion;
-        private Material _snow;
         private ScreenEffectsPass _pass;
         private NativeSnowPass _nativeSnowPass;
         private BattleHitFlashPass _battleHitFlashPass;
@@ -30,9 +28,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         public override void Create()
         {
             CoreUtils.Destroy(_distortion);
-            CoreUtils.Destroy(_snow);
             _distortion = CoreUtils.CreateEngineMaterial(distortionShader);
-            _snow = CoreUtils.CreateEngineMaterial(snowShader);
             _nativeSnowPass = new NativeSnowPass
             {
                 renderPassEvent = RenderPassEvent.BeforeRenderingTransparents,
@@ -48,7 +44,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 requiresIntermediateTexture = true,
             };
 #endif
-            _pass = new ScreenEffectsPass(_distortion, _snow)
+            _pass = new ScreenEffectsPass(_distortion)
             {
                 renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing,
                 requiresIntermediateTexture = true,
@@ -72,7 +68,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 #if PAL3
                 && effects.NativeUnderwater == null
 #endif
-                || effects.UsesScreenSpaceSnow ||
+                ||
                 (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay)))
                 renderer.EnqueuePass(_pass);
         }
@@ -80,7 +76,6 @@ namespace Pal3.Game.Rendering.ScreenEffects
         protected override void Dispose(bool disposing)
         {
             CoreUtils.Destroy(_distortion);
-            CoreUtils.Destroy(_snow);
         }
 
         private sealed class BattleHitFlashPass : ScriptableRenderPass
@@ -145,7 +140,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 data.Matrix = matrix;
                 // These are the same active attachments used by URP's next
                 // transparent pass, including their original MSAA sample count.
-                // Additive RGB needs the loaded scene; snow tests depth only.
+                // Alpha blending needs the loaded scene; snow tests depth only.
                 builder.SetRenderAttachment(color, 0, AccessFlags.ReadWrite);
                 builder.SetRenderAttachmentDepth(depth, AccessFlags.Read);
                 builder.AllowPassCulling(false);
@@ -207,12 +202,10 @@ namespace Pal3.Game.Rendering.ScreenEffects
             private static readonly int SceneColorId = Shader.PropertyToID("_Pal3SceneColor");
             private static readonly int GameTimeId = Shader.PropertyToID("_Pal3GameTime");
             private readonly Material _distortion;
-            private readonly Material _snow;
 
-            public ScreenEffectsPass(Material distortion, Material snow)
+            public ScreenEffectsPass(Material distortion)
             {
                 _distortion = distortion;
-                _snow = snow;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -232,12 +225,6 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 {
                     _distortion.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _distortion, "Pal3 Distortion");
-                }
-
-                if (effects.UsesScreenSpaceSnow)
-                {
-                    _snow.SetFloat(GameTimeId, time);
-                    resources.cameraColor = Apply(graph, resources.cameraColor, _snow, "Pal3 Snow");
                 }
 
                 if (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay))

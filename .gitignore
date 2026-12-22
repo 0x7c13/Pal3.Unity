@@ -98,3 +98,7 @@ crashlytics-build.properties
 # Regenerated from Mods/<game> on editor startup and before player builds.
 /Assets/Resources/Pal3Packs/
 /Assets/Resources/Pal3Packs.meta
+
+# Active edition only, copied from Assets/SnowData by ScenePackEdition.
+/Assets/GeneratedSnow/
+/Assets/GeneratedSnow.meta

@@ -2930,7 +2930,7 @@ namespace Pal3.Game.Tests
 #if PAL3
             Pal3.Instance.Execute(new SceneLoadCommand("q15", "q15"));
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Snow Ridge setup");
-            Assert.That(effects.IsSnowActive, Is.False, "The released Snow Ridge town script does not enable snowfall");
+            Assert.That(effects.IsSnowActive, Is.True, "The town has snowfall even without a script trigger");
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 236, 23));
             yield return null;
@@ -2938,35 +2938,36 @@ namespace Pal3.Game.Tests
             Assert.That(scripts.AddScript(2051), Is.True);
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original Snow Ridge to Icewind Valley transition");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m22", "1"), Is.True);
-            Assert.That(effects.IsSnowActive, Is.True, "Original exit script 2051 enables snow after loading Icewind Valley");
+            Assert.That(effects.IsSnowActive, Is.True, "Icewind Valley retains its own weather after script 2051");
             var pCamera = UnityEngine.Camera.main;
             var nativeSnow = pCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
             Assert.That(nativeSnow, Is.Not.Null);
-            yield return Wait(() => nativeSnow.AliveCount > 100, "actual enabled Icewind world callbacks emit original snow particles");
+            yield return Wait(() => nativeSnow.AliveCount > 100, "Icewind has an active snow field");
             Func<bool> pause = GameTimeProvider.Instance.PauseRequested;
             try
             {
                 GameTimeProvider.Instance.PauseRequested = () => true;
                 Color32[] snowPixels = null, clearPixels = null;
                 yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-native-snow", pixels => snowPixels = pixels);
-                Assert.That(((Material)Field(nativeSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
                 Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+                Assert.That(effects.IsSnowActive, Is.True);
+                pCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow = false;
                 yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-clear", pixels => clearPixels = pixels);
                 Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100),
-                    "Original script2051 enables the real textured owner; the negative is a distinct normal render frame.");
+                    "The snow field must affect a normal Icewind Valley render.");
             }
             finally
             {
                 GameTimeProvider.Instance.PauseRequested = pause;
             }
-            Pal3.Instance.Execute(new EffectShowSnowCommand(1));
             Pal3.Instance.Execute(new SceneLoadCommand("m22", "4"));
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Icewind Valley setup");
             Assert.That(scripts.AddScript(105), Is.True);
-            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original indoor transition");
-            Assert.That(effects.IsSnowActive, Is.False);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Icewind Valley entrance");
+            Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m22", "5"), Is.True);
+            Assert.That(effects.IsSnowActive, Is.True, "The outdoor entrance stays snowy despite the legacy off command.");
             Assert.That(scripts.AddScript(106), Is.True);
-            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original outdoor transition");
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "return to Icewind Valley west");
             Assert.That(effects.IsSnowActive, Is.True);
             Pal3.Instance.Execute(new SceneLoadCommand("q01", "b"));
 #elif PAL3A
@@ -2977,6 +2978,8 @@ namespace Pal3.Game.Tests
             yield return null;
             var snowPixels = ScreenEffectsPlayTests.CaptureCamera(camera, "mount-shu-snow");
             Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+            Assert.That(effects.IsSnowActive, Is.True);
+            camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow = false;
             var clearPixels = ScreenEffectsPlayTests.CaptureCamera(camera, "mount-shu-clear");
             Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100));
             Pal3.Instance.Execute(new SceneLoadCommand("q01", "n04"));
@@ -2999,50 +3002,13 @@ namespace Pal3.Game.Tests
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring, "restore weather from the actual save slot");
             Assert.That(effects.IsRainActive, Is.True);
-#if PAL3
-            Assert.That(effects.IsSnowActive, Is.True);
-#endif
+            Assert.That(effects.IsSnowActive, Is.False);
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(1));
-#if PAL3
-            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True);
-#elif PAL3A
-            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True,
-                "The new known Snow1 checkpoint overrides A q01/n04's non-snow fallback.");
-#endif
-#if PAL3
-            var restoredSnow = activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
-            Assert.That(restoredSnow, Is.Not.Null);
-            yield return Wait(() => restoredSnow.AliveCount > 100, "cross-city and saved-weather restore keeps a live textured snow owner");
-            Func<bool> restoredPause = GameTimeProvider.Instance.PauseRequested;
-            try
-            {
-                GameTimeProvider.Instance.PauseRequested = () => true;
-                // Filter and rain are intentionally removed only after their
-                // preserved restore assertions, to isolate actual snow pixels.
-                Pal3.Instance.Execute(new SceneEnableRainCommand(0));
-                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(-1));
-                Color32[] restoredPixels = null, restoredClear = null;
-                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-native-snow", pixels => restoredPixels = pixels);
-                Assert.That(((Material)Field(restoredSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
-                Pal3.Instance.Execute(new EffectShowSnowCommand(0));
-                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-snow-clear", pixels => restoredClear = pixels);
-                Assert.That(restoredPixels.Where((pixel, i) => pixel.r > restoredClear[i].r + 10).Count(), Is.GreaterThan(100));
-                Pal3.Instance.Execute(new EffectShowSnowCommand(1));
-                Pal3.Instance.Execute(new SceneEnableRainCommand(1));
-                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(1));
-            }
-            finally
-            {
-                GameTimeProvider.Instance.PauseRequested = restoredPause;
-            }
-#endif
             Pal3.Instance.Execute(new ResetGameStateCommand());
             Assert.That(effects.IsRainActive, Is.False);
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.False);
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(-1));
-#if PAL3
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow.AliveCount, Is.Zero);
-#endif
             AssertQaAudioMuted();
         }
 

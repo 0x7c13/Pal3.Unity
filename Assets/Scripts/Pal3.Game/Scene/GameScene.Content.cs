@@ -106,7 +106,7 @@ namespace Pal3.Game.Scene
                 (name, p, size, yaw, tone) => Place(SceneFeature.Grass, name, p, size, yaw, tone));
         }
 
-        partial void BuildDetails(ScenePackPlan plan)
+        partial void BuildDetails(ScenePackPlan plan, SnowSurface snow)
         {
             bool restore = DetailLayer != null && DetailLayer.gameObject.activeSelf;
             var root = new GameObject("Scene Details");
@@ -169,6 +169,18 @@ namespace Pal3.Game.Scene
                 {
                     var surfaces = root.GetComponent<SceneDetailTextures>() ?? root.AddComponent<SceneDetailTextures>();
                     surfaces.PrepareArt(layer, _sceneModel, art.Pack.ArtAtlas, art.Rule.ArtKinds[ScenePack.VisualKey(ScnFile.SceneInfo)]);
+                }
+                if (snow != null)
+                {
+                    var surfaces = root.GetComponent<SceneDetailTextures>() ?? root.AddComponent<SceneDetailTextures>();
+                    try
+                    {
+                        surfaces.PrepareSnow(layer, _sceneModel, snow);
+                    }
+                    catch (Exception e) when (e is System.IO.IOException or System.IO.InvalidDataException or FormatException or OverflowException or ArgumentException)
+                    {
+                        Debug.LogWarning($"积雪数据无效，沿用原有地表 {e.Message}");
+                    }
                 }
                 if (!_isIndoors && plan.Get(ScenePackRule.WildlifeAddress) is { Enabled: true } wildlife)
                 {

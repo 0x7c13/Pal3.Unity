@@ -194,8 +194,7 @@ namespace Pal3.Game.Tests
             Assert.That(a.Effect.Time, Is.EqualTo(timeA));
             Assert.That(b.Effect.Time, Is.EqualTo(timeB));
             int children = a.Camera.transform.childCount;
-            Assert.Throws<InvalidOperationException>(() => new PostProcessManager(a.Profile, a.Camera,
-                () => a.SnowResources.Texture("effect\\snow.tga")));
+            Assert.Throws<InvalidOperationException>(() => new PostProcessManager(a.Profile, a.Camera));
             Assert.That(a.Camera.transform.childCount, Is.EqualTo(children));
             Assert.That(a.Owner.NativeUnderwater, Is.SameAs(a.Effect));
             Assert.That(a.Owner.Distortion, Is.True);
@@ -233,23 +232,16 @@ namespace Pal3.Game.Tests
             Material[] createdMaterials = Array.Empty<Material>();
             Texture2D[] createdTextures = Array.Empty<Texture2D>();
             PostProcessManager unexpected = null;
-            int factoryCalls = 0;
             try
             {
-                var failure = Assert.Throws<InvalidOperationException>(() => unexpected = new PostProcessManager(profile, camera, () =>
-                {
-                    factoryCalls++;
-                    // This actual factory executes after native generation,
-                    // before publication. Only retain this constructor's new
-                    // named objects for passive lifetime observation/cleanup.
-                    createdMaterials = Resources.FindObjectsOfTypeAll<Material>().Where(item => item.name == "Original underwater" &&
-                        !oldMaterials.Any(old => ReferenceEquals(old, item))).ToArray();
-                    createdTextures = Resources.FindObjectsOfTypeAll<Texture2D>().Where(item => item.name == "Original underwater signed bump" &&
-                        !oldTextures.Any(old => ReferenceEquals(old, item))).ToArray();
-                    throw new InvalidOperationException("Controlled snow factory failure after native generation");
-                }));
-                Assert.That(failure.Message, Is.EqualTo("Controlled snow factory failure after native generation"));
-                Assert.That(factoryCalls, Is.EqualTo(1));
+                // Fail profile lookup after both owners have been created, before publication.
+                profile.components.Insert(0, null);
+                Assert.Throws<NullReferenceException>(() => unexpected = new PostProcessManager(profile, camera));
+                profile.components.RemoveAt(0);
+                createdMaterials = Resources.FindObjectsOfTypeAll<Material>().Where(item => item.name == "Original underwater" &&
+                    !oldMaterials.Any(old => ReferenceEquals(old, item))).ToArray();
+                createdTextures = Resources.FindObjectsOfTypeAll<Texture2D>().Where(item => item.name == "Original underwater signed bump" &&
+                    !oldTextures.Any(old => ReferenceEquals(old, item))).ToArray();
                 Assert.That(createdMaterials.Length, Is.EqualTo(1));
                 Assert.That(createdTextures.Length, Is.EqualTo(1));
                 Assert.That(owner.NativeUnderwater, Is.Null);
@@ -324,7 +316,6 @@ namespace Pal3.Game.Tests
             internal UnderwaterEffect Effect;
             internal readonly PostProcessManager Manager;
             internal readonly VolumeProfile Profile;
-            internal readonly EffectResources SnowResources;
             private readonly GameObject _surface;
             private readonly Texture2D _pattern;
             private readonly Material _sourceMaterial;
@@ -364,8 +355,7 @@ namespace Pal3.Game.Tests
                     if (manager)
                     {
                         Profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
-                        SnowResources = SnowParticlesPlayTests.OpenResources();
-                        Manager = new PostProcessManager(Profile, Camera, () => SnowResources.Texture("effect\\snow.tga"));
+                        Manager = new PostProcessManager(Profile, Camera);
                         Effect = Owner.NativeUnderwater;
                     }
                     else
@@ -460,7 +450,6 @@ namespace Pal3.Game.Tests
                     UnityEngine.Object.Destroy(_pattern);
                 if (Profile != null)
                     UnityEngine.Object.Destroy(Profile);
-                SnowResources?.Dispose();
             }
         }
     }

@@ -53,6 +53,9 @@ namespace Pal3.Game.Actor.Controllers
         private bool _canPerformHoldAnimation;
 
         private Mv3ModelRenderer _mv3ModelRenderer;
+
+        internal Mv3ModelRenderer SampledModel => _mv3ModelRenderer;
+
         private WaitUntilCanceled _animationLoopPointWaiter;
 
         private Bounds _rendererBounds;

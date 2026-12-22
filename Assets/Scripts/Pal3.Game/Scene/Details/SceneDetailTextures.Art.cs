@@ -110,26 +110,35 @@ namespace Pal3.Game.Scene.Details
                 return;
             }
 
+            BindSurfaces(owner, model, sources, Bind);
+        }
+
+        private void BindSurfaces(SceneDetailLayer owner, PolyModelRenderer model, Dictionary<Texture, int> sources,
+            System.Action<Material, int, bool> bind)
+        {
             var opaque = Resources.Load<Shader>("SceneDetails/ArtOpaque");
             bool supported = opaque != null && opaque.isSupported;
 
             // Prepare already owns these copies. Keep its generated textures, relief
             // and finishes, and reuse the same enable/disable pair for every renderer.
             var prepared = new HashSet<Material>();
-            foreach (var (_, original, detailed) in _woodland)
+            foreach (var (_, original, detailed) in _surfaceBindings)
             {
                 if (!prepared.Add(original) || !sources.TryGetValue(original.mainTexture, out int kind))
                 {
                     continue;
                 }
-                if (detailed.shader.name == "Hidden/Pal3/Woodland" && detailed.HasProperty("_ArtAtlas"))
+                if (detailed.shader.name == SurfaceShaderName && detailed.HasProperty("_ArtAtlas"))
                 {
-                    Bind(detailed, kind, true);
+                    bind(detailed, kind, true);
                 }
-                else if (supported && detailed.shader.name == "Pal3/ToonOpaque")
+                else if (supported && (detailed.shader.name == "Pal3/ToonOpaque" || detailed.shader == opaque))
                 {
-                    detailed.shader = opaque;
-                    Bind(detailed, kind, false);
+                    if (detailed.shader != opaque)
+                    {
+                        detailed.shader = opaque;
+                    }
+                    bind(detailed, kind, false);
                 }
             }
             if (!supported)
@@ -151,11 +160,11 @@ namespace Pal3.Game.Scene.Details
                 if (!copies.TryGetValue(original, out var detailed))
                 {
                     detailed = owner.Own(new Material(original) { shader = opaque });
-                    Bind(detailed, kind, false);
+                    bind(detailed, kind, false);
                     copies.Add(original, detailed);
                     _reliefCount++;
                 }
-                _woodland.Add((target, original, detailed));
+                _surfaceBindings.Add((target, original, detailed));
             }
         }
     }

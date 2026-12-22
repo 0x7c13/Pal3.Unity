@@ -5,61 +5,66 @@
 
 Shader "Pal3/SnowParticles"
 {
-    Properties
-    {
-        _MainTex ("Original snow texture", 2D) = "black" {}
-    }
     SubShader
     {
-        // Keep snow before the existing rain queue. This is URP weather
-        // routing, not a claim of exact original billboard-stage ordering.
         Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent+90" "RenderType" = "Transparent" }
         Pass
         {
-            Tags { "LightMode" = "SRPDefaultUnlit" }
-            Blend One One
             ZWrite Off
-            // p_add.gbf enables depth; LEqual is the declared URP-compatible
-            // comparison, not a reconstruction of inherited D3D ZFunc state.
             ZTest LEqual
             Cull Off
+            Blend One OneMinusSrcAlpha
             ColorMask RGB
+
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
-            TEXTURE2D(_MainTex);
-
-            struct Attributes
-            {
-                float3 positionOS : POSITION;
-                float2 uv : TEXCOORD0;
-                half4 color : COLOR;
-            };
+            CBUFFER_START(UnityPerMaterial)
+                float4 _SnowMotion;
+            CBUFFER_END
 
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
-                float2 uv : TEXCOORD0;
-                half3 color : TEXCOORD1;
+                half2 corner : TEXCOORD0;
+                half2 opacity : TEXCOORD1;
             };
 
-            Varyings Vert(Attributes input)
+            Varyings Vert(float3 seed : POSITION, float2 corner : TEXCOORD0, float4 variation : COLOR)
             {
-                Varyings output;
-                output.positionCS = TransformObjectToHClip(input.positionOS);
-                output.uv = input.uv;
-                output.color = input.color.rgb;
-                return output;
+                float t = _SnowMotion.w;
+                float phase = variation.x * TWO_PI;
+                float2 flutter = sin(float2(1.0, 1.47) * (t * (0.76 + variation.y * 0.55)) + phase);
+                float2 drift = _SnowMotion.xy * (t * (0.72 + variation.z * 0.56)) + flutter * 0.34;
+                float drop = t * _SnowMotion.z * (0.68 + 0.64 * variation.y);
+                float3 eye = GetObjectToWorldMatrix()._m03_m13_m23;
+                // Select the closest periodic copy of each world-space flake.
+                // Fade before wrapping so a pan never exposes a spawning edge.
+                float3 offset = (frac(seed + (float3(drift.x, -drop, drift.y) - eye) / 36.0 + 0.5) - 0.5) * 36.0;
+                float3 view = TransformWorldToView(eye + offset);
+                float depth = -view.z;
+                float edge = Max3(abs(offset.x), abs(offset.y), abs(offset.z));
+                float fade = saturate((18.0 - edge) * 0.28) * saturate((depth - 1.35) * 0.52);
+                float radius = min(0.026 + 0.055 * variation.w * variation.w, max(0.0, depth) * 0.009);
+                view.xy += corner * float2(1.0, 0.86 + 0.14 * flutter.x) * radius;
+
+                Varyings o;
+                o.positionCS = mul(UNITY_MATRIX_P, float4(view, 1.0));
+                o.corner = corner;
+                o.opacity = half2(fade * (0.58 + 0.36 * variation.z), saturate(1.0 - depth * 0.045));
+                return o;
             }
 
-            half4 Frag(Varyings input) : SV_Target
+            half4 Frag(Varyings i) : SV_Target
             {
-                half3 snow = SAMPLE_TEXTURE2D(_MainTex, sampler_LinearClamp, input.uv).rgb * input.color;
-                // Add only the original texture's RGB; never replace the
-                // scene alpha with the snow texture's opaque black border.
-                return half4(snow, 0.0h);
+                half r2 = dot(i.corner, i.corner);
+                half core = 1.0h - smoothstep(0.06h, 0.54h, r2);
+                half halo = saturate(1.0h - r2);
+                half alpha = (0.70h * core + 0.30h * halo) * i.opacity.x;
+                half3 ice = lerp(half3(0.72h, 0.83h, 0.97h), half3(1.0h, 1.0h, 1.0h), core);
+                return half4(ice * alpha * (1.0h + i.opacity.y * 0.09h), alpha);
             }
             ENDHLSL
         }

@@ -274,6 +274,34 @@ namespace Pal3.Game.Actor.Controllers
 
         internal bool HasVisiblePose => _actor is { IsActive: true } && isActiveAndEnabled && _actionController.HasVisiblePose;
 
+        internal bool TryGetGroundPose(out string model, out string action, out Rendering.Renderer.Mv3ModelRenderer pose)
+        {
+            model = _actor?.Name;
+            action = _actionController?.GetCurrentAction();
+            pose = (_actionController as VertexAnimationActorActionController)?.SampledModel;
+            return model != null && !string.IsNullOrEmpty(action) && pose is { IsInitialized: true } &&
+                HasVisiblePose && !_spaceMovement && _slideSpeed == null && _actor.Info.Type != ActorType.CombatNpc &&
+                !IsNearOrOnTopOfPlatform();
+        }
+
+        // The leading foot can already be one or two cells up a slope.
+        // Project onto the current navigation layer, never onto another deck.
+        internal bool TryProjectFoot(ref Vector3 position)
+        {
+            if ((uint)_currentLayerIndex >= _tilemap.GetLayerCount() ||
+                !_tilemap.TryGetTile(position, _currentLayerIndex, out var tile) || !tile.HasGround())
+            {
+                return false;
+            }
+            float height = tile.GameBoxYPosition.ToUnityYPosition();
+            if (Mathf.Abs(height - position.y) > _movementMaxYDifferential)
+            {
+                return false;
+            }
+            position.y = height;
+            return true;
+        }
+
         internal bool IsOnSpawnLayer => _currentLayerIndex == _spawnLayer;
 
         internal void RestoreMonsterReturnPortal(int? portal)

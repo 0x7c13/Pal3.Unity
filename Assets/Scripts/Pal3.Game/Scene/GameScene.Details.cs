@@ -15,6 +15,7 @@ namespace Pal3.Game.Scene
     public sealed partial class GameScene
     {
         private ScenePackStore _packs;
+        private SnowSurface _snowSurface;
         private bool _detailsSuspended;
         private bool _showDetails;
         private List<string> _appliedRevisions;
@@ -39,16 +40,24 @@ namespace Pal3.Game.Scene
 
         private void AttachScenePacks()
         {
-            if (_usesToonRendering && ScnFile != null && ScenePackStore.Current.HasCapabilities)
+            if (_usesToonRendering && ScnFile != null)
             {
                 _packs = ScenePackStore.Current;
                 _packs.Changed += PackChanged;
-                ShowDetails(_lightingSettings.ToonSceneDetails);
+                if (!_isIndoors)
+                {
+                    var info = ScnFile.SceneInfo;
+                    _snowSurface = SnowCatalog.Find(info.CityName, info.SceneName);
+                }
+                ShowDetails(_lightingSettings.ToonSceneDetails || ActiveSnow != null);
             }
         }
 
+        private SnowSurface ActiveSnow => _lightingSettings.ToonSnow ? _snowSurface : null;
+
         private void DetachScenePacks()
         {
+            _snowSurface = null;
 #if UNITY_EDITOR
             IsDetailPreview = false;
 #endif
@@ -82,7 +91,7 @@ namespace Pal3.Game.Scene
 
         private void PackChanged()
         {
-            if (!_lightingSettings.ToonSceneDetails)
+            if (!_lightingSettings.ToonSceneDetails && ActiveSnow == null)
             {
 #if UNITY_EDITOR
                 IsDetailPreview = false;
@@ -115,6 +124,10 @@ namespace Pal3.Game.Scene
 #endif
             if (DetailLayer != null)
             {
+                if (!visible)
+                {
+                    DetailLayer.Snow?.Clear();
+                }
                 _showDetails = visible;
                 bool active = visible && !_detailsSuspended;
                 if (DetailLayer.gameObject.activeSelf != active)
@@ -128,13 +141,34 @@ namespace Pal3.Game.Scene
             {
                 return;
             }
+            RefreshDetailsForSettings();
+        }
+
+        // A settings notification cannot roll back an already saved preference.
+        // PackChanged still propagates failures to the pack store's transaction.
+        private void RefreshDetailsForSettings()
+        {
             try
             {
-                RebuildDetails();
+                PackChanged();
             }
             catch (Exception error)
             {
                 Debug.LogWarning($"场景增强包加载失败 {error.Message}");
+                if (ActiveSnow != null && _lightingSettings.ToonSceneDetails)
+                {
+                    try
+                    {
+                        // Keep existing footprints if the previous layer already contained only snow.
+                        RebuildDetails(includePacks: false);
+                        return;
+                    }
+                    catch (Exception snowError)
+                    {
+                        Debug.LogWarning($"雪地加载失败 {snowError.Message}");
+                    }
+                }
+                ClearDetails();
             }
         }
 
@@ -154,7 +188,7 @@ namespace Pal3.Game.Scene
             ClearDetails();
             if (_packs != null)
             {
-                ShowDetails(_lightingSettings.ToonSceneDetails);
+                ShowDetails(_lightingSettings.ToonSceneDetails || ActiveSnow != null);
             }
         }
 
@@ -170,17 +204,22 @@ namespace Pal3.Game.Scene
 
 #endif
 
-        private ScenePackPlan RebuildDetails(ScenePack preview = null)
+        private ScenePackPlan RebuildDetails(ScenePack preview = null, bool includePacks = true)
         {
-            var plan = new ScenePackPlan(ScnFile.SceneInfo, Tilemap.GetLayerCount(), _packs.Active(preview));
-            if (plan.HasEffects)
+            // Native snow shares material copies with enhancements. Only include
+            // pack winners when enabled, even if snow keeps the layer alive.
+            var packs = preview != null || includePacks && _lightingSettings.ToonSceneDetails && _packs.HasCapabilities
+                ? _packs.Active(preview) : Enumerable.Empty<ScenePack>();
+            var plan = new ScenePackPlan(ScnFile.SceneInfo, Tilemap.GetLayerCount(), packs);
+            var snow = ActiveSnow;
+            if (plan.HasEffects || snow != null)
             {
                 if (preview == null && _appliedRevisions != null && DetailLayer != null &&
-                    _appliedRevisions.SequenceEqual(plan.MatchedRevisions))
+                    (DetailLayer.Snow != null) == (snow != null) && _appliedRevisions.SequenceEqual(plan.MatchedRevisions))
                 {
                     return plan;
                 }
-                BuildDetails(plan);
+                BuildDetails(plan, snow);
                 _showDetails = true;
                 _appliedRevisions = preview == null ? plan.MatchedRevisions : null;
                 NotifyWaterSceneGeometryChanged();
@@ -203,6 +242,6 @@ namespace Pal3.Game.Scene
             }
         }
 
-        partial void BuildDetails(ScenePackPlan plan);
+        partial void BuildDetails(ScenePackPlan plan, SnowSurface snow);
     }
 }

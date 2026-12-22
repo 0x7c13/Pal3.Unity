@@ -12,6 +12,7 @@ namespace Pal3.Game.Scene.Details
     using System.IO.Compression;
     using System.Linq;
     using Constants;
+    using Rendering.ScreenEffects;
     using UnityEditor;
     using UnityEditor.Build;
     using UnityEditor.Build.Reporting;
@@ -22,10 +23,13 @@ namespace Pal3.Game.Scene.Details
     {
         private const string Game = GameConstants.AppName;
         private const string Embedded = "Assets/Resources/Pal3Packs";
+        internal const string SnowResources = "Assets/GeneratedSnow/Resources/";
+        public const string SnowSource = "Assets/SnowData/" + Game;
 
         private static readonly string[] Shaders =
         {
-            "ArtOpaque", "Foliage", "Grove", "Reconstruct", "StoneContact", "Surface", "Woodland", "WildlifeWater", "WildlifeWings"
+            "ArtOpaque", "Foliage", "Grove", "Reconstruct", SceneDetailTextures.SurfaceShader,
+            "StoneContact", "Surface", "WildlifeWater", "WildlifeWings"
         };
 
         private static string Receipt => Path.Combine("build", "Pal3Packs", Game + ".json");
@@ -48,6 +52,96 @@ namespace Pal3.Game.Scene.Details
                 throw new BuildFailedException($"内置插件作品与产品名不一致 {Game} / {PlayerSettings.productName}");
             }
             Select(true);
+            ValidateSnowResources();
+        }
+
+        // Sources retain their GUIDs outside Resources. Only the active edition's
+        // generated copies belong in the player, including after a variant switch.
+        private static IEnumerable<string> SnowFiles => SnowCatalog.Scenes.Select(key => SnowCatalog.PagePath(key) + ".bytes")
+            .Append(SnowCatalog.Root + "Maps.json")
+            .Append(SnowCatalog.Root + "Contacts.json");
+
+        public static void RefreshSnow()
+        {
+            SelectSnow();
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            // A bake can replace data without triggering a script domain reload.
+            SnowCatalog.Invalidate();
+        }
+
+        private static bool SelectSnow()
+        {
+            var expected = SnowFiles.Select(file => SnowResources + file).ToHashSet(StringComparer.Ordinal);
+            Directory.CreateDirectory(SnowResources + SnowCatalog.Root);
+            bool changed = false;
+            foreach (string target in expected)
+            {
+                string source = Path.Combine(SnowSource, Path.GetFileName(target));
+                if (!File.Exists(source))
+                {
+                    throw new BuildFailedException("缺少雪地烘焙资源 " + source);
+                }
+                var cached = new FileInfo(target);
+                if (!cached.Exists || cached.Length != new FileInfo(source).Length || cached.Length == 0 ||
+                    ScenePack.FileDigest(source) != ScenePack.FileDigest(target))
+                {
+                    File.Copy(source, target, true);
+                    changed = true;
+                }
+            }
+            foreach (string path in Directory.EnumerateFiles(SnowResources, "*", SearchOption.AllDirectories))
+            {
+                if ((Path.GetExtension(path) is ".bytes" or ".json") && !expected.Contains(path.Replace('\\', '/')))
+                {
+                    File.Delete(path);
+                    File.Delete(path + ".meta");
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        // Snow is built in even when the player has disabled every scene pack.
+        internal static void ValidateSnowResources()
+        {
+            if (Resources.Load<Shader>(SnowRenderer.ShaderPath) == null)
+            {
+                throw new BuildFailedException("缺少粒子雪着色器 " + SnowRenderer.ShaderPath);
+            }
+            ValidateSnowContacts(SnowCatalog.LoadContacts());
+            SnowCatalog.Read("Snow/Powder", 256 * 256 * 2);
+            var maps = SnowCatalog.LoadMaps();
+            ValidateSnowScenes(maps.Keys);
+            foreach (var map in maps.Values)
+            {
+                var page = SnowCatalog.Read(map.File, map.Width * map.Height * 2);
+                if (!SnowCatalog.HasFootprintCoverage(page))
+                {
+                    throw new BuildFailedException("积雪地图没有可留下脚印的区域 " + map.File);
+                }
+            }
+        }
+
+        internal static void ValidateSnowContacts(Dictionary<string, Dictionary<string, SnowGait>> contacts)
+        {
+            foreach (var (id, action) in SnowCatalog.PlayerClips)
+            {
+                if (!contacts.TryGetValue(id.ToString(), out var actions) || !actions.ContainsKey(action))
+                {
+                    throw new BuildFailedException($"{Game} 缺少雪地步态 {id}/{action}");
+                }
+            }
+        }
+
+        internal static void ValidateSnowScenes(IEnumerable<string> keys)
+        {
+            var actual = new HashSet<string>(keys, StringComparer.Ordinal);
+            if (!actual.SetEquals(SnowCatalog.Scenes))
+            {
+                string missing = string.Join(", ", SnowCatalog.Scenes.Except(actual));
+                string extra = string.Join(", ", actual.Except(SnowCatalog.Scenes));
+                throw new BuildFailedException($"积雪地图与降雪场景不一致，缺少 [{missing}]，多出 [{extra}]");
+            }
         }
 
         public void OnPostprocessBuild(BuildReport report)
@@ -97,11 +191,26 @@ namespace Pal3.Game.Scene.Details
             {
                 throw new BuildFailedException("构建产物的内置插件与发行清单不一致 " + Game);
             }
+            // Unity merges all Resources roots. A stale copy under a previous
+            // root can ship alongside the generated edition or shadow its assets.
+            var snow = SnowFiles.Select(file => SnowResources + file)
+                .Append("Assets/Resources/Snow/Powder.bytes").ToHashSet(StringComparer.Ordinal);
+            foreach (string path in included)
+            {
+                if ((path.StartsWith(SnowResources, StringComparison.OrdinalIgnoreCase) ||
+                    path.Contains("/Resources/Snow/", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("Assets/SnowData/", StringComparison.OrdinalIgnoreCase)) && !snow.Contains(path))
+                {
+                    throw new BuildFailedException($"构建产物包含 {Game} 不需要的积雪资源 {path}");
+                }
+            }
             var resources = Shaders.Select(name => "Assets/Resources/SceneDetails/" + name + ".shader")
-                .Append("Assets/Resources/SceneDetails/Sprigs.png");
+                .Append("Assets/Resources/SceneDetails/Sprigs.png")
+                .Append("Assets/Resources/" + SnowRenderer.ShaderPath + ".shader")
+                .Concat(snow);
             foreach (string missing in resources.Except(included))
             {
-                throw new BuildFailedException("构建产物缺少插件渲染资源 " + missing);
+                throw new BuildFailedException("构建产物缺少场景渲染资源 " + missing);
             }
         }
 
@@ -122,9 +231,14 @@ namespace Pal3.Game.Scene.Details
                 ValidateLibrary(Library, bundle);
                 foreach (string shader in Shaders)
                 {
-                    if (Resources.Load<Shader>("SceneDetails/" + shader) == null)
+                    var asset = Resources.Load<Shader>("SceneDetails/" + shader);
+                    if (asset == null)
                     {
                         throw new BuildFailedException("缺少插件着色器 " + shader);
+                    }
+                    if (shader == SceneDetailTextures.SurfaceShader && asset.name != SceneDetailTextures.SurfaceShaderName)
+                    {
+                        throw new BuildFailedException($"地表着色器名称不匹配，期望 {SceneDetailTextures.SurfaceShaderName}，实际 {asset.name}");
                     }
                 }
                 if (Resources.Load<Texture2D>("SceneDetails/Sprigs") == null)
@@ -169,9 +283,14 @@ namespace Pal3.Game.Scene.Details
                 File.WriteAllBytes(manifest, index);
                 changed = true;
             }
-            if (changed)
+            bool snowChanged = SelectSnow();
+            if (changed || snowChanged)
             {
                 AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+            }
+            if (snowChanged)
+            {
+                SnowCatalog.Invalidate();
             }
             if (verify)
             {

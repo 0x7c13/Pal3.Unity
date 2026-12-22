@@ -3,7 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-Shader "Hidden/Pal3/Woodland"
+Shader "Hidden/Pal3/SceneSurfaceDetail"
 {
     Properties
     {
@@ -23,6 +23,12 @@ Shader "Hidden/Pal3/Woodland"
         _ContactStep ("Height step", Float) = 0.5
         _Margins ("Margins", 2D) = "black" {}
         _Contact ("Shelter", 2D) = "black" {}
+        [HideInInspector] _SnowField ("Snow", 2D) = "black" {}
+        [HideInInspector] _SnowOrigin ("Snow origin", Vector) = (0,0,0,0)
+        [HideInInspector] _Powder ("Powder", 2D) = "gray" {}
+        [HideInInspector] _SnowTracks ("Footprints", 2D) = "black" {}
+        [HideInInspector] _TrackRegion ("Footprint region", Vector) = (0,0,0,0)
+        [HideInInspector] _TrackWindow ("Track window", Vector) = (0,0,0,0)
         _MainTex ("Texture", 2D) = "white" {}
         [HideInInspector] _BattleSelection ("Battle selection luminance", Float) = -1
         _TintColor ("Tint Color", Color) = (1, 1, 1, 1)
@@ -46,7 +52,7 @@ Shader "Hidden/Pal3/Woodland"
             float4 _ContactGrid; \
             float _ContactStep; \
             float _Habitat; \
-            float _ArtKind; \
+            float _ArtKind; float4 _SnowOrigin; float4 _SnowField_TexelSize; float4 _TrackWindow; float4 _TrackRegion; \
             float4 _FieldOrigin; \
             float4 _FieldScale; \
             float4 _FieldStep; \
@@ -62,6 +68,7 @@ Shader "Hidden/Pal3/Woodland"
 
             HLSLPROGRAM
             #pragma target 3.5
+            #pragma multi_compile_local_fragment _ PAL3_SNOW
             #pragma vertex LandscapeVertex
             #pragma fragment Landscape
             #pragma multi_compile_local_fragment _ PAL3_SURFACE_ART
@@ -75,6 +82,9 @@ Shader "Hidden/Pal3/Woodland"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #define PAL3_DEFER_TOON_FOG
             #include "Assets/Rendering/Toon/Pal3ToonForward.hlsl"
+            #if defined(PAL3_SNOW)
+                #include "Snow.hlsl"
+            #endif
             #if defined(PAL3_SURFACE_ART)
                 #define PAL3_ART_KIND_IN_CBUFFER
                 #include "SurfaceArt.hlsl"
@@ -266,6 +276,9 @@ Shader "Hidden/Pal3/Woodland"
                 #if defined(PAL3_SURFACE_ART)
                     color.rgb = ArtGround(color.rgb, p, n, edgeData.yz);
                     color.rgb = ApplySurfaceArt(color.rgb, p, n, v.uv, surface.shadowAttenuation);
+                #endif
+                #if defined(PAL3_SNOW)
+                    ApplySnow(color.rgb, p, n, surface.shadowAttenuation);
                 #endif
                 color.rgb = lerp(MixFog(color.rgb, v.fogFactor), color.rgb, _Pal3FogReduction);
                 color.rgb = ApplyPal3PlaneFog(color.rgb, v.positionWS);

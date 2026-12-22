@@ -295,6 +295,7 @@ namespace Pal3.Game.Dev
                 {
                     SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
                     SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
+                    SettingsToggle("雪地足迹", "在雪景地面铺上薄雪，行走和奔跑时留下脚印", () => _gameSettings.ToonSnow, v => _gameSettings.ToonSnow = v);
                     SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
                 }
 

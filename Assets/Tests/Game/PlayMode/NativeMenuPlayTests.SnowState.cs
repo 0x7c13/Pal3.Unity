@@ -32,7 +32,7 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SnowStateKnownFalseAndTrueOverrideOppositeRoomFallbackThroughPublicSlots()
+        public IEnumerator SnowStateLegacyFlagsNeverOverrideMapWeatherThroughPublicSlots()
         {
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -44,7 +44,7 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             var effects = Get<PostProcessManager>();
             var store = (SaveSlotStore)Field(saves, "_slots");
-            foreach (bool enabled in new[] { false, true })
+            foreach (bool enabled in new[] { true, false })
             {
                 string city = enabled ? "q01" : "q02", room = enabled ? "n04" : "hs";
                 SceneStorageLoad(city, room); // real scene/NAV; controlled main-story and placement inherited from Boot
@@ -54,28 +54,19 @@ namespace Pal3.Game.Tests
                 Assert.That(saves.SaveGameStateToSlot(99), Is.True);
                 GameSaveSnapshot written = store.Read(99, LegacyCheckpointValidate).Snapshot;
                 Assert.That(written, Is.Not.Null);
-                Assert.That(written.SnowActive, Is.EqualTo(enabled));
+                Assert.That(written.SnowActive, Is.EqualTo(!enabled));
+                JObject payload = SnowStateReadEnvelope(store.GetSlotPath(99));
+                payload["SnowActive"] = enabled;
+                SnowStateWriteEnvelope(store.GetSlotPath(99), payload);
                 Assert.That(written.City, Is.EqualTo(city));
                 Assert.That(written.Scene, Is.EqualTo(room));
                 SceneStorageLoad("q01", "n04");
                 Pal3.Instance.Execute(new EffectShowSnowCommand(enabled ? 0 : 1));
                 yield return SnowStateLoad99();
                 Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo((city, room)));
-                AssertSnowState(enabled, "Known payload wins over the room's fallback after the real scene load.");
+                AssertSnowState(!enabled, "The room determines weather even when a legacy slot says the opposite.");
                 yield return null;
-                AssertSnowState(enabled, "A later normal world callback must not reapply the automatic room list.");
-                if (enabled)
-                {
-                    Pal3.Instance.Execute(new SceneEnableRainCommand(0));
-                    Pal3.Instance.Execute(new EffectSetScreenEffectCommand(-1));
-                    var camera = UnityEngine.Camera.main;
-                    Color32[] on = ScreenEffectsPlayTests.CaptureCamera(camera, "a-known-snow-restored");
-                    Pal3.Instance.Execute(new EffectShowSnowCommand(0));
-                    Color32[] off = ScreenEffectsPlayTests.CaptureCamera(camera, "a-known-snow-off-control");
-                    Assert.That(on.Where((pixel, i) => pixel.r > off[i].r + 10).Count(), Is.GreaterThan(100),
-                        "Actual existing A presentation, not a claim of the unavailable native snow texture/engine.");
-                    Pal3.Instance.Execute(new EffectShowSnowCommand(1));
-                }
+                AssertSnowState(!enabled, "Late callbacks preserve map weather.");
             }
             Assert.That(effects.IsSnowActive, Is.True);
             Pal3.Instance.Execute(new ResetGameStateCommand());
@@ -86,7 +77,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SnowStateMissingAndExplicitNullVersionTwoSlotsKeepRealRoomFallback()
+        public IEnumerator SnowStateMissingAndExplicitNullVersionTwoSlotsKeepMapWeather()
         {
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -116,7 +107,7 @@ namespace Pal3.Game.Tests
                     Assert.That(approved.Readable, Is.True, "A valid raw checksum plus missing/null optional snow must remain a loadable v2 slot.");
                     Assert.That(store.Read(99, LegacyCheckpointValidate).Snapshot.SnowActive, Is.Null);
                     Pal3.Instance.Execute(new EffectShowSnowCommand(snowRoom ? 0 : 1));
-                    AssertSnowState(!snowRoom, "The pre-load state cannot accidentally satisfy the expected fallback.");
+                    AssertSnowState(snowRoom, "Legacy script commands cannot change the room weather.");
                     yield return SnowStateLoad99();
                     Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo((city, room)));
                     AssertSnowState(snowRoom, "Unknown does not issue Snow0: leave the real scene's fallback intact.");
@@ -129,7 +120,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SnowStateRealAArchiveZeroAndControlledLocaleOneImportThenFailedLoadRestoresPreviousKnownState()
+        public IEnumerator SnowStateArchiveImportAndFailedLoadRetainMapWeather()
         {
             using var poses = new GhostEntryProcessIsolation();
             using var random = new Native17ProcessScope();
@@ -170,7 +161,7 @@ namespace Pal3.Game.Tests
                 Assert.That(published.Money, Is.EqualTo(decoded.Money));
                 Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(decoded.Money));
                 Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo((decoded.City, decoded.Scene)));
-                AssertSnowState(enabled, "The full original locale field reaches the actual presentation owner.");
+                AssertSnowState(false, "The imported town stays clear regardless of the archive snow byte.");
             }
             Assert.That(File.ReadAllBytes(originalPath), Is.EqualTo(original));
 
@@ -193,9 +184,9 @@ namespace Pal3.Game.Tests
             Assert.That(fault.Armed, Is.False);
             Assert.That(logs.ExpectedFaults, Is.EqualTo(1));
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo(("q01", "n04")));
-            AssertSnowState(true, "Failure must recover previous known true, not the rejected candidate's false or q01 fallback.");
+            AssertSnowState(false, "Failure must recover the previous room weather.");
             yield return null;
-            AssertSnowState(true, "No late rejected restore may overwrite the recovered owner.");
+            AssertSnowState(false, "No late rejected restore may overwrite the recovered owner.");
             AssertQaAudioMuted();
         }
 

@@ -1962,13 +1962,8 @@ namespace Pal3.Game.State
             _cameraManager.RestoreCheckpointView(scene.GetActorGameEntity(snapshot.Player).Transform.Position,
                 rotation, snapshot.Camera.TransformOption, snapshot.Camera.Distance, snapshot.Camera.FieldOfView);
 #if PAL3
-            _postProcessManager.Execute(new EffectShowSnowCommand(snapshot.SnowActive ? 1 : 0));
             _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
 #elif PAL3A
-            // A native archives restore this byte after SceneLoad. Missing
-            // remake v2 metadata keeps the scene's existing fallback result.
-            if (snapshot.SnowActive is { } snowActive)
-                _postProcessManager.Execute(new EffectShowSnowCommand(snowActive ? 1 : 0));
             if (snapshot.WaterMagicActive is { } waterMagic)
                 _sceneManager.Execute(new EffectShowWaterMagicCommand(waterMagic ? 1 : 0));
             scene.RestoreFog(snapshot.Fog);

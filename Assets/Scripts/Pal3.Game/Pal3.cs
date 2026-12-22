@@ -351,13 +351,8 @@ namespace Pal3.Game
                    worldMapBackground)
             );
 
-#if PAL3
-            Func<Texture2D> snowTextureSource = () => _gameResourceProvider.EffectResources.Texture("effect\\snow.tga");
-#elif PAL3A
-            Func<Texture2D> snowTextureSource = null;
-#endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, snowTextureSource)
+                new PostProcessManager(postProcessProfile, mainCamera)
             );
 
             // Bind after post-processing has installed the camera's distortion component.
@@ -914,7 +909,9 @@ namespace Pal3.Game
                 // Sample after movement and camera updates, once per game frame.
                 if (_sceneManager.GetCurrentScene() is { DetailLayer: { isActiveAndEnabled: true } details } scene)
                 {
-                    details.UpdatePlantTrails(scene, mainCamera, _playerActorManager.GetPlayerActorId(), deltaTime);
+                    int leader = _playerActorManager.GetPlayerActorId();
+                    details.UpdatePlantTrails(scene, mainCamera, leader, deltaTime);
+                    details.Snow?.Advance(scene, leader, deltaTime);
                 }
                 _minimapManager.LateUpdate(deltaTime);
             }

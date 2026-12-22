@@ -678,7 +678,12 @@ namespace Pal3.Game.Scene
 
         private void OnLightingSettingsChanged(string propertyName)
         {
-            if (propertyName == nameof(GameSettings.ToonSceneDetails))
+            if (_snowSurface != null && _packs != null &&
+                propertyName is nameof(GameSettings.ToonSnow) or nameof(GameSettings.ToonSceneDetails))
+            {
+                RefreshDetailsForSettings();
+            }
+            else if (propertyName == nameof(GameSettings.ToonSceneDetails))
             {
                 ShowDetails(_lightingSettings.ToonSceneDetails);
             }

@@ -14,7 +14,7 @@ namespace Pal3.Game.Scene.Details
 
     internal sealed partial class SceneDetailTextures
     {
-        private readonly List<(MeshRenderer renderer, Material original, Material detailed)> _woodland = new();
+        private readonly List<(MeshRenderer renderer, Material original, Material detailed)> _surfaceBindings = new();
         private int _reliefCount;
 
         // Borrow mip zero from the scene-owned texture until Apply. Each field
@@ -40,7 +40,7 @@ namespace Pal3.Game.Scene.Details
 
             internal Texture2D Upload()
             {
-                // Woodland multiplies height gates (GA) by weights (RB).
+                // SceneSurfaceDetail multiplies height gates (GA) by weights (RB).
                 // Unity's shared black texture has zero weights on both channels.
                 if (_texture == null)
                 {
