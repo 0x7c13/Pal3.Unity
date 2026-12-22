@@ -440,6 +440,7 @@ namespace Pal3.Game.Camera
             Vector3 followOffset = GetEffectiveFollowOffset();
             Vector3 targetPosition = targetLookAtPoint + followOffset;
 #if PAL3A
+            EndScriptReturnPan();
             if (_legacyPositionLocked)
             {
                 targetPosition = _legacyConstraintPosition;
@@ -1185,6 +1186,9 @@ namespace Pal3.Game.Camera
                 !_lookAtGameEntity.IsNullOrDisposed() || (_fixedLookAtPoint.HasValue && _mechanismFocus == null))
                 return null;
 
+#if PAL3A
+            EndScriptReturnPan();
+#endif
             _checkpointFocusPending = false;
             _fixedLookAtPoint = point;
             _cameraMoveVelocity = Vector3.zero;
@@ -1210,13 +1214,16 @@ namespace Pal3.Game.Camera
         private void CancelScriptCameraMotion(bool preserveMechanismFocus = false)
         {
             if (!preserveMechanismFocus)
+            {
                 _mechanismFocus?.Dispose();
-            _checkpointFocusPending = false;
 #if PAL3A
-            // An explicit camera command takes ownership of its normal path.
-            // Native55 target binding itself never calls this cancellation.
-            _nativeThreePhaseSpring = false;
+                // M06 shakes the view during a point lock. Resume the same
+                // spring after the shake instead of snapping to its target.
+                _returningFromScriptPoint = false;
+                _nativeThreePhaseSpring = false;
 #endif
+            }
+            _checkpointFocusPending = false;
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
             _scriptCameraAnimationCts = new CancellationTokenSource();
@@ -1656,6 +1663,12 @@ namespace Pal3.Game.Camera
             if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
+#if PAL3A
+                // M10 ends the pedal script on 189. Restoring control here must
+                // leave the return pan in progress, even on the very first frame.
+                if (_returningFromScriptPoint && command.PreviousState == GameState.Cutscene)
+                    return;
+#endif
                 if (command.PreviousState != GameState.Gameplay)
                 {
                     SynchronizeAfterGameplayResume();
@@ -1785,17 +1798,36 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.Execute(input);
         }
 
+        // 188/189 bind RoleCamera targets (0x4194A5/0x419474) just like
+        // the three-phase bridges. Neither command waits for arrival.
+        private void PrepareScriptPan()
+        {
+            // Consume pending scene resets before cancellation can release a
+            // mechanism and request a reset of its own.
+            if (_shouldResetVelocity)
+                SynchronizeAfterGameplayResume();
+            CancelScriptCameraMotion();
+
+            // Scripted shots can move while follow is suspended. A locked view
+            // already tracks its displayed focus independently of its position.
+            if (!_cameraFollowPlayer && !_legacyPositionLocked)
+                _actualLookAtPoint = _cameraTransform.Position - GetEffectiveFollowOffset();
+            _shouldResetVelocity = false;
+        }
+
         public void Execute(CameraMoveToLookAtPointCommand command)
         {
-            FocusOnPoint(new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
+            PrepareScriptPan();
+            BindNativeThreePhasePoint(new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
                 command.GameBoxZPosition).ToUnityPosition());
             SetLookAtInputState(command, command.EnableInput);
         }
 
         public void Execute(CameraMoveToDefaultLookAtPointCommand command)
         {
-            CancelScriptCameraMotion();
-            FocusOnPlayer();
+            PrepareScriptPan();
+            BindNativeThreePhasePlayer();
+            _returningFromScriptPoint = true;
             SetLookAtInputState(command, command.EnableInput);
         }
 #endif
