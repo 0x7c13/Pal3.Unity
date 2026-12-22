@@ -341,8 +341,8 @@ namespace Pal3.Game.Actor.Controllers
                 RestoreSkillCompanion();
 #endif
             _animationLoopPointWaiter?.CancelWait();
-            if (completed && AutoStand && _mv3ModelRenderer.IsInitialized)
-                ReturnToLoopingIdle();
+            if (completed && _mv3ModelRenderer.IsInitialized)
+                FinishAction();
         }
 
         internal override void DisposeCurrentAction()
@@ -356,12 +356,6 @@ namespace Pal3.Game.Actor.Controllers
                 _mv3ModelRenderer.Dispose();
             }
             base.DisposeCurrentAction();
-        }
-
-        internal override void DeActivate()
-        {
-            DisposeCurrentAction();
-            base.DeActivate();
         }
 
         public void Execute(ActorAutoStandCommand command)

@@ -117,7 +117,7 @@ namespace Pal3.Game.Actor.Controllers
                 ReleaseScenePose();
         }
 
-        private void ReleaseScenePose()
+        internal void ReleaseScenePose()
         {
             // RoleEndAction (Q01/N07A) and RoleStop (Q02/XN01) can both
             // release a pose before the actor has a renderer.
@@ -173,9 +173,11 @@ namespace Pal3.Game.Actor.Controllers
             }
             #endif
 
+            if (!_actor.IsActive && _actionController.TryRestorePendingPose())
+                return;
+
             if (_actor.Info.Type == ActorType.MainActor)
             {
-                _actionController.RestorePendingPose();
                 if (string.IsNullOrEmpty(_actionController.GetCurrentAction()))
                 {
                     _actionController.PerformAction(_actor.GetIdleAction());
@@ -239,7 +241,8 @@ namespace Pal3.Game.Actor.Controllers
                 ServiceLocator.GetExisting<PlayerGamePlayManager>()?.ForgetFieldMonster(_actor.Id);
                 _movementController.FieldVelocity = Vector3.zero;
             }
-            _actionController.DeActivate();
+            _actionController.DeActivate(preserveScriptLoop: _actor.Info.Type == ActorType.StoryNpc &&
+                _currentBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold);
         }
 
         protected override void OnCollisionEnterGameEntity(IGameEntity otherGameEntity)

@@ -90,6 +90,85 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryNpcKeepsRunningScriptLoopAcrossVisibilityChangesUntilStopped()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q12", "q12");
+            const int id = 12;
+            const string pose = "04";
+#elif PAL3A
+            // M19/2003 and 2005 alternate the beast and Xing Xuan twice during dialogue.
+            var scene = SceneStorageLoad("m19", "4");
+            const int id = 26;
+            const string pose = "j01";
+#endif
+            var actor = scene.GetActor(id);
+            var action = scene.GetActorGameEntity(id).GetComponent<ActorActionController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, pose, -1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(pose));
+            for (int i = 0; i < 2; i++)
+            {
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+                Assert.That(action.GetCurrentAction(), Is.Empty);
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+                yield return null;
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(pose));
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+            }
+
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+            Pal3.Instance.Execute(new ActorStopActionCommand(id));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(actor.GetIdleAction()).IgnoreCase);
+
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, pose, -1));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(id));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(actor.GetIdleAction()).IgnoreCase);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryNpcFinishesFiniteScriptActionAfterLeavingScenePose()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q17", "q17");
+            const string gesture = "c04";
+#elif PAL3A
+            // Q04/2016, Wang Pengxu apologizes after the night conversation.
+            var scene = SceneStorageLoad("q04", "nn03y");
+            const string gesture = "c09";
+#endif
+            const int id = 13;
+            var npc = scene.GetActorGameEntity(id);
+            var controller = npc.GetComponent<ActorController>();
+            var action = npc.GetComponent<ActorActionController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+            using var capture = new WaiterCapture();
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, gesture, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(gesture));
+            var waiter = capture.LastWaiter;
+            Assert.That(waiter, Is.Not.Null);
+            yield return Wait(() => !waiter.ShouldWait(), "NPC finishes scripted gesture");
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+
+            Pal3.Instance.Execute(new ActorAutoStandCommand(id, 0));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, gesture, 1));
+            var frozen = capture.LastWaiter;
+            Assert.That(frozen, Is.Not.SameAs(waiter));
+            yield return Wait(() => !frozen.ShouldWait(), "explicitly held final frame");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(gesture));
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(id));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator StandReleasesScenePoseAcrossNpcReactivation()
         {
             yield return BootAndEnter();

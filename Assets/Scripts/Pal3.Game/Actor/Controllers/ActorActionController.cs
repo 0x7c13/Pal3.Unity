@@ -504,9 +504,15 @@ namespace Pal3.Game.Actor.Controllers
             CurrentActionLoopCount = 0;
         }
 
-        internal virtual void DeActivate()
+        internal void DeActivate(bool preserveScriptLoop = false)
         {
-            _pendingPose = null;
+            // M19 alternates two actors without ending their scripted loops.
+            // Keep only the action name, never the renderer or a script waiter.
+            if (!preserveScriptLoop)
+                ClearPendingPose();
+            else if (_isScriptOwnedAction && CurrentActionLoopCount == -1)
+                _pendingPose = (_currentAction, -1);
+
             DisposeCurrentAction();
             ClearEmoji();
             _fadeWaiter?.CancelWait();
@@ -797,13 +803,17 @@ namespace Pal3.Game.Actor.Controllers
 
         internal void ClearPendingPose() => _pendingPose = null;
 
-        internal void RestorePendingPose()
+        internal bool TryRestorePendingPose()
         {
             if (_pendingPose is not { } pose)
-                return;
-            _pendingPose = null;
-            if (_actor.HasAction(pose.Name))
-                PerformScriptAction(pose.Name, pose.Loops, null);
+                return false;
+
+            ClearPendingPose();
+            if (!_actor.HasAction(pose.Name))
+                return false;
+
+            PerformScriptAction(pose.Name, pose.Loops, null);
+            return !string.IsNullOrEmpty(_currentAction);
         }
 
         private void PerformScriptAction(string name, int loops, WaitUntilCanceled waiter)
@@ -838,6 +848,18 @@ namespace Pal3.Game.Actor.Controllers
                 EngineLogger.LogWarning($"Attack action {action} is not available for actor {_actor.Id} ({_actor.Name})");
         }
 #endif
+
+        protected void FinishAction()
+        {
+            // A finite script action replaces the scene pose. Playing a paused
+            // NPC animation during ordinary interaction does not.
+            if (_isScriptOwnedAction && CurrentActionLoopCount > 0 && !DefaultAutoStand &&
+                _actor is GameActor { Info: { InitBehaviour: ActorBehaviourType.Hold } })
+                GameEntity.GetComponent<ActorController>()?.ReleaseScenePose();
+
+            if (AutoStand)
+                ReturnToLoopingIdle();
+        }
 
         protected void ReturnToLoopingIdle()
         {

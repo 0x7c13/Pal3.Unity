@@ -144,8 +144,8 @@ namespace Pal3.Game.Actor.Controllers
         {
             _actionWaiter?.CancelWait();
             _actionWaiter = null;
-            if (AutoStand && !_skeletalModelRenderer.IsActionInHoldState)
-                PerformAction(_actor.GetIdleAction(), overwrite: true);
+            if (!_skeletalModelRenderer.IsActionInHoldState)
+                FinishAction();
         }
 
         protected override void ApplyModelOpacity(float opacity) => _skeletalModelRenderer?.SetOpacity(opacity);
@@ -194,12 +194,6 @@ namespace Pal3.Game.Actor.Controllers
                 _skeletalModelRenderer.Dispose();
             }
             base.DisposeCurrentAction();
-        }
-
-        internal override void DeActivate()
-        {
-            DisposeCurrentAction();
-            base.DeActivate();
         }
 
         protected override void ApplyModelTexture(string texturePath, ITexture2D texture, bool hasAlphaChannel) =>
