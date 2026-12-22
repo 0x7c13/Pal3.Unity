@@ -90,6 +90,29 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator StandReleasesScenePoseAcrossNpcReactivation()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q17", "n04");
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n07a");
+#endif
+            var npc = scene.GetActorGameEntity(11);
+            var controller = npc.GetComponent<ActorController>();
+            var action = npc.GetComponent<ActorActionController>();
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(controller.GetActor().GetInitAction()).IgnoreCase);
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(11));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 1));
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator HiddenMainActorDefersPosesWithoutWaitingOrRendering()
         {
             yield return BootAndEnter();

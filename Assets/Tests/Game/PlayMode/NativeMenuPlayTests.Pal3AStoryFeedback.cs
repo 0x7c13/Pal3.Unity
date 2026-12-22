@@ -34,6 +34,44 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SituZhongStandsForTheSummonsButKeepsHisPoseBeforeTheSwordLesson()
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            foreach (int progress in new[] { 20200, 20201 })
+            {
+                Get<IUserVariableStore<ushort, int>>().Set(32768, progress);
+                var scene = SceneStorageLoad("q02", "xn01");
+                var situ = scene.GetActorGameEntity(11);
+                var controller = situ.GetComponent<ActorController>();
+                var action = situ.GetComponent<ActorActionController>();
+                Assert.That(controller.IsActive, Is.False);
+                Assert.That(scripts.AddScript(6001), Is.True);
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Situ Zhong's room entry script finishes");
+
+                Assert.That(controller.IsActive, Is.True);
+                if (progress == 20200)
+                {
+                    Assert.That(action.GetCurrentAction(), Is.EqualTo("j04").IgnoreCase);
+                    Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+                    continue;
+                }
+
+                Assert.That(situ.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(14, 9)));
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(controller.GetActor().GetIdleAction()).IgnoreCase);
+                Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+                // Q02/2001 plays this gesture when he answers Nangong Huang.
+                var gesture = new Script.Waiter.WaitUntilCanceled();
+                action.PerformAction("j06", overwrite: true, loopCount: 1, waiter: gesture);
+                yield return Wait(() => !gesture.ShouldWait(), "Situ Zhong finishes his reply");
+                Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShaoyangTigerReturnsToLoopingIdleBetweenLines()
         {
             yield return BootAndEnter();

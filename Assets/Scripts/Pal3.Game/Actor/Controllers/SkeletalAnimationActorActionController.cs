@@ -34,7 +34,6 @@ namespace Pal3.Game.Actor.Controllers
         private IMaterialManager _materialManager;
         private ActorBase _actor;
         private Color _tintColor;
-        private bool _autoStand;
         private WaitUntilCanceled _actionWaiter;
 
         private SkeletalModelRenderer _skeletalModelRenderer;
@@ -75,7 +74,7 @@ namespace Pal3.Game.Actor.Controllers
             _resourceProvider = resourceProvider;
             _actor = actor;
             _tintColor = tintColor;
-            _autoStand = autoStand;
+            DefaultAutoStand = autoStand;
             _materialManager = resourceProvider.GetMaterialManager();
         }
 
@@ -145,7 +144,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             _actionWaiter?.CancelWait();
             _actionWaiter = null;
-            if (_autoStand && !_skeletalModelRenderer.IsActionInHoldState)
+            if (AutoStand && !_skeletalModelRenderer.IsActionInHoldState)
                 PerformAction(_actor.GetIdleAction(), overwrite: true);
         }
 
@@ -209,7 +208,7 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorAutoStandCommand command)
         {
             if (command.ActorId == _actor.Id)
-                _autoStand = command.AutoStand != 0;
+                AutoStand = command.AutoStand != 0;
         }
 
         public void Execute(ActorStopActionCommand command)

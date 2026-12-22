@@ -36,6 +36,7 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorSetNoTurnCommand>,
         #endif
         ICommandExecutor<ActorStopActionCommand>,
+        ICommandExecutor<ActorStopActionAndStandCommand>,
         ICommandExecutor<ActorSetScriptCommand>,
         ICommandExecutor<ActorSetYPositionCommand>,
         ICommandExecutor<ActorChangeScaleCommand>
@@ -104,13 +105,27 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorStopActionCommand command)
         {
-            // RoleEndAction can release a scene pose before the first activation
-            // (Q01/N07A, Yuan Jinchun). There may be no renderer yet.
             if (_actor.Id != command.ActorId)
                 return;
             _actionController.ClearPendingPose();
-            if (_currentBehaviour == ActorBehaviourType.Hold)
-                _currentBehaviour = ActorBehaviourType.None;
+            ReleaseScenePose();
+        }
+
+        public void Execute(ActorStopActionAndStandCommand command)
+        {
+            if (_actor.Id == command.ActorId)
+                ReleaseScenePose();
+        }
+
+        private void ReleaseScenePose()
+        {
+            // RoleEndAction (Q01/N07A) and RoleStop (Q02/XN01) can both
+            // release a pose before the actor has a renderer.
+            if (_currentBehaviour != ActorBehaviourType.Hold)
+                return;
+
+            _currentBehaviour = ActorBehaviourType.None;
+            _actionController.DefaultAutoStand = true;
         }
 
         public ActorBehaviourType GetCurrentBehaviour()

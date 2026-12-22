@@ -78,6 +78,21 @@ namespace Pal3.Game.Actor.Controllers
 
         public float CurrentActionTimeScale => _actionTimeScale;
 
+        // Releasing a scene pose changes the default, but an explicit
+        // ActorAutoStand command still controls subsequent gestures.
+        internal bool DefaultAutoStand
+        {
+            get; set;
+        }
+
+        private bool? _autoStandOverride;
+
+        protected bool AutoStand
+        {
+            get => _autoStandOverride ?? DefaultAutoStand;
+            set => _autoStandOverride = value;
+        }
+
 #if PAL3
         internal void SetOwnedActionTimeScale(WaitUntilCanceled owner, float scale)
         {
