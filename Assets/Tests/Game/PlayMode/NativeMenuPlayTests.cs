@@ -2377,6 +2377,134 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchSelectingGalleryRowsKeepsTheirScrolledPosition()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+            menu.ShowMenu();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                var touch = CreateTestDevice<Touchscreen>();
+                Call(menu, "ShowNativeGalleryMusic");
+                yield return null;
+                var tracks = View().Scrolls.Single(scroll => scroll.name == "MusicListScroll");
+                var rows = tracks.content.GetComponentsInChildren<Button>();
+                // A slow frame between press and movement would trigger long-press preview.
+                float previousCapture = Time.captureDeltaTime;
+                try
+                {
+                    Time.captureDeltaTime = 1f / 60f;
+                    yield return DragMenuRow(touch, MenuButtonCenter(rows[8]), MenuButtonCenter(rows[1]));
+                }
+                finally
+                {
+                    Time.captureDeltaTime = previousCapture;
+                }
+
+                tracks.StopMovement();
+                yield return null;
+                float position = tracks.content.anchoredPosition.y;
+                Assert.That(position, Is.GreaterThan(90f));
+                int track = Array.FindIndex(rows, (int)(position / 40f) + 3, row => row.interactable);
+                Assert.That(track, Is.GreaterThanOrEqualTo(0));
+                yield return Activate(rows[track], "touch");
+                tracks = View().Scrolls.Single(scroll => scroll.name == "MusicListScroll");
+                Assert.That(tracks.content.anchoredPosition.y, Is.EqualTo(position).Within(.5f));
+                Assert.That(tracks.content.GetComponentsInChildren<Button>()[track].name, Does.StartWith("▶"));
+
+                yield return SelectRow("MusicListScroll");
+                // Playback controls should not scroll back to a track outside the viewport.
+                var music = View().Scrolls.Single(list => list.name == "MusicListScroll");
+                music.content.anchoredPosition = Vector2.zero;
+                yield return null;
+                yield return Activate(ButtonFor("停止播放"), "touch");
+                music = View().Scrolls.Single(list => list.name == "MusicListScroll");
+                Assert.That(music.content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+
+                Call(menu, "ShowNativeGalleryArtwork", false);
+                yield return null;
+                ScrollRect ArtworkList() => View().Scrolls.Single(scroll => scroll.name == "ArtworkListScroll");
+
+                // Take over while the flick is still moving and the next row is already visible.
+                var moving = ArtworkList();
+                var pictures = moving.content.GetComponentsInChildren<Button>();
+                yield return DragMenuRow(touch, MenuButtonCenter(pictures[6]), MenuButtonCenter(pictures[3]));
+                Assert.That(moving.velocity.y, Is.Positive);
+                yield return PulseGamepadButton(pad, GamepadButton.DpadUp);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(pictures[5].gameObject));
+                Assert.That(moving.velocity.y, Is.Zero.Within(.5f));
+
+                yield return SelectRow("ArtworkListScroll");
+                // Returning from a preview should keep the selected row in the same place.
+                ArtworkList().content.anchoredPosition = Vector2.up * 240f;
+                yield return null;
+                float previewOffset = ArtworkList().content.anchoredPosition.y;
+                Assert.That(previewOffset, Is.EqualTo(240f).Within(.5f));
+                yield return Activate(ButtonFor("全屏预览"), "touch");
+                yield return Activate(ButtonFor("返回列表"), "touch");
+                Assert.That(ArtworkList().content.anchoredPosition.y, Is.EqualTo(previewOffset).Within(.5f));
+
+                // At the top of the list only eight pixels of row 11 are visible.
+                ArtworkList().content.anchoredPosition = Vector2.zero;
+                yield return null;
+                yield return Activate(ArtworkList().content.GetComponentsInChildren<Button>()[9], "touch");
+                View().ActorRequested(1);
+                yield return null;
+                var artwork = ArtworkList();
+                Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(10));
+                Assert.That(artwork.content.anchoredPosition.y + artwork.viewport.rect.height, Is.GreaterThanOrEqualTo(436f));
+                yield return Activate(ButtonFor("全屏预览"), "touch");
+                yield return Activate(ButtonFor("下一张"), "touch");
+                yield return Activate(ButtonFor("返回列表"), "touch");
+                artwork = ArtworkList();
+                Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(11));
+                Assert.That(artwork.content.anchoredPosition.y + artwork.viewport.rect.height, Is.GreaterThanOrEqualTo(476f));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+
+            IEnumerator SelectRow(string name)
+            {
+                yield return null;
+                var scroll = View().Scrolls.Single(list => list.name == name);
+                var rows = scroll.content.GetComponentsInChildren<Button>();
+                int index = Array.FindIndex(rows, 12, row => row.interactable);
+                Assert.That(index, Is.GreaterThanOrEqualTo(12));
+                // The row center is tappable even when the lower edge is clipped.
+                scroll.content.anchoredPosition = Vector2.up * (index * 40 - 380);
+                yield return null;
+                float offset = scroll.content.anchoredPosition.y;
+                yield return Activate(rows[index], "touch");
+                var rebuilt = View().Scrolls.Single(list => list.name == name);
+                Assert.That(rebuilt, Is.Not.SameAs(scroll));
+                Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(offset).Within(.5f), name);
+                if (name == "MusicListScroll")
+                    Assert.That(rebuilt.content.GetComponentsInChildren<Button>()[index].name, Does.StartWith("▶"));
+                else
+                {
+                    Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(index));
+
+                    // A second tap keeps this button selected without rebuilding the list.
+                    var current = rebuilt.content.GetComponentsInChildren<Button>()[index];
+                    yield return Activate(current, "touch");
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(current.gameObject));
+                    Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(offset).Within(.5f));
+                    // Select changes the input device without leaving the title gallery.
+                    yield return PulseGamepadButton(pad, GamepadButton.Select);
+                    Assert.That(View().ShouldSelectInitial(), Is.True);
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(current.gameObject));
+                    var row = (RectTransform)current.transform;
+                    Assert.That(rebuilt.content.anchoredPosition.y + rebuilt.viewport.rect.height,
+                        Is.GreaterThanOrEqualTo(-row.anchoredPosition.y + row.rect.height - .5f));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MusicDragDoesNotTintThePressedOrCrossedTrackAsSelected()
         {
             yield return BootAndEnter();

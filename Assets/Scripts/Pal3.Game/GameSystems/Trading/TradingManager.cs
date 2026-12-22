@@ -201,7 +201,6 @@ namespace Pal3.Game.GameSystems.Trading
                     Categories = !purchase ? SellCategories : splitStock ? WeaponShopCategories : null,
                     Offers = offers,
                     SelectedItemId = activeId,
-                    RevealSelection = revealSelection,
                     Quantity = activeQty,
 #if PAL3
                     Fitting = purchase && shop.SellsEquipment(activeId) ? fitting : null,
@@ -313,7 +312,7 @@ namespace Pal3.Game.GameSystems.Trading
                     }
                     : null,
                     Back = Home,
-                });
+                }, revealSelection: revealSelection);
             }
 
             int ComputeSingleMax(bool purchase, int price, int money, int capacity)

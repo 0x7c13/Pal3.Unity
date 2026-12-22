@@ -93,6 +93,11 @@ namespace Pal3.Game.Tests
             yield return null;
             ScrollRect List() => View().Scrolls.Single(s => s.name == "Craft list");
             Button Recipe() => List().content.GetComponentsInChildren<Button>()[^5];
+            // Leave the top ten pixels of the third recipe outside the viewport.
+            List().content.anchoredPosition = Vector2.up * 84f;
+            yield return null;
+            yield return Activate(List().content.GetComponentsInChildren<Button>()[2], "touch");
+            Assert.That(List().content.anchoredPosition.y, Is.EqualTo(84f).Within(.5f));
             List().verticalNormalizedPosition = 0f;
             yield return null;
             // Changing maker in PAL3A can resize the list to fit a different dialogue box.
@@ -111,6 +116,17 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("不行"), "touch");
             Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
 #endif
+            // Browsing other recipes should not be undone by the action panel.
+            List().verticalNormalizedPosition = 1f;
+            yield return null;
+#if PAL3
+            yield return Activate(ButtonFor("开始冶炼"), "touch");
+            Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(2));
+#elif PAL3A
+            yield return Activate(ButtonFor("赠予" + blueprint.Name), "touch");
+            yield return Activate(ButtonFor("不行"), "touch");
+#endif
+            Assert.That(List().content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
             menu.CloseServiceMenu();
         }
 

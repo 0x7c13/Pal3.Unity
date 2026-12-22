@@ -313,6 +313,8 @@ namespace Pal3.Game.UI.NativeMenus
             float margin = scrollRect is NativeMenuScrollRect { RowStep: > 0 } ? 0f : 4f;
             float scrollY = scrollRect.content.anchoredPosition.y;
 
+            // A flick can carry an already visible row out of view after navigation takes over.
+            scrollRect.StopMovement();
             if (itemRect.yMin - margin < scrollY)
             {
                 scrollY = itemRect.yMin - margin;
@@ -327,7 +329,6 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             scrollY = Mathf.Clamp(scrollY, 0f, maxScroll);
-            scrollRect.StopMovement();
             scrollRect.content.anchoredPosition = new Vector2(scrollRect.content.anchoredPosition.x, scrollY);
             scrollRect.verticalNormalizedPosition = 1f - scrollY / maxScroll;
         }
@@ -411,7 +412,7 @@ namespace Pal3.Game.UI.NativeMenus
             return best;
         }
 
-        private bool ShouldSelectInitial()
+        internal bool ShouldSelectInitial()
         {
             InputDevice device = _lastInputDevice ?? TryGetInputManager()?.GetLastActiveInputDevice();
             return device is not Pointer;

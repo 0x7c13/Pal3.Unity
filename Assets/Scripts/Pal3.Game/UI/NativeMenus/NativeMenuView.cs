@@ -420,8 +420,14 @@ namespace Pal3.Game.UI.NativeMenus
 
                 if (target != null && target.gameObject != _events.currentSelectedGameObject)
                     _events.SetSelectedGameObject(target.gameObject);
-                else if (target != null && target.TryGetComponent(out NativeMenuControl control) && control.FocusVisual != null)
-                    control.FocusVisual.SetActive(true);
+                else if (target != null && target.TryGetComponent(out NativeMenuControl control))
+                {
+                    if (control.FocusVisual != null)
+                        control.FocusVisual.SetActive(true);
+                    // Reusing the pointer selection skips OnSelect, which normally reveals the row.
+                    if (fromPointer && target is NativeMenuButton button && control.ScrollContainer != null)
+                        button.RevealForNavigation(control.ScrollContainer);
+                }
             }
             else if (command.Device is Pointer)
             {

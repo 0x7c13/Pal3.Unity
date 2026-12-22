@@ -78,7 +78,7 @@ namespace Pal3.Game.Dev
         private NativeInventorySortMode _nativeEquipSort = NativeInventorySortMode.Default;
 
         internal void ShowNativeEquipment(PlayerActorId actor, EquipmentSlot? slot = null, int fallbackRow = 0, int? selected = null,
-            bool inspectEquipped = false, float scrollY = 0f)
+            bool inspectEquipped = false, float? scrollY = null)
         {
             if (!CheckPartyMember(actor))
             {
@@ -513,8 +513,6 @@ namespace Pal3.Game.Dev
                 DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, candidates.Count);
             }
 
-            scroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(scrollY, 0f, contentHeight - scrollRect.height));
-
             DrawNativeBagSortButtons(sortY, _nativeEquipSort, equipment: true, mode =>
             {
                 _nativeEquipSort = mode;
@@ -529,7 +527,7 @@ namespace Pal3.Game.Dev
             });
             WireNativeActorCycle(team, actor, nextActor => ShowNativeEquipment(nextActor, activeSlot, 0, null));
 
-            NativeComplete(inspectEquipped ? equippedSlotButton : preferred ?? equipActionButton);
+            CompleteNativeList(scroll, inspectEquipped ? equippedSlotButton : preferred ?? equipActionButton, scrollY);
         }
 
         private Button DrawNativeEquippedSlots(NativeMenuView view, PlayerActorId actor, EquipmentSlot activeSlot,

@@ -85,6 +85,22 @@ namespace Pal3.Game.Dev
             return _nativeView;
         }
 
+        // These pages rebuild their rows when a selection changes. Read the offset
+        // before NativeBegin clears the old view, and only carry it across that rebuild.
+        private float? NativeListOffset(string name) =>
+            _nativeView?.Scrolls.FirstOrDefault(scroll => scroll.name == name)?.content.anchoredPosition.y;
+
+        private void CompleteNativeList(ScrollRect list, Button preferred, float? offset, bool revealSelection = false)
+        {
+            if (offset.HasValue)
+            {
+                float limit = Mathf.Max(0f, list.content.rect.height - list.viewport.rect.height);
+                list.content.anchoredPosition = new Vector2(0f, Mathf.Clamp(offset.Value, 0f, limit));
+            }
+
+            NativeComplete(preferred, revealInitial: !offset.HasValue || revealSelection);
+        }
+
         private void NativeComplete(Button preferred = null, bool revealInitial = true)
         {
             if (_nativePage == NativeMenuPage.Status)
@@ -106,7 +122,8 @@ namespace Pal3.Game.Dev
                 _nativeTimeMoneyHeader = header != null ? header.rectTransform : money.rectTransform;
             }
 
-            _nativeView.Complete(preferred, revealInitial: revealInitial);
+            // A pointer can leave a row clipped, but keyboard and gamepad focus must be readable.
+            _nativeView.Complete(preferred, revealInitial: revealInitial || _nativeView.ShouldSelectInitial());
         }
 
         internal bool TryGetTopRightHeaderScreenRect(out Rect screenRect)

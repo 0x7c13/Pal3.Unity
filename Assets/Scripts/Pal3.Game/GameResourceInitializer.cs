@@ -447,7 +447,7 @@ namespace Pal3.Game
             }
             EngineLogger.Log($"Game resources initialized");
 
-            loadingText.text = $"正在启动 {startingComponent.name}...";
+            loadingText.text = $"正在启动 {GameConstants.AppName}...";
             yield return null; // Wait for next frame to make sure the text is updated
             if (InitializationRetired)
             {

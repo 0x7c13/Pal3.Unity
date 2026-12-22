@@ -585,9 +585,6 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            float offset = scrollY ?? page * 8 * rowStride;
-            scroll.content.anchoredPosition = new Vector2(0f, Mathf.Clamp(offset, 0f, contentHeight - scrollRect.height));
-
             UpdateSkillDetail(activeSkillId, lockSelection: true);
 
             DrawNativePartySidebar(view, team, actor, nextActor =>
@@ -597,7 +594,7 @@ namespace Pal3.Game.Dev
             });
             WireNativeActorCycle(team, actor, nextActor => ShowNativeSkills(nextActor, 0, null));
 
-            NativeComplete(preferred ?? castButton);
+            CompleteNativeList(scroll, preferred ?? castButton, scrollY ?? page * 8 * rowStride, revealSelection: !scrollY.HasValue);
         }
 
         private void DrawNativeSkillTopVitals(NativeMenuView view, int actorId, int totalLearned, int shownCount)

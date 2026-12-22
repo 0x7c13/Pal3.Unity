@@ -1548,7 +1548,7 @@ namespace Pal3.Game.Scene
                     InitColor = uint.MaxValue,
                 };
                 _waterMagic = new ParticleNode(root, definition, Array.Empty<EffectTask>(), Vector3.zero,
-                    0f, _resourceProvider.EffectResources, 1, edits: null, continuous: true);
+                    0f, _resourceProvider.EffectResources, 1, edits: null, continuous: true, sceneEffect: true);
                 _resourceProvider.Effects.TrackSceneEffect(new GameEntity(root));
                 StartCoroutine(UpdateWaterMagic(root, _waterMagic,
                     ServiceLocator.Instance.Get<PlayerActorManager>()));

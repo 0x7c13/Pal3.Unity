@@ -34,7 +34,8 @@ namespace Pal3.Game.Tests
             Assert.IsFalse(Probe.Supports("merge"));
         }
 
-        private static byte[] ProbePackage(string id, int version = 1, string requires = null, JObject scope = null, string mode = null)
+        private static byte[] ProbePackage(string id, int version = 1, string requires = null, JObject scope = null, string mode = null,
+            string description = "仅用于验证插件管理页面", string title = null)
         {
             var entry = new JObject { ["target"] = Probe.Target, ["value"] = new JObject() };
             if (mode != null)
@@ -53,8 +54,8 @@ namespace Pal3.Game.Tests
             {
                 ["formatVersion"] = 1,
                 ["id"] = id,
-                ["title"] = "测试插件 " + id,
-                ["description"] = "仅用于验证插件管理页面",
+                ["title"] = title ?? "测试插件 " + id,
+                ["description"] = description,
                 ["games"] = new JArray("PAL3", "PAL3A"),
                 ["version"] = $"1.0.{version}",
                 ["entries"] = new JArray(entry)
@@ -575,10 +576,14 @@ namespace Pal3.Game.Tests
                 Assert.IsFalse(View().Selectables.Any(control => control.name == "插件管理"));
                 var store = new ScenePackStore(root, TestCatalog, ProbeBundle(root, ProbePackage("probe-0")));
                 ScenePackStore.Current = store;
-                for (int i = 1; i < 6; i++)
-                {
-                    store.Install(ProbePackage("probe-" + i));
-                }
+                const string wrapped = "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。";
+                string full = string.Concat(Enumerable.Repeat(wrapped, 5));
+                store.Install(ProbePackage("probe-1", description: wrapped));
+                string longTitle = new string('景', 80);
+                store.Install(ProbePackage("probe-2", description: full, title: longTitle));
+                store.Install(ProbePackage("probe-3", description: "短简介", title: longTitle));
+                store.Install(ProbePackage("probe-4", description: full, title: "短标题"));
+                store.Install(ProbePackage("probe-5"));
                 Call(menu, "ShowNativeSettings");
                 yield return Activate(ButtonFor("插件管理"), "pad");
                 AssertVisibleControlsFit(View(), "插件管理");
@@ -589,7 +594,24 @@ namespace Pal3.Game.Tests
                 Assert.AreEqual("内置", NativeLabel("Built-in probe-0"));
                 Assert.AreEqual(4, View().Selectables.Count(control => control.name == "卸载"));
                 Assert.AreEqual("全局开关：", NativeLabel("Scene pack switch"));
+                var summary = View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Single(label => label.name == "Description probe-1");
+                summary.ForceMeshUpdate();
+                Assert.AreEqual(2, summary.textInfo.lineCount);
+                Assert.IsFalse(summary.isTextTruncated);
                 yield return CaptureSettingsNativeFrame(size, "Plugins-Disabled");
+                yield return Activate(NamedRow("Details probe-2"), "touch");
+                var detail = View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Single(label => label.name == "Pack description");
+                detail.ForceMeshUpdate();
+                Assert.AreEqual($"{longTitle}\n\n{full}", detail.text);
+                Assert.IsFalse(detail.isTextTruncated);
+                yield return Activate(ButtonFor("关闭选项"), "pad");
+                Assert.AreEqual(NamedRow("Details probe-2").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
+                yield return Activate(NamedRow("Details probe-3"), "touch");
+                Assert.AreEqual($"{longTitle}\n\n短简介", NativeLabel("Pack description"));
+                yield return Activate(ButtonFor("关闭选项"), "pad");
+                yield return Activate(NamedRow("Details probe-4"), "touch");
+                Assert.AreEqual($"短标题\n\n{full}", NativeLabel("Pack description"));
+                yield return Activate(ButtonFor("关闭选项"), "pad");
                 yield return Activate(ButtonFor("全局开关：禁用插件"), "pad");
                 Assert.IsTrue(settings.ToonSceneDetails);
                 yield return CaptureSettingsNativeFrame(size, "Plugins-Enabled");

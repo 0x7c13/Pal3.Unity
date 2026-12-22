@@ -35,15 +35,18 @@ namespace Pal3.Game.Tests
             {
                 crafting.Restore(new SpecialGameplayState
                 {
-                    Compose = new Dictionary<int, Dictionary<int, int>>
-                    {
-                        [0] = new() { [6202] = 100 },
-                    }
+                    Compose = Enumerable.Range(0, 3).ToDictionary(actor => actor,
+                        _ => CraftingRules.MedicineIds.Take(6).ToDictionary(id => id, _ => 100))
                 });
                 inventory.RestoreInventory(money, new Dictionary<int, int> { [6201] = 6 });
                 menu.ShowMenu();
                 Call(menu, "ShowNativeSpecial", NativeMenuPage.Crafting);
                 yield return null;
+                ScrollRect Recipes() => View().Scrolls.Single(scroll => scroll.name == "Craft list");
+                Recipes().verticalNormalizedPosition = 0f;
+                yield return null;
+                float offset = Recipes().content.anchoredPosition.y;
+                Assert.That(offset, Is.GreaterThan(36f));
                 Button craft = ButtonFor("开始制药");
                 yield return Activate(craft, "mouse");
                 Assert.That(menu.IsNativeMedicinePresenting, Is.True);
@@ -88,6 +91,19 @@ namespace Pal3.Game.Tests
                 Assert.That(ButtonFor("开始制药").IsInteractable(), Is.True);
                 Assert.That(additive, Is.SameAs(UnityEngine.Resources.Load<UnityEngine.Material>(MainMenu.NativeUiAdditiveMaterialResourcePath)),
                     "Page cleanup must preserve the shared additive asset.");
+
+                Assert.That(Recipes().content.anchoredPosition.y, Is.EqualTo(offset).Within(.5f));
+
+                // A fresh visit after dismissing the entire menu must start at the first recipe.
+                yield return Activate(ButtonFor("开始制药"), "touch");
+                View().Content.GetComponent<NativeMedicineCraftingView>().Advance(5.01);
+                Assert.That(View().Title, Is.EqualTo("合成成功"));
+                Call(menu, "ToggleMainMenu");
+                Assert.That(menu.IsOpen, Is.False);
+                menu.ShowMenu();
+                Call(menu, "ShowNativeSpecial", NativeMenuPage.Crafting);
+                yield return null;
+                Assert.That(Recipes().content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
             }
             finally
             {

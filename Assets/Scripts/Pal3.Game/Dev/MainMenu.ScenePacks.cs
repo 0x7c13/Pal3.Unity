@@ -71,9 +71,22 @@ namespace Pal3.Game.Dev
                 }
                 float y = 178 + (i - start) * 60;
                 SettingsFill("Pack separator " + target.Id, new Rect(236, y, 512, 1), SettingsSeparator);
-                PackLabel("Pack " + target.Id, title, new Rect(236, y + 5, 202, 24), 16, SettingsTextColor);
-                PackLabel("Revision " + target.Id, version, new Rect(440, y + 5, 120, 24), 12, SettingsMuted);
-                PackLabel("Description " + target.Id, description, new Rect(236, y + 30, 324, 23), 13, SettingsMuted);
+                var heading = PackLabel("Pack " + target.Id, title, new Rect(236, y + 2, 202, 21), 16, SettingsTextColor);
+                PackLabel("Revision " + target.Id, version, new Rect(440, y + 3, 120, 20), 12, SettingsMuted);
+                var summary = SettingsText("Description " + target.Id, description, new Rect(236, y + 23, 324, 36), 13, SettingsMuted);
+                summary.richText = false;
+                if (heading.preferredWidth > heading.rectTransform.rect.width ||
+                    summary.preferredHeight > summary.rectTransform.rect.height)
+                {
+                    summary.rectTransform.sizeDelta = new Vector2(245, 36);
+                    summary.overflowMode = TextOverflowModes.Ellipsis;
+                    string detailFocus = "Details " + target.Id;
+                    SettingsButton("详情", new Rect(487, y + 22, 73, 35), () =>
+                    {
+                        _settingsFocus = detailFocus;
+                        ShowPackDescription(title, description);
+                    }).name = detailFocus;
+                }
                 string focus = "Toggle " + target.Id;
                 SettingsButton(enabled ? "停用" : "启用", new Rect(570, y + 11, 84, 38), () =>
                 {
@@ -136,13 +149,25 @@ namespace Pal3.Game.Dev
             return "同范围下靠后的插件优先。停用插件时，依赖它的插件也会暂停。";
         }
 
-        private void PackLabel(string name, string text, Rect bounds, int size, Color color)
+        private TextMeshProUGUI PackLabel(string name, string text, Rect bounds, int size, Color color)
         {
             var label = SettingsText(name, text, bounds, size, color);
             label.richText = false;
             label.enableAutoSizing = false;
             label.textWrappingMode = TextWrappingModes.NoWrap;
             label.overflowMode = TextOverflowModes.Ellipsis;
+            return label;
+        }
+
+        private void ShowPackDescription(string title, string description)
+        {
+            var close = BeginSettingsFrame(ShowNativeSettingsPage, sidebar: false, title: "插件详情");
+            var text = NativeDescription("Pack description", new Rect(58, 144, 684, 398), 18, out var scroll);
+            text.richText = false;
+            text.color = SettingsTextColor;
+            text.text = $"{title}\n\n{description}";
+            ResizeNativeDescription(text, scroll);
+            NativeComplete(close);
         }
 
         private void ChangePack(Action change)

@@ -218,6 +218,75 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchSelectingServiceRowsKeepsTheirScrolledPosition()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+#if PAL3
+            const string listName = "Antique scroll";
+            int[] antiques = Get<GameResourceProvider>().GetGameItemInfos().Values.Where(item => item.Type == ItemType.Antique)
+                .Select(item => (int)item.Id).Take(22).ToArray();
+            void Show(int id) => menu.NativeRenderPawnshopAntiques(antiques, id, Show, menu.HideMenu);
+#elif PAL3A
+            const string listName = "Task list";
+            var tasks = Enumerable.Range(0, 22).Select(i => new Core.DataReader.Txt.Task
+            {
+                Id = "test" + i,
+                Title = "任务" + i,
+                Type = "0",
+                Description = "任务详情"
+            }).ToArray();
+            void Show(int index) => menu.NativeRenderTasksView(tasks, index, Show, null, null, menu.HideMenu);
+#endif
+            try
+            {
+                Show(0);
+                yield return null;
+                var scroll = View().Scrolls.Single(list => list.name == listName);
+                scroll.content.anchoredPosition = Vector2.up * 305f;
+                yield return null;
+                yield return Activate(scroll.content.GetComponentsInChildren<Button>()[13], "touch");
+                var rebuilt = View().Scrolls.Single(list => list.name == listName);
+                Assert.That(rebuilt, Is.Not.SameAs(scroll));
+                Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(305f).Within(.5f));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CataloguePageTurnsKeepGamepadFocusOnAvailableArrows()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var battle = Get<GameSystems.Battle.BattleManager>().Progress;
+            var original = battle.Capture();
+            var progress = battle.Capture();
+            progress.RecordMonsters(Get<GameResourceProvider>().GetCombatActorInfos().Values
+                .Where(actor => actor.Type == CombatActorType.Monster).Take(3).Select(actor => (int)actor.Id));
+            battle.Restore(progress, recalculateAttributes: false);
+            try
+            {
+                menu.ShowMenu();
+                Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", 3, 0, (Action)menu.HideMenu);
+                yield return null;
+                foreach (var (arrow, focus) in new[] { ("下一页", "下一页"), ("下一页", "上一页"), ("上一页", "上一页"), ("上一页", "下一页") })
+                {
+                    yield return Activate(ButtonFor(arrow), "pad");
+                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(ButtonFor(focus).gameObject));
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+                battle.Restore(original, recalculateAttributes: false);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator StandaloneCatalogueExitUsesTheFullIconAndClosesOnTouch()
         {
             yield return BootAndEnter();

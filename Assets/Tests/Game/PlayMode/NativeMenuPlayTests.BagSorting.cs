@@ -49,6 +49,24 @@ namespace Pal3.Game.Tests
             Assert.That(List().verticalNormalizedPosition, Is.LessThan(.01f));
             Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject,
                 Is.EqualTo(NamedRow("EquipRow " + inventory.GetItemsInBagOrder().Last().Key).gameObject));
+
+            // The player can scroll away from the selected candidate before tapping the action.
+            List().verticalNormalizedPosition = 1f;
+            yield return null;
+            yield return Activate(ButtonFor("填补空装备栏"), "touch");
+            Assert.That(List().content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+
+            var selected = (RectTransform)NamedRow("EquipRow " + inventory.GetItemsInBagOrder().Last().Key).transform;
+            float top = -selected.anchoredPosition.y;
+            var fill = ButtonFor("填补空装备栏");
+            UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(fill.gameObject);
+            List().content.anchoredPosition = Vector2.up * (top - List().viewport.rect.height + 4f);
+            yield return null;
+            yield return Activate(fill, "pad");
+            selected = (RectTransform)NamedRow("EquipRow " + inventory.GetItemsInBagOrder().Last().Key).transform;
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(selected.gameObject));
+            Assert.That(List().content.anchoredPosition.y + List().viewport.rect.height,
+                Is.GreaterThanOrEqualTo(top + selected.rect.height - .5f));
             menu.HideMenu();
         }
 
@@ -102,6 +120,26 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("施放"), "touch");
             yield return Activate(ButtonFor("返回"), "touch");
             Assert.That(NamedRow("SkillRow 324").transform.position.y, Is.EqualTo(y).Within(1f));
+
+            View().Scrolls.Single(s => s.name == "SkillScroll").verticalNormalizedPosition = 1f;
+            yield return null;
+            yield return Activate(ButtonFor("施放"), "touch");
+            yield return Activate(ButtonFor("返回"), "touch");
+            Assert.That(View().Scrolls.Single(s => s.name == "SkillScroll").content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+
+            // Leave just the top of the spell visible and use a gamepad to return.
+            var skills = View().Scrolls.Single(s => s.name == "SkillScroll");
+            var spell = (RectTransform)NamedRow("SkillRow 324").transform;
+            float top = -spell.anchoredPosition.y;
+            skills.content.anchoredPosition = Vector2.up * (top - skills.viewport.rect.height + 4f);
+            yield return null;
+            yield return Activate(ButtonFor("施放"), "touch");
+            yield return Activate(ButtonFor("返回"), "pad");
+            skills = View().Scrolls.Single(s => s.name == "SkillScroll");
+            spell = (RectTransform)NamedRow("SkillRow 324").transform;
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(spell.gameObject));
+            Assert.That(skills.content.anchoredPosition.y + skills.viewport.rect.height,
+                Is.GreaterThanOrEqualTo(top + spell.rect.height - .5f));
             menu.HideMenu();
         }
 
@@ -126,6 +164,19 @@ namespace Pal3.Game.Tests
             yield return Activate(NamedRow("Sort 默认排序"), "mouse");
             ScrollRect Bag() => View().Scrolls.Single(s => s.name == "ItemScroll");
             Assert.That(Bag().verticalNormalizedPosition, Is.LessThan(.01f));
+
+            // Only the top edge of the medicine is visible when the gamepad takes over.
+            var row = (RectTransform)NamedRow("ItemRow " + medicine).transform;
+            float top = -row.anchoredPosition.y;
+            Bag().content.anchoredPosition = Vector2.up * (top - Bag().viewport.rect.height + 4f);
+            yield return null;
+            yield return Activate(ButtonFor("使用"), "touch");
+            yield return Activate(ButtonFor("返回"), "pad");
+            row = (RectTransform)NamedRow("ItemRow " + medicine).transform;
+            Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(row.gameObject));
+            Assert.That(Bag().content.anchoredPosition.y + Bag().viewport.rect.height,
+                Is.GreaterThanOrEqualTo(top + row.rect.height - .5f));
+
             yield return Activate(ButtonFor("使用"), "touch");
             yield return Activate(ButtonFor(progress.GetName(0)), "touch");
             Assert.That(inventory.GetQuantity(medicine), Is.Zero);

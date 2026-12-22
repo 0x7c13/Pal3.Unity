@@ -413,16 +413,22 @@ namespace Pal3.Game.GameSystems.Special
                 })
                 .ToArray();
 
-            _menu().NativeRenderCatalogueView(new MainMenu.NativeCatalogueViewModel
+            ShowEntry(entryIndex, 0);
+
+            void ShowEntry(int index, int direction)
             {
-                SelectedRaceIndex = raceIndex,
-                SelectedEntryIndex = entryIndex,
-                RaceCounts = raceCounts,
-                Entries = entries,
-                SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
-                SelectEntry = nextEntry => ShowCatalogueRace(raceIndex, nextEntry, back),
-                Back = back,
-            });
+                _menu().NativeRenderCatalogueView(new MainMenu.NativeCatalogueViewModel
+                {
+                    SelectedRaceIndex = raceIndex,
+                    SelectedEntryIndex = index,
+                    PageDirection = direction,
+                    RaceCounts = raceCounts,
+                    Entries = entries,
+                    SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
+                    SelectEntry = next => ShowEntry(next, next - index),
+                    Back = back,
+                });
+            }
         }
 
         private string FormatMonsterLoot(CombatActorInfo actor)

@@ -443,6 +443,21 @@ namespace Pal3.Game.Tests
                 yield return null;
                 const int removed = 18;
                 yield return Activate(TradeScrollRows()[removed], "mouse");
+
+                // A touch cancel keeps the offset. A gamepad cancel restores a readable focus row.
+                float top = -((RectTransform)TradeScrollRows()[removed].transform).anchoredPosition.y;
+                float edge = top - TradeScrollList().viewport.rect.height + 4f;
+                SetTradeScrollOffset(edge);
+                yield return null;
+                yield return Activate(ButtonFor("数量 1/1"), "touch");
+                yield return Activate(ButtonFor("取消"), "touch");
+                Assert.That(TradeScrollList().content.anchoredPosition.y, Is.EqualTo(edge).Within(.5f));
+                yield return Activate(ButtonFor("数量 1/1"), "touch");
+                yield return Activate(ButtonFor("取消"), "pad");
+                AssertVisibleTradeSelection(goods[removed].Name, controllerFocus: true);
+
+                SetTradeScrollOffset(420);
+                yield return null;
                 float before = TradeScrollList().content.anchoredPosition.y;
                 yield return Activate(ButtonFor("确认出售"), "mouse");
                 Assert.That(inventory.GetQuantity((int)goods[removed].Id), Is.Zero);
@@ -481,6 +496,14 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("排序：价格"), "touch");
                 Assert.That(TradeScrollRows().Last().name, Is.EqualTo(goods[0].Name));
                 AssertVisibleTradeSelection(goods[0].Name, controllerFocus: false);
+
+                // Sorting reveals the moved item only once, even if the dialog reuses the same offers.
+                SetTradeScrollOffset(0);
+                yield return null;
+                yield return Activate(ButtonFor("数量 1/1"), "touch");
+                yield return Activate(ButtonFor("取消"), "touch");
+                Assert.That(TradeScrollList().content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+
                 yield return Activate(ButtonFor("排序：功能"), "mouse");
                 AssertVisibleTradeSelection(goods[0].Name, controllerFocus: false);
 
