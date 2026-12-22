@@ -9,6 +9,7 @@ namespace Editor
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Xml.Linq;
     using Pal3.Game.Constants;
     using UnityEditor;
     using UnityEditor.Build;
@@ -85,6 +86,12 @@ namespace Editor
         {
             try
             {
+                string resources = AndroidAppIconPipeline.ResolveGeneratedGradleLauncherResDirectory(path);
+                string stringsPath = Path.Combine(resources, "values", "strings.xml");
+                var strings = XDocument.Load(stringsPath);
+                strings.Root.Elements("string").Single(entry => (string)entry.Attribute("name") == "app_name").Value = GameConstants.AppNameCNShort;
+                strings.Save(stringsPath);
+
                 int replaced = AndroidAppIconPipeline.ReplaceGradleFallbackAppIcons(path, GameConstants.AppName);
                 Debug.Log(
                     $"[{nameof(AndroidGradleFallbackIconPostProcessor)}] Replaced {replaced} Android raster fallback " +
@@ -1139,7 +1146,7 @@ namespace Editor
             }
         }
 
-        private static string ResolveGeneratedGradleLauncherResDirectory(string gradleCallbackPath)
+        internal static string ResolveGeneratedGradleLauncherResDirectory(string gradleCallbackPath)
         {
             if (string.IsNullOrWhiteSpace(gradleCallbackPath))
             {

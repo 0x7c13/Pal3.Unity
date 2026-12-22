@@ -16,6 +16,8 @@ namespace Pal3.Game.Tests
     using Dev;
     using Newtonsoft.Json.Linq;
     using Scene.Details;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using NUnit.Framework;
 
@@ -599,30 +601,47 @@ namespace Pal3.Game.Tests
                 Assert.AreEqual(2, summary.textInfo.lineCount);
                 Assert.IsFalse(summary.isTextTruncated);
                 yield return CaptureSettingsNativeFrame(size, "Plugins-Disabled");
-                yield return Activate(NamedRow("Details probe-2"), "touch");
+                string versionLabel = NativeLabel("Revision probe-2");
+                var pack = NamedRow("Pack probe-2");
+                yield return Activate(pack, "touch");
+                Assert.IsFalse(pack.interactable);
+                Assert.AreEqual("插件详情", NativeLabel("Dialog title"));
+                Assert.AreEqual(versionLabel, NativeLabel("Pack version"));
                 var detail = View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Single(label => label.name == "Pack description");
                 detail.ForceMeshUpdate();
                 Assert.AreEqual($"{longTitle}\n\n{full}", detail.text);
                 Assert.IsFalse(detail.isTextTruncated);
-                yield return Activate(ButtonFor("关闭选项"), "pad");
-                Assert.AreEqual(NamedRow("Details probe-2").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
-                yield return Activate(NamedRow("Details probe-3"), "touch");
+                var scroll = View().Scrolls.Single();
+                Assert.Greater(scroll.content.rect.height, scroll.viewport.rect.height);
+                yield return CaptureSettingsNativeFrame(size, "Plugin-Details");
+                var pad = Gamepad.current;
+                yield return PulseGamepadButton(pad, GamepadButton.DpadUp);
+                yield return PulseGamepadButton(pad, GamepadButton.DpadDown);
+                Assert.Greater(scroll.content.anchoredPosition.y, 0f);
+                yield return PulseGamepadButton(pad, GamepadButton.DpadLeft);
+                yield return Activate(ButtonFor("确定"), "pad");
+                Assert.AreEqual(NamedRow("Pack probe-2").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
+                yield return Activate(NamedRow("Pack probe-3"), "touch");
                 Assert.AreEqual($"{longTitle}\n\n短简介", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("关闭选项"), "pad");
-                yield return Activate(NamedRow("Details probe-4"), "touch");
+                yield return Activate(ButtonFor("确定"), "pad");
+                yield return Activate(NamedRow("Pack probe-4"), "touch");
                 Assert.AreEqual($"短标题\n\n{full}", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("关闭选项"), "pad");
-                yield return Activate(ButtonFor("全局开关：禁用插件"), "pad");
+                yield return Activate(ButtonFor("确定"), "pad");
+                yield return Activate(ButtonFor("全局开关：已禁用"), "pad");
                 Assert.IsTrue(settings.ToonSceneDetails);
                 yield return CaptureSettingsNativeFrame(size, "Plugins-Enabled");
                 yield return Activate(ButtonFor("下一页"), "mouse");
                 Assert.AreEqual(1, Rows());
+                yield return Activate(NamedRow("Pack probe-5"), "pad");
+                Assert.AreEqual("测试插件 probe-5\n\n仅用于验证插件管理页面", NativeLabel("Pack description"));
+                yield return Activate(ButtonFor("确定"), "pad");
+                Assert.AreEqual(NamedRow("Pack probe-5").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
                 yield return Activate(NamedRow("Toggle probe-5"), "pad");
                 Assert.IsFalse(store.Installed().Last().Enabled);
-                yield return Activate(ButtonFor("全局开关：启用插件"), "mouse");
+                yield return Activate(ButtonFor("全局开关：已启用"), "mouse");
                 Assert.IsFalse(settings.ToonSceneDetails);
                 Assert.That(NativeLabel("Pack hint"), Does.Contain("已全局禁用插件"));
-                yield return Activate(ButtonFor("全局开关：禁用插件"), "pad");
+                yield return Activate(ButtonFor("全局开关：已禁用"), "pad");
                 Assert.IsTrue(settings.ToonSceneDetails);
                 Assert.AreEqual(5, store.Installed().Count(row => row.Enabled));
                 Assert.IsFalse(store.Installed().Last().Enabled);
@@ -649,6 +668,32 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("安装"), "pad");
                 yield return new UnityEngine.WaitUntil(() => store.Installed().Count == 7);
                 Assert.AreEqual("import", store.Installed().Last().Target.Id);
+
+                // A full middle page puts the bottom row next to two active page buttons.
+                for (int i = 7; i <= 10; i++)
+                {
+                    store.Install(ProbePackage($"probe-{i}"));
+                }
+                Call(menu, "ShowNativeSettings");
+                yield return Activate(ButtonFor("下一页"), "pad");
+                var last = NamedRow("Pack probe-9");
+                var toggle = NamedRow("Toggle probe-9");
+                Assert.AreSame(toggle, last.navigation.selectOnRight);
+                Assert.AreSame(last, toggle.navigation.selectOnLeft);
+                Assert.AreSame(ButtonFor("上一页"), ButtonFor("导入插件").navigation.selectOnRight);
+                Assert.AreSame(ButtonFor("下一页"), ButtonFor("上一页").navigation.selectOnRight);
+                yield return Activate(ButtonFor("上一页"), "pad");
+
+                // An upgrade may remove a handler while the installed pack still has readable metadata.
+                ScenePackStore.Current = new ScenePackStore(root, ScenePack.Catalog);
+                Call(menu, "ShowNativeSettings");
+                yield return null;
+                Assert.AreEqual("当前版本不支持", NativeLabel("Revision probe-2"));
+                yield return Activate(NamedRow("Pack probe-2"), "touch");
+                Assert.AreEqual(versionLabel, NativeLabel("Pack version"));
+                Assert.AreEqual($"{longTitle}\n\n当前版本不支持\n{full}", NativeLabel("Pack description"));
+                yield return Activate(ButtonFor("确定"), "pad");
+
                 ScenePackStore.Current = empty;
                 Call(menu, "ShowNativeSettings");
                 Assert.AreEqual("画面", NativeLabel("Settings section"));

@@ -8,6 +8,7 @@
 namespace Build.Editor
 {
     using System.IO;
+    using Pal3.Game.Constants;
     using UnityEditor;
     using UnityEditor.Callbacks;
     using UnityEditor.iOS.Xcode;
@@ -31,6 +32,7 @@ namespace Build.Editor
             // Get root
             PlistElementDict rootDict = plist.root;
 
+            rootDict.SetString("CFBundleDisplayName", GameConstants.AppNameCNShort);
             rootDict.SetBoolean("UIFileSharingEnabled", true);
             rootDict.SetBoolean("LSSupportsOpeningDocumentsInPlace", true);
             // Modern Game Mode declaration, plus the original iOS 18 key for older systems.

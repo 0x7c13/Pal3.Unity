@@ -13,6 +13,7 @@ namespace Pal3.Game.Dev
     using Settings;
     using SimpleFileBrowser;
     using TMPro;
+    using UI.NativeMenus;
     using UnityEngine;
 
     public sealed partial class MainMenu
@@ -22,9 +23,10 @@ namespace Pal3.Game.Dev
         private void DrawScenePacks()
         {
             const int pageSize = 5;
+            SettingsText("Pack help", "点选名称查看详情", new Rect(332, 143, 180, 20), 13, SettingsMuted);
             SettingsText("Scene pack switch", "全局开关：", new Rect(524, 139, 92, 26), 15);
             SettingsCycleButton("全局开关", new Rect(616, 131, 132, 36),
-                () => _gameSettings.ToonSceneDetails ? "启用插件" : "禁用插件",
+                () => _gameSettings.ToonSceneDetails ? "已启用" : "已禁用",
                 () => _gameSettings.ToonSceneDetails = !_gameSettings.ToonSceneDetails, rebuild: true);
             var store = ScenePackStore.Current;
             List<(ScenePackTarget Target, bool Enabled)> targets;
@@ -52,6 +54,7 @@ namespace Pal3.Game.Dev
                 string title = target.Id;
                 string description = "未安装";
                 string version = "";
+                string warning = null;
                 bool installed = store.Exists(target);
                 bool supported = false;
                 if (installed)
@@ -62,7 +65,11 @@ namespace Pal3.Game.Dev
                         title = info.Title;
                         description = string.IsNullOrEmpty(info.Description) ? "暂无简介" : info.Description;
                         supported = info.Supported;
-                        version = supported ? (info.Universal ? "通用" : "本作") + " · " + info.Version : "当前版本不支持";
+                        version = (info.Universal ? "通用" : "本作") + " · " + info.Version;
+                        if (!supported)
+                        {
+                            warning = "当前版本不支持";
+                        }
                     }
                     catch (Exception)
                     {
@@ -71,28 +78,32 @@ namespace Pal3.Game.Dev
                 }
                 float y = 178 + (i - start) * 60;
                 SettingsFill("Pack separator " + target.Id, new Rect(236, y, 512, 1), SettingsSeparator);
-                var heading = PackLabel("Pack " + target.Id, title, new Rect(236, y + 2, 202, 21), 16, SettingsTextColor);
-                PackLabel("Revision " + target.Id, version, new Rect(440, y + 3, 120, 20), 12, SettingsMuted);
+                string packFocus = "Pack " + target.Id;
+                var row = NativeButton(string.Empty, new Rect(236, y + 1, 324, 58), NativeClick(() =>
+                {
+                    _settingsFocus = packFocus;
+                    ShowPackDescription(title, version, warning == null ? description : $"{warning}\n{description}");
+                }));
+                row.name = packFocus;
+                row.image.sprite = null;
+                row.image.color = SettingsSeparator;
+                var colors = row.colors;
+                colors.normalColor = Color.clear;
+                colors.disabledColor = Color.clear;
+                row.colors = colors;
+                PackLabel(packFocus, title, new Rect(236, y + 2, 202, 21), 16, SettingsTextColor);
+                PackLabel("Revision " + target.Id, warning ?? version, new Rect(440, y + 3, 120, 20), 12, SettingsMuted);
                 var summary = SettingsText("Description " + target.Id, description, new Rect(236, y + 23, 324, 36), 13, SettingsMuted);
                 summary.richText = false;
-                if (heading.preferredWidth > heading.rectTransform.rect.width ||
-                    summary.preferredHeight > summary.rectTransform.rect.height)
-                {
-                    summary.rectTransform.sizeDelta = new Vector2(245, 36);
-                    summary.overflowMode = TextOverflowModes.Ellipsis;
-                    string detailFocus = "Details " + target.Id;
-                    SettingsButton("详情", new Rect(487, y + 22, 73, 35), () =>
-                    {
-                        _settingsFocus = detailFocus;
-                        ShowPackDescription(title, description);
-                    }).name = detailFocus;
-                }
+                summary.overflowMode = TextOverflowModes.Ellipsis;
                 string focus = "Toggle " + target.Id;
-                SettingsButton(enabled ? "停用" : "启用", new Rect(570, y + 11, 84, 38), () =>
+                var toggle = SettingsButton(enabled ? "停用" : "启用", new Rect(570, y + 11, 84, 38), () =>
                 {
                     _settingsFocus = focus;
                     ChangePack(() => store.SetEnabled(target, !enabled));
-                }, enabled: editable && installed && (supported || enabled)).name = focus;
+                }, enabled: editable && installed && (supported || enabled));
+                toggle.name = focus;
+                _nativeView.LinkHorizontal(row, toggle);
                 if (store.IsBuiltIn(target))
                 {
                     SettingsText("Built-in " + target.Id, "内置", new Rect(664, y + 11, 84, 38), 14, SettingsMuted)
@@ -106,10 +117,10 @@ namespace Pal3.Game.Dev
                 }
             }
             SettingsText("Pack hint", ScenePackHint(_gameSettings, editable), new Rect(236, 478, 512, 25), 12, SettingsMuted);
-            SettingsButton("导入插件", new Rect(236, 511, 182, 42), PickScenePack);
+            var import = SettingsButton("导入插件", new Rect(236, 511, 182, 42), PickScenePack);
             if (pages > 1)
             {
-                SettingsButton("上一页", new Rect(461, 511, 102, 42), () =>
+                var previous = SettingsButton("上一页", new Rect(461, 511, 102, 42), () =>
                 {
                     _packPage--;
                     _settingsFocus = _packPage > 0 ? "上一页" : "下一页";
@@ -117,12 +128,14 @@ namespace Pal3.Game.Dev
                 }, enabled: _packPage > 0);
                 var page = SettingsText("Page", $"{_packPage + 1} / {pages}", new Rect(563, 511, 83, 42), 15);
                 page.alignment = TextAlignmentOptions.Midline;
-                SettingsButton("下一页", new Rect(646, 511, 102, 42), () =>
+                var next = SettingsButton("下一页", new Rect(646, 511, 102, 42), () =>
                 {
                     _packPage++;
                     _settingsFocus = _packPage + 1 < pages ? "下一页" : "上一页";
                     ShowNativeSettingsPage();
                 }, enabled: _packPage + 1 < pages);
+                _nativeView.LinkHorizontal(import, previous);
+                _nativeView.LinkHorizontal(previous.interactable ? previous : import, next);
             }
         }
 
@@ -149,25 +162,32 @@ namespace Pal3.Game.Dev
             return "同范围下靠后的插件优先。停用插件时，依赖它的插件也会暂停。";
         }
 
-        private TextMeshProUGUI PackLabel(string name, string text, Rect bounds, int size, Color color)
+        private void PackLabel(string name, string text, Rect bounds, int size, Color color)
         {
             var label = SettingsText(name, text, bounds, size, color);
             label.richText = false;
             label.enableAutoSizing = false;
             label.textWrappingMode = TextWrappingModes.NoWrap;
             label.overflowMode = TextOverflowModes.Ellipsis;
-            return label;
         }
 
-        private void ShowPackDescription(string title, string description)
+        private void ShowPackDescription(string title, string version, string description)
         {
-            var close = BeginSettingsFrame(ShowNativeSettingsPage, sidebar: false, title: "插件详情");
-            var text = NativeDescription("Pack description", new Rect(58, 144, 684, 398), 18, out var scroll);
+            _nativePage = NativeMenuPage.Dialog;
+            _pageBack = ShowNativeSettingsPage;
+            _nativeView.BeginOverlay("插件详情", _pageBack);
+            SettingsFill("Pack dialog background", new Rect(137, 133, 526, 334), NativeMenuSkin.PanelColor);
+            NativePanel(new Rect(135, 131, 530, 338));
+            SettingsText("Dialog title", "插件详情", new Rect(165, 151, 200, 32), 23);
+            SettingsText("Pack version", version, new Rect(365, 156, 270, 24), 15, SettingsMuted)
+                .alignment = TextAlignmentOptions.MidlineRight;
+            SettingsFill("Pack divider", new Rect(165, 191, 470, 1), SettingsLine);
+            var text = NativeDescription("Pack description", new Rect(159, 209, 482, 176), 18, out var scroll);
             text.richText = false;
             text.color = SettingsTextColor;
             text.text = $"{title}\n\n{description}";
             ResizeNativeDescription(text, scroll);
-            NativeComplete(close);
+            NativeComplete(SettingsButton("确定", new Rect(340, 408, 120, 40), ShowNativeSettingsPage));
         }
 
         private void ChangePack(Action change)
