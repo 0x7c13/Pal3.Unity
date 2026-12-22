@@ -9,7 +9,7 @@ Shader "Pal3/Scene Grove"
     {
         _Sprays ("Leaf clusters", 2D) = "white" {}
         _Sprigs ("Botanical atlas", 2D) = "white" {}
-        _Bark ("Trunk grain", 2D) = "white" {}
+        [NoScaleOffset] _Bark ("Trunk grain", 2D) = "gray" {}
         _Accent ("Flowers and berries", Color) = (1,1,1,1)
         [HideInInspector] _TipEye ("Tip eye", Vector) = (0,0,0,0)
         [HideInInspector] _TipRange ("Tip fade range", Vector) = (26,48,0,0)

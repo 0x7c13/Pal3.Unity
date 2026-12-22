@@ -78,7 +78,8 @@ namespace Pal3.Game.Scene.Details
                 {
                     continue;
                 }
-                bool broadleaf = rule.timber != null && pair.Key.ToLowerInvariant() is "s1.tga" or "s2.tga";
+                bool broadleaf = rule.timber != null && (string.Equals(pair.Key, "s1.tga", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(pair.Key, "s2.tga", StringComparison.OrdinalIgnoreCase));
                 if (timber == null && (broadleaf || value is "fallen" or "stump"))
                 {
                     timber = owner.Own(new Texture2D(512, 512, TextureFormat.RGBA32, true));
@@ -285,6 +286,13 @@ namespace Pal3.Game.Scene.Details
         {
             private readonly Dictionary<Vector2Int, List<(Vector3 A, Vector3 D)>> _edges = new();
 
+            private readonly Color32 _color;
+
+            internal Twigs(Color32 tint, bool bamboo)
+            {
+                _color = bamboo ? WoodTint(tint, 66, 83, 42) : WoodTint(tint, 74, 51, 32);
+            }
+
             private static Vector2Int Cell(Vector3 p) => new(Mathf.FloorToInt(p.x / 4), Mathf.FloorToInt(p.z / 4));
 
             internal void Register(Vector3 a, Vector3 b)
@@ -351,7 +359,7 @@ namespace Pal3.Game.Scene.Details
                         var radial = i == 0 ? up : side * (i == 1 ? .866f : -.866f) - up * .5f;
                         mesh.Points.Add(p + radial * (width * (1 - .8f * t)));
                         mesh.UV.Add(new Vector3(0, 0, 2));
-                        mesh.Colors.Add(bamboo ? new Color32(66, 83, 42, 0) : new Color32(74, 51, 32, 0));
+                        mesh.Colors.Add(_color);
                         if (ring > 0)
                         {
                             int a = first + ring * 3 + i;
@@ -438,7 +446,7 @@ namespace Pal3.Game.Scene.Details
             {
                 FinishBamboo(main, p, uv, recipe);
             }
-            var supports = (kind is 0 or 1 or 2 or 4 or 5 or 6 or 10 or 11) && recipe[9] == 0 ? new Twigs() : null;
+            var supports = (kind is 0 or 1 or 2 or 4 or 5 or 6 or 10 or 11) && recipe[9] == 0 ? new Twigs(atlasTint, kind == 4) : null;
             float low = recipe[1] / 255f;
             float high = recipe[2] / 255f;
             int Root(int i)
@@ -535,6 +543,9 @@ namespace Pal3.Game.Scene.Details
                     }
                 }
             }
+            // Each rebuilt stem replaces twelve subdivided triangles with one shared strip.
+            vertices += trunks.Count * ((TrunkSides + 1) * TrunkRows - TrunkFaces * 6);
+            indices += trunks.Count * (TrunkSides * (TrunkRows - 1) * 6 - TrunkFaces * 12);
             main.Reserve(vertices, indices);
             if (kind is 1 or 16)
             {
@@ -543,6 +554,7 @@ namespace Pal3.Game.Scene.Details
                     RoundTrunk(main, p, uv, start, count, parent, normals, atlasTint);
                 }
             }
+            var forkColor = ForkTint(atlasTint);
             int tipSegments = Segments(kind is 6 or 7 or 8 ? kind : 14, true);
             result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, anchors: true);
             for (int i = 0; i < p.Length; i += 3)
@@ -577,8 +589,8 @@ namespace Pal3.Game.Scene.Details
                     var st = (uv[a] + uv[b]) * .5f;
                     if (part == WoodBranch)
                     {
-                        main.UV.Add(new Vector3(Mathf.Clamp01((st.x - .756f) * 4), .02f + .46f * st.y, 3));
-                        main.Colors.Add(new Color32(141, 121, 103, 0));
+                        main.UV.Add(new Vector3(Mathf.Clamp01((st.x - .756f) * 4), .02f + .46f * Mathf.Clamp01(st.y), 3));
+                        main.Colors.Add(forkColor);
                     }
                     else
                     {

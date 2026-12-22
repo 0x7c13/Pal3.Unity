@@ -11,8 +11,18 @@ namespace Pal3.Game.Scene.Details
 
     internal sealed partial class SceneDetailForest
     {
+        private const int TrunkSides = 18;
+        private const int TrunkRows = 6;
+        private const int TrunkFaces = 12;
         private const int RebuiltTrunk = -2;
         private const int WoodBranch = -3;
+
+        // The neutral atlas tint is 197 on each channel. Apply the same relative
+        // shift to the fork and to the small supports between trunk and canopy.
+        private static Color32 WoodTint(Color32 tint, byte red, byte green, byte blue) => new(
+            (byte)(tint.r * red / 197), (byte)(tint.g * green / 197), (byte)(tint.b * blue / 197), 0);
+
+        private static Color32 ForkTint(Color32 tint) => WoodTint(tint, 141, 121, 103);
 
         private static Vector3 BarkMidpoint(Vector3 a, Vector3 b, Dictionary<Vector3, Vector3> normals)
         {
@@ -31,7 +41,7 @@ namespace Pal3.Game.Scene.Details
             Span<Vector3> rings = stackalloc Vector3[9];
             Span<int> sizes = stackalloc int[3];
             sizes.Clear();
-            Span<int> lower = stackalloc int[12];
+            Span<int> lower = stackalloc int[TrunkFaces];
             int faces = 0;
             for (int i = start; i < start + count; i += 3)
             {
@@ -73,6 +83,14 @@ namespace Pal3.Game.Scene.Details
             {
                 return;
             }
+            // Source triangles can visit the three corners in either order.
+            // Reverse only the indices so the bark coordinates and root ridges stay fixed.
+            float winding = Vector3.Cross(rings[7] - rings[6], rings[8] - rings[6]).y;
+            if (Mathf.Abs(winding) < .00001f)
+            {
+                return;
+            }
+            var forkColor = ForkTint(tint);
             foreach (int face in lower)
             {
                 parts[face] = RebuiltTrunk;
@@ -87,8 +105,8 @@ namespace Pal3.Game.Scene.Details
 
             // Stitch the top to the exact curved midpoints of the original fork.
             // A shared strip below it rounds the shaft, then flares into uneven roots.
-            const int sides = 18;
-            const int rows = 6;
+            const int sides = TrunkSides;
+            const int rows = TrunkRows;
             int first = mesh.Points.Count;
             float phase = Mathf.Repeat(foot.x * .37f + foot.z * .53f, 6.28f);
             for (int i = 0; i <= sides; i++)
@@ -115,7 +133,9 @@ namespace Pal3.Game.Scene.Details
                 Add(waist + ray * (radius * (width + root * .25f)), .27f, .82f);
                 Add(Vector3.Lerp(waist, fork, .39f) + ray * (radius * (width * .93f + root * .07f)), .54f, .9f);
                 Add(collar, .82f, .83f);
-                Add(top, 1, .78f);
+                mesh.Points.Add(top);
+                mesh.UV.Add(new Vector3(u, .479f, 3));
+                mesh.Colors.Add(forkColor);
 
                 void Add(Vector3 point, float v, float light)
                 {
@@ -131,8 +151,16 @@ namespace Pal3.Game.Scene.Details
                 }
                 for (int j = column; j < column + rows - 1; j++)
                 {
-                    mesh.Triangle(j - rows, j, j + 1);
-                    mesh.Triangle(j - rows, j + 1, j - rows + 1);
+                    if (winding > 0)
+                    {
+                        mesh.Triangle(j - rows, j, j + 1);
+                        mesh.Triangle(j - rows, j + 1, j - rows + 1);
+                    }
+                    else
+                    {
+                        mesh.Triangle(j - rows, j + 1, j);
+                        mesh.Triangle(j - rows, j - rows + 1, j + 1);
+                    }
                 }
             }
         }

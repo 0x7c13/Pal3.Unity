@@ -82,8 +82,8 @@
     ]
   },
   "base-meadow": {
-    "hash": "2843b16725c694d5fef17ffef39c73442de667f754d52799c504d4437845cb35",
-    "version": "1.0.0",
+    "hash": "529a4532384dc313791759b34692fa55ebb448fcd0c7ccb69c17ae3d42306b08",
+    "version": "1.0.1",
     "universal": false,
     "title": "风动草地",
     "description": "让高低错落的野草随风轻摆。",
