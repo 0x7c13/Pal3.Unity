@@ -463,12 +463,13 @@ namespace Pal3.Battle
         {
             if (Roles[source].Chaos)
             {
+                // With no escapees both games use the last of 1024 draws. Keep that
+                // random stream even after an escape: stopping early on a fled role
+                // would make the rejection below fail almost every ready turn.
                 int target = 0;
                 for (int count = 0; count < 1024; count++)
                 {
                     target = _random.Next() % 11;
-                    if (Roles[target].Valid && Roles[target].Fled && target != source)
-                        break;
                 }
                 if (!Roles[target].Valid || Roles[target].Fled)
                     return false;

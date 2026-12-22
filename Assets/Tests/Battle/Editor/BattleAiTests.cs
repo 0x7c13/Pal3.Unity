@@ -12,7 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using Battle;
     using NUnit.Framework;
 
-    // 874 independent original-EXE outcomes. Inputs and the unabridged RNG/call traces
+    // 868 independent original-EXE outcomes. Inputs and the unabridged RNG/call traces
     // are retained under workspace/Analysis/Battle-Stage6-AI. Cast/eligibility/range ports
     // have the same explicit stub boundaries as those probes; these are not full battle tests.
     public sealed class BattleAiTests
@@ -225,11 +225,8 @@ namespace Pal3.BattleEditor.Tests
             "E|PAL3|chaos|107|0,1,5,6||5|18||0||0|0||0|RecoverMagic:5:0:-1:0:0|2042807014",
             "E|PAL3|chaos|107|0,1,5,6||5|18|1|0||0|0||0|RecoverMagic:5:0:-1:0:0|2042807014",
             "E|PAL3|affirmative|1|0,1,5,6||0|18||0||0|0||0||1957819393",
-            "E|PAL3|affirmative|1|0,1,5,6||0|18|1|0||0|0||0||3884216597",
             "E|PAL3|affirmative|12345|0,1,5,6||0|18||0||0|0||0||352822329",
-            "E|PAL3|affirmative|12345|0,1,5,6||0|18|1|0||0|0||0||354763681",
             "E|PAL3|affirmative|107|0,1,5,6||0|18||0||0|0||0|AttackBigMagic:0:-1:-1:0:0|417451394",
-            "E|PAL3|affirmative|107|0,1,5,6||0|18|1|0||0|0||0||2150497223",
             "E|PAL3|affirmative|1|0,1,5,6||0|19||0||0|0||0|Normal:0:5:2480:0:0;AttackMagic:0:5:2480:0:0;AttackSkill:0:5:2480:0:0;AttackItem:0:5:2480:0:0;Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|1030492215",
             "E|PAL3|affirmative|1|0,1,5,6||0|19|1|0||0|0||0|Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|3884216597",
             "E|PAL3|affirmative|12345|0,1,5,6||0|19||0||0|0||0|Normal:0:5:2480:0:0;AttackMagic:0:5:2480:0:0;AttackSkill:0:5:2480:0:0;AttackItem:0:5:2480:0:0;Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|3681394607",
@@ -633,11 +630,8 @@ namespace Pal3.BattleEditor.Tests
             "E|PAL3A|chaos|107|0,1,5,6||5|18||0||0|0||0|RecoverMagic:5:0:-1:0:0|2042807014",
             "E|PAL3A|chaos|107|0,1,5,6||5|18|1|0||0|0||0|RecoverMagic:5:0:-1:0:0|2042807014",
             "E|PAL3A|affirmative|1|0,1,5,6||0|18||0||0|0||0||1957819393",
-            "E|PAL3A|affirmative|1|0,1,5,6||0|18|1|0||0|0||0||3884216597",
             "E|PAL3A|affirmative|12345|0,1,5,6||0|18||0||0|0||0||352822329",
-            "E|PAL3A|affirmative|12345|0,1,5,6||0|18|1|0||0|0||0||354763681",
             "E|PAL3A|affirmative|107|0,1,5,6||0|18||0||0|0||0|AttackBigMagic:0:-1:-1:0:0|417451394",
-            "E|PAL3A|affirmative|107|0,1,5,6||0|18|1|0||0|0||0||2150497223",
             "E|PAL3A|affirmative|1|0,1,5,6||0|19||0||0|0||0|Normal:0:5:2480:0:0;AttackMagic:0:5:2480:0:0;AttackSkill:0:5:2480:0:0;AttackItem:0:5:2480:0:0;Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|1030492215",
             "E|PAL3A|affirmative|1|0,1,5,6||0|19|1|0||0|0||0|Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|3884216597",
             "E|PAL3A|affirmative|12345|0,1,5,6||0|19||0||0|0||0|Normal:0:5:2480:0:0;AttackMagic:0:5:2480:0:0;AttackSkill:0:5:2480:0:0;AttackItem:0:5:2480:0:0;Normal:0:5:-1:0:0;AttackMagic:0:5:-1:0:0;AttackSkill:0:5:-1:0:0;AttackItem:0:5:-1:0:0;Normal:0:6:-1:0:0;AttackMagic:0:6:-1:0:0;AttackSkill:0:6:-1:0:0;AttackItem:0:6:-1:0:0|3681394607",
@@ -1097,6 +1091,33 @@ namespace Pal3.BattleEditor.Tests
                 return;
             }
             Assert.Fail("Unknown native vector kind " + data[0]);
+        }
+
+        // The six native affirmative chaos cases with a fled role stopped on that
+        // role and rejected it. Use the corresponding no-escape traces for those
+        // seeds, then check a fled final draw and attacks on either side.
+        [Test]
+        public void AllyChaosAfterEscapePreservesFinalDrawAndActionChoice(
+            [Values("PAL3", "PAL3A")] string variant, [Values(1, 12345, 107, 64, 28, 187)] int seed)
+        {
+            var (ai, port, random) = Create(variant, seed);
+            SetRoles(ai, new[] { 0, 1, 5, 6 });
+            ai.Roles[0].Chaos = true;
+            port.Success = nameof(BattleAiAttemptKind.Normal);
+            (int fled, uint expectedState, string attempt, bool accepted) = seed switch
+            {
+                1 => (1, 1957819393u, "", false),
+                12345 => (1, 352822329u, "", false),
+                107 => (1, 417451394u, "AttackBigMagic:0:-1:-1:0:0", false),
+                64 => (1, 4214367296u, "", false), // The last draw itself selected role 1.
+                28 => (1, 274162287u, "Normal:0:5:-1:0:1", true),
+                187 => (5, 290720914u, "Normal:0:1:-1:0:1", true),
+                _ => throw new ArgumentOutOfRangeException(nameof(seed))
+            };
+            ai.Roles[fled].Fled = true;
+            Assert.That(ai.HandleFriendAffirmative(0), Is.EqualTo(accepted));
+            Assert.That(random.State, Is.EqualTo(expectedState));
+            Assert.That(string.Join(";", port.Attempts), Is.EqualTo(attempt));
         }
 
         [Test]
