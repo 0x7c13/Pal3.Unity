@@ -911,6 +911,11 @@ namespace Pal3.Game
                 }
 
                 _cameraManager.LateUpdate(deltaTime);
+                // Sample after movement and camera updates, once per game frame.
+                if (_sceneManager.GetCurrentScene() is { DetailLayer: { isActiveAndEnabled: true } details } scene)
+                {
+                    details.UpdatePlantTrails(scene, mainCamera, _playerActorManager.GetPlayerActorId(), deltaTime);
+                }
                 _minimapManager.LateUpdate(deltaTime);
             }
             UpdateFieldDamage(currentState, deltaTime);

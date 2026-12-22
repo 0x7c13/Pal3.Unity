@@ -26,7 +26,7 @@ namespace Pal3.Game.Scene.Details
                 _x = pose.GetRow(0);
                 _y = pose.GetRow(1);
                 _z = pose.GetRow(2);
-                _style = new Vector4(item.Tone, item.Wind, item.Model.IsBladePatch ? 1 : 0, fadeEnd > 0 ? -fadeEnd : contactDepth);
+                _style = new Vector4(item.Tone, item.Wind, item.Model.BendMode, fadeEnd > 0 ? -fadeEnd : contactDepth);
             }
         }
 
@@ -141,7 +141,7 @@ namespace Pal3.Game.Scene.Details
                         }
                         data[index++] = new InstanceData(item, pose, local.extents.z, end);
                     }
-                    combined.Expand(.8f);
+                    combined.Expand(model.BendMode != 0 ? new Vector3(1.2f, .8f, 1.2f) : Vector3.one * .8f);
                     _slices.Add(new Slice(start, group.Count, combined, end));
                     Triangles += group.Count * (model.Indices.Length / 3);
                 }

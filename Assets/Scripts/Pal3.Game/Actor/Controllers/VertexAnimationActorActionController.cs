@@ -71,6 +71,8 @@ namespace Pal3.Game.Actor.Controllers
         private int _presentationSuppressions;
         private WaitUntilCanceled _completedActionWaiter;
 
+        internal override bool HasVisiblePose => _presentationSuppressions == 0 && base.HasVisiblePose;
+
         // Replacing an action also releases its waiter. Only the final animation
         // loop authorizes a mechanism to consume its use.
         internal bool DidFinishAction(WaitUntilCanceled waiter) =>

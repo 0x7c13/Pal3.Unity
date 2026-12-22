@@ -107,6 +107,8 @@ namespace Pal3.Game.Actor.Controllers
 
         protected float Opacity => _opacity;
 
+        internal virtual bool HasVisiblePose => _opacity > 0 && !string.IsNullOrEmpty(_currentAction);
+
         private CapsuleCollider _collider;
         private readonly HashSet<ActorActionController> _teamCollisionPartners = new();
 

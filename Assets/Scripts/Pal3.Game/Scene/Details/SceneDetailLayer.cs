@@ -291,6 +291,7 @@ namespace Pal3.Game.Scene.Details
 
         private void OnDisable()
         {
+            ResetPlantTrails();
             _preparedCamera = null;
             RenderPipelineManager.beginCameraRendering -= DrawInstances;
         }
@@ -303,6 +304,9 @@ namespace Pal3.Game.Scene.Details
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ReleaseInstances;
 #endif
+            _hasBendablePlants = false;
+            _plantGrid?.Dispose();
+            _plantGrid = null;
             _visibleIndices?.Dispose();
             _visibleIndices = null;
             _indices = null;

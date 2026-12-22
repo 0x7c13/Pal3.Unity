@@ -97,6 +97,7 @@ namespace Pal3.Game.Tests
 
         private static void AssertSkillCompanionAlpha(VertexAnimationActorActionController action, float expected)
         {
+            Assert.That(action.HasVisiblePose, Is.EqualTo(expected > 0));
             Material[] materials = action.GetComponentsInChildren<Renderer>()
                 .SelectMany(renderer => renderer.sharedMaterials)
                 .Where(material => material != null && material.HasProperty("_TintColor"))

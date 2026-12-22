@@ -79,6 +79,10 @@ namespace Pal3.Game.Scene.Details
                 throw new InvalidDataException("花草模型库长度无效");
             }
             Models = new ScenePackModels(reader.ReadBytes(length), null, null);
+            foreach (var model in Models.Kit.Values)
+            {
+                model.IsHerb = true;
+            }
             Beds = new Bed[rows.Length];
             for (int i = 0; i < rows.Length; i++)
             {

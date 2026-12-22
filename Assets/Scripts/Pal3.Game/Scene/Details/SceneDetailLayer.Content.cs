@@ -186,6 +186,7 @@ namespace Pal3.Game.Scene.Details
                 {
                     throw new InvalidDataException("Unknown scene detail " + name);
                 }
+                _hasBendablePlants |= model.BendMode != 0;
                 if (render != null)
                 {
                     size *= render.Scale;
@@ -254,7 +255,7 @@ namespace Pal3.Game.Scene.Details
                 mesh.SetTriangles(faces, 0);
                 mesh.RecalculateNormals();
                 var bounds = mesh.bounds;
-                bounds.Expand(.8f);
+                bounds.Expand(new Vector3(1.2f, .8f, 1.2f));
                 mesh.bounds = bounds;
                 mesh.UploadMeshData(true);
                 var block = new GameObject("Detail cluster");
@@ -295,9 +296,11 @@ namespace Pal3.Game.Scene.Details
                             var point = pose.MultiplyPoint3x4(model.Positions[i]);
                             points.Add(point);
                             // A blade samples the breeze locally. A flower head shares its stem's phase.
+                            float height = model.IsBladePatch ? model.Positions[i].y * pose.m11 : point.y - pose.m13;
+                            float wind = ScenePlantTrail.EncodeMotion(item.Wind, model.BendMode, height);
                             motion.Add(model.IsBladePatch
-                                ? new Vector3(point.x, point.z, item.Wind)
-                                : new Vector3(pose.m03, pose.m23, item.Wind));
+                                ? new Vector3(point.x, point.z, wind)
+                                : new Vector3(pose.m03, pose.m23, wind));
                             Color32 c = model.Colors[i];
                             colors.Add(new Color32(Tint(c.r), Tint(c.g), Tint(c.b), c.a));
                         }

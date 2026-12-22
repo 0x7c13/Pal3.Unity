@@ -18,6 +18,11 @@ namespace Pal3.Game.Scene.Details
             internal Vector3[] Positions;
             internal bool IsBladePatch;
             internal bool IsBloom;
+            internal bool IsHerb;
+
+            // Positive samples each blade locally. Negative keeps a flower head together.
+            internal float BendMode => IsBladePatch ? 1 : IsBloom || IsHerb ? -1 : 0;
+
             internal byte[] Mineral;
             internal Color32[] Colors;
             internal Vector2[] Uv;
@@ -48,6 +53,7 @@ namespace Pal3.Game.Scene.Details
                 }
                 string name = Encoding.UTF8.GetString(props.ReadBytes(length));
                 var model = ReadModel(props, false);
+                model.IsHerb = name is "Grass" or "Meadow" or "Aster" or "Buttercup" or "Peach" or "Fern" or "Herb";
                 model.IsBladePatch = name.StartsWith("Sward", System.StringComparison.Ordinal);
                 model.IsBloom = name.StartsWith("Bloom", System.StringComparison.Ordinal);
                 if (!Kit.TryAdd(name, model))

@@ -11,6 +11,8 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using Actor.Controllers;
+    using Core.Command.SceCommands;
     using Core.DataReader.Pol;
     using Core.DataReader.Scn;
     using Core.Primitives;
@@ -126,6 +128,134 @@ namespace Pal3.Game.Tests
                 Object.Destroy(camera.gameObject);
                 layer.Retire();
             }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator ScenePackPlayerTrailResetsOnSwitchPortalAndFade()
+        {
+            yield return BootAndEnter();
+            var scene = Get<SceneManager>().GetCurrentScene();
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            var player = scene.GetActorGameEntity(0);
+            var other = scene.GetActorGameEntity(1);
+            var movement = player.GetComponent<ActorMovementController>();
+            var origin = player.Transform.Position;
+            var otherOrigin = other.Transform.Position;
+            other.Transform.Position = origin + Vector3.right;
+            var root = new GameObject("Player-only vegetation");
+            var layer = root.AddComponent<SceneDetailLayer>();
+            try
+            {
+                // No instance buffer, even on machines that support instancing.
+                var material = layer.CreateMaterial("Foliage");
+                typeof(SceneDetailLayer).GetField("_material", Members).SetValue(layer, material);
+                typeof(SceneDetailLayer).GetField("_hasBendablePlants", Members).SetValue(layer, true);
+                var camera = root.AddComponent<UnityEngine.Camera>();
+                camera.enabled = false;
+                camera.transform.position = origin + Vector3.back * 10;
+
+                Vector4 Sample(int id)
+                {
+                    layer.UpdatePlantTrails(scene, camera, id, 1f / 60);
+                    return material.GetVector("_PlantFoot");
+                }
+
+                Assert.That(Sample(0).x, Is.EqualTo(origin.x));
+                Assert.That(Sample(1).x, Is.EqualTo(other.Transform.Position.x));
+                Assert.That(Sample(0).x, Is.EqualTo(origin.x), "A stationary leader must replace the previous footprint.");
+                Sample(1);
+                player.Transform.Position = origin + Vector3.right * 1.5f;
+                Assert.That(Sample(0).w, Is.EqualTo(1f), "Changing leaders must not join their paths.");
+
+                Assert.IsTrue(movement.PortalToPosition(origin, movement.GetCurrentLayerIndex(), true));
+                Assert.That(Sample(0).w, Is.EqualTo(1f), "Even a short portal starts a new trail.");
+                var scale = player.Transform.LocalScale;
+                try
+                {
+                    player.Transform.LocalScale = Vector3.zero;
+                    Assert.That(Sample(0), Is.EqualTo(Vector4.zero), "An actor scaled to zero must not bend plants.");
+                }
+                finally
+                {
+                    player.Transform.LocalScale = scale;
+                }
+                Assert.That(Sample(0).w, Is.EqualTo(1f));
+                Assert.That(Sample(1).w, Is.EqualTo(1f));
+                Pal3.Instance.Execute(new ActorFadeInCommand(1));
+                Assert.That(Sample(1), Is.EqualTo(Vector4.zero), "The first fade-in frame is fully transparent.");
+            }
+            finally
+            {
+                Object.Destroy(root);
+                player.Transform.Position = origin;
+                other.Transform.Position = otherOrigin;
+                Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator ScenePackPlantGridFollowsVisibleActorsAndReleasesItsBuffer()
+        {
+            if (!SystemInfo.supportsInstancing || !SystemInfo.supportsComputeShaders ||
+                SystemInfo.graphicsShaderLevel < 45 || SystemInfo.maxComputeBufferInputsVertex < 3)
+            {
+                Assert.Ignore("Multiple plant trails require a third vertex buffer.");
+            }
+            yield return BootAndEnter();
+            var scene = Get<SceneManager>().GetCurrentScene();
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            var player = scene.GetActorGameEntity(0);
+            var other = scene.GetActorGameEntity(1);
+            var origin = player.Transform.Position;
+            var otherOrigin = other.Transform.Position;
+            var root = new GameObject("Plant grid");
+            var layer = root.AddComponent<SceneDetailLayer>();
+            GraphicsBuffer buffer;
+            try
+            {
+                var material = layer.CreateMaterial("Foliage");
+                var properties = new MaterialPropertyBlock();
+                typeof(SceneDetailLayer).GetField("_material", Members).SetValue(layer, material);
+                typeof(SceneDetailLayer).GetField("_properties", Members).SetValue(layer, properties);
+                typeof(SceneDetailLayer).GetField("_hasBendablePlants", Members).SetValue(layer, true);
+                var camera = root.AddComponent<UnityEngine.Camera>();
+                camera.enabled = false;
+                camera.farClipPlane = 30;
+                // Isolate the two walkers from any other actors in the scene.
+                var center = Vector3.one * 1000;
+                camera.transform.position = center + Vector3.back * 10;
+                player.Transform.Position = center;
+                other.Transform.Position = center + Vector3.right;
+
+                void Sample() => layer.UpdatePlantTrails(scene, camera, 0, 1f / 60);
+
+                Sample();
+                Assert.IsTrue(material.IsKeywordEnabled("PAL3_TRAIL_GRID"));
+                buffer = (GraphicsBuffer)Field(layer, "_plantGrid");
+                Assert.IsTrue(buffer.IsValid());
+                other.Transform.Position += Vector3.right * 100;
+                Sample();
+                Assert.IsFalse(material.IsKeywordEnabled("PAL3_TRAIL_GRID"));
+                Assert.That(properties.GetVector("_PlantFoot").w, Is.EqualTo(1f));
+                player.Transform.Position += Vector3.right * 100;
+                Sample();
+                Assert.That(properties.GetVector("_PlantFoot"), Is.EqualTo(Vector4.zero));
+                player.Transform.Position = center;
+                other.Transform.Position = center + Vector3.right;
+                Sample();
+                Assert.IsTrue(material.IsKeywordEnabled("PAL3_TRAIL_GRID"));
+                layer.enabled = false;
+                Assert.IsFalse(material.IsKeywordEnabled("PAL3_TRAIL_GRID"));
+            }
+            finally
+            {
+                layer.Retire();
+                player.Transform.Position = origin;
+                other.Transform.Position = otherOrigin;
+                Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
+            }
+            yield return null;
+            Assert.IsFalse(buffer.IsValid());
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]

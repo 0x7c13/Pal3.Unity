@@ -16,6 +16,7 @@ Shader "Pal3/Scene Details"
         Cull Off
         HLSLINCLUDE
         #pragma multi_compile_local _ PAL3_DETAIL_INSTANCED
+        #pragma multi_compile_local_vertex _ PAL3_TRAIL_GRID
         #pragma target 4.5 PAL3_DETAIL_INSTANCED
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Assets/Resources/Shaders/Pal3PlaneFog.hlsl"
@@ -25,6 +26,71 @@ Shader "Pal3/Scene Details"
         SAMPLER(sampler_Mineral);
         TEXTURE2D(_Stone);
         SAMPLER(sampler_Stone);
+
+        float4 _PlantFoot;
+        float4 _PlantStep;
+        float4 _PlantTail;
+        #if defined(PAL3_DETAIL_INSTANCED) && defined(PAL3_TRAIL_GRID)
+        StructuredBuffer<float4> _PlantGrid;
+        #endif
+
+        float4 TrailOffset(float4 offset, float4 segment)
+        {
+            float4 axis = float4(segment.xyz, .5);
+            return offset - axis * saturate(dot(offset, axis) * segment.w);
+        }
+
+        float3 TrailContact(float3 delta, float4 stepVector, float4 tail)
+        {
+            delta.y *= 1.75;
+            float4 a = TrailOffset(float4(delta, 0), stepVector);
+            float4 b = TrailOffset(float4(delta - stepVector.xyz, -.5), tail);
+            float da = dot(a, a);
+            float db = dot(b, b);
+            float2 side = lerp(a.xz, b.xz, saturate(.5 + 5 * (da - db)));
+            return float3(side, saturate(1 - min(da, db)));
+        }
+
+        void BendPlant(inout float3 p, float3 root, float mode, float weight, inout float wind)
+        {
+            if (mode == 0 || weight <= 0 || weight > .8)
+            {
+                return;
+            }
+            #if defined(PAL3_DETAIL_INSTANCED) && defined(PAL3_TRAIL_GRID)
+            // Match PlantTrailGrid. Only visit this cell. Overlapping footprints
+            // take the strongest contact instead of adding unbounded displacement.
+            int2 cell = (int2)floor(root.xz * .25) & 15;
+            int index = (int)_PlantGrid[cell.y * 4 + (cell.x >> 2)][cell.x & 3];
+            UNITY_BRANCH
+            if (index == 0)
+            {
+                return;
+            }
+            float3 hit = 0;
+            UNITY_LOOP
+            while (index > 0)
+            {
+                float4 foot = _PlantGrid[index];
+                float3 candidate = TrailContact(root - foot.xyz, _PlantGrid[index + 1], _PlantGrid[index + 2]);
+                hit = candidate.z > hit.z ? candidate : hit;
+                index = (int)foot.w;
+            }
+            #else
+            float3 delta = root - _PlantFoot.xyz;
+            UNITY_BRANCH
+            if (dot(delta, delta) >= _PlantFoot.w)
+            {
+                return;
+            }
+            float3 hit = TrailContact(delta, _PlantStep, _PlantTail);
+            #endif
+            float height = max(0, p.y - root.y);
+            float flex = saturate(weight * 5) * smoothstep(0, 1, hit.z);
+            p.xz += hit.xy * rsqrt(dot(hit.xy, hit.xy) + .025) * (min(.34, height * .74) * flex);
+            wind *= 1 - .7 * flex;
+            p.y -= min(.32, height * (mode > 0 ? .72 : .22)) * flex;
+        }
 
         struct Varyings
         {
@@ -63,6 +129,8 @@ Shader "Pal3/Scene Details"
             }
             float3 p = mul(basis, positionOS * scale) + origin;
             float3 motion = float3(item.style.z > .5 ? p.xz : origin.xz, item.style.y * scale);
+            float mode = item.style.z;
+            float rootY = mode > 0 ? p.y - positionOS.y * basis[1][1] * scale : origin.y;
             pigment.rgb = saturate(floor(round(pigment.rgb * 255) * item.style.x) / 255);
             output.normal = normalize(mul(basis, normal));
         #else
@@ -71,7 +139,11 @@ Shader "Pal3/Scene Details"
             Varyings output;
             float3 p = TransformObjectToWorld(positionOS);
             output.normal = TransformObjectToWorldNormal(normal);
+            float mode = abs(motion.z) >= 4 ? sign(motion.z) : 0;
+            float rootY = p.y - frac(abs(motion.z)) * 32;
+            motion.z = mode != 0 ? (floor(abs(motion.z)) - 4) / 512 : motion.z;
         #endif
+            BendPlant(p, float3(motion.x, rootY, motion.y), mode, pigment.a, motion.z);
             // Combine a traveling breeze with slower gusts and a small transverse ripple.
             float t = _Time.y;
             float along = dot(motion.xy, float2(.85, .52));

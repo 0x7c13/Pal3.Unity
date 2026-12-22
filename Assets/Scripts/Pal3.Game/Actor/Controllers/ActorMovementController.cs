@@ -267,6 +267,13 @@ namespace Pal3.Game.Actor.Controllers
             get; private set;
         }
 
+        internal int PlacementVersion
+        {
+            get; private set;
+        }
+
+        internal bool HasVisiblePose => _actor is { IsActive: true } && isActiveAndEnabled && _actionController.HasVisiblePose;
+
         internal bool IsOnSpawnLayer => _currentLayerIndex == _spawnLayer;
 
         internal void RestoreMonsterReturnPortal(int? portal)
@@ -287,6 +294,7 @@ namespace Pal3.Game.Actor.Controllers
             RotateTowards(position, landing, MovementMode.Walk, Mathf.PI);
             SetNavLayer(other);
             Transform.Position = landing;
+            PlacementVersion++;
             RestoreMonsterReturnPortal(index);
             return true;
         }
@@ -823,6 +831,7 @@ namespace Pal3.Game.Actor.Controllers
             CancelMovement();
             _actionController.PerformAction(_actor.GetIdleAction());
             SetNavLayer(layerIndex);
+            PlacementVersion++;
             if (isPositionOnStandingPlatform)
             {
                 Transform.Position = position;
@@ -2469,6 +2478,7 @@ namespace Pal3.Game.Actor.Controllers
             if (layer != _currentLayerIndex)
                 SetNavLayer(layer);
             Transform.Position = _tilemap.GetWorldPosition(tile, layer);
+            PlacementVersion++;
 
             // Cancel current action if any
             if (_actionController.GetCurrentAction() != string.Empty)
@@ -2622,6 +2632,7 @@ namespace Pal3.Game.Actor.Controllers
             if (_actor.Id == command.ActorId && command.IsActive == 0)
             {
                 CancelMovement();
+                PlacementVersion++;
 
                 _activeColliders.Clear();
                 _activeStandingPlatforms.Clear();
