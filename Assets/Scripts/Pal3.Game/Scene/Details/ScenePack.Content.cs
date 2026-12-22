@@ -29,6 +29,8 @@ namespace Pal3.Game.Scene.Details
         static partial void Register(List<SceneCapability> handlers)
         {
             handlers.Add(new SceneCapability(LandAddress, false, (pack, rule, _, data, _) => rule.DecodeLand(pack, data)));
+            handlers.Add(new SceneCapability(ScenePackRule.WildlifeAddress, false,
+                (_, rule, _, data, read) => rule.ReadWildlife(data, read)));
             handlers.Add(new SceneCapability(ArtAddress, false, (pack, rule, _, data, read) => pack.DecodeArt(rule, data, read)));
             foreach (SceneFeature feature in Enum.GetValues(typeof(SceneFeature)))
             {

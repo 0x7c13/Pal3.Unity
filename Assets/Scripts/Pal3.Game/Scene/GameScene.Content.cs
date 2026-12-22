@@ -170,6 +170,10 @@ namespace Pal3.Game.Scene
                     var surfaces = root.GetComponent<SceneDetailTextures>() ?? root.AddComponent<SceneDetailTextures>();
                     surfaces.PrepareArt(layer, _sceneModel, art.Pack.ArtAtlas, art.Rule.ArtKinds[ScenePack.VisualKey(ScnFile.SceneInfo)]);
                 }
+                if (!_isIndoors && plan.Get(ScenePackRule.WildlifeAddress) is { Enabled: true } wildlife)
+                {
+                    root.AddComponent<Wildlife>().Prepare(layer, wildlife.Rule, ScenePack.VisualKey(ScnFile.SceneInfo), _isNight, _lightingCamera);
+                }
                 layer.EndPreparation();
                 root.SetActive(!_detailsSuspended);
                 ClearDetails();

@@ -25,7 +25,7 @@ namespace Pal3.Game.Scene.Details
 
         private static readonly string[] Shaders =
         {
-            "ArtOpaque", "Foliage", "Grove", "Reconstruct", "StoneContact", "Surface", "Woodland"
+            "ArtOpaque", "Foliage", "Grove", "Reconstruct", "StoneContact", "Surface", "Woodland", "WildlifeWater", "WildlifeWings"
         };
 
         private static string Receipt => Path.Combine("build", "Pal3Packs", Game + ".json");

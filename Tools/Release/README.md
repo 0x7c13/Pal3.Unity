@@ -16,7 +16,7 @@
 
 本地构建、PR 构建和发布矩阵都通过 Unity 的 `ScenePackEdition` 构建回调加载仓库中的 `Mods/<作品>/`。每个目录包含按作品裁剪的正式 `.pal3pack`、`index.json` 和 `SHA256SUMS`。构建无需访问制作环境。请将更新后的成品、索引、摘要和所需的客户端处理器一起提交。
 
-切换作品并重新编译后，编辑器将本作索引写为 `Assets/Resources/Pal3Packs/<作品>.json`，将每个包写为该目录下的 `<SHA-256>.bytes`，并清除旧作资源。此目录由 Unity 工程自动生成。构建前重新校验源包、作品、版本、依赖、处理器和实际导入内容。发布矩阵启动前先检查两作成品的 SHA-256。构建后根据 Unity 的 BuildReport 核对实际打入的索引、每个包、Shader 和图集。如果增量构建复用了上次的资源，使用 Unity 记录的来源构建 ID 加载原始打包报告并执行同样的检查。若来源报告已被清理，请使用 Clean Build 重建。批处理构建校验成功后写出 `build/Pal3Packs/<作品>.json`。CI/CD 会在上传或签名前将它与仓内索引逐字节比对，缺失或不一致时停止。日志中的 `[ScenePackEdition]` 记录作品、校验包数和打入包数。可运行 EditMode 测试 `ScenePackEditionTests` 检查当前作品的内置包加载与默认启用状态。
+切换作品并重新编译后，编辑器将本作索引写为 `Assets/Resources/Pal3Packs/<作品>.json`，将每个包写为该目录下的 `<SHA-256>.bytes`，并清除旧作资源。此目录由 Unity 工程自动生成。构建前重新校验源包、作品、版本、依赖、处理器和实际导入内容。发布矩阵启动前，`python3 Tools/Release/package.py check-packs` 会逐作核对包文件集合、SHA-256、作品、插件 ID、版本、名称、说明和处理器条目，并在日志列出各包。可在仓库根目录运行同一命令。构建后根据 Unity 的 BuildReport 核对实际打入的索引、每个包、Shader 和图集。如果增量构建复用了上次的资源，使用 Unity 记录的来源构建 ID 加载原始打包报告并执行同样的检查。若来源报告已被清理，请使用 Clean Build 重建。批处理构建校验成功后写出 `build/Pal3Packs/<作品>.json`。CI/CD 会在上传或签名前将它与仓内索引逐字节比对，缺失或不一致时停止。日志中的 `[ScenePackEdition]` 记录作品、校验包数和打入包数。可运行 EditMode 测试 `ScenePackEditionTests` 检查当前作品的内置包加载与默认启用状态。
 
 ## README 下载入口
 

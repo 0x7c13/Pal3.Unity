@@ -158,5 +158,18 @@
         "mode": "replace"
       }
     ]
+  },
+  "base-wildlife": {
+    "hash": "bd404d8bac3123913b4241fc518480bea26cebe0f754ccf417adf4a820ce7b9a",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "飞羽游鳞",
+    "description": "燕雀穿街，白鹭掠水，黑鸢在山巅独飞。蝴蝶在花间流连，游鱼在溪涧和庭池中时游时歇。",
+    "entries": [
+      {
+        "target": "scene:/current/wildlife",
+        "mode": "replace"
+      }
+    ]
   }
 }
