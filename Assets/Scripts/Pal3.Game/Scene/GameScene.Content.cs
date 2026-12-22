@@ -120,7 +120,8 @@ namespace Pal3.Game.Scene
                 {
                     DetailLayer.gameObject.SetActive(false);
                 }
-                layer.Build(_sceneModel, add => PopulateDetails(layer, plan, add));
+                var palette = ScenePlantPalette.Find(ScnFile.SceneInfo);
+                layer.Build(_sceneModel, add => PopulateDetails(layer, plan, add), palette);
                 var art = plan.Get(ScenePack.ArtAddress);
                 bool paintEnabled = art.Enabled && SceneDetailTextures.SupportsArt;
                 SceneDetailGeometry topology = null;
@@ -146,7 +147,7 @@ namespace Pal3.Game.Scene
                     var forest = root.AddComponent<SceneDetailForest>();
                     if (trees.Rule?.table != null)
                     {
-                        forest.Sculpt(layer, _sceneModel, ScenePolyMesh.PolFile, ScnFile.SceneInfo, trees.Rule);
+                        forest.Sculpt(layer, _sceneModel, ScenePolyMesh.PolFile, ScnFile.SceneInfo, trees.Rule, palette);
                     }
                     else if (trees.Rule?.canopy != null)
                     {

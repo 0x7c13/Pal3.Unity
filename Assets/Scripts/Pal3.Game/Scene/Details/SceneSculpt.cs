@@ -61,7 +61,7 @@ namespace Pal3.Game.Scene.Details
             get; private set;
         }
 
-        internal void Sculpt(SceneDetailLayer owner, PolyModelRenderer model, PolFile pol, ScnSceneInfo info, ScenePackRule rule)
+        internal void Sculpt(SceneDetailLayer owner, PolyModelRenderer model, PolFile pol, ScnSceneInfo info, ScenePackRule rule, ScenePlantPalette palette = null)
         {
             float end = rule.render?.TipEnd ?? 48;
             _tipLimitSquared = (end + 1) * (end + 1);
@@ -78,16 +78,17 @@ namespace Pal3.Game.Scene.Details
                 {
                     continue;
                 }
+                bool broadleaf = rule.timber != null && pair.Key.ToLowerInvariant() is "s1.tga" or "s2.tga";
+                if (timber == null && (broadleaf || value is "fallen" or "stump"))
+                {
+                    timber = owner.Own(new Texture2D(512, 512, TextureFormat.RGBA32, true));
+                    timber.SetPixelData(rule.timber, 0);
+                    timber.filterMode = FilterMode.Trilinear;
+                    timber.anisoLevel = 4;
+                    timber.Apply(true, true);
+                }
                 if (value is "fallen" or "stump")
                 {
-                    if (timber == null)
-                    {
-                        timber = owner.Own(new Texture2D(512, 512, TextureFormat.RGBA32, true));
-                        timber.SetPixelData(rule.timber, 0);
-                        timber.filterMode = FilterMode.Trilinear;
-                        timber.anisoLevel = 4;
-                        timber.Apply(true, true);
-                    }
                     if (SculptTimber(owner, pol, pair.Key, value == "stump", timber))
                     {
                         owner.Reserve(targets);
@@ -95,7 +96,7 @@ namespace Pal3.Game.Scene.Details
                     }
                     continue;
                 }
-                var cells = new Dictionary<Vector2Int, (List<Vector3> pos, List<Vector2> uv)>();
+                var cells = new Dictionary<Vector2Int, (List<Vector3> pos, List<Vector2> uv, List<(int Start, int Count)> trunks)>();
                 int vertices = 0;
                 foreach (var node in pol.Meshes)
                 {
@@ -117,7 +118,11 @@ namespace Pal3.Game.Scene.Details
                         var cell = new Vector2Int(Mathf.FloorToInt(origin.x / 24), Mathf.FloorToInt(origin.z / 24));
                         if (!cells.TryGetValue(cell, out var group))
                         {
-                            cells.Add(cell, group = (new(), new()));
+                            cells.Add(cell, group = (new(), new(), new()));
+                        }
+                        if (broadleaf && indices.Length is 88 * 3 or 90 * 3)
+                        {
+                            group.trunks.Add((group.pos.Count, indices.Length));
                         }
                         foreach (int index in indices)
                         {
@@ -136,16 +141,24 @@ namespace Pal3.Game.Scene.Details
                     continue;
                 }
                 byte[] recipe = Convert.FromBase64String(value.Substring(1).Replace('_', '/'));
+                // This recipe is local to the batch. Both crown tiers and their tips use it.
+                palette?.TintLeaves(recipe);
                 var mat = owner.CreateMaterial("Grove");
                 mat.EnableKeyword("PAL3_CANOPY");
                 mat.SetTexture("_Sprays", atlas);
                 mat.SetTexture("_Sprigs", sprigs);
+                if (broadleaf)
+                {
+                    mat.SetTexture("_Bark", timber);
+                }
                 mat.SetColor("_Accent", new Color32(recipe[6], recipe[7], recipe[8], 255));
                 mat.SetFloat("_LeafShade", rule.render?.Shade ?? .34f);
                 mat.SetVector("_TipRange", new Vector4(rule.render?.TipStart ?? 26, end, 0, 0));
+                var atlasTint = new Color32(197, 197, 197, 0);
+                atlasTint = palette?.TintAtlas(atlasTint) ?? atlasTint;
                 var sources = cells.Values.ToArray();
                 var groups = new Branches[sources.Length];
-                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(), recipe);
+                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(), recipe, atlasTint, sources[i].trunks);
 #if !UNITY_WEBGL || UNITY_EDITOR
                 if (vertices >= 900 && sources.Length > 1)
                 {
@@ -411,7 +424,8 @@ namespace Pal3.Game.Scene.Details
 
         // Keep bark smooth across UV seams, but join leaf cards only at a
         // shared position AND UV. Two crossed cards may share a world pivot.
-        private static Branches Refine(Vector3[] p, Vector2[] uv, byte[] recipe)
+        private static Branches Refine(Vector3[] p, Vector2[] uv, byte[] recipe, Color32 atlasTint,
+            List<(int Start, int Count)> trunks)
         {
             var result = new Branches();
             var main = result.Main;
@@ -522,11 +536,23 @@ namespace Pal3.Game.Scene.Details
                 }
             }
             main.Reserve(vertices, indices);
+            if (kind is 1 or 16)
+            {
+                foreach (var (start, count) in trunks)
+                {
+                    RoundTrunk(main, p, uv, start, count, parent, normals, atlasTint);
+                }
+            }
             int tipSegments = Segments(kind is 6 or 7 or 8 ? kind : 14, true);
             result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, anchors: true);
             for (int i = 0; i < p.Length; i += 3)
             {
-                bool leaf = parent[i / 3] >= 0;
+                int part = parent[i / 3];
+                if (part == RebuiltTrunk)
+                {
+                    continue;
+                }
+                bool leaf = part >= 0;
                 if (leaf)
                 {
                     int id = Root(i / 3);
@@ -542,21 +568,23 @@ namespace Pal3.Game.Scene.Details
                     }
                 }
                 int start = main.Points.Count;
+                atlasTint.a = (byte)(leaf ? 74 : 0);
                 for (int j = 0; j < (leaf ? 3 : 6); j++)
                 {
                     int a = i + j % 3;
                     int b = j < 3 ? a : i + (j + 1) % 3;
-                    var q = (p[a] + p[b]) * .5f;
-                    if (a != b)
+                    main.Points.Add(a == b ? p[a] : BarkMidpoint(p[a], p[b], normals));
+                    var st = (uv[a] + uv[b]) * .5f;
+                    if (part == WoodBranch)
                     {
-                        var d = p[b] - p[a];
-                        var na = normals[p[a]].normalized;
-                        var nb = normals[p[b]].normalized;
-                        q += Vector3.ClampMagnitude((nb * Vector3.Dot(d, nb) - na * Vector3.Dot(d, na)) * .135f, d.magnitude * .095f);
+                        main.UV.Add(new Vector3(Mathf.Clamp01((st.x - .756f) * 4), .02f + .46f * st.y, 3));
+                        main.Colors.Add(new Color32(141, 121, 103, 0));
                     }
-                    main.Points.Add(q);
-                    main.UV.Add((uv[a] + uv[b]) * .5f);
-                    main.Colors.Add(new Color32(197, 197, 197, (byte)(leaf ? 74 : 0)));
+                    else
+                    {
+                        main.UV.Add(st);
+                        main.Colors.Add(atlasTint);
+                    }
                 }
                 if (leaf)
                 {

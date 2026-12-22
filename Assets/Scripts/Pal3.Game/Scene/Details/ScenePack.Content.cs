@@ -108,13 +108,6 @@ namespace Pal3.Game.Scene.Details
                 {
                     rule.herbs = new HerbLibrary(read("Herbs.bytes", 4 * 1024 * 1024), rows);
                 }
-                if (feature == SceneFeature.Trees && rule.table.UsesTimber)
-                {
-                    const int size = 512 * 512 * 4;
-                    rule.timber = read("Timber.bytes", size);
-                    if (rule.timber.Length != size)
-                        throw new InvalidDataException("枯木图集尺寸错误");
-                }
                 if (feature == SceneFeature.Textures && (structural || rule.table.UsesRelief))
                 {
                     const int bytes = 512 * 512 * 4;
@@ -216,6 +209,22 @@ namespace Pal3.Game.Scene.Details
                 var kit = read("Kit.bytes", 2 * 1024 * 1024);
                 KitHash = Digest(kit);
                 Models = new ScenePackModels(kit, Profile == null ? null : read("Trees.bytes", 5242880), Profile);
+            }
+            // Living trees can reuse the bark strip even in editions without fallen logs.
+            byte[] timber = null;
+            foreach (var rule in rules)
+            {
+                if (rule.feature == SceneFeature.Trees && rule.table != null &&
+                    (rule.table.UsesTimber || exists("Timber.bytes")))
+                {
+                    const int size = 512 * 512 * 4;
+                    timber ??= read("Timber.bytes", size);
+                    if (timber.Length != size)
+                    {
+                        throw new InvalidDataException("树皮图集尺寸错误");
+                    }
+                    rule.timber = timber;
+                }
             }
             Rules.Validate(Models, rules);
             if (_needsKit && exists("Mineral.bytes"))

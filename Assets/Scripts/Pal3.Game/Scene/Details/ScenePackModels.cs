@@ -27,6 +27,13 @@ namespace Pal3.Game.Scene.Details
             internal Color32[] Colors;
             internal Vector2[] Uv;
             internal int[] Indices;
+
+            internal Model WithColors(Color32[] colors)
+            {
+                var copy = (Model)MemberwiseClone();
+                copy.Colors = colors;
+                return copy;
+            }
         }
 
         internal const int MineralSize = 512;

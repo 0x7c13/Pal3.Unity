@@ -174,7 +174,7 @@ namespace Pal3.Game.Scene.Details
 
         internal delegate void AddInstance(ScenePackModels models, string name, Vector3 point, float size, float yaw, float tone, float wind = 1, Vector3 normal = default, SceneAppearance render = null);
 
-        internal void Build(Rendering.Renderer.PolyModelRenderer modelRenderer, System.Action<AddInstance> populate)
+        internal void Build(Rendering.Renderer.PolyModelRenderer modelRenderer, System.Action<AddInstance> populate, ScenePlantPalette palette)
         {
             int vertices = 0;
             int indices = 0;
@@ -185,6 +185,10 @@ namespace Pal3.Game.Scene.Details
                 if (!models.Kit.TryGetValue(name, out var model))
                 {
                     throw new InvalidDataException("Unknown scene detail " + name);
+                }
+                if (palette != null)
+                {
+                    model = palette.Apply(name, model);
                 }
                 _hasBendablePlants |= model.BendMode != 0;
                 if (render != null)
