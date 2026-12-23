@@ -14,8 +14,11 @@ namespace Pal3.Game.Tests
     using System.Threading;
     using System.Threading.Tasks;
     using Dev;
+    using Engine.Services;
     using Newtonsoft.Json.Linq;
     using Scene.Details;
+    using Settings;
+    using PlayerPrefs = UnityEngine.PlayerPrefs;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
@@ -241,47 +244,69 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Timeout(30000)]
-        public IEnumerator ScenePackInitializerReleasesFailedWarmUpAndHandsOffSuccessfulStartup()
+        [UnityTest, Category("LocalGameData"), Timeout(90000)]
+        public IEnumerator ScenePackStartupFinishesBeforeTitleAndReusesTheDecodedPack()
         {
-            var root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
-            var host = new UnityEngine.GameObject("Pack startup probe");
-            host.SetActive(false);
-            var initializer = host.AddComponent<GameResourceInitializer>();
+            AssertQaAudioMuted();
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            var original = ScenePackStore.Current;
+            using var restart = new GameRestartScope();
+            var options = new[] { nameof(GameSettings.ToonRendering), nameof(GameSettings.ToonSceneDetails) }
+                .ToDictionary(key => key, key => PlayerPrefs.GetInt(key, -1));
+            var resume = new TaskCompletionSource<bool>();
+            int decodes = 0;
+            var probe = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) =>
+            {
+                if (Interlocked.Increment(ref decodes) == 1)
+                    resume.Task.Wait(TimeSpan.FromSeconds(30));
+            });
+            var bundle = ProbeBundle(root, ProbePackage("startup"));
+            var store = new ScenePackStore(root, new SceneCatalog(new[] { probe }), bundle);
+            string path = bundle.PathFor("startup");
             try
             {
-                var target = new ScenePackStore(root, TestCatalog).Install(ProbePackage("startup")).Target;
-                int decodes = 0;
-                var probe = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) => decodes++);
-                var store = new ScenePackStore(root, new SceneCatalog(new[] { probe }));
-                foreach (bool handOff in new[] { false, true })
-                {
-                    Call(initializer, "BeginPackWarmUp", store, CancellationToken.None);
-                    var task = store.WarmUpAsync(default);
-                    while (!task.IsCompleted)
-                    {
-                        yield return null;
-                    }
-                    task.GetAwaiter().GetResult();
-                    Assert.AreEqual(handOff ? 2 : 1, decodes);
-                    if (handOff)
-                    {
-                        Call(initializer, "EndPackWarmUp", true);
-                    }
-                    Call(initializer, "CancelStartup");
-                    Assert.IsNull(Field(initializer, "_warmingPacks"));
-                    Assert.AreEqual(24 * 1024 * 1024, store.CacheBudget);
-                }
-
-                Assert.AreEqual(target.Id, store.Active().Single().Target.Id);
-                Assert.AreEqual(2, decodes);
+                ScenePackStore.Current = store;
+                foreach (string option in options.Keys)
+                    PlayerPrefs.SetInt(option, 1);
+                yield return RestartGameThroughNotices();
+                var loading = UnityEngine.Object.FindAnyObjectByType<GameResourceInitializer>();
+                yield return Wait(() => loading == null || (Volatile.Read(ref decodes) > 0 &&
+                    loading.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(label => label.text == "正在准备插件...")),
+                    "waiting for the last plugin");
+                Assert.IsTrue(loading != null, "Startup finished while a plugin was still decoding.");
+                Assert.IsFalse(File.Exists(path));
+                Assert.IsNull(ServiceLocator.GetExisting<MainMenu>());
+                resume.TrySetResult(true);
+                yield return Wait(() => ServiceLocator.GetExisting<MainMenu>()?.IsOpen == true, "title after plugin warm-up");
+                MuteQaVideoPlayback();
+                Assert.IsTrue(File.Exists(path));
+                Assert.AreEqual("startup", store.Active().Single().Target.Id);
+                Assert.AreEqual(1, decodes);
+                AssertQaAudioMuted();
             }
             finally
             {
-                Call(initializer, "CancelStartup");
-                UnityEngine.Object.Destroy(host);
-                Directory.Delete(root, true);
+                // Invalidate the worker before releasing a decode paused by a failed assertion.
+                store.DiscardCache();
+                resume.TrySetResult(true);
+                var initializer = UnityEngine.Object.FindAnyObjectByType<GameResourceInitializer>();
+                if (initializer != null)
+                    initializer.enabled = false;
+                // The shared host would otherwise keep the test's startup graphics settings.
+                DestroyGameHost();
+                ScenePackStore.Current = original;
+                foreach (var option in options)
+                {
+                    if (option.Value < 0)
+                        PlayerPrefs.DeleteKey(option.Key);
+                    else
+                        PlayerPrefs.SetInt(option.Key, option.Value);
+                }
+                if (Directory.Exists(root))
+                    Directory.Delete(root, true);
             }
+
+            yield return null;
         }
 
         [UnityTest, Timeout(30000)]

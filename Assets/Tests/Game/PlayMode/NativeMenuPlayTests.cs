@@ -65,6 +65,11 @@ namespace Pal3.Game.Tests
             if (!_startedWithoutHost || !Application.companyName.StartsWith("Pal3 Native Menus QA", StringComparison.Ordinal))
                 return;
 
+            DestroyGameHost();
+        }
+
+        private static void DestroyGameHost()
+        {
             var host = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include);
             var locator = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include);
             if (host != null)
