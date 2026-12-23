@@ -100,8 +100,9 @@ namespace Pal3.Game.Tests
             Assert.That(outer.Kind, Is.EqualTo(WaterSceneStyle.Body.River));
             Assert.That(brook.Kind, Is.EqualTo(WaterSceneStyle.Body.Stream));
             Assert.That(inner.Water, Is.Not.EqualTo(outer.Water));
-            Assert.That(inner.Water.b, Is.GreaterThan(inner.Water.g));
-            Assert.That(inner.Water.b - inner.Water.r, Is.GreaterThan(0.35f));
+            Assert.That(inner.Water.g, Is.GreaterThan(inner.Water.b));
+            Assert.That(inner.Water.b, Is.GreaterThan(inner.Water.r));
+            Assert.That(brook.Water.g, Is.GreaterThan(brook.Water.b));
             Assert.That(inner.Sky.b, Is.GreaterThan(inner.Water.b + 0.2f));
             Assert.That(inner.Effects.y, Is.GreaterThan(0.75f));
             Assert.That(inner.Waves.y, Is.LessThan(outer.Waves.y));

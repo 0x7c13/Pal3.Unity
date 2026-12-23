@@ -244,7 +244,8 @@ Shader "Pal3/ToonWaterReflection"
                 #else
                 float under = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float waterDepth = max(0.0, under - eyeZ) * max(0.2, eye.y);
-                half depth = 1.0 - exp2(-waterDepth * _WaterEffects.z);
+                // Let the bed show through farther from shore while deep water still saturates.
+                half depth = 1.0 - exp2(-waterDepth * _WaterEffects.z * 0.64);
                 #endif
 
                 half3 color = lerp(shallows, depths, saturate(depth + 0.075 * h + 0.07 * (m - 0.5)));
@@ -314,8 +315,8 @@ Shader "Pal3/ToonWaterReflection"
                 color *= lighting;
 
                 #if !defined(PAL3_SOLID_WATER) && !defined(PAL3_SHIP_WATER)
-                half alpha = lerp(0.39, 0.955, depth) * lerp(0.83, 1.03, _Alpha);
-                alpha = saturate(alpha + saturate(swell) * 0.11 + 0.29 * fresnel + 0.46 * shine + 0.46 * foam);
+                half alpha = lerp(0.265, 0.955, depth) * lerp(0.83, 1.03, _Alpha);
+                alpha = saturate(alpha + saturate(swell) * 0.07 + 0.29 * fresnel + 0.46 * shine + 0.46 * foam);
                 alpha *= saturate(_Alpha * 20.0);
 
                 float2 refractUV = saturate(screenUV + viewShift * (min(0.075, 0.95 / eyeZ) * smoothstep(0.02, 0.64, waterDepth)));
