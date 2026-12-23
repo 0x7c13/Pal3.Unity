@@ -80,16 +80,26 @@ namespace Pal3.Game.State
         private HashSet<int> ListItemIds => _listItemIds ??= new HashSet<int>(_resources.GetGameItemInfos().Keys);
 #endif
 
-        internal Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        // TickPlayTime keeps the main-thread validation budget even while the menu is open.
+        // Cancelling a page stops only its readers, never the pending save.
+        private async Task WaitForAutoSaveAsync(CancellationToken cancellation)
         {
-            FlushAutoSave();
+            while (_autoSave != null && !cancellation.IsCancellationRequested)
+                await Awaitable.NextFrameAsync();
+
+            cancellation.ThrowIfCancellationRequested();
+        }
+
+        internal async Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        {
+            await WaitForAutoSaveAsync(cancellation);
 #if PAL3A
             var itemIds = ListItemIds;
 #elif PAL3
             HashSet<int> itemIds = null;
 #endif
             var cards = (SaveSlotCardData[])_listCards.Clone();
-            return Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation);
+            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation).ConfigureAwait(false);
         }
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
@@ -192,29 +202,26 @@ namespace Pal3.Game.State
 
         private readonly SemaphoreSlim _listReaders = new(3);
 
-        internal Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
+        internal async Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
         {
             if (SaveSlotStore.IsAutoSaveSlot(slot))
-                FlushAutoSave();
+                await WaitForAutoSaveAsync(cancellation);
             var revision = _listCards[slot].Revision;
             HashSet<int> itemIds = null;
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
                 itemIds = ListItemIds;
 #endif
-            return Task.Run(async () =>
+            await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
+            try
             {
-                await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
-                try
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    return _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly);
-                }
-                finally
-                {
-                    _listReaders.Release();
-                }
-            }, cancellation);
+                return await Task.Run(() => _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly),
+                    cancellation).ConfigureAwait(false);
+            }
+            finally
+            {
+                _listReaders.Release();
+            }
         }
 
         internal SaveSlotCardData ResolveListCard(int slot, SaveSlotStore.ListPreview preview, bool inheritanceOnly)

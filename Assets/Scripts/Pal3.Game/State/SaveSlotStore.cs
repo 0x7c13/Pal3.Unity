@@ -9,7 +9,6 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
-    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
@@ -228,6 +227,8 @@ namespace Pal3.Game.State
                 _unavailable = bytes == null;
             }
 
+            internal bool CanVerify => !_unavailable;
+
             internal DateTime Modified => Bytes == null ? default : ModifiedUtc.ToLocalTime();
 
             internal string Revision => Bytes == null ? _unavailable ? UnavailableRevision : null
@@ -323,25 +324,50 @@ namespace Pal3.Game.State
 
             private GameSaveSnapshot Prepare(int[] slots)
             {
-                // A newer save or backup protects only its own slot after a downgrade.
-                foreach (int slot in slots.OrderBy(_store.AutoSaveProgressTime))
+                // Compare the same readable progress as the menu. Keep only the best
+                // candidate and let PublishPrepared verify its exact pair again under lock.
+                DateTime? oldest = null;
+                string previousPayload = null;
+                foreach (int slot in slots)
                 {
                     var (primary, backup) = _store.ReadSlotPair(slot);
-                    var revision = new SlotRevision(primary.Revision, backup.Revision);
-                    if (!revision.CanVerify)
+                    if (!primary.CanVerify || !backup.CanVerify)
                         continue;
 
-                    var previous = ReadValidated(DecodePayload(primary.Bytes), _ => true, out bool newer);
-                    if (newer || HasNewerVersion(DecodePayload(backup.Bytes)))
+                    string payload = DecodePayload(primary.Bytes);
+                    if (HasNewerVersion(payload))
                         continue;
+
+                    bool readable = _store.ReadOrdinaryListEntry(primary.Bytes, payload) != null;
+                    if (readable && primary.ModifiedUtc >= oldest)
+                        continue;
+
+                    string backupPayload = DecodePayload(backup.Bytes);
+                    if (HasNewerVersion(backupPayload))
+                        continue;
+
+                    DateTime progress = primary.ModifiedUtc;
+                    if (!readable)
+                    {
+                        progress = _store.ReadOrdinaryListEntry(backup.Bytes, backupPayload) != null ? backup.ModifiedUtc : default;
+                        if (progress >= oldest)
+                            continue;
+                    }
 
                     Slot = slot;
-                    _revision = revision;
-                    _encoded = EncodeRecord(_snapshot);
-                    return previous;
+                    oldest = progress;
+                    _revision = new SlotRevision(primary.Revision, backup.Revision);
+                    previousPayload = payload;
+                    if (progress == default)
+                        break;
                 }
 
-                throw new InvalidDataException("No automatic save slot can be safely replaced.");
+                if (_revision == null)
+                    throw new InvalidDataException("No automatic save slot can be safely replaced.");
+
+                var previous = ReadValidated(previousPayload, _ => true, out _);
+                _encoded = EncodeRecord(_snapshot);
+                return previous;
             }
 
             // Poll from Update. A reader or shutdown can instead finish both

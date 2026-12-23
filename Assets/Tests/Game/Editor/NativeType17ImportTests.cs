@@ -14,6 +14,9 @@ namespace Pal3.Game.Tests
     using Core.Primitives;
     using Data;
     using GameSystems.Minimap;
+#if PAL3
+    using Newtonsoft.Json.Linq;
+#endif
     using NUnit.Framework;
     using Scene.SceneObjects;
     using State;
@@ -75,8 +78,10 @@ namespace Pal3.Game.Tests
             Assert.That(restored.GameBoxXRotation, Is.EqualTo(4.5f));
 #if PAL3
             Assert.That(state.StoryAnimationStarted, Is.Null, "Native Sub.state is not the old bool.");
-            Assert.That(typeof(NativeType17ObjectRecord).GetProperty("InteractionCount"), Is.Null);
-            Assert.That(typeof(NativeType17ObjectRecord).GetProperty("AnimationCompleted"), Is.Null);
+            var json = JObject.FromObject(record);
+            Assert.That(json.Property("InteractionCount"), Is.Null);
+            Assert.That(json.Property("InteractionState"), Is.Null);
+            Assert.That(json.Property("AnimationCompleted"), Is.Null);
 #elif PAL3A
             Assert.That(state.GameBoxZRotation, Is.EqualTo(-12.25f));
             Assert.That(record.InteractionCount, Is.EqualTo(int.MinValue));

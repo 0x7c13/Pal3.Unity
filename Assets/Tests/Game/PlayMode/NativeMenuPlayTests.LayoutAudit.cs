@@ -1055,18 +1055,17 @@ namespace Pal3.Game.Tests
         private static void CaptureLayoutScreenshot(NativeMenuView view, string name)
         {
             Canvas.ForceUpdateCanvases();
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
-                Capture(view, name);
+            Capture(view, name);
         }
 
         private static void RecordLayoutGeometry(NativeMenuView view, string page, List<object> records, bool detailOnly = false)
         {
+            bool export = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES"));
             foreach (var label in view.Content.GetComponentsInChildren<TextMeshProUGUI>())
             {
                 if (detailOnly && !label.name.StartsWith("Detail", StringComparison.Ordinal) && !label.name.StartsWith("SkillDetail", StringComparison.Ordinal))
                     continue;
                 label.ForceMeshUpdate();
-                Vector2 preferred = label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity);
                 var scroll = label.GetComponentInParent<ScrollRect>();
                 Assert.That(label.isTextOverflowing, Is.False, page + " / " + label.name + ": " + label.text);
                 if (label.name is "Status" or "Recipe maker" or "Item meta" or "Line total" ||
@@ -1079,6 +1078,9 @@ namespace Pal3.Game.Tests
                     Assert.That(bounds.min.x, Is.GreaterThanOrEqualTo(scroll.content.rect.xMin - .5f), page + " / " + label.name);
                     Assert.That(bounds.max.x, Is.LessThanOrEqualTo(scroll.content.rect.xMax + .5f), page + " / " + label.name);
                 }
+                if (!export)
+                    continue;
+
                 records.Add(new
                 {
                     page,
@@ -1086,7 +1088,7 @@ namespace Pal3.Game.Tests
                     text = label.text,
                     width = label.rectTransform.rect.width,
                     height = label.rectTransform.rect.height,
-                    preferredHeight = preferred.y,
+                    preferredHeight = label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity).y,
                     font = label.fontSize,
                     overflow = label.isTextOverflowing,
                     mode = label.overflowMode.ToString(),

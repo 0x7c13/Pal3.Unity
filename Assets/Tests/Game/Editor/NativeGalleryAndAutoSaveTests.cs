@@ -163,7 +163,10 @@ namespace Pal3.Game.Tests
                 if (slot != 0)
                     Assert.That(store.Write(slot, snapshot, IsCurrentVariant), Is.True);
             }
-            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-2));
+            // A newer backup must also protect a readable primary that would otherwise rotate first.
+            if (backup)
+                File.Copy(store.GetSlotPath(100), store.GetSlotPath(0));
+            File.SetLastWriteTimeUtc(store.GetSlotPath(0), DateTime.UtcNow.AddDays(-2));
             File.SetLastWriteTimeUtc(store.GetSlotPath(100), DateTime.UtcNow.AddDays(-1));
             snapshot.Money = 42;
             var next = new SaveSlotStore.AutoSaveWrite(store, snapshot, SaveSlotStore.AutoSaveSlots);
@@ -199,6 +202,52 @@ namespace Pal3.Game.Tests
             var rotation = new SaveSlotStore.AutoSaveWrite(store, next, SaveSlotStore.AutoSaveSlots);
             Assert.That(rotation.Finish(ValidateVariant, wait: true), Is.True);
             Assert.That(rotation.Slot, Is.Zero, "Replace progress 1, not progress 2.");
+        }
+
+        [Test]
+        public void RotationKeepsSlotOrderForTiesAndSkipsUnavailableBackups()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2" };
+            var time = DateTime.UtcNow.AddMinutes(-10);
+            foreach (int slot in SaveSlotStore.AutoSaveSlots)
+            {
+                Assert.That(store.Write(slot, snapshot, IsCurrentVariant), Is.True);
+                File.SetLastWriteTimeUtc(store.GetSlotPath(slot), slot == 0 ? time.AddMinutes(1) : time);
+            }
+            Directory.CreateDirectory(store.GetSlotPath(100) + ".bak");
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, SaveSlotStore.AutoSaveSlots);
+            Assert.That(write.Finish(ValidateVariant, wait: true), Is.True);
+            Assert.That(write.Slot, Is.EqualTo(101));
+        }
+
+        [Test]
+        public void BackgroundSaveRejectsABackupChangedWithTheSameTimestamp()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 10 };
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            snapshot.Money = 20;
+            Assert.That(store.Write(0, snapshot, IsCurrentVariant), Is.True);
+            string path = store.GetSlotPath(0);
+            string backup = path + ".bak";
+            DateTime originalTime = File.GetLastWriteTimeUtc(backup);
+            snapshot.Money = 30;
+            var write = new SaveSlotStore.AutoSaveWrite(store, snapshot, new[] { 0 });
+            IEnumerable<bool> Validate(GameSaveSnapshot save)
+            {
+                if (ReferenceEquals(save, snapshot))
+                {
+                    File.Copy(path, backup, overwrite: true);
+                    File.SetLastWriteTimeUtc(backup, originalTime);
+                }
+                yield return true;
+            }
+
+            Assert.Throws<IOException>(() => write.Finish(Validate, wait: true));
+            Assert.That(write.PrimaryOpened, Is.False);
+            Assert.That(store.Read(0, IsCurrentVariant).Snapshot.Money, Is.EqualTo(20));
+            Assert.That(store.ReadBackup(0, IsCurrentVariant).Money, Is.EqualTo(20));
         }
 
         [Test]

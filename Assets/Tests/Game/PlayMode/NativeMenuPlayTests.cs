@@ -140,13 +140,13 @@ namespace Pal3.Game.Tests
                 scene.cullingMask = 0;
                 View().Begin("Scene capture", null, darkBackdrop: false);
                 yield return null;
-                Color32 transparent = Capture(View(), "Capture-transparent-scene")[Screen.width * 2 + 2];
+                Color32 transparent = CapturePixels(View(), "Capture-transparent-scene")[Screen.width * 2 + 2];
                 Assert.That(transparent.g, Is.GreaterThan(220));
                 Assert.That(transparent.r, Is.LessThan(20));
                 Assert.That(transparent.b, Is.LessThan(20));
                 View().Begin("Title capture", null, opaqueBackdrop: true);
                 yield return null;
-                Color32 opaque = Capture(View(), "Capture-opaque-title")[Screen.width * 2 + 2];
+                Color32 opaque = CapturePixels(View(), "Capture-opaque-title")[Screen.width * 2 + 2];
                 Assert.That(opaque.r + opaque.g + opaque.b, Is.LessThan(10));
             }
             finally
@@ -528,6 +528,7 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalPagesRenderInsideTheSafeViewportAtFourResolutions()
         {
             yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(manualSlot: 1);
             var menu = Get<MainMenu>();
             var inventory = Get<InventoryManager>();
             var items = Get<GameResourceProvider>().GetGameItemInfos();
@@ -554,6 +555,13 @@ namespace Pal3.Game.Tests
                     yield return null;
                     yield return null;
                     Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(size));
+                    Rect expected = NativeMenuView.FitViewport(Screen.safeArea);
+                    Rect actual = GetScreenRect(View().Viewport);
+                    Assert.That(actual.xMin, Is.EqualTo(expected.xMin).Within(1f), size.ToString());
+                    Assert.That(actual.yMin, Is.EqualTo(expected.yMin).Within(1f), size.ToString());
+                    Assert.That(actual.xMax, Is.EqualTo(expected.xMax).Within(1f), size.ToString());
+                    Assert.That(actual.yMax, Is.EqualTo(expected.yMax).Within(1f), size.ToString());
+
                     foreach (string page in new[] { "Status", "Inventory", "Equipment", "Skills", "Formation", "System", "Settings", "Catalogue", "Crafting", "Hotel",
 #if PAL3
                     "Sword", "Investment", "PawnshopPolicy",
@@ -581,6 +589,7 @@ namespace Pal3.Game.Tests
                                 break;
                             case "System":
                                 Call(menu, "ShowNativeSystem");
+                                yield return WaitForSaveRows();
                                 break;
                             case "Settings":
                                 Call(menu, "ShowNativeSettings");
@@ -626,7 +635,6 @@ namespace Pal3.Game.Tests
                     restoreSize();
                 }
             }
-            menu.HideMenu();
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -3670,7 +3678,14 @@ namespace Pal3.Game.Tests
 #endif
         }
 
-        private static Color32[] Capture(NativeMenuView view, string name, bool overlayOnly = false)
+        // Only tests that inspect pixels need a GPU readback when screenshots are disabled.
+        private static void Capture(NativeMenuView view, string name, bool overlayOnly = false)
+        {
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
+                CapturePixels(view, name, overlayOnly);
+        }
+
+        private static Color32[] CapturePixels(NativeMenuView view, string name, bool overlayOnly = false)
         {
             string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!string.IsNullOrEmpty(output))

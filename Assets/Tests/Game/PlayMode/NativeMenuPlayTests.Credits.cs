@@ -144,7 +144,7 @@ namespace Pal3.Game.Tests
                 float midScrollY = scroll.content.anchoredPosition.y;
                 Assert.That(midScrollY, Is.GreaterThan(afterAutoY + 60f));
                 Assert.That(midScrollY, Is.LessThan(autoScroll.MaxScroll));
-                Color32[] scrollingFrame = Capture(View(), "Credits-scrolling");
+                Color32[] scrollingFrame = CapturePixels(View(), "Credits-scrolling");
                 Assert.That(scrollingFrame.Distinct().Count(), Is.GreaterThan(16),
                     "Credits scrolling capture must contain real rendered artwork.");
 

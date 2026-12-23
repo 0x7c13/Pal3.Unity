@@ -34,13 +34,8 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [Test]
-        public void Pal3PreservesExistingObjectValidationAndDoesNotExposePal3aDoorRoadWriters()
+        public void Pal3ValidatesStoryAnimationAndPushableState()
         {
-            Assert.That(typeof(SceneStateManager).GetMethod("SetNativeDoorState",
-                BindingFlags.NonPublic | BindingFlags.Instance), Is.Null);
-            Assert.That(typeof(SceneStateManager).GetMethod("SetNativeRoadState",
-                BindingFlags.NonPublic | BindingFlags.Instance), Is.Null);
-
             var scene = new ScnFile(new ScnSceneInfo { CityName = "q01", SceneName = "q01p" },
                 Array.Empty<ScnNpcInfo>(), Array.Empty<ScnObjectInfo>());
             var cvdStatic = new ScnObjectInfo

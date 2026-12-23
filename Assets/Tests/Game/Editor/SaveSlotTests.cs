@@ -190,6 +190,16 @@ namespace Pal3.Game.Tests
 #if PAL3
             Assert.That(restored.SnowActive, Is.True);
             Assert.That(restored.WaterMagicActive, Is.True);
+
+            // Check the actual PAL3 file, including the serialized object override.
+            var json = JObject.Parse(File.ReadAllText(store.GetSlotPath(1)).Split('\n', 2)[1]);
+            Assert.That(json.Property("NativeThreePhaseCycle"), Is.Null);
+            Assert.That(json.Property("NativeWater53Count"), Is.Null);
+            var state = (JObject)json["World"][0]["State"];
+            Assert.That(state.Property("NativeChestRecord"), Is.Null);
+            Assert.That(state.Property("NativeThreePhaseRecord"), Is.Null);
+            Assert.That(state.Property("RoadInteractionState"), Is.Null);
+            Assert.That(state.Property("RoadNonBlocking"), Is.Null);
 #endif
 
             first.Money = 25;
