@@ -67,14 +67,16 @@ namespace Pal3.Game.Scene.Details
             internal readonly string Title;
             internal readonly string Description;
             internal readonly bool Supported;
+            internal readonly string[] Addresses;
 
-            internal Info(Version version, bool universal, string title, string description, bool supported)
+            internal Info(Version version, bool universal, string title, string description, bool supported, string[] addresses)
             {
                 Version = version;
                 Universal = universal;
                 Title = title;
                 Description = description;
                 Supported = supported;
+                Addresses = addresses;
             }
 
             internal Info(ScenePack pack)
@@ -84,10 +86,12 @@ namespace Pal3.Game.Scene.Details
                 Title = pack.Rules.title;
                 Description = pack.Rules.description;
                 Supported = pack._supported;
+                Addresses = pack._addresses;
             }
         }
 
         private bool _supported = true;
+        private string[] _addresses = Array.Empty<string>();
 
         private ScenePack(ScenePackTarget target, Version version, string[] requires, ScenePackRules rules)
         {

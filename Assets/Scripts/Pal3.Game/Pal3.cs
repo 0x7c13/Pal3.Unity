@@ -550,6 +550,7 @@ namespace Pal3.Game
                     _sceneManager,
                     _scriptManager,
                     _inputManager,
+                    _gameSettings,
                     eventSystem,
                     dialogueCanvasGroup,
                     dialogueBackgroundImage,

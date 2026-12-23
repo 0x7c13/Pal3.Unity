@@ -131,7 +131,7 @@ namespace Pal3.Game.Dev
             }
             if (!settings.EnhancedGraphicsActive)
             {
-                return "请在「画面 → 视觉效果」选择增强版，重启游戏后生效。";
+                return "场景插件需在「画面 → 视觉效果」选择增强版，重启游戏后生效。";
             }
             return "同范围下靠后的插件优先。停用插件时，依赖它的插件也会暂停。";
         }

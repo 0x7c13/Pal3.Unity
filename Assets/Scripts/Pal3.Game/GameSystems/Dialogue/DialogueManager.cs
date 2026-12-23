@@ -28,8 +28,10 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Input;
     using IngameDebugConsole;
     using Scene;
+    using Scene.Details;
     using Script;
     using Script.Waiter;
+    using Settings;
     using State;
     using TMPro;
     using UI;
@@ -109,6 +111,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             SceneManager sceneManager,
             ScriptManager scriptManager,
             InputManager inputManager,
+            GameSettings gameSettings,
             EventSystem eventSystem,
             CanvasGroup dialogueCanvasGroup,
             Image dialogueBackgroundImage,
@@ -125,6 +128,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
             _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
+            _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
+            _plugins = ScenePackStore.Current;
             _eventSystem = Requires.IsNotNull(eventSystem, nameof(eventSystem));
 
             _dialogueCanvasGroup = Requires.IsNotNull(dialogueCanvasGroup, nameof(dialogueCanvasGroup));
@@ -154,6 +159,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             _inputActions = inputManager.GetPlayerInputActions();
             _inputActions.Cutscene.Continue.performed += SkipDialoguePerformed;
             _gameStateManager.DebugStateLeft += RetireChoicePresses;
+            _gameSettings.OnGameSettingsChanged += OnGameSettingsChanged;
+            _plugins.Changed += OnPluginsChanged;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -161,6 +168,8 @@ namespace Pal3.Game.GameSystems.Dialogue
         public void Dispose()
         {
             _gameStateManager.DebugStateLeft -= RetireChoicePresses;
+            _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
+            _plugins.Changed -= OnPluginsChanged;
 #if PAL3
             CancelStarForestDialogue();
 #endif
@@ -330,6 +339,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             UpdateDialogueLayout();
             UpdateChoiceLayout();
             UpdateTimedDialogueIndicator();
+            UpdatePageArrow();
             if (_activeDialogue.Routine == null && _selectionButtons.Count == 0 && _dialogueRenderQueue.Count > 0)
             {
                 _dialoguePosition = _dialogueCanvasGroup.transform.localPosition;
@@ -371,6 +381,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
+            RefreshDialogueStyle();
 
             bool isRightAligned = true;
             bool isAvatarPresented = false;
@@ -407,7 +418,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
             SetDialoguePage(dialogueTextUI, pages[0]);
 
-            _dialogueBackgroundImage.enabled = true;
+            SetDialogueFrameVisible(true);
             _dialogueCanvasGroup.alpha = 0f;
             _dialogueCanvasGroup.enabled = true;
             _isSkipDialogueRequested = false;
@@ -576,7 +587,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _dialogueTextRight.maxVisibleCharacters = int.MaxValue;
             _dialogueTextDefault.maxVisibleCharacters = int.MaxValue;
 
-            _dialogueBackgroundImage.enabled = false;
+            SetDialogueFrameVisible(false);
 
             _avatarImageLeft.color = new Color(0f, 0f, 0f, 0f);
             _avatarImageRight.color = new Color(0f, 0f, 0f, 0f);
@@ -706,6 +717,9 @@ namespace Pal3.Game.GameSystems.Dialogue
             {
                 ClearSelections();
             }
+
+            if (_activeDialogue.Routine == null)
+                RefreshDialogueStyle();
 
             // Finishing the previous script must not return control while a new choice is open.
             HoldDialogueControl(returnState);

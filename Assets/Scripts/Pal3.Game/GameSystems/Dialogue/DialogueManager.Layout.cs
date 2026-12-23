@@ -85,6 +85,12 @@ namespace Pal3.Game.GameSystems.Dialogue
             _layoutSize = size;
             _dialogueSafeArea = safeArea;
 
+            if (_usesOriginalStyle)
+            {
+                LayoutOriginalDialogue(root);
+                return;
+            }
+
             Rect content = GetDialogueContentRect(root, out float safeAspect);
             float safeLeft = content.xMin - root.rect.xMin;
             float safeRight = root.rect.xMax - content.xMax;

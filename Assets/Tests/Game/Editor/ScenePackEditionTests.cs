@@ -130,5 +130,48 @@ namespace Pal3.Game.Tests
                 }
             }
         }
+
+        [Test]
+        public void DialoguePluginFollowsItsOwnSwitchAndNeverTouchesScenes()
+        {
+            string root = Path.Combine(Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new ScenePackStore(root, bundle: ScenePackBundle.FromResources());
+                var target = ScenePackTarget.FromDirectory("base-dialogue");
+                Assert.IsTrue(store.IsBuiltIn(target));
+                Assert.IsTrue(store.Inspect(target).Supported);
+                Assert.IsTrue(store.IsActive(ScenePack.DialogueAddress), "The built-in window is enabled by default.");
+
+                var map = new Core.DataReader.Scn.ScnSceneInfo { CityName = "Q01", SceneName = "Q01" };
+                Assert.IsFalse(new ScenePackPlan(map, 1, new[] { store.Read(target) }).HasEffects);
+
+                int changes = 0;
+                store.Changed += () => changes++;
+                store.SetEnabled(target, false);
+                Assert.IsFalse(store.IsActive(ScenePack.DialogueAddress));
+                Assert.IsFalse(new ScenePackStore(root, bundle: ScenePackBundle.FromResources())
+                    .IsActive(ScenePack.DialogueAddress), "The choice survives a restart.");
+                store.SetEnabled(target, true);
+                Assert.IsTrue(store.IsActive(ScenePack.DialogueAddress));
+                Assert.AreEqual(2, changes);
+
+                byte[] profile = File.ReadAllBytes(store.ProfilePath);
+                File.WriteAllText(store.ProfilePath, "{");
+                Assert.IsFalse(store.IsActive(ScenePack.DialogueAddress), "An unreadable profile pauses every plugin.");
+                File.WriteAllBytes(store.ProfilePath, profile);
+                Assert.IsTrue(store.IsActive(ScenePack.DialogueAddress));
+
+                Assert.Throws<InvalidOperationException>(() => store.Uninstall(target));
+                Assert.IsTrue(store.IsActive(ScenePack.DialogueAddress));
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, true);
+                }
+            }
+        }
     }
 }

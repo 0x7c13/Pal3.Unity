@@ -356,7 +356,8 @@ namespace Pal3.Game.Scene.Details
             var pack = new ScenePack(target, parsed, requires, rules)
             {
                 ContentBytes = contentBytes,
-                _sceneFiles = sceneFiles
+                _sceneFiles = sceneFiles,
+                _addresses = entries.OfType<JObject>().Select(item => item["target"]?.ToString()).ToArray()
             };
             if (inspect)
             {
