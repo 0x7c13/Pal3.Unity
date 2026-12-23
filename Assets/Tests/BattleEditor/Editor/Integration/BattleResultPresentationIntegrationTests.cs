@@ -12,6 +12,7 @@ namespace Pal3.BattleEditor.Tests
     using System.Reflection;
     using System.Linq;
     using Battle;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Game.Rendering.Native;
     using Game.Rendering.Renderer;
@@ -23,7 +24,7 @@ namespace Pal3.BattleEditor.Tests
     {
 
         private static BattleEditorSession Start(bool flee, int enemies = 1, bool deadAlly = false, bool toon = false,
-            BattleEncounter encounter = BattleEncounter.AllyAmbush, string scene = null)
+            BattleEncounter encounter = BattleEncounter.AllyAmbush, string scene = null, Action<BattleData, BattleScenario> configure = null)
         {
             string root = Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT");
             if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
@@ -63,6 +64,7 @@ namespace Pal3.BattleEditor.Tests
                         enemy.Vitals[0] = 0;
                     scenario.Participants.Add(enemy);
                 }
+                configure?.Invoke(data, scenario);
                 session.StartBattle(scenario);
                 session.Preview.Audio.Muted = true;
                 session.Preview.Effects.Muted = true;
@@ -94,6 +96,12 @@ namespace Pal3.BattleEditor.Tests
 
         private static object ActorView(BattlePreview preview, string actor) =>
             ((IDictionary)typeof(BattlePreview).GetField("_actors", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(preview))[actor];
+
+        private static string ActorAction(BattlePreview preview, string actor)
+        {
+            object view = ActorView(preview, actor);
+            return (string)view.GetType().GetField("Action").GetValue(view);
+        }
 
         private static bool ActorVisible(BattlePreview preview, string actor)
         {
@@ -128,16 +136,72 @@ namespace Pal3.BattleEditor.Tests
         }
 #endif
 
+        [TestCase(400, ActorActionType.PreAttack)]
+        [TestCase(1, ActorActionType.Dying)]
+        public void GuardedAllyReturnsToTheCorrectPoseWhenRewardsAppear(int hp, ActorActionType expectedAction)
+        {
+            using BattleEditorSession session = Start(false, configure: (data, scenario) =>
+            {
+                BattleParticipant ally = scenario.Participants[0];
+                ally.Attributes[0] = 400;
+                ally.Vitals[0] = hp;
+                ally.Attributes[5] = 0;
+                BattleParticipant partner = data.CreateParticipant(102, BattleSide.Ally, BattleSlot.Fire);
+                partner.InstanceId = "B";
+                partner.Attributes[3] = 1000;
+                scenario.Participants.Add(partner);
+                scenario.Participants[1].Vitals[0] = 1;
+            });
+            BattleSession combat = session.Battle;
+            Assert.That(combat.Submit("A", BattleAction.Defend), Is.True);
+            for (int tick = 0; tick < 200 && !combat.Actors.Single(actor => actor.Id == "A").Guarding; tick++)
+                session.StepBattle();
+            Assert.That(combat.Actors.Single(actor => actor.Id == "A").Guarding, Is.True);
+            Assert.That(combat.Submit("B", BattleAction.Attack, "E0"), Is.True);
+            for (int tick = 0; tick < 1000 && session.ResultPresentation == null; tick++)
+                session.StepBattle();
+            Assert.That(combat.Result?.Winner, Is.EqualTo(BattleSide.Ally));
+            Assert.That(combat.Result.PreSettlementActors.Single(actor => actor.Id == "A").Guarding, Is.True);
+
+            BattleResultRoleBody body = ResultBody(session.Preview, "A");
+            session.StepBattle();
+            Assert.That(ActorAction(session.Preview, "A"), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Win]));
+            for (int tick = 0; tick < 500 && !body.VictoryCompleted; tick++)
+                session.StepBattle();
+            Assert.That(body.VictoryCompleted, Is.True);
+            // The first free body pass after the end marker selects the resting action.
+            session.StepBattle();
+            string expectedClip = ActorConstants.ActionToNameMap[expectedAction];
+            Assert.That(ActorAction(session.Preview, "A"), Is.EqualTo(expectedClip));
+            Assert.That(body.BladeSeconds, Is.EqualTo(.01f));
+
+            for (int tick = 0; tick < 500 && !session.ResultPresentation.StatisticsVisible; tick++)
+                session.StepBattle();
+            Assert.That(session.ResultPresentation.StatisticsVisible, Is.True);
+            Assert.That(ActorAction(session.Preview, "A"), Is.EqualTo(expectedClip));
+        }
+
         [Test]
         public void VictoryAfterEnemyAmbushFacesThePartyFormation()
         {
-            using BattleEditorSession session = Start(false, encounter: BattleEncounter.EnemyAmbush);
+            using BattleEditorSession session = Start(false, deadAlly: true, encounter: BattleEncounter.EnemyAmbush);
             Transform body = ActorRenderer(session.Preview, "A").transform;
             Quaternion formation = Quaternion.Euler(0, -BattleFacingRules.Initial(BattleSide.Ally), 0);
             Assert.That(Quaternion.Angle(body.rotation, formation), Is.EqualTo(180).Within(.01f));
+            Assert.That(Quaternion.Angle(ActorRenderer(session.Preview, "D").transform.rotation, formation), Is.EqualTo(180).Within(.01f));
             session.StepBattle();
             Assert.That(session.ResultPresentation, Is.Not.Null);
             Assert.That(Quaternion.Angle(ActorRenderer(session.Preview, "A").transform.rotation, formation), Is.LessThan(.01f));
+            Assert.That(Quaternion.Angle(ActorRenderer(session.Preview, "D").transform.rotation, formation), Is.LessThan(.01f));
+
+            session.StepBattle();
+            Assert.That(ActorAction(session.Preview, "A"), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Win]));
+#if PAL3
+            Assert.That(ActorAction(session.Preview, "D"), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Dying]));
+#elif PAL3A
+            Assert.That(ActorAction(session.Preview, "D"), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Win]));
+#endif
+            Assert.That(Quaternion.Angle(ActorRenderer(session.Preview, "D").transform.rotation, formation), Is.LessThan(.01f));
         }
 
         [Test]
@@ -273,6 +337,7 @@ namespace Pal3.BattleEditor.Tests
             for (int frame = 0; frame < 1000 && body.Binding.RequestedNativeActionIndex != 46; frame++)
                 session.StepBattle();
             Assert.That(body.Binding.RequestedNativeActionIndex, Is.EqualTo(46));
+            Assert.That(ActorAction(session.Preview, "D"), Is.EqualTo(ActorConstants.ActionToNameMap[ActorActionType.Dying]));
             Assert.That(session.Battle.Result.Actors.Single(actor => actor.Id == "D").AliveFlag, Is.False);
             Assert.That(session.Battle.Result.Actors.Single(actor => actor.Id == "D").ModelAliveFlag, Is.False);
         }

@@ -65,7 +65,9 @@ namespace Pal3.BattleEditor
                 bool winAction = victory && (BattleData.Variant == "PAL3A" || before.AliveFlag);
                 _resultBodies.Add(actor.Id, new BattleResultRoleBody(BattleData.Variant, combat.CaptureBodyAnimation(actor.Id),
                     catalog.ResultBodyAnimations(view.Actor), state, winAction));
-                if (winAction)
+                // HandleWinRoleState turns the whole party, including recovered
+                // PAL3 allies who do not play the victory action.
+                if (victory)
                     view.Object.transform.rotation = Quaternion.Euler(0, -BattleFacingRules.Initial(actor.Side), 0);
             }
             ApplyResultPresentation(result, false);

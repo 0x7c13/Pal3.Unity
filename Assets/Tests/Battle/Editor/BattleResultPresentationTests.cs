@@ -226,6 +226,94 @@ namespace Pal3.BattleEditor.Tests
                 _rules.Hit(source, target, guarding, random, targetAtHome, damageDivisor);
         }
 
+        [TestCase("PAL3", false)]
+        [TestCase("PAL3A", false)]
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3A", true)]
+        public void SettlementEndsGuardBeforeTheDefendersNextTurn(string variant, bool flee)
+        {
+            BattleScenario scenario = BattleSessionTests.Scenario();
+            scenario.Variant = variant;
+            scenario.DataFingerprint = "guard";
+            scenario.Participants[1].Vitals[0] = 1;
+            BattleParticipant partner = scenario.Participants[0].Copy();
+            partner.InstanceId = "Partner";
+            partner.ActorId = 102;
+            partner.Slot = BattleSlot.Fire;
+            partner.Level = 100;
+            partner.Attributes[5] = 20;
+            partner.Attributes[6] = 100;
+            scenario.Participants.Add(partner);
+            var definitions = new BattleDefinitions(variant, "guard", Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(), new[]
+            {
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Ally", Identity = 0 }),
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Partner", Identity = 1 }),
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Enemy" })
+            });
+            var combat = new BattleSession(new BattleSetup(scenario), new BattleSessionTests.Catalog(), definitions: definitions);
+            Assert.That(combat.Submit("Ally", BattleAction.Defend), Is.True);
+            for (int tick = 0; tick < 50 && !combat.Actors.Single(actor => actor.Id == "Ally").Guarding; tick++)
+                combat.Step();
+            Assert.That(combat.Actors.Single(actor => actor.Id == "Ally").Guarding, Is.True);
+            Assert.That(combat.Submit("Partner", flee ? BattleAction.Flee : BattleAction.Attack, flee ? null : "Enemy"), Is.True);
+            for (int tick = 0; tick < 1000 && combat.Status == BattleSessionStatus.Running; tick++)
+                combat.Step();
+            Assert.That(combat.Status, Is.EqualTo(BattleSessionStatus.Completed));
+            Assert.That(combat.Result.Escaped, Is.EqualTo(flee));
+            Assert.That(combat.Result.Winner, Is.EqualTo(flee ? (BattleSide?)null : BattleSide.Ally));
+            Assert.That(combat.Result.PreSettlementActors.Single(actor => actor.Id == "Ally").Guarding, Is.True);
+            Assert.That(combat.Result.Actors.Single(actor => actor.Id == "Ally").Guarding, Is.False);
+            Assert.That(combat.Actors.Single(actor => actor.Id == "Ally").Pose, Is.EqualTo(BattlePose.Idle));
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void DefeatKeepsTheLethalHitGuardedButLeavesTheDefenderDown(string variant)
+        {
+            BattleScenario scenario = BattleSessionTests.Scenario();
+            scenario.Variant = variant;
+            scenario.DataFingerprint = "defeat";
+            scenario.Participants[0].Vitals[0] = 1;
+            var definitions = new BattleDefinitions(variant, "defeat", Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(), new[]
+            {
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Ally", Identity = 0 }),
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Enemy" })
+            });
+            var combat = new BattleSession(new BattleSetup(scenario), new BattleSessionTests.Catalog(), new ReadyRules(), definitions);
+            combat.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(combat.Submit("Ally", BattleAction.Defend), Is.True);
+            Assert.That(combat.Submit("Enemy", BattleAction.Attack, "Ally"), Is.True);
+            for (int tick = 0; tick < 200 && combat.Status == BattleSessionStatus.Running; tick++)
+                combat.Step();
+            Assert.That(combat.Result?.Winner, Is.EqualTo(BattleSide.Enemy));
+            Assert.That(combat.Events.Single(e => e.Kind == BattleEventKind.Hit).Guarded, Is.True);
+            BattleActorSnapshot ally = combat.Result.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That(ally.Guarding, Is.False);
+            Assert.That(ally.Pose, Is.EqualTo(BattlePose.Dead));
+        }
+
+        [TestCase("PAL3", BattleState.Paralysis)]
+        [TestCase("PAL3A", BattleState.Paralysis)]
+        [TestCase("PAL3", BattleState.Sleep)]
+        [TestCase("PAL3A", BattleState.Sleep)]
+        [TestCase("PAL3", BattleState.Invisible)]
+        [TestCase("PAL3A", BattleState.Invisible)]
+        public void VictoryRemovesPoseAndVisibilityStatesButRetainsPoison(string variant, BattleState state)
+        {
+            BattleScenario scenario = BattleSessionTests.Scenario();
+            scenario.Variant = variant;
+            scenario.DataFingerprint = "victory";
+            scenario.Participants[1].Vitals[0] = 0;
+            var definitions = new BattleDefinitions(variant, "victory", Array.Empty<BattleAbilityDefinition>(), Array.Empty<BattleAbilityDefinition>(), new[]
+            {
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Ally", Identity = 0, InitialStates = new[] { BattleState.PoisonFire, state } }),
+                new BattleActorDefinition(new BattleActorData { InstanceId = "Enemy" })
+            });
+            var combat = new BattleSession(new BattleSetup(scenario), new BattleSessionTests.Catalog(), definitions: definitions);
+            Assert.That(combat.Result.PreSettlementActors.Single(actor => actor.Id == "Ally").States.Select(s => s.State), Does.Contain(state));
+            Assert.That(combat.Result.Actors.Single(actor => actor.Id == "Ally").States.Select(s => s.State), Is.EqualTo(new[] { BattleState.PoisonFire }));
+        }
+
         [TestCase("PAL3", false, 1, -2)]
         [TestCase("PAL3A", false, 1, -2)]
         [TestCase("PAL3", true, 0, 0)]
