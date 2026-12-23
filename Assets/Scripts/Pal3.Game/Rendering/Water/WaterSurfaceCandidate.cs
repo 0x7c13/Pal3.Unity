@@ -140,6 +140,7 @@ namespace Pal3.Game.Rendering.Water
         private readonly bool _hasOriginalAlpha;
         private readonly bool _hasOriginalReceiveShadows;
         private Material _reflectionMaterial;
+        private Waterfall _waterfall;
         private bool _isSwapped;
         private bool _hasWake;
         private Vector3[] _courseVertices;
@@ -353,6 +354,8 @@ namespace Pal3.Game.Rendering.Water
             if (!_isSwapped || Renderer.sharedMaterial != _reflectionMaterial)
             {
                 Renderer.sharedMaterial = _reflectionMaterial;
+                if (Geometry.HorizontalRatio < .9999f && _waterfall == null)
+                    _waterfall = Waterfall.SplitCurtain(Renderer, _reflectionMaterial);
                 _isSwapped = true;
             }
 
@@ -392,6 +395,8 @@ namespace Pal3.Game.Rendering.Water
 
         internal void RestoreOriginalMaterial(bool destroyReflectionMaterial)
         {
+            _waterfall?.Dispose();
+            _waterfall = null;
             if (_isSwapped && Renderer != null && OriginalMaterial != null &&
                 Renderer.sharedMaterial == _reflectionMaterial)
             {

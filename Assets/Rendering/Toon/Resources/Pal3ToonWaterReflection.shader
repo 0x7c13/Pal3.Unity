@@ -69,6 +69,7 @@ Shader "Pal3/ToonWaterReflection"
                 float4 _WakeMotion; \
                 float _ReflectionWeight;
             #include "Assets/Rendering/Toon/Pal3ToonForward.hlsl"
+            #include "Assets/Rendering/Toon/Pal3WaterCommon.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
@@ -88,24 +89,6 @@ Shader "Pal3/ToonWaterReflection"
                 float2 across = float2(-aft.y, aft.x);
                 output.uv = any(aft != 0.0) ? float2(dot(offset, across), dot(offset, aft)) : offset;
                 return output;
-            }
-
-            float WaterHash(float2 v)
-            {
-                float3 p = frac(v.xyx * float3(0.1031, 0.1030, 0.0973));
-                p += dot(p, p.yzx + 33.33);
-                return frac((p.x + p.y) * p.z);
-            }
-
-            float NoiseWater(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-                return lerp(
-                    lerp(WaterHash(i), WaterHash(i + float2(1.0, 0.0)), f.x),
-                    lerp(WaterHash(i + float2(0.0, 1.0)), WaterHash(i + 1.0), f.x),
-                    f.y);
             }
 
             #if defined(PAL3_SHIP_WATER)
@@ -229,8 +212,6 @@ Shader "Pal3/ToonWaterReflection"
                 half3 lighting = ShadeToon(half3(1.0, 1.0, 1.0), baked, i.positionCS, pos, half3(0.0, 1.0, 0.0));
 
                 half3 baseTone = _WavePalette.rgb * _TintColor.rgb;
-                half3 shallows = baseTone * half3(0.86, 1.1, 0.99) + half3(0.072, 0.095, 0.048);
-                half3 depths = baseTone * half3(0.43, 0.69, 0.84) + half3(0.014, 0.018, 0.049);
                 half3 sky = _WaterSky.rgb;
 
                 float eyeZ = max(0.001, -TransformWorldToView(pos).z);
@@ -248,7 +229,7 @@ Shader "Pal3/ToonWaterReflection"
                 half depth = 1.0 - exp2(-waterDepth * _WaterEffects.z * 0.64);
                 #endif
 
-                half3 color = lerp(shallows, depths, saturate(depth + 0.075 * h + 0.07 * (m - 0.5)));
+                half3 color = WaterBodyColor(baseTone, depth + 0.075 * h + 0.07 * (m - 0.5));
                 color += (0.04 * (k - 0.5) + 0.026 * (m - 0.5)) * _WaterWaves.z;
                 half sheen = smoothstep(0.29, 0.34, fresnel + 0.22 * k + 0.05 * h);
                 color = lerp(color, sky, saturate(0.048 + 0.39 * fresnel + 0.062 * sheen));

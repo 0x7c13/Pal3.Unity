@@ -419,7 +419,7 @@ namespace Pal3.BattleEditor
             if (next < Time)
                 ResetAuthoringWeaponBlades();
             Time = next;
-            Audio.SetTime(Time);
+            SampleMedia(Time);
             SetBladeFrameTime(Time);
             foreach (ActorView actor in _actors.Values)
             {
@@ -454,14 +454,20 @@ namespace Pal3.BattleEditor
             SampleShadows();
         }
 
-        // Editor scrubbing and replay follow the simulated timeline. A live
-        // battle advances audio once per rendered frame, even during results.
-        private double? _runtimeAudioTime;
+        // Scrubbing and replay follow the simulation. In live battles, audio and
+        // water keep running while commands are open and during results.
+        private double? _runtimeMediaTime;
 
-        internal void AdvanceRuntimeAudio(float elapsed)
+        internal void AdvanceRuntimeMedia(float elapsed)
         {
-            _runtimeAudioTime = (_runtimeAudioTime ?? 0d) + elapsed;
-            Audio.SetTime(_runtimeAudioTime.Value);
+            _runtimeMediaTime = (_runtimeMediaTime ?? 0d) + elapsed;
+            SampleMedia(_runtimeMediaTime.Value);
+        }
+
+        private void SampleMedia(double seconds)
+        {
+            Audio.SetTime(seconds);
+            View.SampleEnvironment(seconds);
         }
 
         public void ApplyBattle(BattleSession combat, BattleAnimationCatalog catalog) =>
@@ -469,8 +475,6 @@ namespace Pal3.BattleEditor
 
         private void ApplyBattleState(BattleSession combat, BattleAnimationCatalog catalog, bool deferGeometry)
         {
-            if (!_runtimeAudioTime.HasValue)
-                Audio.SetTime(combat.Tick * BattleSession.StepSeconds);
             Time = (float)(combat.Tick * BattleSession.StepSeconds);
             SetBladeFrameTime(combat.Tick * BattleSession.StepSeconds);
             Trail.Suspended = combat.IsModalPresentation;
@@ -478,7 +482,11 @@ namespace Pal3.BattleEditor
             {
                 ResetFrames();
                 LoadEnvironment(combat.ActiveScene);
+                if (_runtimeMediaTime.HasValue)
+                    View.SampleEnvironment(_runtimeMediaTime.Value);
             }
+            if (!_runtimeMediaTime.HasValue)
+                SampleMedia(combat.Tick * BattleSession.StepSeconds);
             _appliedTick = combat.Tick;
             _appliedVersion = combat.StateVersion;
             CaptureCamera(combat.Tick);

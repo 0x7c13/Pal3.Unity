@@ -289,6 +289,7 @@ namespace Pal3.Game.Scene
             {
                 AttachScenePacks();
                 SetupEnvironmentLighting(address);
+                _mesh.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
@@ -642,6 +643,7 @@ namespace Pal3.Game.Scene
         {
             var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
             WaterStyle = WaterSceneStyle.Resolve(address, color.ToUnityColor(), _isNight, _isIndoors);
+            _waterfallLook = WaterStyle.ForSurface(WaterMaterialStyle.DefaultPalette, 0, HasOpaqueToonWater(ScnFile.SceneInfo));
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
@@ -680,8 +682,23 @@ namespace Pal3.Game.Scene
             _nextFireUpdate = 0f;
         }
 
+        private WaterLook _waterfallLook;
+
+        private WaterLook? ActiveWaterfallLook =>
+            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true } ? _waterfallLook : null;
+
         private void OnLightingSettingsChanged(string propertyName)
         {
+            if (propertyName == nameof(GameSettings.ToonWaterReflection))
+            {
+                _mesh?.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
+                foreach (SceneObject item in _activatedSceneObjectAllocations)
+                {
+                    if (item.IsActivated)
+                        item.GetCvdModelRenderer()?.SetWaterfalls(ActiveWaterfallLook);
+                }
+            }
+
             if (_snowSurface != null && _packs != null &&
                 propertyName is nameof(GameSettings.ToonSnow) or nameof(GameSettings.ToonSceneDetails))
             {
@@ -1153,6 +1170,7 @@ namespace Pal3.Game.Scene
 
             if (_usesToonRendering)
             {
+                sceneObject.GetCvdModelRenderer()?.SetWaterfalls(ActiveWaterfallLook);
                 if (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null)
                 {
                     NotifyWaterPropChanged(sceneObjectGameEntity, true);

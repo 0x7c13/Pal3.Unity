@@ -1,0 +1,244 @@
+// ------------------------------------------------------------------------
+//  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
+//  See LICENSE file in the project root for license information.
+// ------------------------------------------------------------------------
+
+namespace Pal3.ResourceBrowser
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using Core.DataReader.Pol;
+    using GameBoxBlendFlag = Core.Primitives.GameBoxBlendFlag;
+    using Game.Rendering.Renderer;
+    using Game.Rendering.Toon;
+    using Game.Rendering.Water;
+    using UnityEngine.Rendering.Universal;
+    using UnityEngine;
+
+    public sealed partial class ResourceModelPreview
+    {
+        // Battle water can use standard native materials, transparent passes or
+        // an opaque painted background. Override only the water texture stage.
+        private sealed class BattleWater : IDisposable
+        {
+            // Both games ship w00_cfg.txt with 30 frames at 50 ms each.
+            // Z04A has the same sequence without the configuration file.
+            private const int FrameCount = 30;
+            private const int FramesPerSecond = 20;
+            private static readonly int MainTexture = Shader.PropertyToID("_MainTex");
+            private static readonly int MainTransform = Shader.PropertyToID("_MainTex_ST");
+
+            private readonly MaterialPropertyBlock _properties = new();
+            private readonly List<MeshRenderer> _surfaces = new();
+            private readonly List<string> _frames = new(FrameCount);
+            private ModelTextures _textures;
+            private int _first;
+            private int _last = -1;
+            private readonly Texture[] _loaded = new Texture[FrameCount];
+
+            private static readonly int WaterTime = Shader.PropertyToID("_Pal3WaterTime");
+            private static readonly int Weight = Shader.PropertyToID("_ReflectionWeight");
+            private readonly List<(MeshRenderer Surface, Material[] Original, MaterialPropertyBlock Properties, Material Pool, Waterfall Falls)> _enhanced = new();
+            private Transform _root;
+            private bool _opaque;
+            private Color _pigment;
+            private double _seconds;
+            private WaterReflectionRenderer _mirror;
+            private WaterMaterialStyle _style;
+            private UniversalAdditionalCameraData _cameraData;
+            private CameraOverrideOption _depth;
+            private CameraOverrideOption _color;
+
+            internal static BattleWater Bind(PolyModelRenderer model, PolFile file, ModelTextures textures, ResourceCatalog catalog)
+            {
+                foreach (var pair in model.SourceTextures)
+                {
+                    bool pond = pair.Key.Equals("shui.tga", StringComparison.OrdinalIgnoreCase);
+                    if (!pond && !pair.Key.Equals("w0001.tga", StringComparison.OrdinalIgnoreCase) &&
+                        !pair.Key.Equals("w0030.tga", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var original = (Texture)pair.Value.NativeObject;
+                    if (original == null || original == Texture2D.whiteTexture)
+                        continue;
+
+                    var water = new BattleWater
+                    {
+                        _root = model.transform,
+                        _textures = textures,
+                        _pigment = WaterMaterialStyle.SamplePaletteCpu(pair.Value),
+                        _opaque = file.Meshes.SelectMany(mesh => mesh.Textures).Any(t =>
+                            string.Equals(t.Material.TextureFileNames.LastOrDefault(), pair.Key, StringComparison.OrdinalIgnoreCase) && t.BlendFlag == GameBoxBlendFlag.Opaque)
+                    };
+                    foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>(true))
+                    {
+                        if (renderer.sharedMaterial.mainTexture == original)
+                            water._surfaces.Add(renderer);
+                    }
+
+                    if (water._surfaces.Count == 0)
+                        continue;
+                    if (pond)
+                        return water;
+
+                    for (int i = 1; i <= FrameCount; i++)
+                    {
+                        string name = $"w00{i:00}.tga";
+                        if (PreparedEnvironment.FindTexture(catalog, textures.GetTexturePath(name)) == null)
+                            continue;
+
+                        if (name.Equals(pair.Key, StringComparison.OrdinalIgnoreCase))
+                            water._first = water._frames.Count;
+                        water._frames.Add(name);
+                    }
+                    return water._frames.Count > 1 ? water : null;
+                }
+                return null;
+            }
+
+            internal void Sample(double seconds)
+            {
+                _seconds = seconds;
+                if (_enhanced.Count > 0)
+                    return;
+                int tick = (int)(seconds * FramesPerSecond);
+                if (tick == _last)
+                    return;
+                _last = tick;
+
+                int count = _frames.Count;
+                Vector4 transform = default;
+                Texture texture = null;
+                if (count == 0)
+                {
+                    // Z28's lily pond has one tiled image. Drift its ripples
+                    // gently while keeping the lightmap and lily pads fixed.
+                    float t = tick / (float)FramesPerSecond;
+                    transform = new Vector4(1, 1, .022f * Mathf.Sin(t * 1.15f), .015f * Mathf.Sin(t * 1.73f));
+                }
+                else
+                {
+                    // Keep the POL's starting frame. Reverse incomplete sequences
+                    // at the ends so Z04 never jumps directly from 30 to 10.
+                    int period = count == FrameCount ? count : (count - 1) * 2;
+                    int index = (_first + tick) % period;
+                    // Avoid decoding and uploading unused frames for enhanced water.
+                    int frame = index < count ? index : period - index;
+                    texture = _loaded[frame] ??= (Texture)_textures.GetTexture(_frames[frame]).NativeObject;
+                }
+
+                foreach (MeshRenderer surface in _surfaces)
+                {
+                    surface.GetPropertyBlock(_properties);
+                    if (texture != null)
+                        _properties.SetTexture(MainTexture, texture);
+                    else
+                        _properties.SetVector(MainTransform, transform);
+                    surface.SetPropertyBlock(_properties);
+                }
+            }
+
+            internal void Prepare(Camera camera, ToonLightingProfile lighting, bool enabled)
+            {
+                if (!enabled)
+                {
+                    if (_enhanced.Count > 0)
+                    {
+                        Dispose();
+                        Sample(_seconds);
+                    }
+                    return;
+                }
+
+                if (_enhanced.Count == 0)
+                {
+                    _style ??= new WaterMaterialStyle();
+                    if (!_style.IsSupported)
+                        return;
+
+                    var style = WaterSceneStyle.Resolve(default, lighting.LightColor, lighting.Night, lighting.Indoors);
+                    foreach (MeshRenderer surface in _surfaces)
+                    {
+                        Material[] original = surface.sharedMaterials;
+                        var properties = new MaterialPropertyBlock();
+                        surface.GetPropertyBlock(properties);
+                        Bounds bounds = surface.bounds;
+                        WaterLook look = style.ForSurface(WaterMaterialStyle.DefaultPalette, bounds.size.x * bounds.size.z, _opaque);
+                        var pool = _style.CreateReflectionMaterial(original[0], look);
+                        // Battles have no field address. Use the sequence as the local
+                        // color once, including opaque backdrops with no river bed.
+                        pool.SetColor("_WavePalette", Color.Lerp(look.Water, _pigment, .65f));
+                        surface.sharedMaterials = new[] { pool };
+                        Waterfall falls = bounds.size.y > .1f ? Waterfall.SplitCurtain(surface, pool) : null;
+                        _enhanced.Add((surface, original, properties, pool, falls));
+                    }
+                }
+
+                if (!_opaque)
+                {
+                    _cameraData = camera.GetUniversalAdditionalCameraData();
+                    _depth = _cameraData.requiresDepthOption;
+                    _color = _cameraData.requiresColorOption;
+                    _cameraData.requiresDepthOption = CameraOverrideOption.On;
+                    _cameraData.requiresColorOption = CameraOverrideOption.On;
+                }
+
+                // Only level surfaces have a valid mirror plane. In M16C the
+                // two pools are stacked, so reflect the upper one only.
+                MeshRenderer primary = null;
+                foreach (MeshRenderer surface in _surfaces)
+                {
+                    Bounds bounds = surface.bounds;
+                    if (bounds.size.y < .4f && camera.transform.position.y > bounds.center.y &&
+                        (primary == null || bounds.center.y > primary.bounds.center.y))
+                        primary = surface;
+                }
+
+                bool reflected = primary != null && (_mirror ??= new WaterReflectionRenderer())
+                    .Render(camera, _root, null, _style, primary.bounds.center.y, null);
+                foreach (MeshRenderer surface in _surfaces)
+                {
+                    surface.GetPropertyBlock(_properties);
+                    _properties.SetFloat(WaterTime, (float)_seconds);
+                    bool visibleMirror = reflected && surface == primary;
+                    _properties.SetFloat(Weight, visibleMirror ? 1f : 0f);
+                    if (visibleMirror)
+                        _mirror.BindMirror(_properties);
+                    surface.SetPropertyBlock(_properties);
+                }
+            }
+
+            internal void RestoreCamera()
+            {
+                if (_cameraData == null)
+                    return;
+                _cameraData.requiresDepthOption = _depth;
+                _cameraData.requiresColorOption = _color;
+                _cameraData = null;
+            }
+
+            public void Dispose()
+            {
+                RestoreCamera();
+                foreach (var (surface, original, properties, pool, falls) in _enhanced)
+                {
+                    falls?.Dispose();
+                    if (surface != null)
+                    {
+                        surface.sharedMaterials = original;
+                        surface.SetPropertyBlock(properties);
+                    }
+                    var material = pool;
+                    WaterMaterialStyle.DestroyMaterial(ref material);
+                }
+                _enhanced.Clear();
+                _mirror?.Dispose();
+                _mirror = null;
+                _style?.Dispose();
+                _style = null;
+                _last = -1;
+            }
+        }
+    }
+}

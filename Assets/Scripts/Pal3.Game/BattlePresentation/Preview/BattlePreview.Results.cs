@@ -83,8 +83,8 @@ namespace Pal3.BattleEditor
         {
             Time = (float)(_resultStart + result.Tick * BattleSession.StepSeconds);
             SetBladeFrameTime(_resultStart + result.Tick * BattleSession.StepSeconds);
-            if (!_runtimeAudioTime.HasValue)
-                Audio.SetTime(Time);
+            if (!_runtimeMediaTime.HasValue)
+                SampleMedia(Time);
             if (advance)
             {
                 Camera?.Advance(BattleSession.StepSeconds, BattleSession.StepSeconds);

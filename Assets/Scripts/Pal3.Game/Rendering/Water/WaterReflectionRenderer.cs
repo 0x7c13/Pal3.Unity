@@ -733,6 +733,13 @@ namespace Pal3.Game.Rendering.Water
             }
         }
 
+        // The battle camera renders offscreen and must not replace the field camera's globals.
+        internal void BindMirror(MaterialPropertyBlock properties)
+        {
+            properties.SetTexture(ReflectionTexId, _mirror);
+            properties.SetMatrix(ReflectionVpId, _viewProjection);
+        }
+
         internal void BindGlobals(float waveTime)
         {
             Shader.SetGlobalFloat(WaterTimeId, waveTime);
@@ -798,7 +805,8 @@ namespace Pal3.Game.Rendering.Water
         internal void ReleaseAllResources()
         {
             ReleaseProxyCache();
-            ResetBoundGlobals();
+            if (_globalsBound)
+                ResetBoundGlobals();
 
             _fadeProperties.Clear();
             if (_coloredCharacterProxyMaterial != null)

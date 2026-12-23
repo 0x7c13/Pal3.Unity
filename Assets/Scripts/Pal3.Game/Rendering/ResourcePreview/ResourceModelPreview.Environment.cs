@@ -17,6 +17,9 @@ namespace Pal3.ResourceBrowser
     public sealed partial class ResourceModelPreview
     {
         private GameObject _environment;
+        private BattleWater _water;
+
+        internal void SampleEnvironment(double seconds) => _water?.Sample(seconds);
 
         public PolyModelRenderer AddPolyModel(GameObject target, string resourcePath, PolFile model, string texture = null)
         {
@@ -43,13 +46,16 @@ namespace Pal3.ResourceBrowser
             if (geometry == null || model == null)
                 throw new ArgumentException("A preview environment requires its original geometry and resource paths.");
             GameObject candidate = NewObject("Battle environment " + geometry.Name, Root.transform);
+            BattleWater water;
             var renderers = new List<IDisposable>();
             try
             {
                 var poly = candidate.AddComponent<PolyModelRenderer>();
                 renderers.Add(poly);
-                poly.Render(model, new ModelTextures(this, DirectoryOf(geometry.Path)), _materials,
+                var textures = new ModelTextures(this, DirectoryOf(geometry.Path));
+                poly.Render(model, textures, _materials,
                     isStaticObject: true, textureFactory: new UnityTextureFactory(), animateWater: false, surfaceAppearance: surfaceAppearance);
+                water = BattleWater.Bind(poly, model, textures, _catalog);
             }
             catch
             {
@@ -59,8 +65,12 @@ namespace Pal3.ResourceBrowser
                 throw;
             }
             if (_environment != null)
+            {
+                _water?.Dispose();
                 ReleaseCompositeObject(_environment);
+            }
             _environment = candidate;
+            _water = water;
             _renderers.AddRange(renderers);
         }
 

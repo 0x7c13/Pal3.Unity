@@ -1065,10 +1065,19 @@ namespace Pal3.ResourceBrowser
                 Rendering?.Invoke(_camera);
                 beforeSubmit?.Invoke();
                 NativeLighting?.Apply(_camera);
-                RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
+                try
                 {
-                    destination = _target,
-                });
+                    _water?.Prepare(_camera, _toonLightingProfile, UsesToonRendering &&
+                        _runtimeSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true });
+                    RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
+                    {
+                        destination = _target,
+                    });
+                }
+                finally
+                {
+                    _water?.RestoreCamera();
+                }
                 RenderTexture output = FrameEffect?.Composite(_target, width, height) ?? _target;
                 _camera.rect = new Rect(0, 0, 1, 1);
                 PostComposite?.Invoke(_camera, output);
@@ -1132,6 +1141,8 @@ namespace Pal3.ResourceBrowser
             }
 
             _disposed = true;
+            _water?.Dispose();
+            _water = null;
             _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
             if (Root != null)
             {
