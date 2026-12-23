@@ -111,7 +111,7 @@ branching endings and release builds on each platform are still being verified.
 ### Development and regression tests
 
 - Use `Script.Trace true` in the in-game debug console to log the script ID, instruction offset and JSON arguments. Use `Script.Trace false` to turn it off. Tracing defaults to off. Warnings and exceptions remain enabled.
-- Run `dotnet test Tests/Core.Tests` from the repository root to check BMP decoding and RGBA32 upload data without Unity or game assets. See the [CI guide](.github/CI.md) for other standalone tests.
+- From the repository root, run `dotnet test Tests/Core.Tests` for script protocols, model colors and BMP textures, or `dotnet test Tests/MiniGames.Tests` for minigame rules. Both default to PAL3. Append `-p:GameVariant=PAL3A` to test PAL3A. Neither requires Unity or game assets. See the [CI guide](.github/CI.md).
 - Menus and minigames open known resource paths directly. Battles still index the archive to discover scenes.
 
 ## How to Contribute?

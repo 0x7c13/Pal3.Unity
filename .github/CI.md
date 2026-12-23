@@ -53,12 +53,19 @@ This checks whitespace and layout, not semantic correctness or Unity behavior.
 See the [formatter guide](CodeStyle.md) and [regression tests](CodeStyle.Tests.md) for commands and scope.
 
 The same workflow runs standalone game tests from the repository's `Tests/`
-directory without starting Unity. The BMP tests live in `Tests/Core.Tests/`
-and compile the production decoder and texture loader directly. Other projects
-also reuse test sources from `Assets/Tests/`. Run the CI selection from the repository root.
+directory without starting Unity. `Core.Tests` compiles the production SCE parser,
+model color readers and BMP loader. It reuses the Unity tests and reads the selected
+game's checked-in command snapshot from `Assets/Tests/Editor/Baselines/`.
+`MiniGames.Tests` runs the shared inventory, session and sailing simulations.
+Both projects default to PAL3 and keep each game's restore and build files in
+separate `obj/<game>/` and `bin/<game>/` directories. Run the CI selection from
+the repository root with the pinned SDK and no original game data.
 
 ```sh
-dotnet test Tests/Core.Tests
+dotnet test Tests/Core.Tests -p:GameVariant=PAL3
+dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3
+dotnet test Tests/Core.Tests -p:GameVariant=PAL3A
+dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3A
 dotnet test Tests/Battle.Tests
 dotnet test Tests/Pathfinding.Tests/Pathfinding.Tests.csproj
 dotnet test Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj

@@ -1,0 +1,21 @@
+<Project InitialTargets="ValidateGameVariant">
+  <PropertyGroup>
+    <IsVariantTestProject Condition="'$(MSBuildProjectName)' == 'Core.Tests' Or '$(MSBuildProjectName)' == 'MiniGames.Tests'">true</IsVariantTestProject>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(IsVariantTestProject)' == 'true'">
+    <GameSymbol Condition="'$(GameVariant)' == '' Or '$(GameVariant)' == 'PAL3'">PAL3</GameSymbol>
+    <GameSymbol Condition="'$(GameVariant)' == 'PAL3A'">PAL3A</GameSymbol>
+
+    <!-- Isolate NuGet restore as well as compilation before the SDK sets its default paths. -->
+    <BaseOutputPath>bin/$(GameSymbol)/</BaseOutputPath>
+    <BaseIntermediateOutputPath>obj/$(GameSymbol)/</BaseIntermediateOutputPath>
+    <DefineConstants>$(DefineConstants);$(GameSymbol)</DefineConstants>
+    <EnableDefaultItems>false</EnableDefaultItems>
+  </PropertyGroup>
+
+  <Target Name="ValidateGameVariant"
+          Condition="'$(IsVariantTestProject)' == 'true' And '$(GameSymbol)' == ''">
+    <Error Text="GameVariant must be PAL3 or PAL3A." />
+  </Target>
+</Project>

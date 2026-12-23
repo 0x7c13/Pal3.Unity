@@ -99,7 +99,7 @@
 ### 开发与回归
 
 - 在游戏调试控制台输入 `Script.Trace true` 可查看脚本编号、指令偏移和 JSON 参数。用 `Script.Trace false` 关闭。追踪默认关闭，警告和异常仍会记录。
-- 在仓库根目录运行 `dotnet test Tests/Core.Tests` 可核对 BMP 解码和 RGBA32 上传数据，无需 Unity 或游戏资源。其他独立测试见 [CI 说明](.github/CI.md)。
+- 在仓库根目录运行 `dotnet test Tests/Core.Tests` 检查脚本协议、模型颜色和 BMP 贴图，运行 `dotnet test Tests/MiniGames.Tests` 检查小游戏规则。两条命令默认测试仙三，追加 `-p:GameVariant=PAL3A` 可测试问情篇。无需 Unity 或原版数据，详见 [CI 说明](.github/CI.md)。
 - 小游戏按 `MiniGames/Runtime/<玩法>` 拆分，剧情接入位于 `MiniGames/Integration`。小游戏和菜单按已知路径读取资源，战斗保留场景索引。
 
 ## 如何贡献？
