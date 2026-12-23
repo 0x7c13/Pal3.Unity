@@ -96,6 +96,27 @@ namespace Pal3.Game.UI
         // UIRenderQuad samples only that rect, excluding the power-of-two padding.
         internal Sprite GetTimedDialogueProgress() => _art.Get(@"ui\scene\timep.tga", crop: new Rect(0, 0, 122, 11));
 
+#if PAL3
+        // ui\flex\dlg0-8.tga are the corners, edges and center of the original window.
+        internal void ApplyOriginalFrame(RectTransform root)
+        {
+            NativeMenuSkin.Frame(root, _art, 64, @"ui\flex\dlg");
+            root.GetComponent<Image>().raycastTarget = false;
+        }
+
+        // Replaces the time bar on the lower rim while there is no time limit.
+        internal Sprite GetClosedTimeBar() => _art.Get(@"ui\scene\timeclose.tga", crop: new Rect(0, 0, 134, 32));
+#elif PAL3A
+        internal void ApplyOriginalFrame(RectTransform root)
+        {
+            var window = root.gameObject.AddComponent<DialogueWindowGraphic>();
+            window.raycastTarget = false;
+            window.SetArt(_art.Get(@"ui\flex\dlg.tga"), _art.Get(@"ui\flex\dlg1024.tga"));
+        }
+#endif
+
+        internal Sprite GetPageArrow(int frame) => _art.Get(frame == 0 ? @"ui\scene\page0.tga" : @"ui\scene\page1.tga");
+
         private static Texture2D Texture(int width, int height, Color[] pixels, string name)
         {
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
@@ -243,7 +264,45 @@ namespace Pal3.Game.UI
             _panels.Add(image);
         }
 
-        internal void Apply(Button button)
+        // Leaves an invisible image that later palette changes do not tint.
+        internal void Clear(Image image)
+        {
+            _backgrounds.Remove(image);
+            _panels.Remove(image);
+            image.material = null;
+            image.sprite = null;
+            image.color = Color.clear;
+        }
+
+        internal void Apply(Button button, bool original)
+        {
+            if (original)
+                ApplyOriginalChoice(button);
+            else
+                ApplyChoice(button);
+        }
+
+        private void ApplyOriginalChoice(Button button)
+        {
+            var label = button.GetComponentInChildren<TextMeshProUGUI>();
+            Image image = button.GetComponent<Image>();
+            image.material = null;
+            image.sprite = null;
+            image.color = Color.clear;
+            button.targetGraphic = image;
+            button.transition = Selectable.Transition.None;
+            Image focus = CreateChoiceImage("Selected rim", button.transform);
+            focus.sprite = _art.Get(@"ui\scene\SelPic.tga");
+            focus.type = Image.Type.Simple;
+            focus.color = focus.sprite != null ? Color.white : new Color32(255, 224, 128, 96);
+            label.color = TextColor;
+            label.alignment = TextAlignmentOptions.MidlineLeft;
+            label.margin = Vector4.zero;
+            label.transform.SetAsLastSibling();
+            MenuHighlight.Attach(button, Choices, lit => focus.enabled = lit);
+        }
+
+        private void ApplyChoice(Button button)
         {
             LoadNativeChoice();
             bool native = _nativeButton != null;

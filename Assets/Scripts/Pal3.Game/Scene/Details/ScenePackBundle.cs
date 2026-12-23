@@ -40,7 +40,8 @@ namespace Pal3.Game.Scene.Details
                     Version.Parse(ScenePack.Text(row["version"])), (bool)row["universal"],
                     ScenePack.Text(row["title"], item.Name), (string)row["description"] ?? "",
                     row["entries"] is JArray entries && entries.Count > 0 && entries.All(entry =>
-                        catalog.Supports(ScenePack.Text(entry["target"]), ScenePack.Text(entry["mode"], "replace")))));
+                        catalog.Supports(ScenePack.Text(entry["target"]), ScenePack.Text(entry["mode"], "replace"))),
+                    row["entries"]?.Select(entry => ScenePack.Text(entry["target"])).ToArray() ?? Array.Empty<string>()));
             }
         }
 

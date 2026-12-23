@@ -38,6 +38,19 @@
       }
     ]
   },
+  "base-dialogue": {
+    "hash": "8a50f78375e5a5482f94527f86aa1891f042e2a8af4eb8d2980f0487c50c33b5",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "原版对话框",
+    "description": "还原原版对话框、立绘与选项，下段对话起生效。",
+    "entries": [
+      {
+        "target": "scene:/current/dialogue",
+        "mode": "replace"
+      }
+    ]
+  },
   "base-flowers": {
     "hash": "6dba1231a6d761f0f61d47bf3b8678c80e0cecc3734884e6199ec4b99d5f8715",
     "version": "1.0.0",

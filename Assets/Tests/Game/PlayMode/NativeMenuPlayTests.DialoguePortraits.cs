@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using GameSystems.Dialogue;
     using NUnit.Framework;
+    using Scene.Details;
     using TMPro;
     using UnityEngine;
     using UnityEngine.TestTools;
@@ -127,6 +128,101 @@ namespace Pal3.Game.Tests
             {
                 dialogue.Execute(new ResetGameStateCommand());
                 UnityEngine.Object.Destroy(sprite);
+            }
+        }
+
+        private static readonly ScenePackTarget DialoguePlugin = ScenePackTarget.FromDirectory("base-dialogue");
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialoguePluginKeepsPortraitWidthsAndReflows()
+        {
+            yield return BootAndEnter();
+            var settings = Get<global::Pal3.Game.Settings.GameSettings>();
+            bool enabled = settings.ToonSceneDetails;
+            ScenePackStore.Current.SetEnabled(DialoguePlugin, true);
+            try
+            {
+                settings.ToonSceneDetails = true;
+                yield return DialoguePortraitsKeepTheSameSourceWidthAndMirrorAcrossSides();
+                yield return DialogueReflowsAfterThePortraitTextureIsReleased();
+                Assert.That((bool)Field(Get<DialogueManager>(), "_usesOriginalStyle"), Is.True);
+            }
+            finally
+            {
+                settings.ToonSceneDetails = enabled;
+            }
+        }
+
+        private static bool IsDrawn(RectTransform frame) => frame != null && frame.gameObject.activeInHierarchy &&
+            Array.Exists(frame.GetComponentsInChildren<Graphic>(), graphic => graphic.color.a > 0f &&
+                graphic.TryGetComponent(out CanvasRenderer canvasRenderer) &&
+                canvasRenderer.materialCount > 0 && canvasRenderer.absoluteDepth >= 0);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DialoguePluginSwitchesStylesWithoutARestart()
+        {
+            yield return BootAndEnter();
+            var dialogue = Get<DialogueManager>();
+            var settings = Get<global::Pal3.Game.Settings.GameSettings>();
+            var store = ScenePackStore.Current;
+            var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
+            string actor = Get<global::Pal3.Game.Scene.SceneManager>().GetCurrentScene().GetActor(0).Name;
+            bool enabled = settings.ToonSceneDetails;
+            try
+            {
+                settings.ToonSceneDetails = true;
+                var steps = new (Action Change, bool Original)[]
+                {
+                    (() => { }, true),
+                    (() => store.SetEnabled(DialoguePlugin, false), false),
+                    (() => store.SetEnabled(DialoguePlugin, true), true),
+                    (() => settings.ToonSceneDetails = false, false),
+                    (() => settings.ToonSceneDetails = true, true)
+                };
+                foreach (var (change, original) in steps)
+                {
+                    change();
+                    Pal3.Instance.Execute(new DialogueRenderActorAvatarCommand(0, actor + "A", 0));
+                    Pal3.Instance.Execute(new DialogueRenderTextCommand("景天：\n切换插件后，下一段对话使用对应的样式。"));
+                    yield return Wait(() => canvas.alpha >= 1f, "dialogue is fully visible");
+                    Canvas.ForceUpdateCanvases();
+                    yield return null;
+
+                    var frame = (RectTransform)Field(dialogue, "_originalFrame");
+                    Assert.That(frame != null && frame.gameObject.activeInHierarchy, Is.EqualTo(original));
+                    Assert.That(IsDrawn(frame), Is.EqualTo(original), "The frame must reach the canvas.");
+                    var background = (Image)Field(dialogue, "_dialogueBackgroundImage");
+                    Assert.That(background.sprite == null, Is.EqualTo(original));
+                    Assert.That(background.color.a > 0f, Is.EqualTo(!original));
+                    Assert.That(((TextMeshProUGUI)Field(dialogue, "_layoutText")).enableAutoSizing, Is.EqualTo(!original));
+
+                    // A visible window keeps its style until it closes.
+                    bool active = settings.ToonSceneDetails;
+                    settings.ToonSceneDetails = !active;
+                    yield return null;
+                    Assert.That(background.sprite == null, Is.EqualTo(original));
+                    settings.ToonSceneDetails = active;
+
+                    dialogue.Execute(new ResetGameStateCommand());
+                    Pal3.Instance.Execute(new DialogueAddSelectionsCommand(new object[] { "好的", "再想想" }));
+                    yield return null;
+                    var choices = (RectTransform)Field(dialogue, "_originalChoiceFrame");
+                    Assert.That(choices != null && choices.gameObject.activeInHierarchy, Is.EqualTo(original));
+                    Canvas.ForceUpdateCanvases();
+                    Assert.That(IsDrawn(choices), Is.EqualTo(original), "The choice frame must reach the canvas.");
+                    if (!original)
+                    {
+                        Assert.That(Field(Field(dialogue, "_dialogueSkin"), "_nativeButton") as Sprite != null, Is.True,
+                            "The default choices keep the button art from the game data.");
+                    }
+                    dialogue.Execute(new ResetGameStateCommand());
+                }
+            }
+            finally
+            {
+                store.SetEnabled(DialoguePlugin, true);
+                settings.ToonSceneDetails = enabled;
+                dialogue.Execute(new ResetGameStateCommand());
             }
         }
     }

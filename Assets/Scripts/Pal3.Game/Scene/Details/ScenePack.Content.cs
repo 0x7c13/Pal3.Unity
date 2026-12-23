@@ -30,6 +30,7 @@ namespace Pal3.Game.Scene.Details
         {
             handlers.Add(new SceneCapability(LandAddress, false, (pack, rule, _, data, _) => rule.DecodeLand(pack, data)));
             handlers.Add(new SceneCapability(ArtAddress, false, (pack, rule, _, data, read) => pack.DecodeArt(rule, data, read)));
+            handlers.Add(new SceneCapability(DialogueAddress, false, (_, rule, _, data, _) => DecodeDialogue(rule, data)));
             foreach (SceneFeature feature in Enum.GetValues(typeof(SceneFeature)))
             {
                 bool scatter = feature is SceneFeature.Grass or SceneFeature.Flowers or SceneFeature.Stones;

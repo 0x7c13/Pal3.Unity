@@ -738,6 +738,61 @@ namespace Pal3.Game.Scene.Details
             }
         }
 
+        /// <summary>
+        /// For handlers outside a scene. The last enabled pack with this address decides, and its
+        /// dependencies must be enabled too. Summaries keep unrelated packs from being decoded.
+        /// </summary>
+        internal bool IsActive(string address)
+        {
+            if (!_catalog.Supports(address, "replace"))
+            {
+                return false;
+            }
+            try
+            {
+                var enabled = Installed().Where(row => row.Enabled).Select(row => row.Target).Reverse().ToList();
+                foreach (var target in enabled)
+                {
+                    try
+                    {
+                        if (Array.IndexOf(Inspect(target).Addresses, address) < 0)
+                        {
+                            continue;
+                        }
+                        var pack = Read(target);
+                        if (HasDependencies(pack, enabled, new HashSet<string> { target.Id }))
+                        {
+                            return !pack.Rules.entries.Last(rule => rule.Capability.Target == address).disable;
+                        }
+                        Debug.LogWarning("插件依赖缺失、禁用或循环 " + target.Id);
+                    }
+                    catch (Exception error)
+                    {
+                        Debug.LogWarning($"跳过增强包 {target.Id} {error.Message}");
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                Debug.LogWarning("无法读取插件目录 " + error.Message);
+            }
+            return false;
+        }
+
+        private bool HasDependencies(ScenePack pack, List<ScenePackTarget> enabled, HashSet<string> parents)
+        {
+            foreach (string id in pack.Requires)
+            {
+                var target = enabled.Find(item => item.Id == id);
+                if (target == null || !parents.Add(id) || !HasDependencies(Read(target), enabled, parents))
+                {
+                    return false;
+                }
+                parents.Remove(id);
+            }
+            return true;
+        }
+
         internal bool Exists(ScenePackTarget target) => IsBuiltIn(target) || File.Exists(Index(target));
 
         private static string WriteTemporary(string path, byte[] data)

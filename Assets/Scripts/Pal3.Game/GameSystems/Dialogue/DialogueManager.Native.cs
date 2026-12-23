@@ -59,26 +59,24 @@ namespace Pal3.Game.GameSystems.Dialogue
             _defaultDialoguePosition = root.localPosition;
             _dialoguePosition = _defaultDialoguePosition;
             _backgroundFrostedGlassImage.enabled = false;
-            _dialogueSkin.ApplyDialogue(_dialogueBackgroundImage);
             _nativeDialogueBackground = _dialogueBackgroundImage.gameObject.AddComponent<CanvasGroup>();
             _nativeDialogueBackground.blocksRaycasts = false;
             foreach (var label in new[] { _dialogueTextDefault, _dialogueTextLeft, _dialogueTextRight })
             {
                 StyleDialogueBodyShadow(label);
                 label.color = DialogueSkin.TextColor;
-                label.fontSize = DialogueBodyFontSize;
-                label.enableAutoSizing = true;
-                label.fontSizeMin = DialogueBodyFontSize - 2;
-                label.fontSizeMax = DialogueBodyFontSize;
                 label.alignment = TextAlignmentOptions.TopLeft;
                 label.useMaxVisibleDescender = false;
                 label.textWrappingMode = TextWrappingModes.Normal;
-                label.lineSpacing = 8;
                 label.margin = Vector4.zero;
                 label.overflowMode = TextOverflowModes.Truncate;
             }
-            _avatarImageLeft.gameObject.AddComponent<DialoguePortraitFade>();
-            _avatarImageRight.gameObject.AddComponent<DialoguePortraitFade>();
+            _portraitFades = new[]
+            {
+                _avatarImageLeft.gameObject.AddComponent<DialoguePortraitFade>(),
+                _avatarImageRight.gameObject.AddComponent<DialoguePortraitFade>(),
+            };
+            ApplyDialogueStyle(IsOriginalStyleEnabled());
         }
 
         public void SetTintPreset(int preset)
@@ -139,6 +137,10 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private string FormatDialogueText(string text)
         {
+            // The original draws the speaker's name like the rest of the text.
+            if (_usesOriginalStyle)
+                return NativeDialogueLayout.LineHeightTag + text;
+
             int end = DialogueTextProcessor.SpeakerEnd(text);
             if (end < 0)
                 return text;
@@ -169,7 +171,9 @@ namespace Pal3.Game.GameSystems.Dialogue
                 var background = new GameObject("Native time frame", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
                 background.rectTransform.SetParent(_timedDialogueIndicator, false);
                 background.rectTransform.anchorMin = Vector2.zero;
-                background.rectTransform.anchorMax = new Vector2(2f / 3f, 1);
+                // The original only shows the bar. The other style puts the seconds beside it.
+                float labelStart = _usesOriginalStyle ? 0f : 2f / 3f;
+                background.rectTransform.anchorMax = new Vector2(_usesOriginalStyle ? 1f : labelStart, 1);
                 background.rectTransform.offsetMin = background.rectTransform.offsetMax = Vector2.zero;
                 background.sprite = _dialogueSkin.GetTimedDialogueFrame();
                 background.raycastTarget = false;
@@ -187,7 +191,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 _timedDialogueProgress.gameObject.layer = _timedDialogueIndicator.gameObject.layer;
                 _timedDialogueLabel = new GameObject("Reaction time remaining", typeof(RectTransform), typeof(TextMeshProUGUI)).GetComponent<TextMeshProUGUI>();
                 _timedDialogueLabel.rectTransform.SetParent(_timedDialogueIndicator, false);
-                _timedDialogueLabel.rectTransform.anchorMin = new Vector2(2f / 3f, 0);
+                _timedDialogueLabel.enabled = !_usesOriginalStyle;
+                _timedDialogueLabel.rectTransform.anchorMin = new Vector2(labelStart, 0);
                 _timedDialogueLabel.rectTransform.anchorMax = Vector2.one;
                 _timedDialogueLabel.rectTransform.offsetMin = _timedDialogueLabel.rectTransform.offsetMax = Vector2.zero;
                 _timedDialogueLabel.font = _dialogueTextDefault.font;
@@ -199,6 +204,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
 
             _timedDialogueIndicator.gameObject.SetActive(true);
+            SetFrameOrnamentVisible(false);
             _layoutSize = default;
             UpdateDialogueLayout();
             UpdateTimedDialogueIndicator();
@@ -225,6 +231,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         {
             if (_timedDialogueIndicator != null)
                 _timedDialogueIndicator.gameObject.SetActive(false);
+            SetFrameOrnamentVisible(true);
         }
 
         private void LayoutNativeChoices()
@@ -235,12 +242,31 @@ namespace Pal3.Game.GameSystems.Dialogue
             bool narrow = safeContent.width < 700;
             float outerPadding = narrow ? 24 : 32;
             float width = Mathf.Min(_selectionButtons.Count > 5 ? 560 : 320, safeContent.width - outerPadding * 2);
+            float padding = 14;
+            float spacing = 10;
+            float rowMinimum = narrow ? 56 : 68;
+            float rowPadding = 24;
+            float choiceFontSize = narrow ? 24 : 26;
+            Vector2 rowInset = new(20, 8);
+            NativeDialogueLayout original = default;
+            if (_usesOriginalStyle)
+            {
+                // Choices use the original frame. Rows are taller than the text for touch input.
+                original = GetOriginalLayout(parent);
+                float scale = original.Scale;
+                width = parent.rect.width - original.SafeLeft - original.SafeRight;
+                padding = 8 * scale;
+                spacing = 4 * scale;
+                rowMinimum = 40 * scale;
+                rowPadding = 12 * scale;
+                choiceFontSize = original.FontSize;
+                rowInset = new Vector2(NativeDialogueLayout.ChoiceTextInset * scale - padding, 4 * scale);
+            }
             if (_choiceScroll == null)
             {
                 root.GetComponent<VerticalLayoutGroup>().enabled = false;
                 root.GetComponent<RoundedFrostedGlassImage>().enabled = false;
-                root.GetComponent<Image>().material = null;
-                _dialogueSkin.ApplyPanel(root.GetComponent<Image>());
+                StyleChoicePanel();
                 root.gameObject.AddComponent<GraphicRaycaster>();
                 var viewport = new GameObject("Choice viewport", typeof(RectTransform), typeof(RectMask2D)).GetComponent<RectTransform>();
                 viewport.SetParent(root, false);
@@ -269,13 +295,13 @@ namespace Pal3.Game.GameSystems.Dialogue
             root.anchorMin = root.anchorMax = new Vector2(.5f, .5f);
             root.pivot = new Vector2(.5f, .5f);
             root.anchoredPosition = Vector2.zero;
-            _choiceScroll.viewport.offsetMin = new Vector2(14, 14);
-            _choiceScroll.viewport.offsetMax = new Vector2(-14, -14);
+            _choiceScroll.viewport.offsetMin = new Vector2(padding, padding);
+            _choiceScroll.viewport.offsetMax = new Vector2(-padding, -padding);
             var layout = _choiceScroll.content.GetComponent<VerticalLayoutGroup>();
             layout.childControlWidth = layout.childControlHeight = true;
             layout.childForceExpandWidth = true;
             layout.childForceExpandHeight = false;
-            layout.spacing = 10;
+            layout.spacing = spacing;
             float height = 0;
             RectTransform selectedItem = null;
             foreach (GameObject item in _selectionButtons)
@@ -285,15 +311,15 @@ namespace Pal3.Game.GameSystems.Dialogue
                 var buttonRect = (RectTransform)button.transform;
                 buttonRect.offsetMin = buttonRect.offsetMax = Vector2.zero;
                 var label = button.GetComponentInChildren<TextMeshProUGUI>();
-                label.rectTransform.offsetMin = new Vector2(20, 8);
-                label.rectTransform.offsetMax = new Vector2(-20, -8);
+                label.rectTransform.offsetMin = rowInset;
+                label.rectTransform.offsetMax = -rowInset;
                 label.enableAutoSizing = false;
-                label.fontSize = narrow ? 24 : 26;
+                label.fontSize = choiceFontSize;
                 label.textWrappingMode = TextWrappingModes.Normal;
                 var focus = button.GetComponent<DialogueChoiceFocus>();
                 if (focus == null)
                 {
-                    _dialogueSkin.Apply(button);
+                    _dialogueSkin.Apply(button, _usesOriginalStyle);
                     focus = button.gameObject.AddComponent<DialogueChoiceFocus>();
                     var row = (RectTransform)item.transform;
                     focus.Selected = () =>
@@ -304,8 +330,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                         ScrollChoiceIntoView(row);
                     };
                 }
-                float rowHeight = Mathf.Max(narrow ? 56 : 68,
-                    label.GetPreferredValues(label.text, Mathf.Max(40, width - 68), float.PositiveInfinity).y + 24);
+                float rowHeight = Mathf.Max(rowMinimum, label.GetPreferredValues(label.text,
+                    Mathf.Max(40, width - (padding + rowInset.x) * 2), float.PositiveInfinity).y + rowPadding);
                 var element = item.GetComponent<LayoutElement>() ?? item.AddComponent<LayoutElement>();
                 element.minHeight = element.preferredHeight = rowHeight;
                 element.flexibleHeight = 1;
@@ -315,22 +341,38 @@ namespace Pal3.Game.GameSystems.Dialogue
             }
             height += Mathf.Max(0, _selectionButtons.Count - 1) * layout.spacing;
             Rect safeArea = Screen.safeArea;
-            Vector2 minimum = safeContent.min;
-            Vector2 maximum = safeContent.max;
-            const float padding = 14;
-            float availableHeight = Mathf.Max(1, maximum.y - minimum.y - outerPadding * 2);
-            bool expanded = _selectionButtons.Count > 5 || height + padding * 2 > availableHeight * .56f;
-            float panelHeight = expanded ? availableHeight : Mathf.Min(height + padding * 2, availableHeight);
-            bool withDialogue = !expanded && _layoutText != null && _dialogueBackgroundImage.enabled;
-            float preferredCenter = withDialogue ? minimum.y + _dialogueBackgroundImage.rectTransform.rect.height - 32 + panelHeight / 2 :
-                parent.rect.yMin + parent.rect.height * .62f;
-            float center = expanded ? (minimum.y + maximum.y) / 2 :
-                Mathf.Clamp(preferredCenter, minimum.y + outerPadding + panelHeight / 2,
-                    maximum.y - outerPadding - panelHeight / 2);
-            float horizontal = withDialogue ? _layoutText == _dialogueTextRight ? minimum.x + 48 + width / 2 : maximum.x - 48 - width / 2 : parent.rect.center.x;
-            horizontal = Mathf.Clamp(horizontal, minimum.x + outerPadding + width / 2, maximum.x - outerPadding - width / 2);
-            root.sizeDelta = new Vector2(width, panelHeight);
-            root.anchoredPosition = new Vector2(horizontal - parent.rect.center.x, center - parent.rect.center.y);
+            float panelHeight;
+            if (_usesOriginalStyle)
+            {
+                // Without text the choices take its place, otherwise they open above it.
+                float scale = original.Scale;
+                bool withDialogue = _layoutText != null && _dialogueBackgroundImage.enabled;
+                float bottom = withDialogue ? _dialogueBackgroundImage.rectTransform.rect.height + spacing : original.FrameBottom;
+                panelHeight = Mathf.Clamp(height + padding * 2,
+                    NativeDialogueLayout.FrameHeight * scale, NativeDialogueLayout.ScreenHeight / 2 * scale);
+                root.sizeDelta = new Vector2(width, panelHeight);
+                root.anchoredPosition = new Vector2((original.SafeLeft - original.SafeRight) / 2,
+                    bottom + panelHeight / 2 - parent.rect.height / 2);
+                SetReferenceRect(_originalChoiceFrame, Vector2.zero, root.sizeDelta, scale);
+            }
+            else
+            {
+                Vector2 minimum = safeContent.min;
+                Vector2 maximum = safeContent.max;
+                float availableHeight = Mathf.Max(1, maximum.y - minimum.y - outerPadding * 2);
+                bool expanded = _selectionButtons.Count > 5 || height + padding * 2 > availableHeight * .56f;
+                panelHeight = expanded ? availableHeight : Mathf.Min(height + padding * 2, availableHeight);
+                bool withDialogue = !expanded && _layoutText != null && _dialogueBackgroundImage.enabled;
+                float preferredCenter = withDialogue ? minimum.y + _dialogueBackgroundImage.rectTransform.rect.height - 32 + panelHeight / 2 :
+                    parent.rect.yMin + parent.rect.height * .62f;
+                float center = expanded ? (minimum.y + maximum.y) / 2 :
+                    Mathf.Clamp(preferredCenter, minimum.y + outerPadding + panelHeight / 2,
+                        maximum.y - outerPadding - panelHeight / 2);
+                float horizontal = withDialogue ? _layoutText == _dialogueTextRight ? minimum.x + 48 + width / 2 : maximum.x - 48 - width / 2 : parent.rect.center.x;
+                horizontal = Mathf.Clamp(horizontal, minimum.x + outerPadding + width / 2, maximum.x - outerPadding - width / 2);
+                root.sizeDelta = new Vector2(width, panelHeight);
+                root.anchoredPosition = new Vector2(horizontal - parent.rect.center.x, center - parent.rect.center.y);
+            }
             _choiceScroll.content.sizeDelta = new Vector2(0, Mathf.Max(height, panelHeight - padding * 2));
             _choiceScroll.content.anchoredPosition = Vector2.zero;
             _choiceScroll.scrollSensitivity = 48;
