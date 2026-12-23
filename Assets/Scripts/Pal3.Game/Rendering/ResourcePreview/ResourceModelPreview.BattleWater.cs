@@ -7,6 +7,7 @@ namespace Pal3.ResourceBrowser
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using System.Linq;
     using Core.DataReader.Pol;
     using GameBoxBlendFlag = Core.Primitives.GameBoxBlendFlag;
@@ -31,7 +32,7 @@ namespace Pal3.ResourceBrowser
 
             private readonly MaterialPropertyBlock _properties = new();
             private readonly List<MeshRenderer> _surfaces = new();
-            private readonly List<string> _frames = new(FrameCount);
+            private readonly List<ResourceEntry> _frames = new(FrameCount);
             private ModelTextures _textures;
             private int _first;
             private int _last = -1;
@@ -40,6 +41,7 @@ namespace Pal3.ResourceBrowser
             private static readonly int WaterTime = Shader.PropertyToID("_Pal3WaterTime");
             private static readonly int Weight = Shader.PropertyToID("_ReflectionWeight");
             private readonly List<(MeshRenderer Surface, Material[] Original, MaterialPropertyBlock Properties, Material Pool, Waterfall Falls)> _enhanced = new();
+            private readonly Plane[] _frustum = new Plane[6];
             private Transform _root;
             private bool _opaque;
             private float _waveSpeed = 1f;
@@ -92,12 +94,16 @@ namespace Pal3.ResourceBrowser
                     for (int i = 1; i <= FrameCount; i++)
                     {
                         string name = $"w00{i:00}.tga";
-                        if (PreparedEnvironment.FindTexture(catalog, textures.GetTexturePath(name)) == null)
+                        ResourceEntry frame = PreparedEnvironment.FindTexture(catalog, textures.GetTexturePath(name));
+                        if (frame == null)
                             continue;
 
                         if (name.Equals(pair.Key, StringComparison.OrdinalIgnoreCase))
+                        {
                             water._first = water._frames.Count;
-                        water._frames.Add(name);
+                            water._loaded[water._first] = original;
+                        }
+                        water._frames.Add(frame);
                     }
                     return water._frames.Count > 1 ? water : null;
                 }
@@ -132,7 +138,7 @@ namespace Pal3.ResourceBrowser
                     int index = (_first + tick) % period;
                     // Avoid decoding and uploading unused frames for enhanced water.
                     int frame = index < count ? index : period - index;
-                    texture = _loaded[frame] ??= (Texture)_textures.GetTexture(_frames[frame]).NativeObject;
+                    texture = _loaded[frame] ??= LoadFrame(_frames[frame]);
                 }
 
                 foreach (MeshRenderer surface in _surfaces)
@@ -143,6 +149,20 @@ namespace Pal3.ResourceBrowser
                     else
                         _properties.SetVector(MainTransform, transform);
                     surface.SetPropertyBlock(_properties);
+                }
+            }
+
+            private Texture LoadFrame(ResourceEntry frame)
+            {
+                try
+                {
+                    return _textures.GetWaterFrame(frame);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or OverflowException)
+                {
+                    // MiniLzo reports a corrupt CPK entry as an overflow. Only skip this optional frame.
+                    Debug.LogWarning($"Cannot load battle water frame {frame.Path}: {ex.Message}");
+                    return _loaded[_first];
                 }
             }
 
@@ -185,6 +205,27 @@ namespace Pal3.ResourceBrowser
                     }
                 }
 
+                // This camera renders offscreen, so Renderer.isVisible may reflect a
+                // different view. Choose the highest visible level (M16C has two).
+                GeometryUtility.CalculateFrustumPlanes(camera, _frustum);
+                MeshRenderer primary = null;
+                bool visible = false;
+                float eyeY = camera.transform.position.y;
+                foreach (MeshRenderer surface in _surfaces)
+                {
+                    Bounds bounds = surface.bounds;
+                    if (!GeometryUtility.TestPlanesAABB(_frustum, bounds))
+                        continue;
+
+                    visible = true;
+                    if (bounds.size.y < .4f && eyeY > bounds.center.y &&
+                        (primary == null || bounds.center.y > primary.bounds.center.y))
+                        primary = surface;
+                }
+
+                if (!visible)
+                    return;
+
                 if (!_opaque)
                 {
                     _cameraData = camera.GetUniversalAdditionalCameraData();
@@ -194,19 +235,8 @@ namespace Pal3.ResourceBrowser
                     _cameraData.requiresColorOption = CameraOverrideOption.On;
                 }
 
-                // Only level surfaces have a valid mirror plane. In M16C the
-                // two pools are stacked, so reflect the upper one only.
-                MeshRenderer primary = null;
-                foreach (MeshRenderer surface in _surfaces)
-                {
-                    Bounds bounds = surface.bounds;
-                    if (bounds.size.y < .4f && camera.transform.position.y > bounds.center.y &&
-                        (primary == null || bounds.center.y > primary.bounds.center.y))
-                        primary = surface;
-                }
-
                 bool reflected = primary != null && (_mirror ??= new WaterReflectionRenderer())
-                    .Render(camera, _root, null, _style, primary.bounds.center.y, null);
+                    .Render(camera, _root, null, _style, primary.bounds.center.y, null, staticBattle: true);
                 foreach (MeshRenderer surface in _surfaces)
                 {
                     surface.GetPropertyBlock(_properties);

@@ -19,6 +19,8 @@ namespace Pal3.Game.Rendering.Water
         private readonly Mesh _mesh;
         private readonly int[] _indices;
         private Material _material;
+        private HashSet<WaterImpact> _receivers;
+        private WaterImpact _curtainImpact;
 
         private Waterfall(MeshRenderer renderer, Material material, Mesh mesh = null, int[] indices = null)
         {
@@ -49,17 +51,20 @@ namespace Pal3.Game.Rendering.Water
             material.mainTexture = renderer.sharedMaterial.mainTexture;
             // CVD only animates UV0. Keep the travel and splash ranges of each
             // disconnected tier in UV1, even when several share one section.
-            mesh.uv2 = StreamRanges(vertices, triangles, PoolLevels(renderer));
+            var levels = PoolLevels(renderer);
+            Vector2[] ranges = StreamRanges(vertices, triangles, levels.Keys);
             var waterfall = new Waterfall(renderer, material, mesh);
+            waterfall.AddContacts(vertices, triangles, ranges, levels);
+            mesh.uv2 = ranges;
             renderer.sharedMaterials = new[] { material };
             return waterfall;
         }
 
         // Original CVD sheets often extend below the pool. Find the waterline
         // in section space once, including the stacked pools of Shu Mountain.
-        private static HashSet<float> PoolLevels(MeshRenderer stream)
+        private static Dictionary<float, WaterSurfaceCandidate> PoolLevels(MeshRenderer stream)
         {
-            var levels = new HashSet<float>();
+            var levels = new Dictionary<float, WaterSurfaceCandidate>();
             Transform local = stream.transform;
             foreach (WaterSurfaceCandidate pool in WaterSurfaceRegistry.Shared.Candidates)
             {
@@ -69,18 +74,18 @@ namespace Pal3.Game.Rendering.Water
 
                 Matrix4x4 toStream = local.worldToLocalMatrix * pool.Transform.localToWorldMatrix;
                 if (pool.Renderer.bounds.size.y < 0.05f)
-                    levels.Add(toStream.MultiplyPoint3x4(pool.Geometry.LocalCentroid).y);
+                    levels[toStream.MultiplyPoint3x4(pool.Geometry.LocalCentroid).y] = pool;
                 else
                 {
                     Mesh mesh = pool.Renderer.GetComponent<MeshFilter>().sharedMesh;
                     foreach (Vector3 point in mesh.vertices)
-                        levels.Add(toStream.MultiplyPoint3x4(point).y);
+                        levels[toStream.MultiplyPoint3x4(point).y] = pool;
                 }
             }
             return levels;
         }
 
-        private static Vector2[] StreamRanges(Vector3[] vertices, int[] triangles, HashSet<float> levels)
+        private static Vector2[] StreamRanges(Vector3[] vertices, int[] triangles, Dictionary<float, WaterSurfaceCandidate>.KeyCollection levels)
         {
             // The CVD exporter duplicates vertices at triangle boundaries.
             var roots = new Dictionary<Vector3, int>();
@@ -137,6 +142,75 @@ namespace Pal3.Game.Rendering.Water
             return ranges;
         }
 
+        private void AddContacts(Vector3[] vertices, IReadOnlyList<int> indices, Vector2[] ranges,
+            Dictionary<float, WaterSurfaceCandidate> levels)
+        {
+            Transform local = _renderer.transform;
+            for (int i = 0; i < indices.Count; i += 3)
+            {
+                Vector3 a = vertices[indices[i]];
+                Vector3 b = vertices[indices[i + 1]];
+                Vector3 c = vertices[indices[i + 2]];
+                // Sort by height and intersect the two edges spanning the pool.
+                if (a.y > b.y)
+                    (a, b) = (b, a);
+                if (b.y > c.y)
+                    (b, c) = (c, b);
+                if (a.y > b.y)
+                    (a, b) = (b, a);
+
+                WaterImpact impact = _curtainImpact;
+                float height;
+                float level;
+                if (ranges != null)
+                {
+                    Vector2 range = ranges[indices[i]];
+                    level = range.x;
+                    // One continuous lip can branch to different pools. At a
+                    // short branch, use the waterline just above its lower edge.
+                    if (a.y > level + 0.35f && c.y - a.y > 0.6f)
+                    {
+                        float limit = a.y + 0.18f;
+                        foreach (float candidate in levels.Keys)
+                        {
+                            if (candidate >= a.y && candidate < limit)
+                            {
+                                level = candidate;
+                                limit = candidate;
+                            }
+                        }
+                        if (level != range.x)
+                        {
+                            for (int j = 0; j < 3; j++)
+                                ranges[indices[i + j]].x = level;
+                        }
+                    }
+                    if (!levels.TryGetValue(level, out WaterSurfaceCandidate pool))
+                        continue;
+
+                    impact = pool.Impact;
+                    height = (range.y - level) * Mathf.Abs(local.lossyScale.y);
+                }
+                else
+                {
+                    // The low edge of a POL curtain can be slightly uneven.
+                    level = _mesh.bounds.min.y + 0.08f;
+                    height = _renderer.bounds.size.y;
+                }
+
+                if (level < a.y || level >= c.y)
+                    continue;
+
+                Vector3 start = Vector3.Lerp(a, c, Mathf.InverseLerp(a.y, c.y, level));
+                Vector3 end = level < b.y
+                    ? Vector3.Lerp(a, b, Mathf.InverseLerp(a.y, b.y, level))
+                    : Vector3.Lerp(b, c, Mathf.InverseLerp(b.y, c.y, level));
+                impact.Add(this, local.TransformPoint(start), local.TransformPoint(end), height);
+                if (ranges != null)
+                    (_receivers ??= new()).Add(impact);
+            }
+        }
+
         internal static Waterfall SplitCurtain(MeshRenderer renderer, Material pool)
         {
             Mesh mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
@@ -162,6 +236,13 @@ namespace Pal3.Game.Rendering.Water
                 return null;
 
             var waterfall = new Waterfall(renderer, material, mesh, indices);
+            float bottom = mesh.bounds.min.y;
+            if (flat.Exists(index => vertices[index].y < bottom + 0.1f))
+            {
+                waterfall._curtainImpact = new WaterImpact();
+                waterfall.AddContacts(vertices, falling, null, null);
+                waterfall._curtainImpact.Apply(pool);
+            }
             mesh.subMeshCount = 2;
             mesh.SetTriangles(flat, 0, false);
             mesh.SetTriangles(falling, 1, false);
@@ -193,6 +274,21 @@ namespace Pal3.Game.Rendering.Water
 
         public void Dispose()
         {
+            if (_receivers != null)
+            {
+                foreach (WaterImpact receiver in _receivers)
+                    receiver.Remove(this);
+            }
+            if (_curtainImpact != null)
+            {
+                if (_original[0] != null)
+                {
+                    _curtainImpact.Remove(this);
+                    _curtainImpact.Apply(_original[0]);
+                }
+                _curtainImpact.Release();
+            }
+
             if (_mesh != null && _indices == null)
                 _mesh.uv2 = null;
             else if (_mesh != null)

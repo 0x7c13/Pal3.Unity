@@ -187,9 +187,12 @@ namespace Pal3.Game.Tests
         {
             Shader reflection = Resources.Load<Shader>(WaterMaterialStyle.ReflectionShaderResourceName);
             Shader proxy = Resources.Load<Shader>(WaterMaterialStyle.ProxyShaderResourceName);
+            Shader waterfall = Resources.Load<Shader>("Pal3Waterfall");
 
             Assert.That(reflection, Is.Not.Null, "Pal3ToonWaterReflection shader must be loadable from Resources.");
             Assert.That(proxy, Is.Not.Null, "Pal3WaterReflectionProxy shader must be loadable from Resources.");
+            Assert.That(waterfall, Is.Not.Null);
+            Assert.That(ShaderUtil.ShaderHasError(waterfall), Is.False, "Pal3Waterfall must compile without errors.");
             Assert.That(ShaderUtil.ShaderHasError(reflection), Is.False, "Pal3ToonWaterReflection must compile without errors.");
             Assert.That(ShaderUtil.ShaderHasError(proxy), Is.False, "Pal3WaterReflectionProxy must compile without errors.");
         }
@@ -667,6 +670,44 @@ namespace Pal3.Game.Tests
                 UnityEngine.Object.DestroyImmediate(root);
                 UnityEngine.Object.DestroyImmediate(mesh);
                 UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void StaticBattleMirrorReusesOnlyValidImagesForTheSameView()
+        {
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Battle arena");
+            var camera = new GameObject("Battle camera").AddComponent<Camera>();
+            try
+            {
+                camera.transform.position = new Vector3(0, 4, -10);
+                void Draw(int expected, float level = 0)
+                {
+                    Assert.IsTrue(mirror.Render(camera, root.transform, null, style, level, null, staticBattle: true));
+                    Assert.AreEqual(expected, mirror.RenderCount);
+                }
+
+                Draw(1);
+                Draw(1);
+                camera.transform.position += Vector3.right;
+                Draw(2);
+                camera.fieldOfView += 5f;
+                Draw(3);
+                Draw(4, 1f);
+                Draw(4, 1f);
+                var properties = new MaterialPropertyBlock();
+                mirror.BindMirror(properties);
+                ((RenderTexture)properties.GetTexture("_Pal3WaterReflectionTex")).Release();
+                Draw(5, 1f);
+                mirror.MarkProxySceneDirty();
+                Draw(6, 1f);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(camera.gameObject);
+                UnityEngine.Object.DestroyImmediate(root);
             }
         }
 

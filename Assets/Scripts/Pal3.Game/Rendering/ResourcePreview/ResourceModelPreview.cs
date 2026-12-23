@@ -630,7 +630,14 @@ namespace Pal3.ResourceBrowser
                 }
                 string original = GetTexturePath(name);
                 ResourceEntry entry = PreparedEnvironment.FindTexture(_owner._catalog, original);
-                string path = entry?.Path ?? original;
+                return LoadTexture(entry, entry?.Path ?? original, out hasAlphaChannel);
+            }
+
+            internal Texture GetWaterFrame(ResourceEntry entry) =>
+                (Texture)LoadTexture(entry, entry.Path, out _, waterFrame: true).NativeObject;
+
+            private ITexture2D LoadTexture(ResourceEntry entry, string path, out bool hasAlphaChannel, bool waterFrame = false)
+            {
                 _owner.Dependencies[path] = entry != null;
                 if (entry == null)
                 {
@@ -667,7 +674,11 @@ namespace Pal3.ResourceBrowser
                     {
                         byte[] bytes = ResourceImageData.Prepare(entry.Extension, _owner._catalog.Read(entry));
                         using ITextureDataSource source = new TextureLoaderFactory().GetTextureLoader(entry.Extension).Load(bytes, out alpha);
-                        texture = new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
+                        // DDS animation frames are only sampled by the GPU. Keep the
+                        // compressed pixel reader instead of a readable RGBA copy.
+                        texture = waterFrame && entry.Extension == ".dds"
+                            ? PreparedEnvironment.UploadTexture(source)
+                            : new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
                     }
                     var nativeTexture = (Texture2D)texture.NativeObject;
                     nativeTexture.name = path;

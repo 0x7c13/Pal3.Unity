@@ -419,6 +419,7 @@ namespace Pal3.Game.Rendering.Water
         private Transform _proxySceneRoot;
         private bool _proxySceneDirty = true;
         private bool _isRendering;
+        private bool _battleMirrorValid;
         private ProxyVariant _preparedVariants;
 
         [Flags]
@@ -653,13 +654,15 @@ namespace Pal3.Game.Rendering.Water
             GameScene currentScene,
             WaterMaterialStyle style,
             float planeY,
-            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false)
+            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false, bool staticBattle = false)
         {
             if (_isRendering || mainCamera == null || style == null || !style.IsSupported)
             {
                 return false;
             }
 
+            bool reuseBattle = staticBattle && _battleMirrorValid && _mirror != null && _mirror.IsCreated();
+            _battleMirrorValid = false;
             EnsureResources(style.ProxyShader);
             if (_mirror == null || _proxyBuffer == null)
             {
@@ -669,7 +672,8 @@ namespace Pal3.Game.Rendering.Water
             bool rebuilt = _proxySceneDirty || _proxySceneRoot != sceneRoot;
             if (rebuilt)
             {
-                RebuildProxyScene(sceneRoot, currentScene?.StaticSceneModelRoot, style.ProxyShader, waterCandidates);
+                RebuildProxyScene(sceneRoot, staticBattle ? sceneRoot : currentScene?.StaticSceneModelRoot,
+                    style.ProxyShader, waterCandidates);
             }
 
             try
@@ -685,6 +689,15 @@ namespace Pal3.Game.Rendering.Water
                 float reach = Mathf.Clamp(focusDepth + 22f, MinReflectionReach, MaxReflectionReach);
                 Matrix4x4 projection = Matrix4x4.Perspective(fov, Mathf.Max(0.1f, mainCamera.aspect), ProxyNearClip, reach);
                 Matrix4x4 cullViewProjection = projection * view;
+
+                // A battle mirror contains only the fixed POL. Moving ripples sample
+                // the cached image, whereas field actors and props must redraw.
+                if (reuseBattle && !rebuilt && !prepareOnly && planeY == _cullHeight &&
+                    eye.Equals(_cullEye) && cullViewProjection.Equals(_cullViewProjection))
+                {
+                    _battleMirrorValid = true;
+                    return true;
+                }
 
                 bool batchPending = _pendingBatchRoot != null;
                 PrepareSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
@@ -720,6 +733,7 @@ namespace Pal3.Game.Rendering.Water
                 LastCharacterDrawCount = characterDraws;
                 LastProxyDrawCount = sceneDraws + characterDraws;
                 _viewProjection = GL.GetGPUProjectionMatrix(projection, false) * view;
+                _battleMirrorValid = staticBattle;
                 RenderCount++;
                 return true;
             }
@@ -784,6 +798,7 @@ namespace Pal3.Game.Rendering.Water
             }
 
             _cutouts.Clear();
+            _battleMirrorValid = false;
             _pendingBatchRoot = null;
             _proxyMaterials.Clear();
             _characterCutoffs.Clear();

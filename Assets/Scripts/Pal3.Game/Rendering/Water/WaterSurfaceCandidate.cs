@@ -141,6 +141,10 @@ namespace Pal3.Game.Rendering.Water
         private readonly bool _hasOriginalReceiveShadows;
         private Material _reflectionMaterial;
         private Waterfall _waterfall;
+        private WaterImpact _impact;
+
+        internal WaterImpact Impact => _impact ??= new WaterImpact();
+
         private bool _isSwapped;
         private bool _hasWake;
         private Vector3[] _courseVertices;
@@ -359,6 +363,7 @@ namespace Pal3.Game.Rendering.Water
                 _isSwapped = true;
             }
 
+            _impact?.Apply(_reflectionMaterial);
             if (wake != null)
             {
                 if (!_hasWake)
@@ -411,6 +416,7 @@ namespace Pal3.Game.Rendering.Water
             if (destroyReflectionMaterial)
             {
                 _hasWake = false;
+                _impact?.Release();
                 WaterMaterialStyle.DestroyMaterial(ref _reflectionMaterial);
             }
         }

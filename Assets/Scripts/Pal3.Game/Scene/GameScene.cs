@@ -717,6 +717,10 @@ namespace Pal3.Game.Scene
             if (_mainLight == null || !_mainLight.enabled)
                 return;
             float now = Time.unscaledTime;
+            // A waterfall can run without any pool, when the reflection controller sleeps.
+            if (_lightingSettings.ToonWaterReflection)
+                Shader.SetGlobalFloat(WaterReflectionController.WaterTimeId, now);
+
             if (now < _nextFireUpdate)
                 return;
             _nextFireUpdate = now + 0.2f;

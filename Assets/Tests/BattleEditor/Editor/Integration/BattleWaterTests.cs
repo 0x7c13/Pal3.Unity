@@ -62,7 +62,11 @@ namespace Pal3.BattleEditor.Tests
                 {
                     surface.GetPropertyBlock(properties);
                     if (next != null)
-                        Assert.That(properties.GetTexture("_MainTex").name, Does.EndWith(next + ".dds").IgnoreCase);
+                    {
+                        var frame = (Texture2D)properties.GetTexture("_MainTex");
+                        Assert.That(frame.name, Does.EndWith(next + ".dds").IgnoreCase);
+                        Assert.That(frame.isReadable, Is.False, "Extra DDS frames should release the decoded CPU pixels.");
+                    }
                     else
                         Assert.That(properties.GetVector("_MainTex_ST").z, Is.Not.Zero);
                 }

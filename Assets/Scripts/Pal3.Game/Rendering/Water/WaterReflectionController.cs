@@ -25,7 +25,7 @@ namespace Pal3.Game.Rendering.Water
     [DefaultExecutionOrder(25000)]
     internal sealed class WaterReflectionController : MonoBehaviour
     {
-        private static readonly int WaterTimeId = Shader.PropertyToID("_Pal3WaterTime");
+        internal static readonly int WaterTimeId = Shader.PropertyToID("_Pal3WaterTime");
 
         private readonly WaterPlaneSelector _selector = new();
         private readonly WaterReflectionRenderer _renderer = new();
