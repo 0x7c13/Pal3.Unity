@@ -228,18 +228,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 const float roll = 0f;
 #elif PAL3A
                 float roll = _objectInfo.GameBoxZRotation;
-                // The M10 ramp rises along GameBox X. Its save disc inherits the
-                // object's tilt, which must follow the reflected X axis in Unity.
-                if (_objectInfo.Type == SceneObjectType.SavingPoint && _objectInfo.Id == 38 && SceneInfo.Is("m10", "2"))
-                    roll = -roll;
-                // The Q04 bridge decks slope along local X. Reflecting X reverses
-                // their roll, including both ends of the inner city crossing.
-                if (roll != 0f && _objectInfo.Type == SceneObjectType.General &&
-                    string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase) &&
-                    ((_objectInfo.Id == 7 && SceneInfo.Is("q04", "wb")) ||
-                     (_objectInfo.Id is 18 or 25 && SceneInfo.Is("q04", "wn")) ||
-                     (_objectInfo.Id == 10 && (SceneInfo.Is("q04", "n") || SceneInfo.Is("q04", "ny")))))
-                    roll = -roll;
                 // The dungeon has a level approach with a slight crossfall.
                 // The SCN's full-degree tilt buries opposite corners of the slab.
                 if (IsInnerCityDungeonBridge)

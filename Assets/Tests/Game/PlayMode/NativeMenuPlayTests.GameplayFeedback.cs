@@ -1930,9 +1930,12 @@ namespace Pal3.Game.Tests
             Call(plate, "OnPlayerActorEntered", null, player);
             yield return Wait(() => plate.ObjectInfo.Times == 0 &&
                 Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "retry and open water route");
+            var tilted = pot.GetGameEntity().Transform.Rotation;
+            Assert.That(Quaternion.Angle(tilted, rotation * Quaternion.Euler(0f, 0f, -7f)), Is.LessThan(.1f));
             var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
             Get<SceneStateManager>().RestoreOverrides(save.World);
             scene = ObjectMovementLoad("m07", "1");
+            Assert.That(Quaternion.Angle(scene.GetSceneObject(3).GetGameEntity().Transform.Rotation, tilted), Is.LessThan(.1f));
             Assert.That(scene.GetSceneObject(4).ObjectInfo.SwitchState, Is.EqualTo(1));
             Assert.That(scene.GetSceneObject(4).ObjectInfo.Times, Is.Zero);
             Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position.y, Is.EqualTo(origin.y - .25f).Within(.01f));

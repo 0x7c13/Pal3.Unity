@@ -32,6 +32,19 @@ namespace Pal3.Game.Tests
         private const string Variant = "PAL3A";
 #endif
 
+        [TestCase(23, 61, 0)]
+        [TestCase(0, 347, 89)]
+        [TestCase(-17, 126, -42)]
+        public void SceneRotationReflectsTheSameAxesAsModelVertices(float pitch, float yaw, float roll)
+        {
+            var angles = new GameBoxVector3(pitch, yaw, roll);
+            var point = new GameBoxVector3(17f, 23f, -7f);
+            var rotated = Quaternion.Euler(pitch, yaw, roll) * new Vector3(point.X, point.Y, point.Z);
+            var expected = new GameBoxVector3(rotated.x, rotated.y, rotated.z).ToUnityPosition();
+            var actual = angles.ToUnityQuaternion() * point.ToUnityPosition();
+            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(.00001f));
+        }
+
         [Test]
         public void StationaryNpcSamplesTheClosestSurfaceOnItsOwnLayerOnly()
         {

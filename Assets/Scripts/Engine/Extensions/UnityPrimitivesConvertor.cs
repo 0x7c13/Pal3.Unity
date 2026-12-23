@@ -94,16 +94,17 @@ namespace Engine.Extensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float ToGameBoxZEulerAngle(this float zEulerAngle)
         {
-            return zEulerAngle;
+            return -zEulerAngle;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static UnityEngine.Quaternion ToUnityQuaternion(this GameBoxVector3 gameBoxEulerAngles)
         {
+            // Reflecting X reverses rotations about Y and Z, but preserves pitch.
             return UnityEngine.Quaternion.Euler(
                 gameBoxEulerAngles.X,
                 -gameBoxEulerAngles.Y,
-                gameBoxEulerAngles.Z);
+                -gameBoxEulerAngles.Z);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -13,6 +13,8 @@ namespace Pal3.Game.Scene.SceneObjects
     using Common;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
+    using Core.Primitives;
+    using Engine.Extensions;
     using Data;
     using Engine.Animation;
     using Engine.Core.Abstraction;
@@ -28,6 +30,8 @@ namespace Pal3.Game.Scene.SceneObjects
         {
         }
 
+        private Quaternion TiltRotation => new GameBoxVector3(0f, 0f, ObjectInfo.GetParameterValue(2)).ToUnityQuaternion();
+
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
         {
             if (IsActivated)
@@ -36,7 +40,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
             if (ObjectInfo.SwitchState == 1 && SavedInteraction()?.GameBoxZRotation == null)
             {
-                sceneObjectGameEntity.Transform.Rotation *= Quaternion.Euler(0, 0, -ObjectInfo.Parameters[2]);
+                sceneObjectGameEntity.Transform.Rotation *= TiltRotation;
             }
 
             return sceneObjectGameEntity;
@@ -60,7 +64,7 @@ namespace Pal3.Game.Scene.SceneObjects
             var entity = GetGameEntity();
             ITransform objectTransform = entity.Transform;
             float tilt = ObjectInfo.GetParameterValue(2);
-            Quaternion targetRotation = objectTransform.Rotation * Quaternion.Euler(0, 0, tilt);
+            Quaternion targetRotation = objectTransform.Rotation * TiltRotation;
             yield return objectTransform.RotateAsync(targetRotation, 1f, AnimationCurveType.Sine);
             // Never consume one half of the M07 pair. Neither commit
             // yields before the other or before dispatching the route script.

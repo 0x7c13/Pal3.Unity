@@ -211,6 +211,28 @@ namespace Pal3.Game.Tests
         }
 #elif PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CampExecutionBladeStandsPointDownDuringTheCaptainsDialogue()
+        {
+            yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 90700);
+            var scene = ObjectMovementLoad("q08", "q08");
+            Assert.That(Get<ScriptManager>().AddScript(2005), Is.True);
+            yield return Wait(() => NpcPointerDialogueVisible("黄泉路上"), "Q08 execution dialogue");
+
+            var blade = scene.GetSceneObject(26);
+            Assert.That(blade.IsActivated, Is.True);
+            Assert.That(scene.GetSceneObject(28).IsActivated, Is.False);
+            Assert.That(blade.ObjectInfo.GameBoxZRotation, Is.EqualTo(89f));
+            var ground = scene.GetTilemap().GetWorldPosition(new Vector2Int(275, 100), 0).y;
+            var vertices = blade.GetGameEntity().GetComponentsInChildren<MeshFilter>()
+                .SelectMany(mesh => mesh.sharedMesh.vertices.Select(vertex => mesh.transform.TransformPoint(vertex).y - ground))
+                .ToArray();
+            Assert.That(vertices.Min(), Is.EqualTo(-.45f).Within(.02f), "blade tip below the ground");
+            Assert.That(vertices.Max(), Is.EqualTo(2.18f).Within(.02f), "handle above the ground");
+            Capture(View(), "Q08-execution-blade");
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShushanRoadSaveDiscFollowsTheRampAndKeepsItsTiltAfterReload()
         {
             yield return BootAndEnter();
