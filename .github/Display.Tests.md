@@ -1,8 +1,8 @@
 # Display policy checks
 
-Run `dotnet test Tools/Display.Tests/Pal3.Display.Portable.Tests.csproj` with the SDK pinned by `global.json`. The project compiles the same platform-independent policy, controller and Android C# adapter used by Unity. The JNI test doubles cover pending/failed/stale receipts, lifecycle invalidation and missing-activity backoff; they do not emulate Android display behavior.
+Run `dotnet test Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj` with the SDK pinned by `global.json`. The project compiles the same platform-independent policy, controller and Android C# adapter used by Unity. The JNI test doubles cover pending/failed/stale receipts, lifecycle invalidation and missing-activity backoff; they do not emulate Android display behavior.
 
-Compile `Assets/Plugins/Android/DisplayRequestState.java` with `Tools/Display.Tests/DisplayRequestStateTest.java` using Java 8 or newer, then run `DisplayRequestStateTest`. Compile both Android plugin sources against the installed Android SDK's `android.jar` to check API signatures.
+Compile `Assets/Plugins/Android/DisplayRequestState.java` with `Tests/Display.Tests/DisplayRequestStateTest.java` using Java 8 or newer, then run `DisplayRequestStateTest`. Compile both Android plugin sources against the installed Android SDK's `android.jar` to check API signatures.
 
 The architecture is:
 

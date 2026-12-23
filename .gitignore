@@ -90,10 +90,13 @@ crashlytics-build.properties
 /Assets/Resources/Materials/
 /Assets/Resources/Materials.meta
 
-# Standalone .NET developer tools
+# Standalone .NET developer tools and test projects
 /Tools/**/bin/
 /Tools/**/obj/
 /Tools/**/TestResults/
+/Tests/**/bin/
+/Tests/**/obj/
+/Tests/**/TestResults/
 
 # Regenerated from Mods/<game> on editor startup and before player builds.
 /Assets/Resources/Pal3Packs/

@@ -126,7 +126,7 @@ PAL3A conditional branches. By default, it formats changed lines and deletion
 boundaries, preserving existing formatting elsewhere; explicit paths or `--all`
 check whole files. The `Code style` workflow runs `dotnet test Tools/CodeStyle.Tests`
 and the same formatting check for pull requests. See the
-[tool README](Tools/CodeStyle/README.md) for commands and scope. Run the relevant
+[tool README](.github/CodeStyle.md) for commands and scope. Run the relevant
 Unity tests after formatting; ShaderLab/HLSL still needs manual formatting and
 rendering validation.
 
