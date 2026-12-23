@@ -38,7 +38,7 @@ namespace Pal3.Game.MiniGames
 
         internal MiniGameData(string root, int codepage)
         {
-            Catalog = ResourceCatalog.OpenBattleRuntimeData(root, codepage);
+            Catalog = ResourceCatalog.OpenBaseDataByPath(root, codepage);
             try
             {
 #if PAL3A
@@ -46,9 +46,10 @@ namespace Pal3.Game.MiniGames
 #elif PAL3
                 const string variant = "PAL3";
 #endif
-                if (Catalog.Find($@"basedata.cpk\cbdata\{variant}_Softstar.gdb") == null)
+                const string databasePath = @"basedata.cpk\cbdata\" + variant + "_Softstar.gdb";
+                if (!Catalog.FileSystem.FileExists(databasePath))
                     throw new InvalidDataException($"Select {variant} data, or Switch Variant before opening another game.");
-                _database = GetGameResourceFile<GdbFile>($@"basedata.cpk\cbdata\{variant}_Softstar.gdb");
+                _database = GetGameResourceFile<GdbFile>(databasePath);
             }
             catch
             {

@@ -31,12 +31,14 @@ namespace Engine.DataLoader
             byte[] rgba = ArrayPool<byte>.Shared.Rent(checked(image.ImageData.Length * 4));
             try
             {
+                // Both games ship opaque 24-bit BMPs. The reader has already converted BGR to RGB.
                 for (int i = 0; i < image.ImageData.Length; i++)
                 {
-                    rgba[i * 4 + 0] = image.ImageData[i].B;
-                    rgba[i * 4 + 1] = image.ImageData[i].G;
-                    rgba[i * 4 + 2] = image.ImageData[i].R;
-                    rgba[i * 4 + 3] = image.ImageData[i].A;
+                    var pixel = image.ImageData[i];
+                    rgba[i * 4] = pixel.R;
+                    rgba[i * 4 + 1] = pixel.G;
+                    rgba[i * 4 + 2] = pixel.B;
+                    rgba[i * 4 + 3] = pixel.A;
                 }
                 return Rgba32TextureDataSource.TakePooledBuffer(width, height, rgba, hasTransparency: false);
             }

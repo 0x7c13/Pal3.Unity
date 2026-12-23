@@ -80,11 +80,13 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.nuget/packages
-          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tests/Battle.Tests/**/*.csproj', 'Tests/Pathfinding.Tests/Pathfinding.Tests.csproj') }}
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tests/Core.Tests/Core.Tests.csproj', 'Tests/Battle.Tests/**/*.csproj', 'Tests/Pathfinding.Tests/Pathfinding.Tests.csproj') }}
           restore-keys: |
             NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-
       - name: Start checks timing
         run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
+      - name: Run BMP decoding and texture upload tests
+        run: dotnet test Tests/Core.Tests
       - name: Run engine-independent battle tests
         run: dotnet test Tests/Battle.Tests
       - name: Run engine-independent pathfinding regressions

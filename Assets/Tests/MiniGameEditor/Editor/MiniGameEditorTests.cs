@@ -66,6 +66,8 @@ namespace Pal3.MiniGameEditor.Tests
             int previews = EditorSceneManager.previewSceneCount;
             using (var session = Open(kind))
             {
+                Assert.That(session.Data.Catalog.Entries, Is.Empty, "Known minigame paths must not require a basedata index.");
+                Assert.That(session.Data.GetGameItemInfos(), Is.Not.Empty);
                 Assert.That(session.Screen.IsReady, Is.True);
                 for (int step = 0; step < 10; step++)
                     session.Advance(1f / 60, default);

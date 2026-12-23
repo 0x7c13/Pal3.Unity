@@ -53,10 +53,12 @@ This checks whitespace and layout, not semantic correctness or Unity behavior.
 See the [formatter guide](CodeStyle.md) and [regression tests](CodeStyle.Tests.md) for commands and scope.
 
 The same workflow runs standalone game tests from the repository's `Tests/`
-directory. These projects compile production code and reuse test sources under
-`Assets/Tests/` without starting Unity. Run the CI selection from the repository root.
+directory without starting Unity. The BMP tests live in `Tests/Core.Tests/`
+and compile the production decoder and texture loader directly. Other projects
+also reuse test sources from `Assets/Tests/`. Run the CI selection from the repository root.
 
 ```sh
+dotnet test Tests/Core.Tests
 dotnet test Tests/Battle.Tests
 dotnet test Tests/Pathfinding.Tests/Pathfinding.Tests.csproj
 dotnet test Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj

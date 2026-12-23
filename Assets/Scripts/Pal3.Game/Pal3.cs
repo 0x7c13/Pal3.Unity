@@ -196,6 +196,8 @@ namespace Pal3.Game
 
         private void OnEnable()
         {
+            // Static fields survive a new Play session when domain reload is disabled.
+            PalScriptRunner.TraceCommands = false;
             EngineLogger.Log("Game setup and initialization started...");
 
             // These are services initialized and registered by the GameResourceInitializer. <see cref="Game"/>
@@ -384,6 +386,7 @@ namespace Pal3.Game
             miniGameContext.Music = _audioManager.BeginMiniGameMusic;
 #if PAL3
             miniGameContext.CaptureFlyBackground = () => MiniGames.MiniGameWorldSnapshot.Capture(mainCamera);
+            miniGameContext.EncampInputDevice = _inputManager.GetLastActiveInputDevice;
             miniGameContext.EncampSeed = Scene.SceneObjects.NativeType17Random.Seed;
             miniGameContext.EncampNext = Scene.SceneObjects.NativeType17Random.Next;
             miniGameContext.EncampUiMilliseconds = () => unchecked((uint)Environment.TickCount);
@@ -670,6 +673,12 @@ namespace Pal3.Game
             DebugLogManager.Instance.OnLogWindowHidden += OnDebugWindowHidden;
 
             DebugLogConsole.AddCommand("info", "Get current game info.", PrintCurrentGameInfo);
+            DebugLogConsole.AddCommand<bool>("Script.Trace", "Log each script command and its JSON arguments.",
+                enabled =>
+                {
+                    PalScriptRunner.TraceCommands = enabled;
+                    EngineLogger.Log($"Script.Trace = {enabled}");
+                });
 
             DisableInGameDebugConsoleButtonNavigation();
 

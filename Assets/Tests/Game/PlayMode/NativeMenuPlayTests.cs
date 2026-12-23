@@ -106,6 +106,24 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScriptTraceStartsDisabledAndRespondsToConsole()
+        {
+            yield return BootAndEnter();
+            try
+            {
+                Assert.That(PalScriptRunner.TraceCommands, Is.False);
+                IngameDebugConsole.DebugLogConsole.ExecuteCommand("Script.Trace true");
+                Assert.That(PalScriptRunner.TraceCommands, Is.True);
+                IngameDebugConsole.DebugLogConsole.ExecuteCommand("Script.Trace false");
+                Assert.That(PalScriptRunner.TraceCommands, Is.False);
+            }
+            finally
+            {
+                PalScriptRunner.TraceCommands = false;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MenuCapturePreservesSceneColorAndOpaqueTitleHidesIt()
         {
             yield return BootAndEnter();

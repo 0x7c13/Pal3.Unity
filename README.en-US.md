@@ -67,6 +67,7 @@ Desktop builds follow the current system refresh rate of the window's display wi
 Open these tools from the `PAL3 / PAL3A` menu without entering Play Mode. Select the matching game's original data directory containing `basedata/` on first use.
 
 - **Battle Editor**: Configure and test battles with random examples, presets, pause/step controls and replay. Tests do not update story progress.
+- **Mini Game Editor** lets you select a game, set a random seed, pause, step and restart. Rewards and character changes stay in the sandbox.
 - **Resource Browser**: Index, search and preview textures, models, scenes, scripts and other resources. Export original files or parsed data while keeping the game data read-only.
 
 ## How to run the game
@@ -101,14 +102,17 @@ All implementation code, shaders, and build resources are included in this repos
   - Touchscreen: Only enabled on handheld devices with a touch screen, virtual joystick for movement, interaction button for interaction.
 
 ## Project State and Roadmap
-The stories of both games are complete and can be played from start to finish;
-the story selection menu also provides shortcuts to preset story points. Most
-maze puzzles and story effects have been implemented. The independent Battle
-Editor provides battle configuration, execution, original rules and presentation,
-and replay testing for both games. Story-triggered battles, the regular inventory,
-full equipment management and progress/save writeback still need integration.
-Further work on mini-games, the main menu, other interfaces and mobile adaptation
-is planned separately.
+Both games include the main story, most maze puzzles and most story effects.
+Story battles, party progression, inventory, equipment and save/load are integrated.
+PAL3 includes sword upgrades, the pawnshop, appraisal, fly swatting, camping, skiing
+and sailing. PAL3A includes crafting, smelting and ghost hunting. End-to-end playthroughs,
+branching endings and release builds on each platform are still being verified.
+
+### Development and regression tests
+
+- Use `Script.Trace true` in the in-game debug console to log the script ID, instruction offset and JSON arguments. Use `Script.Trace false` to turn it off. Tracing defaults to off. Warnings and exceptions remain enabled.
+- Run `dotnet test Tests/Core.Tests` from the repository root to check BMP decoding and RGBA32 upload data without Unity or game assets. See the [CI guide](.github/CI.md) for other standalone tests.
+- Menus and minigames open known resource paths directly. Battles still index the archive to discover scenes.
 
 ## How to Contribute?
 After changing owned C# sources, use the .NET SDK pinned in `global.json` and run

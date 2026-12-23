@@ -43,7 +43,7 @@ namespace Pal3.Game.UI.NativeMenus
                     throw new ObjectDisposedException(nameof(NativeMenuArt));
                 }
 
-                return _models ??= ResourceCatalog.OpenMenuModels(_dataRoot, _codepage);
+                return _models ??= ResourceCatalog.OpenBaseDataByPath(_dataRoot, _codepage);
             }
         }
 
@@ -54,7 +54,7 @@ namespace Pal3.Game.UI.NativeMenus
         }
 
         internal NativeMenuArt(ResourceCatalog resources) : this(resources.Root, resources.Codepage,
-            path => resources.Find(path) != null,
+            resources.FileSystem.FileExists,
             path => Encoding.GetEncoding(resources.Codepage).GetString(resources.FileSystem.ReadAllBytes("basedata.cpk\\" + path)),
             path => new TextureProvider(resources.FileSystem, new TextureLoaderFactory(), new UnityTextureFactory(), path, usage: TextureUsage.Sprite))
         {
