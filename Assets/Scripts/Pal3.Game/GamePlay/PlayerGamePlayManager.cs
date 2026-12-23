@@ -263,8 +263,13 @@ namespace Pal3.Game.GamePlay
         private void MovementCanceled(InputAction.CallbackContext _)
         {
             // Removing an on-screen device can cancel input after scene actors have been disabled.
+            if (_gameStateManager.GetCurrentState() == GameState.Gameplay)
+                StopPlayerLocomotion(cancelTap: false);
+        }
+
+        private void StopPlayerLocomotion(bool cancelTap)
+        {
             if (IsApproachingSavingPoint ||
-                _gameStateManager.GetCurrentState() != GameState.Gameplay ||
                 !_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled() ||
                 _playerActor is not { IsActive: true } ||
@@ -273,8 +278,13 @@ namespace Pal3.Game.GamePlay
                 !_playerActorActionController.isActiveAndEnabled)
                 return;
 
-            // A click earlier in the same input update may already own the movement animation.
-            if (_playerActorMovementController != null && _playerActorMovementController.IsMovementInProgress())
+            if (cancelTap)
+                _playerActorMovementController?.CancelTapMovement();
+
+            // A click earlier in the same input update or a script may own the animation.
+            if (_playerActorActionController.IsPerformingScriptAction ||
+                _playerActorMovementController is { HasScriptedMovement: true } ||
+                _playerActorMovementController != null && _playerActorMovementController.IsMovementInProgress())
                 return;
 
             string action = _playerActorActionController.GetCurrentAction();
@@ -303,15 +313,16 @@ namespace Pal3.Game.GamePlay
                 (position - previous.Position).sqrMagnitude <= 100f;
         }
 
+        private bool CanAcceptPointerMovement() =>
+            _playerActorManager.IsPlayerActorControlEnabled() && _playerActorManager.IsPlayerInputEnabled() &&
+            !IsDoorEntryBlockingMovement();
+
         private void OnTapPerformed(InputAction.CallbackContext context)
         {
             _tappedDoorOwner = null;
             _validTapPoints.Clear();
-            if (!_playerActorManager.IsPlayerActorControlEnabled() ||
-                !_playerActorManager.IsPlayerInputEnabled())
-            {
+            if (!CanAcceptPointerMovement())
                 return;
-            }
 
             if (context.control.device is Mouse mouse)
             {
@@ -339,11 +350,8 @@ namespace Pal3.Game.GamePlay
 
         private void OnDoubleTapPerformed(InputAction.CallbackContext context)
         {
-            if (!_playerActorManager.IsPlayerActorControlEnabled() ||
-                !_playerActorManager.IsPlayerInputEnabled())
-            {
+            if (!CanAcceptPointerMovement())
                 return;
-            }
 
             // MultiTap fires on release. The second press already chose a target.
             // A UI press can leave a previous door route running. Only upgrade
@@ -356,11 +364,8 @@ namespace Pal3.Game.GamePlay
 
         private void PortalToPerformed(InputAction.CallbackContext context)
         {
-            if (!_playerActorManager.IsPlayerActorControlEnabled() ||
-                !_playerActorManager.IsPlayerInputEnabled())
-            {
+            if (!CanAcceptPointerMovement())
                 return;
-            }
 
             // Pointer motion while control was disabled did not update the cached position.
             if (context.control.device is Mouse mouse)
@@ -522,6 +527,9 @@ namespace Pal3.Game.GamePlay
             {
                 CancelPointerApproach();
                 CancelSavingPointApproach();
+                // Doors and boarding prompts can take control before a held stick is released.
+                if (command.PreviousState == GameState.Gameplay && command.NewState == GameState.Cutscene && !IsTitleReplay)
+                    StopPlayerLocomotion(cancelTap: true);
                 StandDownFieldMonsters(overworldHidden: command.NewState == GameState.Combat);
             }
         }
@@ -578,6 +586,11 @@ namespace Pal3.Game.GamePlay
             if (_sceneManager.GetCurrentScene() is not { } currentScene)
                 return;
 
+#if PAL3A
+            // The transfer script can load and unlock the destination before this frame's input poll.
+            if (currentScene.PlayerDoorEntries.Count > 0)
+                _doorArrivalFrame = UnityEngine.Time.frameCount;
+#endif
             ResetAndDisposeJumpIndicators();
             _currentMovementSfxAudioName = string.Empty;
 

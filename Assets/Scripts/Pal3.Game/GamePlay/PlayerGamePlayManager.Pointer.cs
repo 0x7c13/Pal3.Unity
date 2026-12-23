@@ -24,8 +24,7 @@ namespace Pal3.Game.GamePlay
         internal FieldCursor GetFieldCursor(Vector2 point)
         {
             if (IsTitleReplay || _gameStateManager.IsDebugging || _gameStateManager.GetCurrentState() != GameState.Gameplay ||
-                !_playerActorManager.IsPlayerInputEnabled() || !_playerActorManager.IsPlayerActorControlEnabled() ||
-                _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() == null ||
+                !CanAcceptPointerMovement() || _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() == null ||
                 !_inputActions.Gameplay.OnTap.enabled || IsPointerOverUi(point))
                 return FieldCursor.Normal;
 

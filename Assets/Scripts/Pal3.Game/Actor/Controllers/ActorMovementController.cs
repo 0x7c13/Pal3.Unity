@@ -996,6 +996,13 @@ namespace Pal3.Game.Actor.Controllers
             Transform.Position = recovered;
         }
 
+        internal void CancelTapMovement()
+        {
+            // Ground taps use -1 and stair taps use the portal index. Script paths have neither.
+            if (_tapPortal.HasValue && !HasScriptedMovement)
+                CancelMovement();
+        }
+
         internal void RunToTappedPoint()
         {
             if (_tapPortal.HasValue && _currentPath.TryStartRunning())
@@ -2176,33 +2183,44 @@ namespace Pal3.Game.Actor.Controllers
             CancelMovement();
             CancellationToken cancellationToken = MovementToken;
             PerformMovementAction(movementMode);
-            while (!cancellationToken.IsCancellationRequested)
+            try
             {
-                float deltaTime = GameTimeProvider.Instance.DeltaTime;
-                if (deltaTime <= 0f)
+                while (!cancellationToken.IsCancellationRequested)
                 {
+                    float deltaTime = GameTimeProvider.Instance.DeltaTime;
+                    if (deltaTime <= 0f)
+                    {
+                        yield return null;
+                        continue;
+                    }
+
+                    Vector3 currentPosition = Transform.Position;
+                    MovementResult result = MoveTowardsPositionWriteCore(position,
+                        movementMode,
+                        ignoreObstacle,
+                        _actor.GetMovementSpeed(movementMode) * deltaTime,
+                        _actor.GetRotationSpeed() * deltaTime,
+                        allowLayerChange: true, navigationCheck: null, navigationHeight: null,
+                        nativeQueuedPathPositionWrite: false, onAcceptedPositionWrite: null, crossingBank: crossingBank);
+                    bool advanced = Transform.Position != currentPosition;
+
                     yield return null;
-                    continue;
+
+                    if (result != MovementResult.InProgress || !advanced)
+                        break;
                 }
-
-                Vector3 currentPosition = Transform.Position;
-                MovementResult result = MoveTowardsPositionWriteCore(position,
-                    movementMode,
-                    ignoreObstacle,
-                    _actor.GetMovementSpeed(movementMode) * deltaTime,
-                    _actor.GetRotationSpeed() * deltaTime,
-                    allowLayerChange: true, navigationCheck: null, navigationHeight: null,
-                    nativeQueuedPathPositionWrite: false, onAcceptedPositionWrite: null, crossingBank: crossingBank);
-                bool advanced = Transform.Position != currentPosition;
-
-                yield return null;
-
-                if (result != MovementResult.InProgress || !advanced)
-                    break;
             }
-
-            if (!cancellationToken.IsCancellationRequested)
-                _actionController.PerformAction(_actor.GetIdleAction());
+            finally
+            {
+                // Hiding a lift can dispose the approach before the next step. Only
+                // restore idle if this movement still owns the actor's animation.
+                if (!cancellationToken.IsCancellationRequested && _actor.IsActive &&
+                    _actionController != null && _actionController.isActiveAndEnabled &&
+                    !_actionController.IsPerformingScriptAction &&
+                    string.Equals(_actionController.GetCurrentAction(), _actor.GetMovementAction(movementMode),
+                        StringComparison.OrdinalIgnoreCase))
+                    _actionController.PerformAction(_actor.GetIdleAction());
+            }
 #endif
         }
 

@@ -128,6 +128,10 @@ namespace Pal3.Game.Scene
         private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
         private SceneObject _nativeDoorControlSource;
 
+        // Input callbacks can run before the native object poll, including on the
+        // first frame after contact. Track the entry for its whole lifetime.
+        internal HashSet<DoorObject> PlayerDoorEntries { get; } = new();
+
         internal bool CanInitializeNativeObjectOwnership
         {
             get; private set;
