@@ -610,8 +610,18 @@ namespace Pal3.Game.Tests
                         yield return Shot(smelt ? "Smelting" : "Crafting");
                     }
 #elif PAL3A
-                    Get<GameSystems.Special.CraftingManager>().ShowCrafting(0, noop);
-                    yield return Shot("Crafting");
+                    var story = Get<Script.IUserVariableStore<ushort, int>>();
+                    int previousStage = story.Get(Core.Contract.Constants.ScriptConstants.MainStoryVariableId);
+                    try
+                    {
+                        UnlockCrafting();
+                        Get<GameSystems.Special.CraftingManager>().ShowCrafting(0, noop);
+                        yield return Shot("Crafting");
+                    }
+                    finally
+                    {
+                        story.Set(Core.Contract.Constants.ScriptConstants.MainStoryVariableId, previousStage);
+                    }
 #endif
                     menu.NativeRenderLearnCompose((int)items[0].Id, items[0].Name,
                         Get<TeamManager>().GetActorsInMenuOrder().Select(actor => new MainMenu.NativeLearnComposeMember

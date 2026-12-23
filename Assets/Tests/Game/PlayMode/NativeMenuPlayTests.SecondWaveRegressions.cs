@@ -84,6 +84,7 @@ namespace Pal3.Game.Tests
             yield return null;
             ButtonFor("冶炼").onClick.Invoke();
 #elif PAL3A
+            UnlockCrafting();
             var crafting = Get<CraftingManager>();
             var recipe = crafting.GetRecipesForEntry(false)[^5];
             Get<TeamManager>().AddActor((PlayerActorId)recipe.Actor);

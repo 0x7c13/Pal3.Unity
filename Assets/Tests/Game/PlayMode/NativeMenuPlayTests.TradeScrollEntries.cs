@@ -433,6 +433,9 @@ namespace Pal3.Game.Tests
 #endif
                 goods = goods.Prepend(resources.GetGameItemInfos()[sellableId]).ToArray();
                 var bag = protectedIds.Concat(goods.Select(item => (int)item.Id)).ToDictionary(id => id, _ => 1);
+#if PAL3A
+                goods = goods.OrderBy(item => item.Id).ToArray();
+#endif
                 inventory.RestoreInventory(1000000, bag);
                 Pal3.Instance.Execute(new UIShowDealerMenuCommand(shops[0].Path));
                 yield return null;

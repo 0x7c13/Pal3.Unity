@@ -641,7 +641,11 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(titles);
 #endif
             ServiceLocator.Instance.Register(new GameSystems.Special.CraftingManager(_gameResourceProvider, _inventoryManager,
-                _playerProgressManager, _teamManager, _favorManager, () => _mainMenu));
+                _playerProgressManager, _teamManager, _favorManager,
+#if PAL3A
+                _userVariableManager,
+#endif
+                () => _mainMenu));
             ServiceLocator.Instance.Register(new GameSystems.Presentation.ScriptViewManager(_gameStateManager, _mainMenu, _worldMapManager, miniGames));
 
 #if PAL3

@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
@@ -161,7 +162,11 @@ namespace Pal3.Game.Tests
             menu.ShowMenu();
             menu.ShowNativeInventory(selected: medicine);
             yield return null;
+#if PAL3
             yield return Activate(NamedRow("Sort 默认排序"), "mouse");
+#elif PAL3A
+            yield return Activate(NamedRow("Sort 使用序"), "mouse");
+#endif
             ScrollRect Bag() => View().Scrolls.Single(s => s.name == "ItemScroll");
             Assert.That(Bag().verticalNormalizedPosition, Is.LessThan(.01f));
 
@@ -186,6 +191,63 @@ namespace Pal3.Game.Tests
                 Is.EqualTo(NamedRow("ItemRow " + neighbour).gameObject));
             menu.HideMenu();
         }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MedicineOrderSurvivesDepletionAndMatchesShopSales()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var inventory = Get<InventoryManager>();
+            int[] ids = { 6201, 6202, 6203, 6205, 6206, 6207 };
+            inventory.RestoreInventory(0, ids.Reverse().ToDictionary(id => id, _ => 1));
+            menu.ShowMenu();
+            menu.ShowNativeInventory();
+            yield return null;
+
+            void CheckRows(IEnumerable<int> expected)
+            {
+                var rows = View().Content.GetComponentsInChildren<Button>()
+                    .Where(b => b.name.StartsWith("ItemRow ", StringComparison.Ordinal));
+                Assert.That(rows.Select(b => b.name), Is.EqualTo(expected.Select(id => "ItemRow " + id)));
+            }
+
+            CheckRows(ids);
+            Assert.That(inventory.TryTake(6203, 1), Is.True);
+            Assert.That(inventory.TryAdd(6203, 1), Is.True);
+            menu.ShowNativeInventory();
+            yield return null;
+            CheckRows(ids);
+            yield return Activate(NamedRow("Sort 使用序"), "mouse");
+            var bagOrder = inventory.GetItemsInBagOrder().Select(pair => pair.Key).ToArray();
+            CheckRows(bagOrder);
+            menu.HideMenu();
+            menu.ShowMenu();
+            menu.ShowNativeInventory();
+            yield return null;
+            CheckRows(bagOrder);
+            menu.Execute(new ResetGameStateCommand());
+            menu.ShowMenu();
+            menu.ShowNativeInventory();
+            yield return null;
+            CheckRows(ids);
+            yield return Activate(NamedRow("Sort 使用序"), "mouse");
+            CheckRows(bagOrder);
+            yield return Activate(NamedRow("Sort 功能排序"), "mouse");
+            CheckRows(ids);
+            menu.HideMenu();
+            Get<State.GameStateManager>().TryGoToState(State.GameState.Gameplay);
+            Pal3.Instance.Execute(new UIShowDealerMenuCommand(@"DealScript\WeaponShop\q02weapon.txt"));
+            yield return null;
+            yield return null;
+            yield return Activate(ButtonFor("出售"), "mouse");
+            yield return Activate(ButtonFor("恢复"), "mouse");
+            var items = Get<GameResourceProvider>().GetGameItemInfos();
+            Assert.That(TradeScrollRows().Select(row => row.name), Is.EqualTo(ids.Select(id => items[id].Name)));
+            Assert.That(inventory.GetItemsInBagOrder().Last().Key, Is.EqualTo(6203));
+            menu.CloseServiceMenu();
+        }
+#endif
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator InventoryAndEquipmentRespectVariantSortingAndMedicineAvailability()
@@ -272,7 +334,7 @@ namespace Pal3.Game.Tests
 #elif PAL3A
             CheckOrder("ItemRow ", 6202, 6205, 6201);
             yield return Activate(NamedRow("Sort 功能排序"), "mouse");
-            CheckOrder("ItemRow ", 6205, 6202, 6201);
+            CheckOrder("ItemRow ", 6201, 6202, 6205);
 #endif
             menu.ShowNativeEquipment(0, EquipmentSlot.Weapon);
             yield return null;

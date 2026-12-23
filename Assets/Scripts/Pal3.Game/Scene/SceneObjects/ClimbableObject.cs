@@ -39,7 +39,29 @@ namespace Pal3.Game.Scene.SceneObjects
 
 #if PAL3A
         private float _modelRadiusSquared;
+
+        // M01/2 chains are vertical strips in model space. Several lean in both
+        // axes, so their top can be more than two tiles from the object's origin.
+        private bool IsDengyunChain => SceneInfo.Is("m01", "2") && GetGameEntity().Transform.Up.y > .001f;
+
+        private Vector3 ChainPosition(float height, float clearance)
+        {
+            ITransform model = GetGameEntity().Transform;
+            Vector3 origin = model.Position + model.Forward * clearance;
+            Vector3 axis = model.Up;
+            return origin + axis * ((height - origin.y) / axis.y);
+        }
 #endif
+
+        private Vector3 IndicatorPosition(float height)
+        {
+#if PAL3A
+            if (IsDengyunChain)
+                return ChainPosition(height, .15f);
+#endif
+            ITransform model = GetGameEntity().Transform;
+            return new Vector3(model.Position.x, height, model.Position.z) + model.Forward * .7f;
+        }
 
         private const string INTERACTION_INDICATOR_MODEL_FILE_NAME = "g02.cvd";
 
@@ -95,11 +117,9 @@ namespace Pal3.Game.Scene.SceneObjects
             Vector3 extents = GetMeshBounds().extents;
             _modelRadiusSquared = extents.x * extents.x + extents.z * extents.z;
 #endif
-            Vector3 climbablePosition = sceneObjectGameEntity.Transform.Position;
             Bounds bounds = GetRendererBounds();
-
-            Vector3 upperPosition = new Vector3(climbablePosition.x, bounds.max.y, climbablePosition.z) +
-                                    sceneObjectGameEntity.Transform.Forward * 0.7f;
+            Vector3 upperPosition = IndicatorPosition(bounds.max.y);
+            Vector3 lowerPosition = IndicatorPosition(bounds.min.y + 1f);
 
             IMaterialManager materialManager = resourceProvider.GetMaterialManager();
 
@@ -122,9 +142,6 @@ namespace Pal3.Game.Scene.SceneObjects
                 _upperInteractionIndicatorRenderer.DisableShadows();
                 _upperInteractionIndicatorRenderer.LoopAnimation();
             }
-
-            Vector3 lowerPosition = new Vector3(climbablePosition.x, bounds.min.y + 1f, climbablePosition.z) +
-                                    sceneObjectGameEntity.Transform.Forward * 0.7f;
 
             // Lower indicator
             {
@@ -206,6 +223,15 @@ namespace Pal3.Game.Scene.SceneObjects
             upperPosition.y = upperStandingPosition.y;
             lowerPosition.y = lowerStandingPosition.y;
 
+            bool followIncline = false;
+#if PAL3A
+            followIncline = IsDengyunChain && (ObjectInfo.GameBoxXRotation != 0 || ObjectInfo.GameBoxZRotation != 0);
+            if (followIncline)
+            {
+                lowerPosition = ChainPosition(lowerStandingPosition.y, 1f);
+                upperPosition = ChainPosition(upperStandingPosition.y, 1f);
+            }
+#endif
             Vector3 playerActorPosition = actorMovementController.GetWorldPosition();
             bool climbUp = MathF.Abs(playerActorPosition.y - lowerPosition.y) <
                               MathF.Abs(playerActorPosition.y - upperPosition.y);
@@ -222,7 +248,8 @@ namespace Pal3.Game.Scene.SceneObjects
                 upperStandingPosition,
                 lowerLayer,
                 upperLayer,
-                allowCameraOrbit: true);
+                allowCameraOrbit: true,
+                followIncline: followIncline);
         }
 
         public override void Deactivate()

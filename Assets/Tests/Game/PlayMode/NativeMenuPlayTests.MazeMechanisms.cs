@@ -908,6 +908,54 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TowerLiftExposedEdgesKeepFeetOnTheDeckAtBothStops()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m11", "4");
+            var map = scene.GetTilemap();
+            for (int id = 3; id <= 8; id++)
+            {
+                var lift = scene.GetSceneObject(id);
+                var deck = lift.GetGameEntity().GetComponent<StandingPlatformController>();
+                var pose = deck.GetCollider().transform;
+                foreach (int layer in new[] { 0, 1 })
+                {
+                    if (layer == 1)
+                    {
+                        var top = pose.position;
+                        top.y = lift.ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+                        pose.position = top;
+                        deck.SetLayerIndex(layer);
+                    }
+                    Physics.SyncTransforms();
+                    // M11/4's _d.pol deck ends at 6.977 by 5.856 in local space.
+                    foreach (float x in new[] { -7f, 7f })
+                    {
+                        foreach (float z in new[] { -5.88f, 5.88f })
+                            Assert.That(deck.AllowsStandingAt(pose.TransformPoint(x, 0f, z), layer), Is.False);
+                    }
+                    foreach (var direction in new[] { Vector3.left, Vector3.right, Vector3.back, Vector3.forward })
+                    {
+                        float extent = direction.x == 0f ? 5.856f : 6.977f;
+                        Vector3 At(float offset) => pose.TransformPoint(direction * (extent + offset));
+                        Vector3 bank = At(.6f);
+                        if (layer == 1 && map.TryGetTile(bank, layer, out var tile) && tile.IsWalkable() &&
+                            Mathf.Abs(tile.GameBoxYPosition.ToUnityYPosition() - bank.y) <= scene.MaxWalkingStep)
+                        {
+                            Assert.That(deck.CanStepOnDeck(At(-.2f), At(.2f), layer, map), Is.True, $"bridge {id}");
+                            continue;
+                        }
+
+                        string edge = $"lift {id} layer {layer} direction {direction}";
+                        Assert.That(deck.AllowsStandingAt(At(-.02f), layer), Is.True, edge);
+                        Assert.That(deck.CanStepOnDeck(At(-.02f), At(.02f), layer, map), Is.False, edge);
+                        Assert.That(deck.CanStepOnDeck(At(.02f), At(-.02f), layer, map), Is.True, edge);
+                    }
+                }
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerLiftEdgesFollowTheDeck()
         {

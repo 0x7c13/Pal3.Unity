@@ -136,7 +136,8 @@ namespace Pal3.Game.GamePlay
             int lowerLayer,
             int upperLayer,
             Action onFinished = null,
-            bool allowCameraOrbit = false)
+            bool allowCameraOrbit = false,
+            bool followIncline = false)
         {
             GameScene ownerScene = _sceneManager.GetCurrentScene();
             var climbActor = _playerActor;
@@ -184,81 +185,51 @@ namespace Pal3.Game.GamePlay
                     if (!IsCurrentClimb())
                         yield break;
 
-                    Vector3 newPosition = new Vector3(lowerPosition.x, climbEntity.Transform.Position.y, lowerPosition.z);
+                    Vector3 newPosition = followIncline
+                        ? (climbUp ? lowerPosition : upperPosition)
+                        : new Vector3(lowerPosition.x, climbEntity.Transform.Position.y, lowerPosition.z);
                     float objectRotationY = climbableGameEntity.Transform.EulerAngles.y;
                     Quaternion newRotation = Quaternion.Euler(0f, objectRotationY + 180f, 0f);
 
                     climbEntity.Transform.SetPositionAndRotation(newPosition, newRotation);
 
-                    if (climbUp)
+                    float currentHeight = climbUp ? 0f : climbableHeight;
+                    while (climbUp ? currentHeight < climbableHeight : currentHeight > 0f)
                     {
-                        float currentHeight = 0f;
-                        while (currentHeight < climbableHeight)
-                        {
-                            if (!IsCurrentClimb())
-                                yield break;
-                            float deltaHeight = GameTimeProvider.Instance.DeltaTime * ActorConstants.PlayerActorClimbSpeed;
-                            currentHeight += deltaHeight;
-                            climbEntity.Transform.Position += new Vector3(0f, deltaHeight, 0f);
-                            yield return null;
-                            if (!IsCurrentClimb())
-                                yield break;
-                        }
-
-                        if (!climbOnly)
-                        {
-                            climbMovement.SetNavLayer(upperLayer);
-#if PAL3A
-                            yield return RunInteractionAsync(climbMovement
-                                .MoveDirectlyToForNativeClimbAsync(upperStandingPosition, MovementMode.Walk, ignoreObstacle: true, isCurrent: IsCurrentClimb), () => !IsCurrentClimb());
-#elif PAL3
-                            yield return RunInteractionAsync(climbMovement
-                                .MoveDirectlyToAsync(upperStandingPosition, MovementMode.Walk, ignoreObstacle: true), () => !IsCurrentClimb());
-#endif
-                            if (!IsCurrentClimb())
-                                yield break;
-                            climbEntity.Transform.Position = upperStandingPosition;
-#if PAL3A
-                            // Native special7 finishes by copying its end then clearing
-                            // logicalY. Script-only special8 has no such final write.
-                            NativeMainActorPoseState.Process.SetLogicalY(climbActorId, 0f);
-#endif
-                        }
+                        if (!IsCurrentClimb())
+                            yield break;
+                        float delta = GameTimeProvider.Instance.DeltaTime * ActorConstants.PlayerActorClimbSpeed;
+                        float step = climbUp ? delta : -delta;
+                        currentHeight += step;
+                        // Lerp clamps the final frame to the chain. Scripted climbs and
+                        // ordinary ladders keep their original vertical displacement.
+                        climbEntity.Transform.Position = followIncline
+                            ? Vector3.Lerp(lowerPosition, upperPosition, currentHeight / climbableHeight)
+                            : climbEntity.Transform.Position + Vector3.up * step;
+                        yield return null;
+                        if (!IsCurrentClimb())
+                            yield break;
                     }
-                    else
-                    {
-                        float currentHeight = climbableHeight;
-                        while (currentHeight > 0f)
-                        {
-                            if (!IsCurrentClimb())
-                                yield break;
-                            float deltaHeight = GameTimeProvider.Instance.DeltaTime * ActorConstants.PlayerActorClimbSpeed;
-                            currentHeight -= deltaHeight;
-                            climbEntity.Transform.Position -= new Vector3(0f, deltaHeight, 0f);
-                            yield return null;
-                            if (!IsCurrentClimb())
-                                yield break;
-                        }
 
-                        if (!climbOnly)
-                        {
-                            climbMovement.SetNavLayer(lowerLayer);
+                    if (!climbOnly)
+                    {
+                        Vector3 landing = climbUp ? upperStandingPosition : lowerStandingPosition;
+                        climbMovement.SetNavLayer(climbUp ? upperLayer : lowerLayer);
 #if PAL3A
-                            yield return RunInteractionAsync(climbMovement
-                                .MoveDirectlyToForNativeClimbAsync(lowerStandingPosition, MovementMode.Walk, ignoreObstacle: true, isCurrent: IsCurrentClimb), () => !IsCurrentClimb());
+                        yield return RunInteractionAsync(climbMovement
+                            .MoveDirectlyToForNativeClimbAsync(landing, MovementMode.Walk, ignoreObstacle: true, isCurrent: IsCurrentClimb), () => !IsCurrentClimb());
 #elif PAL3
-                            yield return RunInteractionAsync(climbMovement
-                                .MoveDirectlyToAsync(lowerStandingPosition, MovementMode.Walk, ignoreObstacle: true), () => !IsCurrentClimb());
+                        yield return RunInteractionAsync(climbMovement
+                            .MoveDirectlyToAsync(landing, MovementMode.Walk, ignoreObstacle: true), () => !IsCurrentClimb());
 #endif
-                            if (!IsCurrentClimb())
-                                yield break;
-                            climbEntity.Transform.Position = lowerStandingPosition;
+                        if (!IsCurrentClimb())
+                            yield break;
+                        climbEntity.Transform.Position = landing;
 #if PAL3A
-                            // Native special7 finishes by copying its end then clearing
-                            // logicalY. Script-only special8 has no such final write.
-                            NativeMainActorPoseState.Process.SetLogicalY(climbActorId, 0f);
+                        // Native special7 finishes by copying its end then clearing
+                        // logicalY. Script-only special8 has no such final write.
+                        NativeMainActorPoseState.Process.SetLogicalY(climbActorId, 0f);
 #endif
-                        }
                     }
 
                     if (IsCurrentClimb())

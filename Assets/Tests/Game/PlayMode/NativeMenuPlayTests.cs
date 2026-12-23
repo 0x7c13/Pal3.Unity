@@ -533,6 +533,9 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalPagesRenderInsideTheSafeViewportAtFourResolutions()
         {
             yield return BootAndEnter();
+#if PAL3A
+            UnlockCrafting();
+#endif
             using var files = new SceneStorageSlotScope(manualSlot: 1);
             var menu = Get<MainMenu>();
             var inventory = Get<InventoryManager>();
@@ -630,6 +633,10 @@ namespace Pal3.Game.Tests
                         Canvas.ForceUpdateCanvases();
                         var view = View();
                         Assert.That(view.IsVisible, Is.True, page);
+#if PAL3A
+                        if (page == "Crafting")
+                            Assert.That(view.Scrolls.Any(s => s.name == "Craft list"), Is.True, size.ToString());
+#endif
                         Assert.That(view.Content.GetComponentsInChildren<Image>().Any(image => image.sprite != null), Is.True, page);
                         AssertVisibleControlsFit(view, page);
                         Capture(view, page + "-" + size.x + "x" + size.y);
