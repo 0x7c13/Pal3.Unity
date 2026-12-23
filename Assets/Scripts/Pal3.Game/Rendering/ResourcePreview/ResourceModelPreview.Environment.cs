@@ -55,7 +55,7 @@ namespace Pal3.ResourceBrowser
                 var textures = new ModelTextures(this, DirectoryOf(geometry.Path));
                 poly.Render(model, textures, _materials,
                     isStaticObject: true, textureFactory: new UnityTextureFactory(), animateWater: false, surfaceAppearance: surfaceAppearance);
-                water = BattleWater.Bind(poly, model, textures, _catalog);
+                water = BattleWater.Bind(poly, model, textures, _catalog, geometry.Name);
             }
             catch
             {

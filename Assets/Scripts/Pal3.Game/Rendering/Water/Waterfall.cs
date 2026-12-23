@@ -180,6 +180,9 @@ namespace Pal3.Game.Rendering.Water
             material.SetColor("_Sky", sky);
             Bounds bounds = renderer.bounds;
             material.SetVector("_FlowBounds", new Vector4(bounds.min.y, bounds.size.y, 0, 0));
+            Vector3 center = bounds.center;
+            material.SetVector("_FlowOrigin", new Vector4(center.x, center.y, center.z,
+                Mathf.Max(bounds.extents.x, bounds.extents.z)));
             if (solid)
             {
                 material.SetFloat("_Solid", 1f);

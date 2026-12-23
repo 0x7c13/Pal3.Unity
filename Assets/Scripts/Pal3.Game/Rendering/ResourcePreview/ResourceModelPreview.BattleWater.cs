@@ -42,6 +42,7 @@ namespace Pal3.ResourceBrowser
             private readonly List<(MeshRenderer Surface, Material[] Original, MaterialPropertyBlock Properties, Material Pool, Waterfall Falls)> _enhanced = new();
             private Transform _root;
             private bool _opaque;
+            private float _waveSpeed = 1f;
             private Color _pigment;
             private double _seconds;
             private WaterReflectionRenderer _mirror;
@@ -50,7 +51,7 @@ namespace Pal3.ResourceBrowser
             private CameraOverrideOption _depth;
             private CameraOverrideOption _color;
 
-            internal static BattleWater Bind(PolyModelRenderer model, PolFile file, ModelTextures textures, ResourceCatalog catalog)
+            internal static BattleWater Bind(PolyModelRenderer model, PolFile file, ModelTextures textures, ResourceCatalog catalog, string modelName)
             {
                 foreach (var pair in model.SourceTextures)
                 {
@@ -71,6 +72,12 @@ namespace Pal3.ResourceBrowser
                         _opaque = file.Meshes.SelectMany(mesh => mesh.Textures).Any(t =>
                             string.Equals(t.Material.TextureFileNames.LastOrDefault(), pair.Key, StringComparison.OrdinalIgnoreCase) && t.BlendFlag == GameBoxBlendFlag.Opaque)
                     };
+#if PAL3A
+                    // The broad current around the Yangming Baina platform
+                    // moves faster than the default lake. Keep the POL clock.
+                    if (modelName.Equals("m07b.pol", StringComparison.OrdinalIgnoreCase))
+                        water._waveSpeed = 2f;
+#endif
                     foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>(true))
                     {
                         if (renderer.sharedMaterial.mainTexture == original)
@@ -169,6 +176,9 @@ namespace Pal3.ResourceBrowser
                         // Battles have no field address. Use the sequence as the local
                         // color once, including opaque backdrops with no river bed.
                         pool.SetColor("_WavePalette", Color.Lerp(look.Water, _pigment, .65f));
+                        Vector4 waves = look.Waves;
+                        waves.y *= _waveSpeed;
+                        pool.SetVector(WaterMaterialStyle.WavesId, waves);
                         surface.sharedMaterials = new[] { pool };
                         Waterfall falls = bounds.size.y > .1f ? Waterfall.SplitCurtain(surface, pool) : null;
                         _enhanced.Add((surface, original, properties, pool, falls));

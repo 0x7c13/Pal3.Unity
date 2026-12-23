@@ -11,7 +11,8 @@ Shader "Pal3/Waterfall"
         _MainTex ("Stream mask", 2D) = "white" {}
         _Water ("Water pigment", Color) = (0.02, 0.52, 0.61, 1)
         _Sky ("Sky tint", Color) = (0.52, 0.82, 0.97, 1)
-        _FlowBounds ("Base and height", Vector) = (0, 0, 0, 1)
+        _FlowBounds ("Base and height", Vector) = (0, 1, 0, 0)
+        _FlowOrigin ("Sheet center and radius", Vector) = (0, 0, 0, 1)
         _Solid ("Opaque curtain", Float) = 0
         _Pal3WaterTime ("Battle time", Float) = -1
     }
@@ -36,6 +37,7 @@ Shader "Pal3/Waterfall"
             #define PAL3_TOON_MATERIAL_FIELDS \
                 half4 _Water; \
                 half4 _Sky; \
+                float4 _FlowOrigin; \
                 float4 _FlowBounds; \
                 float _Solid; \
                 float _Pal3WaterTime;
@@ -58,18 +60,22 @@ Shader "Pal3/Waterfall"
                 float height = max(0.1, i.lightmapUV.y);
                 float y = i.lightmapUV.x;
                 float drop = clamp(height - y, 0.0, height);
-                // A ripple accelerates as it leaves the pool. Use world coordinates
-                // across the lip so neighboring sheets do not repeat the same pattern.
-                float travel = sqrt(0.16 + drop * 0.204) - 0.4;
-                float2 p = i.positionWS.xz * lerp(1.85, 0.68, _Solid);
-                float phase = travel - t;
-                float2 surge = p * 0.61 + float2(1.24, 1.76) * phase;
-                float m = NoiseWater(surge);
-                float2 fold = p + (m - 0.5) * float2(1.37, -0.74);
-                float n = NoiseWater(fold * 1.48 + float2(-2.42, 4.85) * phase);
-                float2 q = fold * 2.52 + float2(7.18, 4.04) * phase + 0.81 * n;
-                float k = NoiseWater(q);
-                float curl = sin(dot(q, float2(0.82, 1.16)) + 3.5 * m + 1.7 * k);
+                // Project onto a camera-facing plane through the waterfall.
+                // A column stays at the same screen X even on the curved Z34
+                // wall and on sloping CVD sections. Inside the wall use its radius.
+                float3 view = TransformWorldToView(i.positionWS);
+                float3 center = TransformWorldToView(_FlowOrigin.xyz);
+                float depth = max(-center.z, _FlowOrigin.w);
+                float column = view.x * lerp(depth / max(0.01, -view.z), 1.0, unity_OrthoParams.w) - center.x;
+                float x = column * lerp(1.85, 0.68, _Solid);
+                // Distance from the lip increases downwards. All detail layers
+                // share one accelerating travel time, with no lateral advection.
+                float phase = sqrt(0.16 + drop * 0.204) - 0.4 - t;
+                float2 flow = float2(x, phase);
+                float m = NoiseWater(flow * float2(0.68, 1.86));
+                float n = NoiseWater(flow * float2(1.61, 3.91) + float2(3.7, 0.86 * m));
+                float k = NoiseWater(flow * float2(2.81, 5.73) + float2(0.72, 0.71 * n));
+                float curl = sin(2.83 * x + 3.7 * m + 2.35 * n + 1.47 * k);
                 half sheet = 0.44 * m + 0.33 * n + 0.23 * k;
                 half3 color = WaterBodyColor(_Water.rgb, 1.0 - 0.68 * sheet);
                 color += 0.045 * (k - 0.5) + 0.024 * curl;
@@ -79,7 +85,7 @@ Shader "Pal3/Waterfall"
                 float ribbon = abs(curl);
                 half shine = (1.0 - smoothstep(0.03, 0.21 + 0.45 * fwidth(ribbon), ribbon))
                     * smoothstep(0.48, 0.78, 0.62 * n + 0.38 * k);
-                float spray = NoiseWater(p * 4.2 + float2(3.1, -1.7) * phase + 1.32 * k);
+                float spray = NoiseWater(flow * float2(4.2, 6.8) + float2(2.1, k));
                 float impact = 1.0 - smoothstep(0.0, min(2.1, height * 0.32), y - 0.42 * (spray - 0.4));
                 half foam = impact * smoothstep(0.1, 0.87, spray + 0.28 * n);
                 // The shallow shelf shows more of the neutral rock and less
@@ -91,7 +97,9 @@ Shader "Pal3/Waterfall"
                 color = lerp(color, lerp(_Sky.rgb, half3(0.93, 0.98, 0.94), 0.68), saturate(white));
                 color *= ShadeToon(half3(1, 1, 1), half3(1, 1, 1), i.positionCS, i.positionWS, half3(0, 1, 0));
                 color = lerp(MixFog(color, i.fogFactor), color, _Pal3FogReduction);
-                half mask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).a;
+                // Keep the original banks, but ignore the CVD's animated V.
+                // Some scenes scroll it in the opposite direction.
+                half mask = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, float2(i.uv.x, phase * 0.75)).a;
                 // Let the river bed and the receiving pool show through the
                 // thinner folds, tapering off below the broken foam line.
                 float wash = (spray - 0.5) * 0.36 + (k - 0.5) * 0.26;
