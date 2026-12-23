@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Linq;
+    using Effect.Runtime;
     using NUnit.Framework;
     using Rendering.Toon;
     using UnityEngine;
@@ -21,6 +22,42 @@ namespace Pal3.Game.Tests
     {
         private const int PreviewSize = 96;
         private const int PreviewIsolationLayer = 31;
+
+        [Test]
+        public void SpellLightIsConfinedToThePreviewEvenIfRenderingFails()
+        {
+            using var preview = new global::Pal3.ResourceBrowser.ResourceModelPreview(null, false);
+            using var canvas = new ModernCanvas(preview.Root, null, 1f, true, quality: Settings.EffectQuality.Ultra);
+            Light point = null;
+            bool emit = true;
+            bool interrupt = true;
+            preview.Rendering += camera =>
+            {
+                canvas.Begin(camera);
+                if (emit)
+                    canvas.Light(Vector3.zero, Color.white, 1f, 2f);
+                canvas.End();
+                point = preview.Root.GetComponentInChildren<Light>(true);
+                Assert.That(point, Is.Not.Null);
+                Assert.That(point.enabled, Is.EqualTo(emit));
+                Assert.That(point.cullingMask, Is.EqualTo(1 << PreviewIsolationLayer));
+                if (interrupt)
+                    throw new InvalidOperationException("Interrupted after creating a spell light");
+            };
+
+            Assert.Throws<InvalidOperationException>(() => preview.RenderIsolated(PreviewSize, PreviewSize));
+            Assert.That(point.enabled, Is.False);
+
+            interrupt = false;
+            Light first = point;
+            preview.RenderIsolated(PreviewSize, PreviewSize);
+            Assert.That(point, Is.SameAs(first));
+            Assert.That(point.enabled, Is.False);
+
+            emit = false;
+            preview.RenderIsolated(PreviewSize, PreviewSize);
+            Assert.That(point.enabled, Is.False);
+        }
 
         [UnityTest]
         public IEnumerator RuntimeBattlePreviewHonorsShadowAndLightingControls()
@@ -127,10 +164,10 @@ namespace Pal3.Game.Tests
                 };
 
                 // Part 1: verify Toon directional shading separates lit and dark normals (not unlit albedo * baked).
-                receiver.SetActive(false);
-                occluder.SetActive(false);
-                litQuad.SetActive(true);
-                darkQuad.SetActive(false);
+                receiver.GetComponent<MeshRenderer>().enabled = false;
+                occluder.GetComponent<MeshRenderer>().enabled = false;
+                litQuad.GetComponent<MeshRenderer>().enabled = true;
+                darkQuad.GetComponent<MeshRenderer>().enabled = false;
                 preview.SetCamera(new Vector3(0f, 0f, -5f), Vector3.zero, 40f);
                 yield return null;
                 Color32 litPixel = CenterPixel(Read(preview.PrepareFrame(PreviewSize, PreviewSize)));
@@ -140,8 +177,8 @@ namespace Pal3.Game.Tests
                 Assert.That(RenderSettings.fog, Is.True, "Toon preview must restore overworld fog after PrepareFrame.");
                 Assert.That(keyLight.enabled, Is.False, "Toon key light must be disabled after PrepareFrame.");
 
-                litQuad.SetActive(false);
-                darkQuad.SetActive(true);
+                litQuad.GetComponent<MeshRenderer>().enabled = false;
+                darkQuad.GetComponent<MeshRenderer>().enabled = true;
                 yield return null;
                 Color32 darkPixel = CenterPixel(Read(preview.PrepareFrame(PreviewSize, PreviewSize)));
 
@@ -154,15 +191,15 @@ namespace Pal3.Game.Tests
                     "World red fog must not bleed into the isolated Toon preview.");
 
                 // Part 2: verify real-time ShadowCaster shadows darken the receiver on Layer 31.
-                litQuad.SetActive(false);
-                darkQuad.SetActive(false);
-                receiver.SetActive(true);
-                occluder.SetActive(false);
+                litQuad.GetComponent<MeshRenderer>().enabled = false;
+                darkQuad.GetComponent<MeshRenderer>().enabled = false;
+                receiver.GetComponent<MeshRenderer>().enabled = true;
+                occluder.GetComponent<MeshRenderer>().enabled = false;
                 preview.SetCamera(new Vector3(0f, 3f, 5f), Vector3.zero, 40f);
                 yield return null;
                 Color32 unshadowedPixel = CenterPixel(Read(preview.PrepareFrame(PreviewSize, PreviewSize)));
 
-                occluder.SetActive(true);
+                occluder.GetComponent<MeshRenderer>().enabled = true;
                 yield return null;
                 Color32 shadowedPixel = CenterPixel(Read(preview.PrepareFrame(PreviewSize, PreviewSize)));
 

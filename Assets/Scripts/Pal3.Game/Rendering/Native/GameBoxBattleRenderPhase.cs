@@ -117,7 +117,7 @@ namespace Pal3.Game.Rendering.Native
                         Material copy = binding.Copies[i];
                         copy.shader = source.shader;
                         copy.CopyPropertiesFromMaterial(source);
-                        copy.renderQueue = source.renderQueue <= 2500 ? 3002 : 3003;
+                        copy.renderQueue = source.renderQueue <= 2500 ? 3002 : GameBoxBattleRenderOrder.TransparentQueue;
                     }
                     changed |= !ReferenceEquals(current[i], binding.Copies[i]);
                     current[i] = binding.Copies[i];

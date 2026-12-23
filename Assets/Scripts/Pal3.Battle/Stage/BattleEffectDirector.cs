@@ -16,6 +16,11 @@ namespace Pal3.Battle
             get;
         }
 
+        public int? AbilityId
+        {
+            get;
+        }
+
         public string Source
         {
             get;
@@ -41,17 +46,43 @@ namespace Pal3.Battle
             get;
         }
 
+        public float? ImpactSeconds
+        {
+            get;
+        }
+
+        public bool Area
+        {
+            get;
+        }
+
+        public bool UseTargetHomes
+        {
+            get;
+        }
+
+        public bool AnchorToReceiver
+        {
+            get;
+        }
+
         public BattleEffectRequest(int groupId, string source, IEnumerable<string> targets, BattleMovementPoint origin, uint seed,
-            bool absoluteTime = false)
+            bool absoluteTime = false, float? impactSeconds = null, bool area = false, bool useTargetHomes = false,
+            int? abilityId = null, bool anchorToReceiver = false)
         {
             if (groupId < 0 || string.IsNullOrWhiteSpace(source))
                 throw new ArgumentException("An effect needs a group and its owning combat actor.");
             GroupId = groupId;
+            AbilityId = abilityId;
             Source = source;
             Targets = Array.AsReadOnly(targets?.ToArray() ?? Array.Empty<string>());
             Origin = origin;
             Seed = seed;
             AbsoluteTime = absoluteTime;
+            ImpactSeconds = impactSeconds;
+            Area = area;
+            UseTargetHomes = useTargetHomes;
+            AnchorToReceiver = anchorToReceiver;
         }
     }
 
@@ -76,6 +107,19 @@ namespace Pal3.Battle
     public interface IBattleEffectTasks
     {
         bool IsEffectBlocking(long handle);
+    }
+
+    // Formation changes and melee movement can move recipients before impact.
+    public interface IBattleEffectTargets
+    {
+        void RefreshTargets(long handle);
+    }
+
+    // A purely visual tail still belongs to the session, but must never
+    // delay a work marker that depends on the original group's lifetime.
+    public interface IBattleEffectTails
+    {
+        bool HasVisualTail(long handle);
     }
 
     // The composition root supplies the original resource player. Advancing it

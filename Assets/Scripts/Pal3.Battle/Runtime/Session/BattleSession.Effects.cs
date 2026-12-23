@@ -141,6 +141,11 @@ namespace Pal3.Battle
             ChangeHp(target, ability.EquipmentThrowHpDelta, source, run.Id, ability.Name);
         }
 
+        // Pin delayed visuals to the same formation slots that can receive the hit.
+        private static bool RequiresTargetAtHome(BattleAbilityDefinition ability) =>
+            ability.IsEquipmentThrow || (!ability.Revives &&
+                (ability.IsMagic || ability.Range is BattleTargetRange.OwnSingle or BattleTargetRange.OpponentSingle));
+
         private void ResolveActionMarker(Actor source, ActionRun run)
         {
             if (ResolveElementWheelMarker(source, run))
@@ -175,7 +180,7 @@ namespace Pal3.Battle
                 bool multi = ability.Range is not (BattleTargetRange.OwnSingle or BattleTargetRange.OpponentSingle);
                 if (!TechniqueSucceeds(source, target, run))
                     continue;
-                if (!IsAtHome(target) && !ability.Revives && (ability.IsMagic || !multi))
+                if (!IsAtHome(target) && RequiresTargetAtHome(ability))
                 {
                     Add(BattleEventKind.Miss, source.Initial.InstanceId, targetId, run.Id, "target away from home");
                     QueueNumber(target, 0, 0, 1f, false, miss: true);
@@ -334,7 +339,7 @@ namespace Pal3.Battle
                 bool reflected = Has(target, BattleState.Reflection) ||
                     _random.Probability(4) && target.Definition.Equipment.Any(item => item.PhysicalReflectionPassive);
                 if (reflected)
-                    ChangeHp(source, damage, target, run.Id, "physical reflection", false, critical);
+                    ApplyHpChange(source, damage, target, run.Id, "physical reflection", false, critical, ignoreInvisible: false, physical: true);
                 else
                 {
                     bool protectedHit = TryGetPhysicalProtector(source, target, out Actor guardian);
@@ -353,7 +358,7 @@ namespace Pal3.Battle
                     }
                     if (critical && !protectedHit && _effects != null)
                         StartEffect(new BattleEffectRequest(470, target.Initial.InstanceId, new[] { target.Initial.InstanceId }, target.Position, unchecked((uint)_scenario.Seed)));
-                    int actualHp = ChangeHp(receiver, damage, source, run.Id, "physical", true, critical);
+                    int actualHp = ApplyHpChange(receiver, damage, source, run.Id, "physical", true, critical, ignoreInvisible: false, physical: true);
                     if (protectedHit)
                     {
                         ChangeLove(target, 1);
@@ -444,13 +449,19 @@ namespace Pal3.Battle
             return resource is 1 or 2 ? displayed ? actual : delta : actual;
         }
 
-        private int ChangeHp(Actor target, int requested, Actor source, long actionId, string reason, bool showAction = true, bool critical = false, bool ignoreInvisible = false)
+        private int ChangeHp(Actor target, int requested, Actor source, long actionId, string reason, bool showAction = true, bool critical = false,
+            bool ignoreInvisible = false) =>
+            ApplyHpChange(target, requested, source, actionId, reason, showAction, critical, ignoreInvisible, physical: false);
+
+        private int ApplyHpChange(Actor target, int requested, Actor source, long actionId, string reason, bool showAction, bool critical,
+            bool ignoreInvisible, bool physical)
         {
             int before = target.Hp;
             if (target.Escaped || !target.Alive || !ignoreInvisible && Has(target, BattleState.Invisible))
                 return 0;
             int delta = requested;
-            if (delta < -1 && target.Guard)
+            bool guarded = target.Guard;
+            if (delta < -1 && guarded)
                 delta /= 2;
             if (delta < 0 && Definitions?.Variant == "PAL3" && target.Definition.MoneyShield)
             {
@@ -472,6 +483,9 @@ namespace Pal3.Battle
             {
                 Tick = Tick,
                 Kind = actual < 0 ? BattleEventKind.Hit : BattleEventKind.ResourceChanged,
+                PhysicalHitSimulationTick = physical && actual < 0 ? SimulationTick : -1,
+                PhysicalHitTargetGeneration = physical && actual < 0 ? MonsterGeneration(target.Initial.InstanceId) : 0,
+                Guarded = actual < 0 && guarded,
                 Source = source?.Initial.InstanceId,
                 Target = target.Initial.InstanceId,
                 ActionId = actionId,

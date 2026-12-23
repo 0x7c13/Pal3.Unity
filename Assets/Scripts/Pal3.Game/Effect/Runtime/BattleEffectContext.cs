@@ -47,6 +47,15 @@ namespace Pal3.Game.Effect.Runtime
         void SetQuake(float amplitude, float frequency, float decay);
     }
 
+    // Starting the same list again also transfers ownership.
+    public interface IVersionedEffectCamera : IEffectCamera
+    {
+        long ListVersion
+        {
+            get;
+        }
+    }
+
     public interface IEffectMovie : System.IDisposable
     {
         bool Finished

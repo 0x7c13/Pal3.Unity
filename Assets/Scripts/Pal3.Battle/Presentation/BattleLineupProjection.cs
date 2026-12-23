@@ -31,11 +31,25 @@ namespace Pal3.Battle.Presentation
     {
         public static IReadOnlyList<BattleLineupFrame> Capture(BattleSession battle)
         {
+            var frames = new List<BattleLineupFrame>();
+            CopyFrames(battle, frames, new List<BattleLineupTiming>());
+            return frames;
+        }
+
+        public static void CopyFrames(BattleSession battle, List<BattleLineupFrame> frames, List<BattleLineupTiming> scratch)
+        {
             if (battle == null)
                 throw new ArgumentNullException(nameof(battle));
-            var frames = new List<BattleLineupFrame>();
+            if (frames == null)
+                throw new ArgumentNullException(nameof(frames));
+            if (scratch == null)
+                throw new ArgumentNullException(nameof(scratch));
+            frames.Clear();
             if (battle.Status != BattleSessionStatus.Running || battle.IsModalPresentation)
-                return frames;
+            {
+                scratch.Clear();
+                return;
+            }
             double elapsed = BattleStageScheduler.TimeAt(battle.SimulationTick);
             // ProcDialog starts this non-blocking task alongside ProcControl.
             if (battle.Encounter != BattleEncounter.EnemyAmbush && elapsed <= 4)
@@ -44,10 +58,9 @@ namespace Pal3.Battle.Presentation
                 frames.Add(new BattleLineupFrame(BattleSide.Ally, alpha));
                 frames.Add(new BattleLineupFrame(BattleSide.Enemy, alpha));
             }
-            foreach (BattleAbilityPresentationSnapshot ability in battle.AbilityPresentations)
-                if (ability.LineupVisible)
-                    frames.Add(new BattleLineupFrame(ability.Side, Alpha(ability.LineupElapsedSeconds, ability.LineupDurationSeconds)));
-            return frames;
+            battle.CopyVisibleLineups(scratch);
+            foreach (var lineup in scratch)
+                frames.Add(new BattleLineupFrame(lineup.Side, Alpha(lineup.Elapsed, lineup.Duration)));
         }
 
         public static byte Alpha(double elapsed, double duration)

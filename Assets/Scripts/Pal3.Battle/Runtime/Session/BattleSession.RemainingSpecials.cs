@@ -42,6 +42,7 @@ namespace Pal3.Battle
                 Add(BattleEventKind.FormationChanged, source.Initial.InstanceId, actor.Initial.InstanceId, actionId,
                     before + " -> " + actor.Slot + "; original random lineup changed position/home immediately");
             }
+            RefreshPendingAbilityTargets();
         }
 
         private void ApplyOriginalAbsorbHpWorm(Actor target) => _absorbHpWormRounds[target.Initial.InstanceId] = 0;

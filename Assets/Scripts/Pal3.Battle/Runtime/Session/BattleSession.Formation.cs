@@ -109,6 +109,7 @@ namespace Pal3.Battle
             Add(BattleEventKind.FormationChanged, actorId, other?.Initial.InstanceId,
                 detail: previous + " -> " + destination + "; slot/home changed immediately; gauges unchanged");
             MarkStateChanged();
+            RefreshPendingAbilityTargets();
             return true;
         }
 

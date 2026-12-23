@@ -6,9 +6,11 @@
 namespace Pal3.BattleEditor.Tests
 {
     using System;
+    using System.Collections.Generic;
     using System.IO;
     using System.Linq;
     using Battle;
+    using Battle.Presentation;
     using NUnit.Framework;
     using UnityEngine;
     using Object = UnityEngine.Object;
@@ -84,13 +86,26 @@ namespace Pal3.BattleEditor.Tests
                 if (hidden != null)
                     Object.DestroyImmediate(hidden);
             }
-            var frames = editor.Preview.LineupFrames.Select(frame => (frame.Side, frame.Alpha)).ToArray();
+            var snapshot = editor.Preview.LineupFrames;
+            var frames = snapshot.Select(frame => (frame.Side, frame.Alpha)).ToArray();
+            var scratch = new List<BattleLineupTiming>();
+            var projected = new List<BattleLineupFrame>();
+            BattleLineupProjection.CopyFrames(editor.Battle, projected, scratch);
+            BattleLineupProjection.CopyFrames(editor.Battle, projected, scratch);
+            Assert.That(projected.Select(frame => (frame.Side, frame.Alpha)), Is.EqualTo(frames));
+            Assert.That(scratch.Select(t => (t.Side, t.Elapsed, t.Duration)), Is.EqualTo(
+                editor.Battle.AbilityPresentations.Where(a => a.LineupVisible)
+                    .Select(a => (a.Side, a.LineupElapsedSeconds, a.LineupDurationSeconds))));
             editor.Preview.View.Render(800, 600);
             Assert.That(editor.Preview.LineupFrames.Select(frame => (frame.Side, frame.Alpha)), Is.EqualTo(frames));
             AssertNativeTextureOrientation(editor, quads.Single(quad => quad.name.Contains("five-spirit")));
             for (int step = 0; step < 150; step++)
                 editor.StepBattle();
             Assert.That(editor.Preview.LineupFrames, Is.Empty);
+            Assert.That(snapshot.Select(frame => (frame.Side, frame.Alpha)), Is.EqualTo(frames));
+            BattleLineupProjection.CopyFrames(editor.Battle, projected, scratch);
+            Assert.That(projected, Is.Empty);
+            Assert.That(scratch, Is.Empty);
             Assert.That(quads.All(quad => !quad.GetComponent<MeshRenderer>().enabled), Is.True);
         }
 

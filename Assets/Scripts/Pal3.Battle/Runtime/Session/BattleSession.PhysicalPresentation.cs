@@ -301,7 +301,7 @@ namespace Pal3.Battle
                     actor.HurtUntil = checked((int)SimulationTick);
                     actor.Dodging = false;
                     if (!actor.Alive)
-                        actor.ModelAlive = false;
+                        HideDefeatedModel(actor);
                 }
                 return true;
             }

@@ -8,15 +8,18 @@ namespace Pal3.Game.Effect.Runtime
     using System;
     using System.Collections.Generic;
     using Engine.Services;
+    using Settings;
     using UnityEngine;
 
     // MXTransport is a scene effect, not flexeff group zero.
     [UnityEngine.Scripting.APIUpdating.MovedFrom(true, "Pal3.Game.Effect.Original", "Pal3.Game", "OriginalPortalEffect")]
+    [DefaultExecutionOrder(WorldEffectStrokes.AfterCamera)]
     public sealed class PortalEffectPlayer : MonoBehaviour, IDisposable
     {
         private readonly List<GameObject> _parts = new();
         private EffectMeshBuffer _base, _outer, _inner;
         private float _time;
+        private ModernPresentation _presentation;
         private bool _disposed;
         private Color32 _outerColor = new(245, 188, 28, 255), _innerColor = new(10, 67, 227, 255);
 
@@ -31,10 +34,13 @@ namespace Pal3.Game.Effect.Runtime
 
         private bool IsAutoAdvanceSuspended => SuspendAutoAdvance?.Invoke() == true;
 
-        public void Initialize(EffectResources resources, uint type = 0)
+        public void Initialize(EffectResources resources, uint type = 0, EffectQuality? quality = null)
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(PortalEffectPlayer));
+            if (_parts.Count != 0)
+                throw new InvalidOperationException("Portal is already initialized.");
+
             GameObject Child(string name)
             {
                 var go = new GameObject(name) { hideFlags = HideFlags.DontSave, layer = gameObject.layer };
@@ -43,6 +49,7 @@ namespace Pal3.Game.Effect.Runtime
                 return go;
             }
             string texture = "effect\\trans.tga";
+            (Color32 Outer, Color32 Inner)? portalColors = null;
             if (resources.GameVariant == "PAL3A")
             {
                 // MXTransport::Create 0x4aec50: the scene parameter selects
@@ -58,21 +65,30 @@ namespace Pal3.Game.Effect.Runtime
                     _ => (null, _outerColor, _innerColor)
                 };
                 if (style.suffix != null)
+                {
                     texture = $"effect\\trans_{style.suffix}.tga";
+                    portalColors = (style.outer, style.inner);
+                }
                 _outerColor = style.outer;
                 _innerColor = style.inner;
             }
             _base = new EffectMeshBuffer(Child("Transport plane"), resources.Material(texture, true, false, 2));
             _outer = new EffectMeshBuffer(Child("Transport outer cone"), resources.Material("effect\\ray.tga", true, false, 2));
             _inner = new EffectMeshBuffer(Child("Transport inner cone"), resources.Material("effect\\ray.tga", true, false, 2));
+            EffectQuality selected = quality ?? ModernEffects.Quality;
+            if (selected != EffectQuality.Original && resources.GetModernMaterial() is { } material)
+                _presentation = new ModernPresentation(gameObject, material, -1, resources.GameVariant == "PAL3A", type, false, null, false, 0, selected, portalColors);
             Sample(0);
         }
 
-        public void Sample(float time)
+        public void Sample(float time) => Sample(time, _presentation != null ? Camera.main : null);
+
+        public void Sample(float time, Camera camera)
         {
             _time = time;
             if (_base == null)
                 return;
+            _presentation?.Draw(camera, time, null);
             _base.Clear();
             Quaternion rotation = Quaternion.AngleAxis(-time * 32 * 0.2f, Vector3.up);
             Vector3 P(float x, float z) => EffectNode.UnityPosition(rotation * new Vector3(x, 0, z));
@@ -96,7 +112,7 @@ namespace Pal3.Game.Effect.Runtime
             mesh.Upload();
         }
 
-        private void Update()
+        private void LateUpdate()
         {
             if (AutoAdvance && !GameTimeProvider.Instance.IsPaused && !IsAutoAdvanceSuspended)
             {
@@ -114,6 +130,8 @@ namespace Pal3.Game.Effect.Runtime
             _disposed = true;
             AutoAdvance = false;
             SuspendAutoAdvance = null;
+            _presentation?.Dispose();
+            _presentation = null;
             _base?.Dispose();
             _outer?.Dispose();
             _inner?.Dispose();

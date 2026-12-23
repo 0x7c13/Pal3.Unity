@@ -10,11 +10,13 @@ namespace Pal3.Game.Effect.Runtime
     using Core.DataReader.Data;
     using Engine.Services;
     using Rendering.Native;
+    using Settings;
     using UnityEngine;
 
     // One simulation serves both clocks: real frame time in game, and fixed
     // steps for editor playback/seeking. Rendering never advances the clock.
     [UnityEngine.Scripting.APIUpdating.MovedFrom(true, "Pal3.Game.Effect.Original", "Pal3.Game", "OriginalEffectPlayer")]
+    [DefaultExecutionOrder(WorldEffectStrokes.AfterCamera)]
     public sealed class EffectPlayer : MonoBehaviour, IDisposable
     {
         public const float FixedStep = 0.02f;
@@ -22,6 +24,14 @@ namespace Pal3.Game.Effect.Runtime
         private EffectResources _resources;
         private EffectOverrides _overrides;
         private int _groupId;
+        private int? _abilityId;
+        private ModernPresentation _presentation;
+        private MaterialPropertyBlock _strokeProperties;
+        private float? _impactSeconds;
+        private bool _area;
+        private EffectQuality _quality;
+        private bool _hasInitialNodes;
+        private ArraySegment<Vector3> _targetOffsets;
         private double _time;
         private uint _seed;
         private uint _spawnSequence;
@@ -37,6 +47,30 @@ namespace Pal3.Game.Effect.Runtime
         private bool _pendingAlive;
 
         public float Time => (float)_time;
+
+        private float PresentationTime => Mathf.Max(0f, (float)(_time - _clockOrigin));
+
+        // This never contributes to IsAlive or HasBlockingEffects.
+        internal bool HasVisualTail => _presentation != null && PresentationTime < _presentation.VisualEnd;
+
+        internal bool HasModernVisuals => _presentation != null;
+
+        internal bool FollowsTargets => _presentation?.FollowsTargets == true;
+
+        internal bool AnchorToReceiver
+        {
+            get; set;
+        }
+
+        internal bool DrawSharedImpact { get; set; } = true;
+
+        internal Vector3[] TargetBuffer => _targetOffsets.Array;
+
+        internal void SetTargetOffsets(Vector3[] offsets, int count)
+        {
+            _targetOffsets = new ArraySegment<Vector3>(offsets, 0, count);
+            _presentation?.SetTargets(_targetOffsets.AsSpan(), AnchorToReceiver);
+        }
 
         public bool AutoAdvance { get; set; } = true;
 
@@ -92,7 +126,8 @@ namespace Pal3.Game.Effect.Runtime
 
         public void Initialize(EffectResources resources, int groupId, uint seed = 1,
             EffectOverrides overrides = null, Action<string> sound = null, IBattleEffectContext battleContext = null, double clockOrigin = 0,
-            GameBoxNativeLighting nativeLighting = null)
+            GameBoxNativeLighting nativeLighting = null, float? impactSeconds = null, bool area = false,
+            EffectQuality? quality = null, int? abilityId = null)
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(EffectPlayer));
@@ -100,12 +135,18 @@ namespace Pal3.Game.Effect.Runtime
                 throw new NotSupportedException($"Unknown original effect override version {overrides.Version}");
             _resources = resources;
             _groupId = groupId;
+            _abilityId = abilityId;
             _seed = seed == 0 ? 1 : seed;
             _overrides = overrides;
             _sound = sound;
             _battleContext = battleContext;
             _nativeLighting = nativeLighting;
             _clockOrigin = clockOrigin;
+            _impactSeconds = impactSeconds;
+            _targetOffsets = default;
+            _area = area;
+            // Rebuilding a looping or scrubbed effect must retain its initial quality.
+            _quality = quality ?? ModernEffects.Quality;
             ResetSimulation();
         }
 
@@ -117,14 +158,23 @@ namespace Pal3.Game.Effect.Runtime
             _battleAbsoluteTime = double.NaN;
             _timeControlElapsed = _fallbackElapsed = 0;
             _accumulator = 0;
-            _lastRepeat = 0;
+            _lastRepeat = Time;
             Error = null;
             if (resetRandom)
                 _spawnSequence = 0;
             try
             {
+                if (_quality != EffectQuality.Original && (uint)_groupId < _resources.Definitions.Groups.Length &&
+                    TryGetPresentationDuration(out float duration) && _resources.GetModernMaterial() is { } material)
+                {
+                    _presentation = new ModernPresentation(gameObject, material, _groupId, _resources.GameVariant == "PAL3A",
+                        _seed, _battleContext != null, _impactSeconds, _area, duration, _quality, abilityId: _abilityId);
+                    if (_targetOffsets.Array != null)
+                        _presentation.SetTargets(_targetOffsets.AsSpan(), AnchorToReceiver);
+                }
                 AddGroup(_groupId, Vector3.zero);
-                IsAlive = _nodes.Count > 0;
+                _hasInitialNodes = _nodes.Count > 0;
+                IsAlive = _hasInitialNodes;
             }
             catch (Exception ex)
             {
@@ -132,6 +182,29 @@ namespace Pal3.Game.Effect.Runtime
                 ClearNodes();
                 IsAlive = false;
             }
+        }
+
+        private bool TryGetPresentationDuration(out float duration)
+        {
+            var objects = _resources.Definitions.Groups[_groupId].Objects;
+            // A deliberately empty group can still own a visual tail. Hiding every
+            // object in the editor, however, must also hide the replacement.
+            bool visible = objects.Length == 0;
+            duration = 0;
+            for (int i = 0; i < objects.Length; i++)
+            {
+                var edit = _overrides?.Find(_groupId, i);
+                if (edit?.Hidden == true)
+                    continue;
+
+                visible = true;
+                foreach (var task in edit?.Tasks ?? objects[i].Tasks)
+                {
+                    if (task is { IsValid: true })
+                        duration = Mathf.Max(duration, Mathf.Max(0, task.StartTime) + task.Duration);
+                }
+            }
+            return visible;
         }
 
         internal void AddGroup(int groupId, Vector3 position)
@@ -151,39 +224,58 @@ namespace Pal3.Game.Effect.Runtime
                     continue;
                 if (_nodes.Count >= 2048)
                     throw new InvalidOperationException("Original effect object limit (2048) reached");
-                obj = new EffectGroupObject { TypeCrc = obj.TypeCrc, Tasks = tasks };
                 var root = new GameObject($"{groupId}:{i} {d.TypeName}") { hideFlags = HideFlags.DontSave, layer = gameObject.layer };
-                root.transform.SetParent(transform, false);
                 EffectNode node = null;
                 try
                 {
+                    root.transform.SetParent(transform, false);
                     string kind = EffectClass.Name(d.ClassNameCrc);
                     uint seed = _seed + _spawnSequence++ * 7919 + (uint)(groupId * 104729 + i);
                     node = kind switch
                     {
-                        "action" or "camera" or "quake" or "bink" or "time" when _battleContext != null => new BattleControlNode(root, d, obj.Tasks, position, Time, _battleContext, kind, _resources.GameVariant == "PAL3A"),
-                        "callback" or "audio" => new ControlEffectNode(root, d, obj.Tasks, position, Time, this, kind),
-                        "quad" => new QuadNode(root, d, obj.Tasks, position, Time, _resources, _battleContext != null, transformation ? .65f : 1f),
-                        "S-Particle" => new SparNode(root, d, obj.Tasks, position, Time, _resources, seed),
-                        "particle" => new ParticleNode(root, d, obj.Tasks, position, Time, _resources, seed, _overrides,
+                        "action" or "camera" or "quake" or "bink" or "time" when _battleContext != null => new BattleControlNode(root, d, tasks, position, Time, _battleContext, kind, _resources.GameVariant == "PAL3A"),
+                        "callback" or "audio" => new ControlEffectNode(root, d, tasks, position, Time, this, kind),
+                        "quad" => new QuadNode(root, d, tasks, position, Time, _resources, _battleContext != null, transformation ? .65f : 1f),
+                        "S-Particle" => new SparNode(root, d, tasks, position, Time, _resources, seed),
+                        "particle" => new ParticleNode(root, d, tasks, position, Time, _resources, seed, _overrides,
                             transformation: transformation, battleContext: _battleContext != null),
-                        "cylinder" or "grid" => new GeometryNode(root, d, obj.Tasks, position, Time, _resources, kind, _battleContext != null),
-                        "meteor" or "shock" => new TrailNode(root, d, obj.Tasks, position, Time, _resources, kind, seed, _battleContext != null, _battleContext == null ? null : _battleContext.NextEffectRandom),
-                        "model" => new ModelNode(root, d, obj.Tasks, position, Time, _resources, _nativeLighting),
-                        "explosive" => new ExplosiveNode(root, d, obj.Tasks, position, Time, _resources, seed, _battleContext != null, _battleContext == null ? null : _battleContext.NextEffectRandom),
+                        "cylinder" or "grid" => new GeometryNode(root, d, tasks, position, Time, _resources, kind, _battleContext != null),
+                        "meteor" or "shock" => new TrailNode(root, d, tasks, position, Time, _resources, kind, seed, _battleContext != null, _battleContext == null ? null : _battleContext.NextEffectRandom),
+                        "model" => new ModelNode(root, d, tasks, position, Time, _resources, _nativeLighting),
+                        "explosive" => new ExplosiveNode(root, d, tasks, position, Time, _resources, seed, _battleContext != null, _battleContext == null ? null : _battleContext.NextEffectRandom),
                         _ => throw new NotSupportedException($"Original effect class {kind}: {d.TypeName}"),
                     };
                     if (_battleContext != null)
-                    {
                         node.UseNativeClockComparisons();
-                        node.SetRenderOrder(GameBoxBattleRenderOrder.Effect(_resources.GameVariant == "PAL3A", kind == "model"));
+                    node.StrokeId = (int)_spawnSequence;
+                    if (node is not (BattleControlNode or ControlEffectNode))
+                    {
+                        // Hidden native tasks still advance, but need no combat
+                        // phase component or private copies of their materials.
+                        if (_presentation is { ReplacesOriginal: true })
+                        {
+                            node.SuppressVisuals();
+                        }
+                        else
+                        {
+                            // Fixed battle renderers share queued materials. Models can swap
+                            // materials during playback and still need phase tracking.
+                            bool direct = _battleContext != null && _resources.BattleMaterials && node is not ModelNode;
+                            if (_battleContext != null && !direct)
+                                node.SetRenderOrder(GameBoxBattleRenderOrder.Effect(_resources.GameVariant == "PAL3A", node is ModelNode));
+                            float weight = node is ModelNode ? 1f : _presentation?.OriginalWeight ?? 1f;
+                            if (direct || weight < 1f)
+                                node.ConfigureVisuals(direct, weight, weight < 1f ? _strokeProperties ??= new MaterialPropertyBlock() : null);
+                        }
                     }
                     _nodes.Add(node);
                 }
                 catch
                 {
-                    node?.Dispose();
-                    EffectResources.Destroy(root);
+                    if (node == null)
+                        EffectResources.Destroy(root);
+                    else
+                        node.Dispose();
                     throw;
                 }
             }
@@ -322,13 +414,18 @@ namespace Pal3.Game.Effect.Runtime
                     _nodes[index].Dispose();
                     _nodes.RemoveAt(index);
                 }
-            if (Loop && RepeatInterval > 0 && Time - _lastRepeat >= RepeatInterval)
+            // Empty or fully hidden attachments have nothing to restart. A seek
+            // past the end of a real group must still allow the next loop.
+            if (!Loop || !_hasInitialNodes)
+                return true;
+
+            if (RepeatInterval > 0 && Time - _lastRepeat >= RepeatInterval)
             {
                 AddGroup(_groupId, Vector3.zero);
                 _lastRepeat = Time;
                 IsAlive = true;
             }
-            if (Loop && !IsAlive && RepeatInterval <= 0)
+            if (!IsAlive && RepeatInterval <= 0)
             {
                 ResetSimulation(false);
                 return false;
@@ -387,12 +484,20 @@ namespace Pal3.Game.Effect.Runtime
         public void Render(Camera camera)
         {
             QuadCount = 0;
-            foreach (EffectNode node in _nodes)
+            if (_presentation is not { ReplacesOriginal: true })
             {
-                node.Render(camera);
-                node.ApplyRenderOrder();
-                QuadCount += node.QuadCount;
+                foreach (EffectNode node in _nodes)
+                {
+                    node.Render(camera);
+                    // Only model animation/fading can change renderer bindings
+                    // after creation. The remaining nodes keep fixed materials.
+                    if (node is ModelNode)
+                        node.ApplyRenderOrder();
+                    QuadCount += node.QuadCount;
+                }
             }
+            if (_presentation != null)
+                QuadCount += _presentation.Draw(camera, PresentationTime, _nodes, Loop && RepeatInterval > 0, DrawSharedImpact);
         }
 
         private void Update()
@@ -411,7 +516,7 @@ namespace Pal3.Game.Effect.Runtime
 
         private void LateUpdate()
         {
-            if (!AutoAdvance || IsAutoAdvanceSuspended)
+            if (!AutoAdvance || GameTimeProvider.Instance.IsPaused || IsAutoAdvanceSuspended)
             {
                 return;
             }
@@ -425,6 +530,8 @@ namespace Pal3.Game.Effect.Runtime
             foreach (EffectNode node in _nodes)
                 node.Dispose();
             _nodes.Clear();
+            _presentation?.Dispose();
+            _presentation = null;
             QuadCount = 0;
         }
 
@@ -441,6 +548,8 @@ namespace Pal3.Game.Effect.Runtime
             _pendingNode = -1;
             _accumulator = 0;
             ClearNodes();
+            _strokeProperties = null;
+            _targetOffsets = default;
             _resources = null;
             _overrides = null;
             _sound = null;

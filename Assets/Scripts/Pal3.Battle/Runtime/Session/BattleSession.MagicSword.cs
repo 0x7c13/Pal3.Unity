@@ -192,7 +192,8 @@ namespace Pal3.Battle
         }
 
         private long StartMagicSwordGroup(int group, BattleMovementPoint origin, Actor actor, ActionRun run) => group < 0 ? 0 :
-            StartEffect(new BattleEffectRequest(group, actor.Initial.InstanceId, run.Targets, origin, unchecked((uint)_scenario.Seed), absoluteTime: true));
+            StartEffect(new BattleEffectRequest(group, actor.Initial.InstanceId, run.Targets, origin, unchecked((uint)_scenario.Seed),
+                absoluteTime: true, area: run.Ability.Range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll));
 
         private void CancelMagicSwordStage(ActionRun run)
         {

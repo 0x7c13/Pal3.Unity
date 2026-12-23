@@ -293,6 +293,8 @@ namespace Pal3.Game.Settings
 
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
             _startupToonRendering ??= ToonRendering;
+            SpellEffects = SettingsStore.TryGet(nameof(SpellEffects), out EffectQuality quality) && Enum.IsDefined(typeof(EffectQuality), quality)
+                ? quality : Application.isMobilePlatform ? EffectQuality.Medium : EffectQuality.Ultra;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             DepthOfField = SettingsStore.TryGet(nameof(DepthOfField), out DepthOfFieldQuality depthOfField) &&

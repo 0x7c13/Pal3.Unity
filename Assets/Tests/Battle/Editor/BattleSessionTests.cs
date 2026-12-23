@@ -192,11 +192,13 @@ namespace Pal3.BattleEditor.Tests
                 session.Step();
             BattleEvent hit = session.Events.Single(entry => entry.Kind == BattleEventKind.Hit);
             Assert.That(hit.ActualDelta, Is.EqualTo(-16));
+            Assert.That(hit.PhysicalHitSimulationTick, Is.EqualTo(hit.Tick));
             Assert.That(session.Actors[0].Sp, Is.EqualTo(8));
             for (int i = 0; i < 400 && !session.Actors[0].Ready; i++)
                 session.Step();
             Assert.That(session.Actors[0].Ready, Is.True);
             Assert.That(session.Actors[0].Guarding, Is.False);
+            Assert.That(hit.Guarded, Is.True);
             Assert.That(session.Actors[0].Rounds, Is.EqualTo(1));
         }
 

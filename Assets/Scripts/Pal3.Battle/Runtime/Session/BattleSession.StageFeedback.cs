@@ -108,6 +108,23 @@ namespace Pal3.Battle
         }
     }
 
+    // The renderer only needs the clock and side of visible lineup tasks.
+    public readonly struct BattleLineupTiming
+    {
+        internal readonly int StageSlot;
+        public readonly BattleSide Side;
+        public readonly double Elapsed;
+        public readonly double Duration;
+
+        internal BattleLineupTiming(int stageSlot, BattleSide side, double elapsed, double duration)
+        {
+            StageSlot = stageSlot;
+            Side = side;
+            Elapsed = elapsed;
+            Duration = duration;
+        }
+    }
+
     public enum BattleStageMessageKind
     {
         TrickName,
@@ -372,6 +389,37 @@ namespace Pal3.Battle
         public IReadOnlyList<BattleAbilityPresentationSnapshot> AbilityPresentations =>
             Array.AsReadOnly(CaptureAbilityPresentations().OrderBy(value => value.StageSlot).ToArray());
 
+        private static bool LineupVisible(AbilityPresentationRun stage, AbilityPresentationSubtask lineup) =>
+            stage.Profile.Kind == BattleAbilityStageKind.Magic && lineup.Status == 1;
+
+        public void CopyVisibleLineups(List<BattleLineupTiming> destination)
+        {
+            if (destination == null)
+                throw new ArgumentNullException(nameof(destination));
+            destination.Clear();
+            if (Status != BattleSessionStatus.Running)
+                return;
+
+            double time = BattleStageScheduler.TimeAt(SimulationTick);
+            foreach (var pair in _abilityPresentations)
+            {
+                AbilityPresentationRun stage = pair.Value;
+                ActionRun run = stage.Owner.Run;
+                AbilityPresentationSubtask lineup = stage.Steps[(int)BattleAbilityStageStep.Lineup];
+                if (run?.Id != pair.Key || !LineupVisible(stage, lineup))
+                    continue;
+
+                // Match the stable stage ordering of AbilityPresentations
+                // without materializing names, weapons or unrelated stages.
+                int slot = run.StageHandle?.Slot ?? int.MaxValue;
+                int index = destination.Count;
+                while (index > 0 && destination[index - 1].StageSlot > slot)
+                    index--;
+                destination.Insert(index, new BattleLineupTiming(slot, stage.Owner.Initial.Side,
+                    Math.Max(0, time - lineup.Started), stage.Profile.LineupSeconds));
+            }
+        }
+
         private IEnumerable<BattleAbilityPresentationSnapshot> CaptureAbilityPresentations()
         {
             if (Status != BattleSessionStatus.Running)
@@ -389,7 +437,7 @@ namespace Pal3.Battle
                 yield return new BattleAbilityPresentationSnapshot(run.Id, actor.Initial.InstanceId,
                     actor.Initial.Side, NativeActorIndex(actor), actor.Slot, run.StageHandle?.Slot ?? int.MaxValue,
                     run.Ability, name.Status == 1, Math.Max(0, time - name.Started),
-                    stage.Profile.Kind == BattleAbilityStageKind.Magic && lineup.Status == 1,
+                    LineupVisible(stage, lineup),
                     Math.Max(0, time - lineup.Started), stage.Profile.LineupSeconds);
             }
             foreach (var pair in _magicSwordStages)

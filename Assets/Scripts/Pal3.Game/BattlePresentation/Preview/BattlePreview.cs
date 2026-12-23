@@ -136,6 +136,7 @@ namespace Pal3.BattleEditor
                 View.Rendering += RenderWeaponBlades;
                 View.Rendering += RenderWeaponSparks;
                 View.Rendering += PrepareHitFeedback;
+                View.Rendering += RenderCombatStrokes;
                 View.PostComposite += RenderTrailHitFeedback;
                 Audio.SetMusic(music ?? BattleMusicResolver.Resolve(data, _scenario, _musicDiagnostics));
                 LoadEnvironment(_scenario.Scene);
@@ -555,6 +556,7 @@ namespace Pal3.BattleEditor
             ApplyCorpses(combat, actors);
             ApplyNumbers(combat);
             ApplyMessages(combat);
+            CaptureContacts(combat, actors);
             ApplyHitFeedback(combat);
             ApplySwordSparks(combat, actors);
             ApplyLineups(combat);
@@ -619,6 +621,7 @@ namespace Pal3.BattleEditor
             _disposed = true;
             ClearPreparedAction();
             UnbindStageCamera();
+            _combatCanvas?.Dispose();
             Effects?.Dispose();
             Audio?.Dispose();
             Trail?.Dispose();

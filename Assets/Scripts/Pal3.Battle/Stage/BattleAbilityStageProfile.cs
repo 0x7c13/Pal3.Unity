@@ -42,6 +42,8 @@ namespace Pal3.Battle
             get;
         }
 
+        public bool IsReceiverActor => (PlacementFlags & 8) != 0;
+
         public BattleMovementPoint ExplicitOrigin
         {
             get;
@@ -67,7 +69,7 @@ namespace Pal3.Battle
                 origin = targetCenter;
             if ((PlacementFlags & 4) != 0)
                 origin = sourceHome;
-            if ((PlacementFlags & 8) != 0)
+            if (IsReceiverActor)
                 origin = hasSingleTarget ? targetHome : targetCenter;
             return origin;
         }

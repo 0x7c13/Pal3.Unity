@@ -433,6 +433,8 @@ namespace Pal3.Battle
             if (!actor.Alive)
                 return;
             actor.Escaped = true;
+            // Spells targeting formation slots keep their offsets until the lineup changes.
+            RefreshPendingAbilityTargets();
             actor.Gauge = actor.CastGauge = 0;
             actor.Ready = false;
             if (_scenario.Variant == "PAL3A")

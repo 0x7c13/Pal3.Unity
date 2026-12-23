@@ -40,16 +40,32 @@ namespace Pal3.Core.DataReader.Data
                 yield return ((int)MathF.Round(SpeedAlpha), new(SpeedRed, SpeedGreen, SpeedBlue));
         }
 
+        public const int SoundSlotCount = 4;
+
+        // Empty slots can appear anywhere. Keep each delayed cue's slot stable
+        // so the player can track it without allocating an iterator per tick.
+        public bool TryGetSound(int slot, out int index, out float delay)
+        {
+            float number;
+            (number, delay) = slot switch
+            {
+                0 => (XStretchSpeed, SpeedX),
+                1 => (SpeedY, SpeedZ),
+                2 => (CircleRadius, RotAxisX),
+                3 => (RotAxisY, RotAxisZ),
+                _ => (0f, 0f)
+            };
+            index = (int)MathF.Round(number);
+            return number != 0;
+        }
+
         public IEnumerable<(int index, float delay)> Sounds()
         {
-            if (XStretchSpeed != 0)
-                yield return ((int)MathF.Round(XStretchSpeed), SpeedX);
-            if (SpeedY != 0)
-                yield return ((int)MathF.Round(SpeedY), SpeedZ);
-            if (CircleRadius != 0)
-                yield return ((int)MathF.Round(CircleRadius), RotAxisX);
-            if (RotAxisY != 0)
-                yield return ((int)MathF.Round(RotAxisY), RotAxisZ);
+            for (int slot = 0; slot < SoundSlotCount; slot++)
+            {
+                if (TryGetSound(slot, out int index, out float delay))
+                    yield return (index, delay);
+            }
         }
     }
 

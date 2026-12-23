@@ -22,7 +22,7 @@ namespace Pal3.Game.Effect.Runtime
         private readonly IEffectTimeControl _timeControl;
         private readonly double[] _timeStarts;
         private readonly Dictionary<(int Slot, uint Model), IEffectActor> _controlledActors = new();
-        private EffectTaskClock _cameraTask;
+        private (EffectTaskClock Clock, IEffectCamera Camera, long Version) _cameraTask;
         private int _pendingMovieTask = -1;
         private float _pendingDelta;
         private bool _aliveBeforeMovie;
@@ -142,9 +142,9 @@ namespace Pal3.Game.Effect.Runtime
                 if (clock.StartedNow && _context.Camera is { } camera)
                 {
                     camera.StopList();
-                    _cameraTask = null;
+                    _cameraTask = default;
                     if (task.XStretchSpeed > 0 && camera.StartList((int)MathF.Round(task.XStretchSpeed)))
-                        _cameraTask = clock;
+                        _cameraTask = (clock, camera, (camera as IVersionedEffectCamera)?.ListVersion ?? 0);
                 }
                 // Ordinary duration expiry leaves the camera list running. Only
                 // an explicit task end request stops it in CEffCamera.
@@ -247,8 +247,13 @@ namespace Pal3.Game.Effect.Runtime
             if (_timeControl != null)
                 foreach (EffectTaskClock clock in Clocks)
                     _timeControl.ClearTimeScale(clock);
-            if (_cameraTask is { Finished: false })
-                _context.Camera?.StopList();
+            // A newer effect or formation transition can take the camera before
+            // this task is cancelled, even by restarting the same list.
+            var (clockOwner, camera, version) = _cameraTask;
+            _cameraTask = default;
+            if (clockOwner is { Finished: false } && ReferenceEquals(camera, _context.Camera) &&
+                (camera is not IVersionedEffectCamera current || current.ListVersion == version))
+                camera.StopList();
             foreach (IEffectMovie movie in _movies)
                 movie?.Dispose();
             base.Dispose();

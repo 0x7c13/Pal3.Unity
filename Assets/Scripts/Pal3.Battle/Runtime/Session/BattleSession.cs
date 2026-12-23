@@ -723,6 +723,9 @@ namespace Pal3.Battle
             {
                 Tick = Tick,
                 Kind = actual < 0 ? BattleEventKind.Hit : BattleEventKind.Miss,
+                PhysicalHitSimulationTick = actual < 0 ? SimulationTick : -1,
+                PhysicalHitTargetGeneration = actual < 0 ? MonsterGeneration(target.Initial.InstanceId) : 0,
+                Guarded = actual < 0 && target.Guard,
                 Source = source.Initial.InstanceId,
                 Target = target.Initial.InstanceId,
                 ActionId = run.Id,

@@ -13,6 +13,16 @@ namespace Pal3.Game.Settings
     using Core.Utilities;
     using UnityEngine;
 
+    public enum EffectQuality
+    {
+        Original = 0,
+        Low = 1,
+        Medium = 2,
+        High = 3,
+        Ultra = 4,
+        ReducedFlash = 5
+    }
+
     public enum DepthOfFieldQuality
     {
         Off = 0,
@@ -252,6 +262,14 @@ namespace Pal3.Game.Settings
         {
             get => _toonWaterReflection;
             internal set => SetBooleanOption(ref _toonWaterReflection, value);
+        }
+
+        private EffectQuality _effectQuality;
+
+        public EffectQuality SpellEffects
+        {
+            get => _effectQuality;
+            internal set => SetEnumOption(ref _effectQuality, value);
         }
 
         private bool _toonFireLighting;

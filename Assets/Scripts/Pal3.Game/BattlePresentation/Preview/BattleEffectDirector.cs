@@ -12,13 +12,14 @@ namespace Pal3.BattleEditor
     using Battle;
     using Core.DataReader.Data;
     using Game.Effect.Runtime;
+    using Game.Settings;
     using ResourceBrowser;
     using UnityEngine;
     using Object = UnityEngine.Object;
 
     // Native weapon skills use the ATS manager: all child effects advance on the
     // absolute clock while the ordinary combat clock is frozen.
-    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleEffectTasks, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
+    public sealed class BattleEffectDirector : IBattleEffectDirector, IBattleEffectTasks, IBattleEffectTails, IBattleEffectTargets, IBattleCoAttackPreloader, IBattleModalEffects, IBattlePresentationPreparation, IBattleStagePresentation, IBattleAudio, IBattleMovementAudio, IBattleSpiritCaptureLayout, IBattleEffectContext, IEffectTimeControl, IBattleTimeScale, IDisposable
     {
         private readonly ResourceModelPreview _preview;
         private readonly EffectResources _resources;
@@ -41,6 +42,8 @@ namespace Pal3.BattleEditor
         {
             get; private set;
         }
+
+        internal Material StrokeMaterial => _resources.GetModernMaterial();
 
         public bool BlocksBattleTime => _movies.BlocksBattleTime;
 
@@ -129,17 +132,36 @@ namespace Pal3.BattleEditor
         {
             public EffectPlayer Player;
             public bool AbsoluteTime;
+            public BattleEffectRequest TrackedTargets;
+            public string ImpactTarget;
+            public int ImpactGeneration;
         }
 
         private readonly Dictionary<long, EffectInstance> _players = new();
+        // Native groups share camera commands and one random stream. Retire their
+        // slots at the original tick so a cosmetic tail cannot reorder later groups.
+        private readonly Dictionary<long, EffectInstance> _tails = new();
         private long _nextHandle, _lastFrame = -1;
         private bool _disposed;
-        private long[] _pendingPlayers;
-        private int _pendingPlayer;
+        // A movie may suspend the pass. Keep the handle snapshot stable
+        // until it resumes, including when a pending handle was cancelled.
+        private readonly List<long> _pendingPlayers = new();
+        private int _suspendedIndex = -1;
         private double _scaledTime, _absoluteTime;
         private readonly Dictionary<object, float> _timeScales = new();
 
-        public float TimeScale => _timeScales.Count == 0 ? 1f : _timeScales.Values.Min();
+        public float TimeScale
+        {
+            get
+            {
+                if (_timeScales.Count == 0)
+                    return 1f;
+                float scale = float.PositiveInfinity;
+                foreach (var pair in _timeScales)
+                    scale = Math.Min(scale, pair.Value);
+                return scale;
+            }
+        }
 
         void IEffectTimeControl.SetTimeScale(object owner, float scale) => _timeScales[owner] = scale;
 
@@ -175,7 +197,7 @@ namespace Pal3.BattleEditor
             try
             {
                 _movies = new BattleMoviePlayer(data, preview, audio);
-                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions, data.EffectTextureInput);
+                _resources = new EffectResources(data.Resources.FileSystem, data.Resources.Codepage, data.EffectDefinitions, data.EffectTextureInput, battleMaterials: true);
                 _overrides = Resources.Load<EffectOverrides>(_resources.OverridesPath);
             }
             catch
@@ -246,11 +268,32 @@ namespace Pal3.BattleEditor
                 player = root.AddComponent<EffectPlayer>();
                 player.AutoAdvance = false;
                 player.Loop = false;
-                player.Initialize(_resources, request.GroupId, request.Seed, _overrides, sound => SoundRequested?.Invoke(sound), this, request.AbsoluteTime ? _absoluteTime : _scaledTime, nativeLighting: _preview.NativeLighting);
+                bool pal3A = _resources.GameVariant == "PAL3A";
+                bool originalOnly = ModernEffectCatalog.UseOriginalGroupOnly(request.GroupId, pal3A, request.AbilityId);
+                player.AnchorToReceiver = request.AnchorToReceiver;
+                player.DrawSharedImpact = ModernEffectCatalog.DrawSharedImpact(request.GroupId, pal3A, request.AbilityId);
+                player.Initialize(_resources, request.GroupId, request.Seed, _overrides, sound => SoundRequested?.Invoke(sound), this, request.AbsoluteTime ? _absoluteTime : _scaledTime, nativeLighting: _preview.NativeLighting,
+                    impactSeconds: request.ImpactSeconds, area: request.Area,
+                    quality: originalOnly ? EffectQuality.Original : null, abilityId: request.AbilityId);
                 if (player.Error != null)
                     throw new InvalidDataException(player.Error);
+                var instance = new EffectInstance { Player = player, AbsoluteTime = request.AbsoluteTime };
+                if (player.HasModernVisuals && _session != null && request.Targets.Count > 0)
+                {
+                    // Critical strikes and equipment throws start a separate impact
+                    // before damage can replace the monster in the same slot.
+                    if (request.GroupId == 470 && request.Targets.Count == 1 && request.Targets[0] == request.Source)
+                    {
+                        instance.ImpactTarget = request.Source;
+                        instance.ImpactGeneration = _session.MonsterGeneration(request.Source);
+                    }
+                    // Use the same anchor for initial placement and motion up to impact.
+                    if (request.UseTargetHomes || request.AnchorToReceiver || request.Area && player.FollowsTargets)
+                        instance.TrackedTargets = request;
+                    UpdateTargets(player, request);
+                }
                 long handle = checked(++_nextHandle);
-                _players.Add(handle, new EffectInstance { Player = player, AbsoluteTime = request.AbsoluteTime });
+                _players.Add(handle, instance);
                 return handle;
             }
             catch
@@ -261,6 +304,27 @@ namespace Pal3.BattleEditor
             }
         }
 
+        public void RefreshTargets(long handle)
+        {
+            if (TryGetInstance(handle, out EffectInstance instance) && instance.TrackedTargets != null && instance.Player != null)
+                UpdateTargets(instance.Player, instance.TrackedTargets);
+        }
+
+        private void UpdateTargets(EffectPlayer player, BattleEffectRequest request)
+        {
+            Vector3 origin = BattleAnimationCatalog.UnityPosition(request.Origin);
+            var offsets = player.TargetBuffer ?? new Vector3[request.Targets.Count];
+            // An enemy can finish fleeing during the wind-up. Keep its exit
+            // position out of the centre without changing the battle target list.
+            int count = 0;
+            for (int i = 0; i < request.Targets.Count; i++)
+            {
+                if (_session.EffectTargetPosition(request, i) is { } position)
+                    offsets[count++] = BattleAnimationCatalog.UnityPosition(position) - origin;
+            }
+            player.SetTargetOffsets(offsets, count);
+        }
+
         public bool IsRunning(long handle)
         {
             if (!_players.TryGetValue(handle, out EffectInstance instance) || instance.Player == null)
@@ -268,6 +332,29 @@ namespace Pal3.BattleEditor
             if (instance.Player.Error != null)
                 throw new InvalidDataException(instance.Player.Error);
             return instance.Player.IsAlive;
+        }
+
+        private bool TryGetInstance(long handle, out EffectInstance instance) =>
+            _players.TryGetValue(handle, out instance) || _tails.TryGetValue(handle, out instance);
+
+        private bool IsReplacedImpact(EffectInstance instance) =>
+            instance.ImpactTarget != null && _session.MonsterGeneration(instance.ImpactTarget) != instance.ImpactGeneration;
+
+        public bool HasVisualTail(long handle) =>
+            TryGetInstance(handle, out EffectInstance instance) && instance.Player != null &&
+            instance.Player.HasVisualTail && !IsReplacedImpact(instance);
+
+        private void RetireFinished(long handle, EffectInstance instance)
+        {
+            if (instance.Player.IsAlive)
+                return;
+            if (!instance.Player.HasVisualTail || IsReplacedImpact(instance))
+            {
+                Stop(handle);
+                return;
+            }
+            if (_players.Remove(handle))
+                _tails.Add(handle, instance);
         }
 
         // PAL3 snow and fire can otherwise freeze combat for ten more seconds.
@@ -287,48 +374,60 @@ namespace Pal3.BattleEditor
             _movies.Advance(ClockDelta(unscaledSeconds));
             if (BlocksBattleTime)
                 return;
-            if (_pendingPlayers != null)
+            int index = _suspendedIndex;
+            _suspendedIndex = -1;
+            if (index >= 0)
             {
-                if (_players.TryGetValue(_pendingPlayers[_pendingPlayer], out EffectInstance suspended))
+                long handle = _pendingPlayers[index];
+                if (_players.TryGetValue(handle, out EffectInstance suspended))
                 {
-                    if (!suspended.Player.ResumeBattleStep())
+                    EffectPlayer player = suspended.Player;
+                    if (player == null)
+                        _players.Remove(handle);
+                    else if (!player.ResumeBattleStep())
                     {
-                        if (suspended.Player.Error != null)
-                            throw new InvalidDataException(suspended.Player.Error);
+                        if (player.Error != null)
+                            throw new InvalidDataException(player.Error);
+                        _suspendedIndex = index;
                         return;
                     }
-                    if (!suspended.Player.IsAlive)
-                        Stop(_pendingPlayers[_pendingPlayer]);
+                    else
+                        RetireFinished(handle, suspended);
                 }
-                _pendingPlayer++;
+                index++;
             }
             else
             {
-                _pendingPlayers = _players.Keys.ToArray();
-                _pendingPlayer = 0;
+                _pendingPlayers.Clear();
+                foreach (var pair in _players)
+                    _pendingPlayers.Add(pair.Key);
+                foreach (var pair in _tails)
+                    _pendingPlayers.Add(pair.Key);
+                index = 0;
                 _scaledTime += ClockDelta(scaledSeconds);
                 _absoluteTime += ClockDelta(unscaledSeconds);
             }
-            for (; _pendingPlayer < _pendingPlayers.Length; _pendingPlayer++)
+            for (; index < _pendingPlayers.Count; index++)
             {
-                long handle = _pendingPlayers[_pendingPlayer];
-                if (!_players.TryGetValue(handle, out EffectInstance instance))
+                long handle = _pendingPlayers[index];
+                if (!TryGetInstance(handle, out EffectInstance instance))
                     continue;
                 EffectPlayer player = instance.Player;
                 if (player == null)
                 {
-                    _players.Remove(handle);
+                    Stop(handle);
                     continue;
                 }
                 player.AdvanceTo(instance.AbsoluteTime ? _absoluteTime : _scaledTime, _absoluteTime);
                 if (player.Error != null)
                     throw new InvalidDataException(player.Error);
                 if (BlocksBattleTime)
+                {
+                    _suspendedIndex = index;
                     return;
-                if (!player.IsAlive)
-                    Stop(handle);
+                }
+                RetireFinished(handle, instance);
             }
-            _pendingPlayers = null;
         }
 
         private static double ClockDelta(float seconds) => seconds == (float)BattleSession.StepSeconds ? BattleSession.StepSeconds : seconds;
@@ -338,14 +437,32 @@ namespace Pal3.BattleEditor
             if (_disposed || camera == null)
                 return;
             _movies.Render(camera);
-            foreach (EffectInstance instance in _players.Values)
-                if (instance.Player != null)
-                    instance.Player.Render(camera);
+            RenderPlayers(_players, camera);
+            RenderPlayers(_tails, camera);
+        }
+
+        private void RenderPlayers(Dictionary<long, EffectInstance> players, Camera camera)
+        {
+            foreach (EffectInstance instance in players.Values)
+            {
+                EffectPlayer player = instance.Player;
+                if (player == null)
+                    continue;
+                if (IsReplacedImpact(instance))
+                {
+                    // Hide an already uploaded mesh and its light. AdvanceTo still
+                    // drives native tasks and callbacks until their normal retirement.
+                    if (player.gameObject.activeSelf)
+                        player.gameObject.SetActive(false);
+                    continue;
+                }
+                player.Render(camera);
+            }
         }
 
         public void Stop(long handle)
         {
-            if (_players.Remove(handle, out EffectInstance instance) && instance.Player != null)
+            if ((_players.Remove(handle, out EffectInstance instance) || _tails.Remove(handle, out instance)) && instance.Player != null)
             {
                 instance.Player.Dispose();
                 Object.DestroyImmediate(instance.Player.gameObject);
@@ -358,6 +475,8 @@ namespace Pal3.BattleEditor
                 return;
             _disposed = true;
             foreach (long handle in _players.Keys.ToArray())
+                Stop(handle);
+            foreach (long handle in _tails.Keys.ToArray())
                 Stop(handle);
             _movies?.Dispose();
             _resources?.Dispose();

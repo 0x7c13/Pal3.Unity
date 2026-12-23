@@ -92,6 +92,7 @@ namespace Pal3.ResourceBrowser
         private float _distance = 5;
         private Bounds? _fallbackBounds;
         private bool _disposed;
+        private bool _renderingIsolated;
 
         public GameObject Root
         {
@@ -888,11 +889,28 @@ namespace Pal3.ResourceBrowser
             return fallbackLayer;
         }
 
+        // Point lights are owned by the effect that samples them during Rendering.
+        // Never turn them on here: a dark frame or reduced flash must stay dark.
+        private static void DisablePointLights(List<GameObject> roots)
+        {
+            using var lightsLease = Pool.ListPool<Light>.Get(out var lights);
+            foreach (GameObject root in roots)
+            {
+                root.GetComponentsInChildren(true, lights);
+                foreach (Light light in lights)
+                {
+                    if (light != null && light.type == LightType.Point && light.enabled)
+                        light.enabled = false;
+                }
+            }
+        }
+
         internal void HideFromRuntimeCameras()
         {
             using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
             using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
             GetPreviewRoots(roots);
+            DisablePointLights(roots);
             foreach (GameObject root in roots)
             {
                 root.GetComponentsInChildren(true, renderers);
@@ -912,6 +930,7 @@ namespace Pal3.ResourceBrowser
         {
             // Runtime additive scenes share camera visibility. Keep these models hidden
             // between explicit draws, and use an otherwise unused layer for this draw.
+            bool nested = _renderingIsolated;
             int previousMask = _camera.cullingMask;
             Color previousBackground = _camera.backgroundColor;
             int previousRootLayer = Root.layer;
@@ -949,6 +968,7 @@ namespace Pal3.ResourceBrowser
 
             try
             {
+                _renderingIsolated = true;
                 if (background.HasValue)
                 {
                     _camera.backgroundColor = background.Value;
@@ -982,13 +1002,20 @@ namespace Pal3.ResourceBrowser
             }
             finally
             {
+                _renderingIsolated = nested;
                 _camera.cullingMask = previousMask;
                 _camera.backgroundColor = previousBackground;
                 if (_toonKey != null)
                 {
                     _toonKey.cullingMask = previousToonKeyMask;
-                    _toonKey.enabled = Application.isPlaying ? false : previousToonKeyEnabled;
+                    _toonKey.enabled = previousToonKeyEnabled && (nested || !Application.isPlaying);
                 }
+
+                // Rendering can create lights and then throw before SyncLateIsolation.
+                // Collect from the live scene and leave an enclosing draw in control.
+                GetPreviewRoots(roots);
+                if (!nested)
+                    DisablePointLights(roots);
 
                 foreach (KeyValuePair<Transform, int> entry in previousLayers)
                 {
@@ -998,7 +1025,6 @@ namespace Pal3.ResourceBrowser
                     }
                 }
 
-                GetPreviewRoots(roots);
                 foreach (GameObject root in roots)
                 {
                     root.GetComponentsInChildren(true, transforms);
@@ -1015,7 +1041,7 @@ namespace Pal3.ResourceBrowser
                     {
                         if (renderer != null)
                         {
-                            renderer.forceRenderingOff = true;
+                            renderer.forceRenderingOff = !nested;
                         }
                     }
                 }

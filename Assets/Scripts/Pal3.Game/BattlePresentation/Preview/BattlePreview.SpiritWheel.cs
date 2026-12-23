@@ -108,7 +108,42 @@ namespace Pal3.BattleEditor
             {
                 Vector2 point = context.SpiritOrbPoint(orb, View.ReferenceProjectionScale(viewport));
                 float size = 32 * context.Scale;
-                GUI.DrawTexture(new Rect(point.x - size / 2, point.y - size / 2, size, size), SpiritTexture(orb.Element), ScaleMode.ScaleToFit, true);
+                Texture2D glow = SpiritTexture(orb.Element);
+                if (RemasterCombat && Event.current.type == EventType.Repaint)
+                {
+                    Vector2 destination = context.NativeToViewport(new Vector2(orb.Destination.Center.X, orb.Destination.Center.Y));
+                    Vector2 backwards = (point - destination).normalized;
+                    Vector2 side = new(-backwards.y, backwards.x);
+                    Color previous = GUI.color;
+                    try
+                    {
+                        // The last grains collapse into the wheel instead of
+                        // continuing across its housing after the orb arrives.
+                        float reach = Mathf.Clamp01((point - destination).magnitude / Mathf.Max(1f, size * 2));
+                        for (int i = reach > 0 ? 12 : 0; i > 0; i--)
+                        {
+                            float t = i / 13f;
+                            float width = size * (1 - t) * .72f;
+                            float phase = orb.Position.X * .05f + orb.Position.Y * .08f - i * .76f;
+                            Vector2 axis = point + size * t * reach * backwards * 1.74f;
+                            Vector2 offset = side * (.41f * Mathf.Sin(phase) * size * t * reach);
+                            Vector2 p = axis + offset;
+                            GUI.color = new Color(previous.r, previous.g, previous.b, previous.a * .51f * (1 - t) * reach);
+                            GUI.DrawTexture(new Rect(p.x - width / 2, p.y - width / 2, width, width), glow);
+                            if ((i & 1) == 0)
+                            {
+                                Vector2 mote = axis - offset;
+                                float radius = width * .31f;
+                                GUI.DrawTexture(new Rect(mote.x - radius, mote.y - radius, radius * 2, radius * 2), glow);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        GUI.color = previous;
+                    }
+                }
+                GUI.DrawTexture(new Rect(point.x - size / 2, point.y - size / 2, size, size), glow, ScaleMode.ScaleToFit, true);
             }
         }
     }

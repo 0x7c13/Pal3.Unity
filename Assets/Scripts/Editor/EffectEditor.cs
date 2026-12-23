@@ -13,6 +13,7 @@ namespace Editor
     using Pal3.Core.DataReader.Par;
     using Pal3.Core.FileSystem;
     using Pal3.Game.Effect.Runtime;
+    using Pal3.Game.Settings;
     using UnityEditor;
     using UnityEditor.SceneManagement;
     using UnityEngine;
@@ -280,7 +281,7 @@ namespace Editor
                 {
                     _portal = _root.AddComponent<PortalEffectPlayer>();
                     _portal.AutoAdvance = false;
-                    _portal.Initialize(_resources, _portalType);
+                    _portal.Initialize(_resources, _portalType, quality: EffectQuality.Original);
                 }
                 else
                 {
@@ -291,7 +292,7 @@ namespace Editor
                     {
                         _player = _root.AddComponent<EffectPlayer>();
                         _player.AutoAdvance = false;
-                        _player.Initialize(_resources, _id, _seed, _edits);
+                        _player.Initialize(_resources, _id, _seed, _edits, quality: EffectQuality.Original);
                         _player.Loop = false;
                         if (_player.Error != null)
                             _error = _player.Error;
@@ -333,7 +334,6 @@ namespace Editor
         {
             _time += delta;
             _player?.Advance(delta);
-            _portal?.Sample(_time);
         }
 
         private void Seek(float time)
@@ -341,7 +341,6 @@ namespace Editor
             _pendingSeek = null;
             _time = time;
             _player?.Seek(time);
-            _portal?.Sample(time);
         }
 
         private void QueueSeek(float time)
@@ -521,6 +520,7 @@ namespace Editor
             _camera.transform.LookAt(Vector3.up * 1.5f);
             _camera.aspect = (float)w / h;
             _player?.Render(_camera);
+            _portal?.Sample(_time, _camera);
             RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest { destination = _target });
             GUI.DrawTexture(rect, _target, ScaleMode.StretchToFill, false);
             GUI.Label(new Rect(rect.x + 8, rect.y + 8, rect.width - 16, 25), $"{Variant} effect data", EditorStyles.whiteBoldLabel);

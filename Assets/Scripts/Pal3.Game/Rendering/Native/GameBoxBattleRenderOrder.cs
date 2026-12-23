@@ -11,6 +11,9 @@ namespace Pal3.Game.Rendering.Native
         public const int BeforeShadows = -1;
         public const int AfterShadows = 1;
         public const int DirectEffects = 2;
+        internal const int TransparentQueue = 3003;
+
+        public const int FiveSpiritLineup = 3;
 
         public static int Actor(bool pal3A, bool ally, int actorId) =>
             pal3A && (ally || actorId == 7310) ? AfterShadows : BeforeShadows;

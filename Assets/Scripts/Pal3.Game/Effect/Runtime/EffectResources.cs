@@ -71,6 +71,84 @@ namespace Pal3.Game.Effect.Runtime
         private EffectOverrides _cachedOverrides;
         private string _cachedOverridesJson;
         private EffectDefinitionFile _definitions;
+        private Material _modernMaterial;
+        private Texture2D _vapourLattice;
+
+        // Sample the shader's HashCell on a 256-cell tile centred on the origin.
+        // R8 and wrapping approximate the field, while keeping its interpolation.
+        internal static Texture2D MakeVapourLattice()
+        {
+            const int side = 256;
+            var texture = new Texture2D(side, side, TextureFormat.R8, false, true)
+            {
+                name = "Battle vapour lattice",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear,
+                hideFlags = HideFlags.DontSave
+            };
+            try
+            {
+                var pixels = texture.GetRawTextureData<byte>();
+                for (int y = 0; y < side; y++)
+                {
+                    float b = Frac((y - side / 2) * .1030f);
+                    for (int x = 0; x < side; x++)
+                    {
+                        float a = Frac((x - side / 2) * .1031f);
+                        float c = Frac((x - side / 2) * .0973f);
+                        float d = a * (b + 33.33f) + b * (c + 33.33f) + c * (a + 33.33f);
+                        float value = Frac((a + d + (b + d)) * (c + d));
+                        pixels[y * side + x] = (byte)(255f * value + .5f);
+                    }
+                }
+                texture.Apply(false, true);
+                return texture;
+            }
+            catch
+            {
+                Destroy(texture);
+                throw;
+            }
+
+            static float Frac(float value) => value - Mathf.Floor(value);
+        }
+
+        internal Material GetModernMaterial()
+        {
+            if (!_modernMaterial)
+            {
+                Shader shader = Resources.Load<Shader>("Shaders/Pal3ModernEffect");
+                if (!shader || !shader.isSupported)
+                    return null;
+                var material = new Material(shader) { hideFlags = HideFlags.DontSave };
+                if (BattleMaterials && Application.platform == RuntimePlatform.IPhonePlayer &&
+                    SystemInfo.SupportsTextureFormat(TextureFormat.R8))
+                {
+                    try
+                    {
+                        if (!_vapourLattice)
+                            _vapourLattice = MakeVapourLattice();
+                        material.SetTexture("_VapourLattice", _vapourLattice);
+                        material.EnableKeyword("PAL3_VAPOUR_LUT");
+                    }
+                    catch (Exception ex) when (ex is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                    {
+                        // This is an optional acceleration. Keep the analytic shader usable.
+                        Destroy(_vapourLattice);
+                        _vapourLattice = null;
+                        material.DisableKeyword("PAL3_VAPOUR_LUT");
+                        Debug.LogWarning($"Using procedural effect noise: {ex.Message}");
+                    }
+                    catch
+                    {
+                        Destroy(material);
+                        throw;
+                    }
+                }
+                _modernMaterial = material;
+            }
+            return _modernMaterial;
+        }
 
         public EffectDefinitionFile Definitions => _definitions ??= Read<EffectDefinitionFile>("cbdata\\flexeff.data", new EffectDefinitionFileReader());
 
@@ -89,8 +167,15 @@ namespace Pal3.Game.Effect.Runtime
             SoftenAdditive = toon;
         }
 
-        internal EffectResources(ICpkFileSystem fileSystem, int codepage, EffectDefinitionFile definitions, TextureInput textureInput)
+        // Only a battle director owns an isolated material cache for the combat pass.
+        internal bool BattleMaterials
         {
+            get;
+        }
+
+        internal EffectResources(ICpkFileSystem fileSystem, int codepage, EffectDefinitionFile definitions, TextureInput textureInput, bool battleMaterials = false)
+        {
+            BattleMaterials = battleMaterials;
             _textureInput = textureInput;
             _fileSystem = fileSystem ?? throw new ArgumentNullException(nameof(fileSystem));
             _codepage = codepage;
@@ -338,6 +423,8 @@ namespace Pal3.Game.Effect.Runtime
             material.SetInt("_ZTest", (int)(noZ ? CompareFunction.Always : CompareFunction.LessEqual));
             material.SetFloat("_AlphaMode", alphaMode);
             material.SetFloat("_ScreenWeight", screenWeight);
+            if (BattleMaterials)
+                material.renderQueue = GameBoxBattleRenderOrder.TransparentQueue;
             _materials.Add(key, material);
             return material;
         }
@@ -580,6 +667,10 @@ namespace Pal3.Game.Effect.Runtime
 
         public void Dispose()
         {
+            Destroy(_modernMaterial);
+            _modernMaterial = null;
+            Destroy(_vapourLattice);
+            _vapourLattice = null;
             foreach (Material m in _materials.Values)
                 Destroy(m);
             foreach (Texture2D t in _textures.Values)

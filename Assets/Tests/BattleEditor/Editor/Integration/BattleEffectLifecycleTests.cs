@@ -78,18 +78,28 @@ namespace Pal3.BattleEditor.Tests
             public void Dispose() => Disposals++;
         }
 
-        private sealed class TestCamera : IEffectCamera
+        private sealed class TestCamera : IVersionedEffectCamera
         {
             public int List
             {
                 get; private set;
             }
 
-            public void StopList() => List = 0;
+            public long ListVersion
+            {
+                get; private set;
+            }
+
+            public void StopList()
+            {
+                List = 0;
+                ListVersion++;
+            }
 
             public bool StartList(int index)
             {
                 List = index;
+                ListVersion++;
                 return true;
             }
 
@@ -308,9 +318,12 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        [TestCase(false, 0)]
-        [TestCase(true, 2)]
-        public void DisposingACameraEffectStopsOnlyItsStillRunningTask(bool expired, int expectedList)
+        [TestCase(false, 0, 0)]
+        [TestCase(false, 1, 1)]
+        [TestCase(false, 2, 2)]
+        [TestCase(true, 0, 1)]
+        [TestCase(true, 2, 2)]
+        public void DisposingACameraEffectStopsOnlyItsStillRunningTask(bool expired, int replacement, int expectedList)
         {
             using var resources = ControlResources(false);
             var hash = new Crc32Hash();
@@ -344,8 +357,9 @@ namespace Pal3.BattleEditor.Tests
                 {
                     player.AdvanceTo(.25);
                     Assert.That(player.IsAlive, Is.True);
-                    camera.StartList(2);
                 }
+                if (replacement != 0)
+                    camera.StartList(replacement);
                 player.Dispose();
                 Assert.That(camera.List, Is.EqualTo(expectedList));
             }
@@ -500,6 +514,105 @@ namespace Pal3.BattleEditor.Tests
                         materials.Add((Material)material.NativeObject);
             }
             return materials.Where(material => material != null).ToArray();
+        }
+
+        [Test]
+        [Category("LocalGameData")]
+        public void VisualTailsPreserveTheOriginalOrderOfSimultaneousCallbacks()
+        {
+            using var data = LocalData();
+            bool? previous = ModernEffects.OverrideEnabled;
+
+            List<string> Capture(bool modern)
+            {
+                ModernEffects.OverrideEnabled = modern;
+                using var preview = new ResourceModelPreview(data.Resources, false);
+                using var director = new BattleEffectDirector(data, preview);
+                var definitions = DirectorResources(director).Definitions;
+                var audio = definitions.EffectDefinitions.First(d => d.IsValid && EffectClass.Name(d.ClassNameCrc) == "audio");
+                var sounds = new List<string>();
+                director.SoundRequested += sounds.Add;
+                const int group = 185;
+                EffectGroup saved = definitions.Groups[group];
+
+                long Start(params EffectGroupObject[] objects)
+                {
+                    definitions.Groups[group] = new EffectGroup { Objects = objects };
+                    return director.Start(new BattleEffectRequest(group, "Ally", null, default, 1, impactSeconds: 1f));
+                }
+
+                EffectGroupObject Sound(int number, float start) => new()
+                {
+                    TypeCrc = audio.TypeNameCrc,
+                    Tasks = new[] { new EffectTask { IsValid = true, StartTime = start, Duration = 1, XStretchSpeed = number } }
+                };
+
+                try
+                {
+                    // A retires before C starts. B waits one step and C starts
+                    // immediately, so the second step dispatches both sounds.
+                    long first = Start();
+                    Start(Sound(1, 0));
+                    director.Advance(1, .02f, .02f);
+                    Assert.That(director.HasVisualTail(first), Is.EqualTo(modern));
+                    Assert.That(sounds, Is.Empty);
+                    Start(Sound(2, -1));
+                    director.Advance(2, .02f, .02f);
+                    Assert.That(sounds.Distinct().Count(), Is.EqualTo(2));
+                    return sounds;
+                }
+                finally
+                {
+                    definitions.Groups[group] = saved;
+                }
+            }
+
+            try
+            {
+                var original = Capture(false);
+                CollectionAssert.AreEqual(original, Capture(true));
+            }
+            finally
+            {
+                ModernEffects.OverrideEnabled = previous;
+            }
+        }
+
+        [Test]
+        [Category("LocalGameData")]
+        public void SeparateInstancesOfOneGroupRetireTheirVisualTailsIndependently()
+        {
+            using var data = LocalData();
+            using var lighting = new GameBoxNativeLighting(BattleData.Variant);
+            using var preview = new ResourceModelPreview(data.Resources, false, lighting);
+            using var director = new BattleEffectDirector(data, preview);
+            const int group = 185;
+            // Isolate the presentation lifetime from all native tasks.
+            EffectGroup[] groups = DirectorResources(director).Definitions.Groups;
+            EffectGroup saved = groups[group];
+            bool? previous = ModernEffects.OverrideEnabled;
+            try
+            {
+                groups[group] = new EffectGroup { Objects = Array.Empty<EffectGroupObject>() };
+                ModernEffects.OverrideEnabled = true;
+                long first = director.Start(new BattleEffectRequest(group, "Ally", null, default, 1, impactSeconds: 1f));
+                long second = director.Start(new BattleEffectRequest(group, "Ally", null, default, 2, impactSeconds: 3f));
+                director.Advance(1, .2f, .2f);
+                Assert.That(director.IsRunning(first), Is.False);
+                Assert.That(director.IsEffectBlocking(first), Is.False);
+                Assert.That(director.HasVisualTail(first), Is.True);
+                director.Advance(2, 2f, 2f);
+                Assert.That(director.HasVisualTail(first), Is.False);
+                Assert.That(director.HasVisualTail(second), Is.True);
+                Assert.That(preview.Root.GetComponentsInChildren<EffectPlayer>(), Has.Length.EqualTo(1));
+                director.Stop(second);
+                Assert.That(preview.Root.GetComponentsInChildren<EffectPlayer>(), Is.Empty);
+            }
+            finally
+            {
+                groups[group] = saved;
+                ModernEffects.OverrideEnabled = previous;
+            }
         }
 
         [TestCase("POL")]

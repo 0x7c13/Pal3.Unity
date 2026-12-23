@@ -219,9 +219,16 @@ namespace Pal3.Battle
                 (actor.Run == null || _catalog is IBattlePhysicalTimings && actor.Run.Ability == null || actor.Run.EndRequested || actor.Run.Ability != null &&
                     actor.Run.BodyElapsed >= actor.Run.Timing.BodyAnimationTicks))
             {
-                actor.ModelAlive = false;
+                HideDefeatedModel(actor);
                 actor.PoseStarted = checked((int)SimulationTick);
             }
+        }
+
+        private void HideDefeatedModel(Actor actor)
+        {
+            actor.ModelAlive = false;
+            if (actor.Initial.Side == BattleSide.Enemy)
+                RefreshPendingAbilityTargets();
         }
 
         private void RequestRoleEnd(Actor actor)

@@ -9,6 +9,7 @@ namespace Pal3.Game.Effect.Runtime
     using Core.DataReader.Data;
     using Rendering.Native;
     using UnityEngine;
+    using UnityEngine.Pool;
     using Color = UnityEngine.Color;
 
     internal sealed class EffectTaskClock
@@ -63,6 +64,7 @@ namespace Pal3.Game.Effect.Runtime
 
     internal abstract class EffectNode : IDisposable
     {
+        private static readonly int StrokeWeightId = Shader.PropertyToID("_StrokeWeight");
         protected readonly GameObject Root;
         protected readonly EffectDefinition Definition;
         protected readonly EffectTask[] Tasks;
@@ -143,6 +145,53 @@ namespace Pal3.Game.Effect.Runtime
             Scale += new Vector3(t.XStretchSpeed, t.YStretchSpeed, t.CreateTimeSlot) * dt;
         }
 
+        internal int StrokeId
+        {
+            get; set;
+        }
+
+        // The five-element sword overlays thousands of luminous quads at
+        // its apex. Retain the glyphs without washing out the new blade.
+        internal void ConfigureVisuals(bool direct, float weight, MaterialPropertyBlock block)
+        {
+            using var lease = ListPool<Renderer>.Get(out var renderers);
+            Root.GetComponentsInChildren(true, renderers);
+            foreach (Renderer renderer in renderers)
+            {
+                if (direct)
+                    renderer.sortingOrder = GameBoxBattleRenderOrder.DirectEffects;
+                if (block == null)
+                    continue;
+                var material = renderer.sharedMaterial;
+                if (!material || !material.HasProperty(StrokeWeightId))
+                    continue;
+                renderer.GetPropertyBlock(block);
+                block.SetFloat(StrokeWeightId, weight);
+                renderer.SetPropertyBlock(block);
+            }
+        }
+
+        internal void SuppressVisuals()
+        {
+            using var lease = ListPool<Renderer>.Get(out var renderers);
+            Root.GetComponentsInChildren(true, renderers);
+            // RenderIsolated temporarily clears forceRenderingOff on every preview renderer.
+            // Keep replacement visuals hidden independently of that camera isolation pass.
+            foreach (Renderer renderer in renderers)
+                renderer.enabled = false;
+        }
+
+        protected virtual float StrokeOpacity => Tint.a;
+
+        internal virtual bool TryGetStroke(out Vector3 point, out Color tint, out float size)
+        {
+            point = UnityPosition(Position + Orbit);
+            tint = Tint;
+            tint.a = StrokeOpacity;
+            size = Mathf.Abs(Scale.x) / 20f;
+            return Alive && (Visible || QuadCount > 0) && tint.a > .01f && this is not (BattleControlNode or ControlEffectNode);
+        }
+
         public abstract void Render(Camera camera);
 
         public virtual void Dispose()
@@ -188,7 +237,8 @@ namespace Pal3.Game.Effect.Runtime
         {
             _player = player;
             _kind = kind;
-            _played = new byte[Tasks.Length];
+            if (kind == "audio")
+                _played = new byte[Tasks.Length];
         }
 
         protected override void Apply(EffectTask t, EffectTaskClock clock, float dt)
@@ -199,16 +249,17 @@ namespace Pal3.Game.Effect.Runtime
                     foreach (var child in t.Callbacks())
                         _player.AddGroup(child.groupId, Position + new Vector3(child.position.X, child.position.Y, child.position.Z));
             }
-            else
+            else if (_kind == "audio")
             {
-                int index = Array.IndexOf(Tasks, t), bit = 0;
-                foreach (var sound in t.Sounds())
+                ref byte played = ref _played[Array.IndexOf(Clocks, clock)];
+                float elapsed = LocalTime - clock.StartedAt;
+                for (int slot = 0; slot < EffectTask.SoundSlotCount; slot++)
                 {
-                    int mask = 1 << bit++;
-                    if ((_played[index] & mask) != 0 || LocalTime - clock.StartedAt < sound.delay)
+                    byte mask = (byte)(1 << slot);
+                    if ((played & mask) != 0 || !t.TryGetSound(slot, out int number, out float delay) || elapsed < delay)
                         continue;
-                    _player.Sound($"{Definition.SfxFileNamePrefix}{sound.index:000}");
-                    _played[index] |= (byte)mask;
+                    _player.Sound($"{Definition.SfxFileNamePrefix}{number:000}");
+                    played |= mask;
                 }
             }
         }

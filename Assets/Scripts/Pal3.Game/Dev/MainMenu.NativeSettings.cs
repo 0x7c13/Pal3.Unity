@@ -200,7 +200,7 @@ namespace Pal3.Game.Dev
         private float SettingsRow(string title, string hint)
         {
             float y = _settingsRow;
-            const float rowHeight = 52;
+            float rowHeight = _settingsCategory == SettingsCategory.Graphics && _settingsEffects ? 48 : 52;
             _settingsRow += rowHeight;
             SettingsText(title + " label", title, new Rect(236, y + 6, 300, 22), 16);
             SettingsText(title + " hint", hint, new Rect(236, y + 30, 300, 16), 11, SettingsMuted);
@@ -293,6 +293,18 @@ namespace Pal3.Game.Dev
                     () => _gameSettings.ToonRendering = !_gameSettings.ToonRendering, rebuild: true);
                 if (_gameSettings.ToonRendering)
                 {
+                    string EffectLabel(EffectQuality mode) => mode switch
+                    {
+                        EffectQuality.Original => "原版",
+                        EffectQuality.Low => "重制 · 低",
+                        EffectQuality.Medium => "重制 · 中",
+                        EffectQuality.High => "重制 · 高",
+                        EffectQuality.ReducedFlash => "重制 · 减弱闪光",
+                        _ => "重制 · 极致"
+                    };
+                    SettingsValue("特效", "调整新播放特效的粒子、烟雾和光照", EffectLabel(_gameSettings.SpellEffects), () =>
+                        ShowSettingsChoices("特效", Enum.GetValues(typeof(EffectQuality)).Cast<EffectQuality>().Select(mode =>
+                            (EffectLabel(mode), (Action)(() => _gameSettings.SpellEffects = mode), string.Empty)).ToArray()));
                     SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
                     SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
                     SettingsToggle("雪地足迹", "在雪景地面铺上薄雪，行走和奔跑时留下脚印", () => _gameSettings.ToonSnow, v => _gameSettings.ToonSnow = v);

@@ -115,6 +115,9 @@ namespace Pal3.Game.Effect.Runtime
             base.ApplyRotationAndStretch(t, dt * ReferenceFramesPerSecond);
         }
 
+        // CEffModel ignores the packed alpha even before its first fade task.
+        protected override float StrokeOpacity => _opacity;
+
         public override void Render(Camera camera)
         {
             Root.transform.localPosition = UnityPosition(Position + Orbit);
