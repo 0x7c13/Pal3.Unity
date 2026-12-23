@@ -52,7 +52,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 model.SetCurrentTime(model.GetDefaultAnimationDuration());
         }
 
-        private void CompletePal3Chest(SceneStateManager states, int failures)
+        private void CompletePal3Chest(GameScene scene, SceneStateManager states, int failures)
         {
             // Commit before awarding items. A completed chest is visible but
             // no longer owns navigation cells, blocks the player or accepts input.
@@ -70,8 +70,14 @@ namespace Pal3.Game.Scene.SceneObjects
                 ModelFileVirtualPath = BrokenPal3ChestPath();
                 var textureProvider = resources.CreateTextureResourceProvider(
                     CoreUtility.GetDirectoryName(ModelFileVirtualPath, CpkConstants.DirectorySeparatorChar));
-                GetCvdModelRenderer().Init(resources.GetGameResourceFile<CvdFile>(ModelFileVirtualPath),
-                    textureProvider, resources.GetMaterialManager(), _pal3Tint);
+                var file = resources.GetGameResourceFile<CvdFile>(ModelFileVirtualPath);
+                var model = GetCvdModelRenderer();
+                // Unity destroys the old meshes at frame end. Detach them after
+                // unregistering so even a full scene scan cannot pick them up again.
+                scene.NotifyWaterPropChanged(model.MeshRoot, false);
+                model.MeshRoot?.SetParent(null, worldPositionStays: false);
+                model.Init(file, textureProvider, resources.GetMaterialManager(), _pal3Tint);
+                scene.NotifyWaterPropChanged(model.MeshRoot, true);
             }
             HoldFinalPal3ChestFrame();
             NotifyNativeMapChanged();
@@ -136,7 +142,7 @@ namespace Pal3.Game.Scene.SceneObjects
                         yield break;
                     if (actor != 0)
                         Pal3.Instance.Execute(new FavorAddCommand(actor, -2));
-                    CompletePal3Chest(states, failures);
+                    CompletePal3Chest(context.CurrentScene, states, failures);
                     yield break;
                 }
                 PlaySfx("wg011");
@@ -144,7 +150,7 @@ namespace Pal3.Game.Scene.SceneObjects
                     yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
                 if (!IsCurrent())
                     yield break;
-                CompletePal3Chest(states, failures);
+                CompletePal3Chest(context.CurrentScene, states, failures);
                 for (int index = 0; index < 6; index++)
                     if (ObjectInfo.Parameters[index] != 0)
                         Pal3.Instance.Execute(new InventoryAddItemCommand(ObjectInfo.Parameters[index], 1));

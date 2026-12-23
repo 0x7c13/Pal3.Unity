@@ -174,6 +174,7 @@ namespace Pal3.Game.Rendering.Water
 
         internal void NotifySceneChanged()
         {
+            LastSelection = default;
             _hasRenderedReflection = false;
             _selector.Reset();
             _renderer.ReleaseProxyCache();
@@ -305,7 +306,8 @@ namespace Pal3.Game.Rendering.Water
 
             if (selection.HasActivePlane)
             {
-                if (_renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates))
+                if (_renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates,
+                        prepareOnly: !_hasRenderedReflection && selection.ActiveWeight == 0f))
                 {
                     _lastRenderedPlaneY = selection.ActivePlaneY;
                     _hasRenderedReflection = true;
@@ -477,6 +479,33 @@ namespace Pal3.Game.Rendering.Water
             if (!completed)
             {
                 DeactivateAndRelease(destroyReflectionMaterials: true);
+                return;
+            }
+
+            if (!isActiveAndEnabled || _registry is not { Count: > 0 } || _camera == null || !IsFeatureEnabled ||
+                _sceneManager == null || _sceneManager.IsOverworldSuspendedForBattle)
+            {
+                return;
+            }
+
+            GameScene scene = _sceneManager.GetCurrentScene();
+            if (scene == null || scene.StaticSceneModelRoot == null)
+            {
+                return;
+            }
+
+            // The entry camera may face away from the river. Prepare the banks independently
+            // of that view, without selecting a plane or changing the camera's render targets.
+            try
+            {
+                CollectSceneCandidates(scene.transform, scene);
+                _observedRegisterVersion = _registry.RegisterVersion;
+                _renderer.PrepareBanks(scene, _style.ProxyShader, _registry.Candidates, _snapshots);
+            }
+            catch (System.Exception error)
+            {
+                _renderer.ReleaseProxyCache();
+                Debug.LogWarning($"Water reflection preparation failed: {error.Message}");
             }
         }
 
@@ -488,7 +517,9 @@ namespace Pal3.Game.Rendering.Water
             }
             else
             {
-                NotifySceneChanged();
+                // Battle releases the mirror and its banks. Restore them while
+                // the overworld is being shown, before the first visible frame.
+                OnSceneLoadFinished(completed: true);
             }
         }
 

@@ -41,6 +41,28 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void AutoSavePreviewRetriesOnlyMissingInvalidOrFailedReadbacks()
+        {
+            byte[] preview = Picture(Color.green);
+            int reads = 0;
+            byte[] ReadPixels()
+            {
+                reads++;
+                return preview;
+            }
+
+            Assert.That(SaveScreenshot.AutoSavePreview.EncodeWithFallback(() => preview, ReadPixels), Is.SameAs(preview));
+            Assert.That(reads, Is.Zero);
+            Assert.That(SaveScreenshot.AutoSavePreview.EncodeWithFallback(() => null, ReadPixels), Is.SameAs(preview));
+            Assert.That(SaveScreenshot.AutoSavePreview.EncodeWithFallback(() => preview[..20], ReadPixels), Is.SameAs(preview));
+            Assert.That(SaveScreenshot.AutoSavePreview.EncodeWithFallback(
+                () => throw new NotSupportedException("Unsupported readback format"), ReadPixels), Is.SameAs(preview));
+            Assert.That(reads, Is.EqualTo(3));
+            Assert.That(SaveScreenshot.AutoSavePreview.EncodeWithFallback(
+                () => null, () => throw new UnityException("ReadPixels failed")), Is.Null);
+        }
+
+        [Test]
         public void AtomicSlotPreviewAndBackupKeepTheMatchingScreenshot()
         {
             var store = new SaveSlotStore(_folder);

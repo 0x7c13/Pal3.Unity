@@ -12,6 +12,7 @@ namespace Pal3.Game.State
     using System.Linq;
     using Engine.Logging;
     using UnityEngine;
+    using UnityEngine.Experimental.Rendering;
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
     using Object = UnityEngine.Object;
@@ -64,13 +65,125 @@ namespace Pal3.Game.State
         internal static byte[] CaptureTaskPicture(Camera camera) => Capture(camera, 160, 120, true);
 #endif
 
-        private static byte[] Capture(Camera camera, int width, int height, bool centerCrop)
+        // Retain just the square preview until Metal has copied its pixels. A
+        // manual read, pause or exit can still finish this exact frame immediately.
+        internal sealed class AutoSavePreview
+        {
+            private RenderTexture _thumbnail;
+            private AsyncGPUReadbackRequest _request;
+            private byte[] _bytes;
+
+            internal AutoSavePreview(Camera camera)
+            {
+                _bytes = Capture(camera, Size, Size, false, this) ?? _bytes;
+            }
+
+            internal bool TryBegin(RenderTexture thumbnail)
+            {
+                if (!SystemInfo.supportsAsyncGPUReadback ||
+                    !SystemInfo.IsFormatSupported(thumbnail.graphicsFormat, GraphicsFormatUsage.ReadPixels))
+                    return false;
+
+                _thumbnail = thumbnail;
+                try
+                {
+                    _request = AsyncGPUReadback.Request(thumbnail, 0, Complete);
+                    return true;
+                }
+                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                {
+                    _thumbnail = null;
+                    return false;
+                }
+            }
+
+            private void Complete(AsyncGPUReadbackRequest request)
+            {
+                if (_thumbnail == null)
+                    return;
+                try
+                {
+                    _bytes = EncodeWithFallback(() => EncodeReadback(request), () => ReadThumbnail(_thumbnail));
+                }
+                finally
+                {
+                    RenderTexture.ReleaseTemporary(_thumbnail);
+                    _thumbnail = null;
+                }
+            }
+
+            private byte[] EncodeReadback(AsyncGPUReadbackRequest request)
+            {
+                if (request.hasError)
+                    return null;
+
+                using var jpeg = ImageConversion.EncodeNativeArrayToJPG(request.GetData<byte>(),
+                    _thumbnail.graphicsFormat, Size, Size, 0, 90);
+                return jpeg.ToArray();
+            }
+
+            // IsValid(null) is allowed for old saves, but a missing preview
+            // here should retry from the same frame before the texture is released.
+            internal static byte[] EncodeWithFallback(Func<byte[]> readback, Func<byte[]> readPixels)
+            {
+                return TryEncode(readback) ?? TryEncode(readPixels);
+            }
+
+            private static byte[] TryEncode(Func<byte[]> encode)
+            {
+                try
+                {
+                    byte[] bytes = encode();
+                    return IsValid(bytes) ? bytes : null;
+                }
+                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                {
+                    EngineLogger.LogWarning($"Unable to encode automatic save screenshot: {error.Message}");
+                    return null;
+                }
+            }
+
+            internal bool Finish(GameSaveSnapshot snapshot, bool wait)
+            {
+                if (_thumbnail != null)
+                {
+                    if (!wait)
+                        return false;
+                    _request.WaitForCompletion();
+                    Complete(_request);
+                }
+
+                snapshot.Screenshot = _bytes;
+                return true;
+            }
+        }
+
+        private static byte[] ReadThumbnail(RenderTexture thumbnail)
+        {
+            RenderTexture previous = RenderTexture.active;
+            Texture2D image = null;
+            try
+            {
+                RenderTexture.active = thumbnail;
+                image = new Texture2D(thumbnail.width, thumbnail.height, TextureFormat.RGB24, false);
+                image.ReadPixels(new Rect(0, 0, thumbnail.width, thumbnail.height), 0, 0);
+                byte[] bytes = image.EncodeToJPG(90);
+                return IsValid(bytes) ? bytes : null;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (image != null)
+                    Object.Destroy(image);
+            }
+        }
+
+        private static byte[] Capture(Camera camera, int width, int height, bool centerCrop, AutoSavePreview pending = null)
         {
             if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
             RenderTexture previous = RenderTexture.active;
             RenderTexture scene = null, thumbnail = null;
-            Texture2D image = null;
             try
             {
                 // Render only the world camera: overlay menus and the HUD never enter the save.
@@ -101,12 +214,12 @@ namespace Pal3.Game.State
                 }
                 else
                     Graphics.Blit(scene, thumbnail);
-                RenderTexture.active = thumbnail;
-                image = new Texture2D(width, height, TextureFormat.RGB24, false);
-                image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                // The JPEG encoder reads the CPU copy. No GPU upload is needed.
-                byte[] bytes = image.EncodeToJPG(90);
-                return IsValid(bytes) ? bytes : null;
+                if (pending != null && pending.TryBegin(thumbnail))
+                {
+                    thumbnail = null;
+                    return null;
+                }
+                return ReadThumbnail(thumbnail);
             }
             catch (Exception exception) when (exception is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
             {
@@ -117,8 +230,6 @@ namespace Pal3.Game.State
             finally
             {
                 RenderTexture.active = previous;
-                if (image != null)
-                    Object.Destroy(image);
                 if (scene != null)
                     RenderTexture.ReleaseTemporary(scene);
                 if (thumbnail != null)

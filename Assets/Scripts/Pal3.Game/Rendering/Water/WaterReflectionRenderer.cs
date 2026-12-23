@@ -209,6 +209,10 @@ namespace Pal3.Game.Rendering.Water
         private readonly List<CutoutBatch> _cutouts = new();
 
         private const int MinimumVisibleCutouts = 96;
+        // Count only drawable, unbatched bank sections. Dense shores can use the
+        // full budget without reserving extra materials for smaller scenes.
+        private const int MaxPreparedSections = 1024;
+        private const int MaxFadeInSections = 64;
         private Transform _pendingBatchRoot;
 
         private static Vector4 TextureTransform(Material source, int property)
@@ -330,6 +334,7 @@ namespace Pal3.Game.Rendering.Water
             public CutoutBatch Batch;
             public int IndexStart;
             public int IndexCount;
+            public List<ProxyDraw> PropDraws;
             public int DrawStart;
             public int DrawCount;
 
@@ -357,8 +362,16 @@ namespace Pal3.Game.Rendering.Water
                 Batch = null;
                 IndexStart = 0;
                 IndexCount = 0;
+                PropDraws = null;
                 DrawStart = -1;
                 DrawCount = 0;
+            }
+
+            public readonly bool CanDraw(SceneDetailLayer details)
+            {
+                return Renderer != null && Mesh != null && Renderer.enabled && GameObject.activeInHierarchy &&
+                    (!Renderer.forceRenderingOff || (details != null && details.UsesReflectionSource(Renderer))) &&
+                    Renderer.shadowCastingMode != ShadowCastingMode.ShadowsOnly;
             }
         }
 
@@ -367,10 +380,12 @@ namespace Pal3.Game.Rendering.Water
             public readonly int Submesh;
             public readonly Material ProxyMaterial;
             public readonly Material DynamicSource;
+            public readonly bool VertexColor;
 
-            public ProxyDraw(int submesh, Material proxyMaterial, Material dynamicSource)
+            public ProxyDraw(int submesh, Material proxyMaterial, Material dynamicSource, bool vertexColor)
             {
                 DynamicSource = dynamicSource;
+                VertexColor = vertexColor;
                 Submesh = submesh;
                 ProxyMaterial = proxyMaterial;
             }
@@ -384,7 +399,9 @@ namespace Pal3.Game.Rendering.Water
         private readonly List<ProxyDraw> _proxyDraws = new();
         private readonly Dictionary<Shader, string> _sceneShaderNames = new();
         private readonly Dictionary<Shader, float> _characterCutoffs = new();
-        private readonly Dictionary<(Material Source, bool VertexColor), Material> _proxyMaterials = new();
+        private readonly Dictionary<(Material Source, bool VertexColor), (Material Material, int Users)> _proxyMaterials = new();
+        private readonly Dictionary<MeshRenderer, int> _propIndices = new();
+        private readonly Stack<int> _freePropIndices = new();
         private readonly HashSet<MeshRenderer> _excludedWaterRenderers = new();
         private readonly List<MeshRenderer> _rendererBuffer = new();
         private readonly List<MeshRenderer> _actorRendererBuffer = new();
@@ -402,6 +419,17 @@ namespace Pal3.Game.Rendering.Water
         private Transform _proxySceneRoot;
         private bool _proxySceneDirty = true;
         private bool _isRendering;
+        private ProxyVariant _preparedVariants;
+
+        [Flags]
+        internal enum ProxyVariant
+        {
+            None = 0,
+            Plain = 1,
+            VertexColor = 2,
+            Array = 4,
+            All = Plain | VertexColor | Array
+        }
 
         private Matrix4x4 _viewProjection = Matrix4x4.identity;
         private bool _globalsBound;
@@ -413,7 +441,7 @@ namespace Pal3.Game.Rendering.Water
 
         internal bool HasAllocatedGpuResources =>
             _mirror != null || _proxyBuffer != null ||
-            _proxyMaterials.Count > 0 || _characterProxyMaterial != null;
+            _proxyMaterials.Count > 0 || _cutouts.Count > 0 || _characterProxyMaterial != null;
 
         internal int RenderCount
         {
@@ -421,6 +449,11 @@ namespace Pal3.Game.Rendering.Water
         }
 
         internal int CachedSceneMaterialCount => _proxyMaterials.Count;
+
+        internal int PreparedSectionCount
+        {
+            get; private set;
+        }
 
         internal int StaticCullCount
         {
@@ -450,13 +483,177 @@ namespace Pal3.Game.Rendering.Water
             _proxySceneDirty = true;
         }
 
+        // Limit speculative work to fixed POL sections near a static water surface.
+        // Distant scenery, moving props and any excess sections still use the visible path.
+        internal void PrepareBanks(GameScene scene, Shader proxyShader,
+            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, IReadOnlyList<WaterCandidateSnapshot> surfaces)
+        {
+            var shores = new List<Bounds>(surfaces.Count);
+            for (int i = 0; i < surfaces.Count; i++)
+            {
+                WaterCandidateSnapshot surface = surfaces[i];
+                if (!surface.IsStatic)
+                {
+                    continue;
+                }
+
+                Bounds shore = surface.WorldBounds;
+                shore.Expand(new Vector3(2f * MinReflectionReach, 0f, 2f * MinReflectionReach));
+                shore.center = new Vector3(shore.center.x, surface.PlaneY + MaxReflectionReach * 0.5f, shore.center.z);
+                shore.size = new Vector3(shore.size.x, MaxReflectionReach, shore.size.z);
+                shores.Add(shore);
+            }
+
+            if (shores.Count == 0)
+            {
+                return;
+            }
+
+            Transform root = scene.StaticSceneModelRoot;
+            RebuildProxyScene(scene.transform, root, proxyShader, waterCandidates);
+            _proxyProperties ??= new MaterialPropertyBlock();
+
+            // Reuse the index buffer. The first real view always culls from scratch.
+            SceneDetailLayer details = scene.DetailLayer;
+            int registered = 0;
+            for (int i = 0; i < _proxyGroups.Count; i++)
+            {
+                ProxyGroup group = _proxyGroups[i];
+                if (!group.IsStatic || group.Transform.parent != root)
+                {
+                    continue;
+                }
+
+                foreach (Bounds shore in shores)
+                {
+                    if (!shore.Intersects(group.StaticBounds))
+                    {
+                        continue;
+                    }
+
+                    _frustumCandidates.Add(i);
+                    if (details != null && details.UsesReflectionSource(group.Renderer))
+                    {
+                        registered++;
+                    }
+
+                    break;
+                }
+            }
+
+            if (registered >= MinimumVisibleCutouts)
+            {
+                BatchCutouts(details, root, proxyShader);
+                _pendingBatchRoot = null;
+            }
+
+            PreparedSectionCount = PrepareStaticDraws(details, proxyShader, MaxPreparedSections);
+            if (Application.isMobilePlatform && SystemInfo.graphicsDeviceType == GraphicsDeviceType.Metal)
+            {
+                PrepareProxyPass();
+            }
+
+            _frustumCandidates.Clear();
+        }
+
+        // On mobile Metal, creating materials alone can leave a synchronous wait
+        // on the first real submission. Submit one example of each bank layout
+        // once per renderer, without allocating or publishing a reflection.
+        internal ProxyVariant PrepareProxyPass()
+        {
+            ProxyVariant missing = ProxyVariant.All & ~_preparedVariants;
+            if (_cutouts.Count == 0)
+                missing &= ~ProxyVariant.Array;
+            if (missing == ProxyVariant.None)
+                return ProxyVariant.None;
+
+            ProxyVariant submitted = ProxyVariant.None;
+            CommandBuffer buffer = null;
+            RenderTexture target = null;
+            try
+            {
+                foreach (int index in _frustumCandidates)
+                {
+                    ProxyGroup group = _proxyGroups[index];
+                    if (group.Batch == null && group.DrawCount == 0)
+                        continue;
+
+                    // CacheDraws determines vertex color once for all submeshes.
+                    ProxyDraw draw = group.Batch == null ? (group.PropDraws ?? _proxyDraws)[group.DrawStart] : default;
+                    ProxyVariant variant = group.Batch != null ? ProxyVariant.Array :
+                        draw.VertexColor ? ProxyVariant.VertexColor : ProxyVariant.Plain;
+                    if ((missing & variant) == 0)
+                        continue;
+
+                    // A scene may have no sample of a still missing variant.
+                    if (buffer == null)
+                    {
+                        buffer = new CommandBuffer { name = "Pal3 Water Proxy Warmup" };
+                        target = RenderTexture.GetTemporary(4, 4, 16, RenderTextureFormat.ARGB32);
+                        buffer.SetRenderTarget(target);
+                        buffer.ClearRenderTarget(true, true, Color.clear);
+                    }
+                    if (group.Batch != null)
+                    {
+                        group.Batch.BeginFrame();
+                        group.Batch.Select(index);
+                        group.Batch.Submit(buffer, _proxyGroups);
+                    }
+                    else
+                    {
+                        buffer.DrawMesh(group.Mesh, group.StaticMatrix, draw.ProxyMaterial, draw.Submesh, 0);
+                    }
+
+                    submitted |= variant;
+                    missing &= ~variant;
+                    if (missing == ProxyVariant.None)
+                        break;
+                }
+
+                if (buffer != null)
+                {
+                    Graphics.ExecuteCommandBuffer(buffer);
+                    _preparedVariants |= submitted;
+                }
+                return submitted;
+            }
+            finally
+            {
+                buffer?.Dispose();
+                if (target != null)
+                    RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        private int PrepareStaticDraws(SceneDetailLayer details, Shader proxyShader, int limit)
+        {
+            int prepared = 0;
+            foreach (int index in _frustumCandidates)
+            {
+                ProxyGroup group = _proxyGroups[index];
+                if (!group.IsStatic || group.DrawStart >= 0 || group.Batch != null || !group.CanDraw(details))
+                {
+                    continue;
+                }
+
+                CacheDraws(ref group, proxyShader);
+                _proxyGroups[index] = group;
+                if (group.DrawCount > 0 && ++prepared >= limit)
+                {
+                    break;
+                }
+            }
+
+            return prepared;
+        }
+
         internal bool Render(
             Camera mainCamera,
             Transform sceneRoot,
             GameScene currentScene,
             WaterMaterialStyle style,
             float planeY,
-            IReadOnlyList<WaterSurfaceCandidate> waterCandidates)
+            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false)
         {
             if (_isRendering || mainCamera == null || style == null || !style.IsSupported)
             {
@@ -469,10 +666,10 @@ namespace Pal3.Game.Rendering.Water
                 return false;
             }
 
-            if (_proxySceneDirty || _proxySceneRoot != sceneRoot)
+            bool rebuilt = _proxySceneDirty || _proxySceneRoot != sceneRoot;
+            if (rebuilt)
             {
                 RebuildProxyScene(sceneRoot, currentScene?.StaticSceneModelRoot, style.ProxyShader, waterCandidates);
-                _pendingBatchRoot = currentScene?.StaticSceneModelRoot;
             }
 
             try
@@ -489,6 +686,22 @@ namespace Pal3.Game.Rendering.Water
                 Matrix4x4 projection = Matrix4x4.Perspective(fov, Mathf.Max(0.1f, mainCamera.aspect), ProxyNearClip, reach);
                 Matrix4x4 cullViewProjection = projection * view;
 
+                bool batchPending = _pendingBatchRoot != null;
+                PrepareSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
+                // Don't stack extra work on a rebuild or a batching attempt.
+                // Banks without cutouts can use the same zero-weight frame.
+                if (prepareOnly)
+                {
+                    if (!rebuilt && !(batchPending && _pendingBatchRoot == null))
+                    {
+                        PrepareStaticDraws(currentScene?.DetailLayer, style.ProxyShader, MaxFadeInSections);
+                    }
+
+                    LastCharacterDrawCount = 0;
+                    LastProxyDrawCount = 0;
+                    return false;
+                }
+
                 _proxyBuffer.Clear();
                 // Clear both attachments, keep only the reflected color for the water pass.
                 _proxyBuffer.SetRenderTarget(_mirror, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store,
@@ -498,7 +711,7 @@ namespace Pal3.Game.Rendering.Water
                 _proxyBuffer.SetGlobalFloat(ProxyPlaneYId, planeY + ProxyClipOffset);
 
                 _proxyBuffer.SetGlobalFloat(ProxyFadeId, 1f / reach);
-                int sceneDraws = SubmitSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
+                int sceneDraws = SubmitSceneProxies(planeY, eye, currentScene?.DetailLayer, style.ProxyShader);
                 int characterDraws = currentScene != null
                     ? SubmitCharacterProxies(currentScene, planeY, eye, view)
                     : 0;
@@ -550,7 +763,7 @@ namespace Pal3.Game.Rendering.Water
 
         internal void ReleaseProxyCache()
         {
-            foreach (Material material in _proxyMaterials.Values)
+            foreach (var (material, _) in _proxyMaterials.Values)
             {
                 if (material != null)
                 {
@@ -569,6 +782,9 @@ namespace Pal3.Game.Rendering.Water
             _characterCutoffs.Clear();
             _sceneShaderNames.Clear();
             _proxyGroups.Clear();
+            _propIndices.Clear();
+            _freePropIndices.Clear();
+            PreparedSectionCount = 0;
             _frustumCandidates.Clear();
             _cullHeight = float.NaN;
             _proxyDraws.Clear();
@@ -666,7 +882,7 @@ namespace Pal3.Game.Rendering.Water
             }
         }
 
-        private int SubmitSceneProxies(float planeY, Vector3 eye, Matrix4x4 viewProjection, SceneDetailLayer details, Shader proxyShader)
+        private void PrepareSceneProxies(float planeY, Vector3 eye, Matrix4x4 viewProjection, SceneDetailLayer details, Shader proxyShader)
         {
             // Reuse only static bounds tests. Visibility flags, moving objects and the
             // reflection itself must be evaluated every frame, even at a fixed camera.
@@ -678,14 +894,14 @@ namespace Pal3.Game.Rendering.Water
                 GeometryUtility.CalculateFrustumPlanes(viewProjection, _frustumPlanes);
                 StaticCullCount++;
 
-                // Only pay for array textures when enough registered replacements
-                // actually enter the mirror. Unbatched sections keep the normal path.
+                // Scenes without a prepared batch can still qualify as the camera moves.
                 bool checkBatch = _pendingBatchRoot != null && details != null;
                 int registered = 0;
                 for (int i = 0; i < _proxyGroups.Count; i++)
                 {
                     ProxyGroup group = _proxyGroups[i];
-                    if (group.IsStatic && !IsVisible(group.StaticBounds, group.StaticBoundsSizeSqr, planeY, eye))
+                    if (group.Renderer is null ||
+                        (group.IsStatic && !IsVisible(group.StaticBounds, group.StaticBoundsSizeSqr, planeY, eye)))
                     {
                         continue;
                     }
@@ -702,8 +918,15 @@ namespace Pal3.Game.Rendering.Water
                     BatchCutouts(details, _pendingBatchRoot, proxyShader);
                     _pendingBatchRoot = null;
                 }
-            }
 
+                _cullEye = eye;
+                _cullViewProjection = viewProjection;
+                _cullHeight = planeY;
+            }
+        }
+
+        private int SubmitSceneProxies(float planeY, Vector3 eye, SceneDetailLayer details, Shader proxyShader)
+        {
             int submitted = 0;
             foreach (CutoutBatch batch in _cutouts)
             {
@@ -713,10 +936,7 @@ namespace Pal3.Game.Rendering.Water
             foreach (int groupIndex in _frustumCandidates)
             {
                 ProxyGroup group = _proxyGroups[groupIndex];
-                if (group.Renderer == null || group.Mesh == null || !group.Renderer.enabled ||
-                    !group.GameObject.activeInHierarchy ||
-                    (group.Renderer.forceRenderingOff && (details == null || !details.UsesReflectionSource(group.Renderer))) ||
-                    group.Renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
+                if (!group.CanDraw(details))
                 {
                     continue;
                 }
@@ -738,11 +958,10 @@ namespace Pal3.Game.Rendering.Water
                     continue;
                 }
 
-                // A new water view can include thousands of scene sections, most outside
-                // the mirror. Build each draw range only on its first visible frame.
+                // Sections outside the prepared banks are cached on first visibility.
                 if (group.DrawStart < 0)
                 {
-                    CacheVisibleDraws(ref group, proxyShader);
+                    CacheDraws(ref group, proxyShader);
                     _proxyGroups[groupIndex] = group;
                 }
 
@@ -755,7 +974,7 @@ namespace Pal3.Game.Rendering.Water
                 int drawEnd = group.DrawStart + group.DrawCount;
                 for (int d = group.DrawStart; d < drawEnd; d++)
                 {
-                    ProxyDraw draw = _proxyDraws[d];
+                    ProxyDraw draw = (group.PropDraws ?? _proxyDraws)[d];
                     if (draw.ProxyMaterial == null)
                     {
                         continue;
@@ -782,19 +1001,12 @@ namespace Pal3.Game.Rendering.Water
                 submitted += batch.Submit(_proxyBuffer, _proxyGroups);
             }
 
-            if (recull)
-            {
-                _cullEye = eye;
-                _cullViewProjection = viewProjection;
-                _cullHeight = planeY;
-            }
-
             return submitted;
         }
 
         private bool IsVisible(Bounds bounds, float sizeSqr, float planeY, Vector3 eye)
         {
-            if (bounds.max.y <= planeY)
+            if (sizeSqr < MinProxyBoundsSqrSize || bounds.max.y <= planeY)
                 return false;
             float sqrDist = bounds.SqrDistance(eye);
             return sqrDist <= ProxyMaxSqrDistance &&
@@ -1023,6 +1235,7 @@ namespace Pal3.Game.Rendering.Water
         private void RebuildProxyScene(Transform sceneRoot, Transform staticModelRoot, Shader proxyShader, IReadOnlyList<WaterSurfaceCandidate> waterCandidates)
         {
             ReleaseProxyCache();
+            _pendingBatchRoot = staticModelRoot;
             _proxySceneRoot = sceneRoot;
             _proxySceneDirty = false;
 
@@ -1043,11 +1256,54 @@ namespace Pal3.Game.Rendering.Water
                 }
             }
 
+            CollectMeshes(sceneRoot, staticModelRoot);
+        }
+
+        // Prop entities are destroyed on hide and recreated on activation. Keep
+        // bank indices stable: cutout batches reuse their index lists across frames.
+        internal void UpdateProp(Transform sceneRoot, Transform prop, bool active)
+        {
+            if (_proxySceneDirty || sceneRoot != _proxySceneRoot || prop == null || !prop.IsChildOf(sceneRoot))
+            {
+                return;
+            }
+
+            _cullHeight = float.NaN;
+            CollectMeshes(prop, null, remove: !active);
+        }
+
+        private void RemovePropMesh(int index)
+        {
+            var draws = _proxyGroups[index].PropDraws;
+            if (draws != null)
+            {
+                foreach (ProxyDraw draw in draws)
+                {
+                    var key = (draw.DynamicSource, draw.VertexColor);
+                    var (material, users) = _proxyMaterials[key];
+                    if (users == 1)
+                    {
+                        _proxyMaterials.Remove(key);
+                        material.Destroy();
+                    }
+                    else
+                    {
+                        _proxyMaterials[key] = (material, users - 1);
+                    }
+                }
+            }
+
+            _proxyGroups[index] = default;
+            _freePropIndices.Push(index);
+        }
+
+        private void CollectMeshes(Transform root, Transform staticModelRoot, bool remove = false)
+        {
             _rendererBuffer.Clear();
             try
             {
                 // Props can become visible without a scene change. Check live visibility at submission.
-                sceneRoot.GetComponentsInChildren(includeInactive: true, _rendererBuffer);
+                root.GetComponentsInChildren(includeInactive: true, _rendererBuffer);
                 for (int rIndex = 0; rIndex < _rendererBuffer.Count; rIndex++)
                 {
                     MeshRenderer renderer = _rendererBuffer[rIndex];
@@ -1056,9 +1312,23 @@ namespace Pal3.Game.Rendering.Water
                         continue;
                     }
 
-                    Bounds bounds = renderer.bounds;
+                    if (_propIndices.Remove(renderer, out int oldIndex))
+                    {
+                        RemovePropMesh(oldIndex);
+                    }
+                    if (remove)
+                    {
+                        continue;
+                    }
+
+                    Transform transform = renderer.transform;
+                    GameObject gameObject = renderer.gameObject;
+                    bool isStatic = gameObject.isStatic || (staticModelRoot != null && transform.parent == staticModelRoot);
+                    // CVD sections can start folded up and grow in place. Only
+                    // reject fixed geometry permanently based on its initial size.
+                    Bounds bounds = isStatic ? renderer.bounds : default;
                     float boundsSizeSqr = bounds.size.sqrMagnitude;
-                    if (boundsSizeSqr < MinProxyBoundsSqrSize || !renderer.TryGetComponent(out MeshFilter filter))
+                    if ((isStatic && boundsSizeSqr < MinProxyBoundsSqrSize) || !renderer.TryGetComponent(out MeshFilter filter))
                     {
                         continue;
                     }
@@ -1069,14 +1339,9 @@ namespace Pal3.Game.Rendering.Water
                         continue;
                     }
 
-                    GameObject gameObject = renderer.gameObject;
-                    Transform transform = renderer.transform;
-                    // The scene POL owns fixed mesh sections. Its animated CVD siblings
-                    // and movable props must keep using live bounds in player builds.
-                    bool isStatic = gameObject.isStatic || (staticModelRoot != null && transform.parent == staticModelRoot);
                     Matrix4x4 staticMatrix = isStatic ? transform.localToWorldMatrix : default;
 
-                    _proxyGroups.Add(new ProxyGroup(
+                    var group = new ProxyGroup(
                         renderer,
                         transform,
                         gameObject,
@@ -1084,7 +1349,18 @@ namespace Pal3.Game.Rendering.Water
                         bounds,
                         staticMatrix,
                         boundsSizeSqr,
-                        isStatic));
+                        isStatic);
+                    if (staticModelRoot == null || transform.parent != staticModelRoot)
+                    {
+                        int index = _freePropIndices.Count > 0 ? _freePropIndices.Pop() : _proxyGroups.Count;
+                        _propIndices.Add(renderer, index);
+                        if (index < _proxyGroups.Count)
+                        {
+                            _proxyGroups[index] = group;
+                            continue;
+                        }
+                    }
+                    _proxyGroups.Add(group);
                 }
             }
             finally
@@ -1105,14 +1381,21 @@ namespace Pal3.Game.Rendering.Water
             return _proxyProperties.GetFloat(VertexColorId) > 0.5f;
         }
 
-        private void CacheVisibleDraws(ref ProxyGroup group, Shader proxyShader)
+        private void CacheDraws(ref ProxyGroup group, Shader proxyShader)
         {
             try
             {
                 bool vertexColor = UsesVertexColor(group.Renderer, group.Mesh);
                 group.Renderer.GetSharedMaterials(_materialBuffer);
                 int submeshCount = Math.Min(group.Mesh.subMeshCount, _materialBuffer.Count);
-                group.DrawStart = _proxyDraws.Count;
+                // Only removable meshes need their own storage. The fixed POL
+                // still shares one contiguous list across thousands of sections.
+                if (_propIndices.ContainsKey(group.Renderer))
+                {
+                    group.PropDraws = new List<ProxyDraw>(submeshCount);
+                }
+                List<ProxyDraw> draws = group.PropDraws ?? _proxyDraws;
+                group.DrawStart = draws.Count;
                 for (int submesh = 0; submesh < submeshCount; submesh++)
                 {
                     Material source = _materialBuffer[submesh];
@@ -1140,7 +1423,9 @@ namespace Pal3.Game.Rendering.Water
                         continue;
                     }
 
-                    if (!_proxyMaterials.TryGetValue((source, vertexColor), out Material proxyMaterial))
+                    _proxyMaterials.TryGetValue((source, vertexColor), out var cached);
+                    Material proxyMaterial = cached.Material;
+                    if (proxyMaterial == null)
                     {
                         proxyMaterial = new Material(proxyShader)
                         {
@@ -1153,14 +1438,13 @@ namespace Pal3.Game.Rendering.Water
                         {
                             proxyMaterial.EnableKeyword(VertexColorKeyword);
                         }
-
-                        _proxyMaterials.Add((source, vertexColor), proxyMaterial);
                     }
 
-                    _proxyDraws.Add(new ProxyDraw(submesh, proxyMaterial, group.IsStatic ? null : source));
+                    _proxyMaterials[(source, vertexColor)] = (proxyMaterial, cached.Users + 1);
+                    draws.Add(new ProxyDraw(submesh, proxyMaterial, group.PropDraws != null ? source : null, vertexColor));
                 }
 
-                group.DrawCount = _proxyDraws.Count - group.DrawStart;
+                group.DrawCount = draws.Count - group.DrawStart;
             }
             finally
             {

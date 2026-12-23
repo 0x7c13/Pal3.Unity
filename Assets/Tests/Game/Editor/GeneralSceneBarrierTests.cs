@@ -33,16 +33,35 @@ namespace Pal3.Game.Tests
 #endif
 
         [TestCase(23, 61, 0)]
+#if PAL3A
         [TestCase(0, 347, 89)]
+        [TestCase(0, 138, 3)]
+        [TestCase(0, 221, 7)]
         [TestCase(-17, 126, -42)]
+#endif
         public void SceneRotationReflectsTheSameAxesAsModelVertices(float pitch, float yaw, float roll)
         {
             var angles = new GameBoxVector3(pitch, yaw, roll);
-            var point = new GameBoxVector3(17f, 23f, -7f);
-            var rotated = Quaternion.Euler(pitch, yaw, roll) * new Vector3(point.X, point.Y, point.Z);
-            var expected = new GameBoxVector3(rotated.x, rotated.y, rotated.z).ToUnityPosition();
-            var actual = angles.ToUnityQuaternion() * point.ToUnityPosition();
-            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(.00001f));
+            var info = new ScnObjectInfo { GameBoxXRotation = pitch, GameBoxYRotation = yaw };
+#if PAL3
+            Matrix4x4 collision = GamePlay.Pal3SceneNavigationMap.NativeRotation(info);
+#elif PAL3A
+            info.GameBoxZRotation = roll;
+            Matrix4x4 collision = GameSystems.Minimap.NativeMinimapObjectMap.NativeRotation(info);
+#endif
+            // GameBox uses row vectors. The model stack prepends each rotation
+            // after translation, so a local vertex experiences Z, then X, then Y.
+            var native = System.Numerics.Matrix4x4.CreateRotationZ(roll * Mathf.Deg2Rad) *
+                System.Numerics.Matrix4x4.CreateRotationX(pitch * Mathf.Deg2Rad) *
+                System.Numerics.Matrix4x4.CreateRotationY(yaw * Mathf.Deg2Rad);
+            foreach (var axis in new[] { System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ })
+            {
+                var expected = System.Numerics.Vector3.Transform(axis, native);
+                var actual = angles.ToUnityQuaternion() * new Vector3(-axis.X, axis.Y, axis.Z);
+                Assert.That(Vector3.Distance(actual, new Vector3(-expected.X, expected.Y, expected.Z)), Is.LessThan(.00001f));
+                var projected = collision.MultiplyVector(new Vector3(axis.X, axis.Y, axis.Z));
+                Assert.That(Vector3.Distance(projected, new Vector3(expected.X, expected.Y, expected.Z)), Is.LessThan(.00001f));
+            }
         }
 
         [Test]

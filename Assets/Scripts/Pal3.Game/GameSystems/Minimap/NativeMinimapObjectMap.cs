@@ -1221,7 +1221,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (livePosition is { } capturedPosition)
             {
                 position = ToVector(capturedPosition.ToGameBoxPosition());
-                // Preserve the native Y/X/Z order while following a live rotation.
+                // Apply only the live delta to the authored GameBox orientation.
                 Quaternion delta = liveRotation * Quaternion.Inverse(sceneObject.ObjectInfoRotation);
                 Matrix4x4 reflection = Matrix4x4.Scale(new Vector3(-1f, 1f, 1f));
                 rotation = reflection * Matrix4x4.Rotate(delta) * reflection * rotation;
@@ -1303,10 +1303,12 @@ namespace Pal3.Game.GameSystems.Minimap
 
         private static Vector3 ToVector(GameBoxVector3 value) => new(value.X, value.Y, value.Z);
 
+        // PAL3A GetCollideOBB (0x42CCB1) builds X * Y, then Z * (X * Y)
+        // for row vectors. Unity applies the transposed product to column vectors.
         internal static Matrix4x4 NativeRotation(ScnObjectInfo info) =>
-            AxisRotation(info.GameBoxZRotation, 2) *
+            AxisRotation(info.GameBoxYRotation, 1) *
             AxisRotation(info.GameBoxXRotation, 0) *
-            AxisRotation(info.GameBoxYRotation, 1);
+            AxisRotation(info.GameBoxZRotation, 2);
 
         private static Matrix4x4 AxisRotation(float degrees, int axis)
         {

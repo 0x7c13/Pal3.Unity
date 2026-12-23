@@ -6,20 +6,78 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
     using Actor.Controllers;
     using Core.Command.SceCommands;
     using Engine.Core.Implementation;
     using Engine.Extensions;
     using GamePlay;
+    using GameSystems.Team;
     using NUnit.Framework;
     using Rendering.Renderer;
     using Scene;
+    using State;
     using UnityEngine;
     using UnityEngine.TestTools;
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldAttributesWarmDuringLoadWithoutPersistingTheCache()
+        {
+            yield return BootAndEnter();
+            Get<Dev.MainMenu>().HideMenu();
+            Pal3.Instance.Execute(new Command.Extensions.ResetGameStateCommand());
+            var progress = Get<PlayerProgressManager>();
+            var actors = (Dictionary<int, PlayerProgressManager.ActorProgress>)Field(progress, "_progress");
+            Assert.That(actors, Is.Empty);
+            progress.PrepareFieldAttributes(0);
+            Assert.That(actors, Is.Empty);
+
+            Get<TeamManager>().AddActor((Core.Contract.Enums.PlayerActorId)0);
+            progress.PrepareFieldAttributes(0);
+            Assert.That(actors[0].MaximumAttributes, Is.Not.Null);
+            actors[0].MaximumAttributes = null;
+#if PAL3
+            SceneStorageLoad("m18", "1");
+#elif PAL3A
+            SceneStorageLoad("m08", "1");
+#endif
+            Assert.That(actors.ContainsKey(0), Is.True);
+            Assert.That(actors[0].MaximumAttributes, Is.Not.Null);
+            Assert.That(actors[0].MaximumAttributes, Is.EqualTo(progress.CalculateMaximumAttributes(0, actors[0])));
+
+            var save = progress.CaptureProgress();
+            Assert.That(save[0].MaximumAttributes, Is.Null);
+            save[0].Level++;
+            progress.RestoreProgress(save);
+            Assert.That(actors[0].MaximumAttributes, Is.Null);
+            progress.PrepareFieldAttributes(0);
+            Assert.That(actors[0].MaximumAttributes, Is.EqualTo(progress.CalculateMaximumAttributes(0, save[0])));
+
+            // Check the final restore callback before the HUD can populate the cache.
+            const int leader = 1;
+            Get<TeamManager>().AddActor((Core.Contract.Enums.PlayerActorId)leader);
+            Pal3.Instance.Execute(new ActorActivateCommand(leader, 1));
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(leader));
+            progress.PrepareFieldAttributes(leader);
+            var saves = Get<SaveManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Assert.That(snapshot.Player, Is.EqualTo(leader));
+            Assert.That(snapshot.Progress[leader].MaximumAttributes, Is.Null);
+            bool prepared = false;
+            Call(saves, "RestoreWithRecovery", snapshot, (System.Action)(() => { }),
+                (System.Action)(() => prepared = actors[leader].MaximumAttributes != null),
+                (System.Func<GameSaveSnapshot>)null, false);
+            yield return Wait(() => !saves.IsRestoring, "field attribute restore");
+            Assert.That(prepared, Is.True);
+            var maximum = progress.GetMaximumAttributes(leader);
+            actors[leader].AttributeOverrides[0] = 1;
+            actors[leader].AttributeOverrides[2] = 0;
+            Assert.That(progress.GetFieldVitals(leader), Is.EqualTo((1, maximum[0], 0, maximum[2])));
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator DisposedMovementSourceCannotBeReusedDuringTheSameFrame()
         {

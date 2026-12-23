@@ -305,7 +305,9 @@ namespace Pal3.Game.State
             private readonly GameSaveSnapshot _snapshot;
             private SlotRevision _revision;
             private (byte[] Header, byte[] Payload, string Checksum) _encoded;
-            private readonly Task<GameSaveSnapshot> _prepare;
+            private readonly int[] _slots;
+            private Func<GameSaveSnapshot, bool, bool> _finishPreview;
+            private Task<GameSaveSnapshot> _prepare;
             private Task _publish;
             private IEnumerator<bool> _validation;
             private bool _snapshotValidated;
@@ -315,11 +317,15 @@ namespace Pal3.Game.State
                 get; private set;
             }
 
-            internal AutoSaveWrite(SaveSlotStore store, GameSaveSnapshot snapshot, int[] slots)
+            internal AutoSaveWrite(SaveSlotStore store, GameSaveSnapshot snapshot, int[] slots,
+                Func<GameSaveSnapshot, bool, bool> finishPreview = null)
             {
                 _store = store;
                 _snapshot = snapshot;
-                _prepare = Task.Run(() => Prepare(slots));
+                _slots = slots;
+                _finishPreview = finishPreview;
+                if (finishPreview == null)
+                    _prepare = Task.Run(() => Prepare(_slots));
             }
 
             private GameSaveSnapshot Prepare(int[] slots)
@@ -374,6 +380,16 @@ namespace Pal3.Game.State
             // stages immediately. Neither worker waits for the Unity thread.
             internal bool Finish(Func<GameSaveSnapshot, IEnumerable<bool>> validate, bool wait)
             {
+                // Freeze the preview on the Unity thread before a worker can
+                // serialize the snapshot. A worker must never wait for a frame.
+                if (_prepare == null)
+                {
+                    if (!_finishPreview(_snapshot, wait))
+                        return false;
+                    _finishPreview = null;
+                    _prepare = Task.Run(() => Prepare(_slots));
+                }
+
                 if (_publish == null)
                 {
                     if (!wait && !_prepare.IsCompleted)

@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using Engine.Core.Abstraction;
     using NUnit.Framework;
     using Rendering.Water;
+    using ProxyVariant = Rendering.Water.WaterReflectionRenderer.ProxyVariant;
     using Settings;
     using UnityEditor;
     using UnityEngine;
@@ -604,6 +605,167 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void ProxyWarmupSubmitsEachMeshVariantOnceAcrossScenes(bool plainActive, bool coloredActive)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.Ignore("Warming the reflection pass requires a graphics device.");
+            }
+
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Water proxy warmup");
+            var material = new Material(Shader.Find("Pal3/ToonCutout"));
+            Mesh mesh = null;
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -5, 10)));
+                var colored = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                colored.isStatic = true;
+                colored.transform.SetParent(root.transform);
+                colored.transform.position = Vector3.up;
+                var filter = colored.GetComponent<MeshFilter>();
+                mesh = UnityEngine.Object.Instantiate(filter.sharedMesh);
+                filter.sharedMesh = mesh;
+                var colors = new Color32[mesh.vertexCount];
+                Array.Fill(colors, new Color32(255, 0, 0, 255));
+                mesh.colors32 = colors;
+                colored.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var plain = UnityEngine.Object.Instantiate(colored, root.transform);
+                var properties = new MaterialPropertyBlock();
+                properties.SetFloat("_GbVertexColor", 1f);
+                colored.GetComponent<MeshRenderer>().SetPropertyBlock(properties);
+
+                void Prepare(ProxyVariant expected)
+                {
+                    // The first frame rebuilds the proxy scene, the second caches its draws.
+                    mirror.Render(camera, root.transform, null, style, 0, null, prepareOnly: true);
+                    mirror.Render(camera, root.transform, null, style, 0, null, prepareOnly: true);
+                    Assert.That(mirror.PrepareProxyPass(), Is.EqualTo(expected));
+                    Assert.That(mirror.PrepareProxyPass(), Is.EqualTo(ProxyVariant.None));
+                    Assert.That(mirror.RenderCount, Is.Zero);
+                }
+
+                plain.SetActive(plainActive);
+                colored.SetActive(coloredActive);
+                ProxyVariant first = (plainActive ? ProxyVariant.Plain : ProxyVariant.None) |
+                    (coloredActive ? ProxyVariant.VertexColor : ProxyVariant.None);
+                Prepare(first);
+
+                mirror.ReleaseProxyCache();
+                plain.SetActive(true);
+                colored.SetActive(true);
+                Prepare((ProxyVariant.Plain | ProxyVariant.VertexColor) & ~first);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void UnbatchedFadeInPreparesAtMostSixtyFourSectionsEvenWhenMaterialsAreShared()
+        {
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Static bank");
+            var shared = new Material(Shader.Find("Pal3/ToonOpaque"));
+            var last = new Material(shared);
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -4, 10)));
+                // Empty material slots must not consume the budget of drawable sections.
+                for (int i = -64; i < 65; i++)
+                {
+                    var section = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    section.transform.SetParent(root.transform, false);
+                    section.transform.position = Vector3.up;
+                    section.isStatic = true;
+                    section.GetComponent<MeshRenderer>().sharedMaterial = i < 0 ? null : i < 64 ? shared : last;
+                }
+
+                // A rebuild consumes the preparation frame. The next zero-weight
+                // view has no cutout batches and can still prime the first 64.
+                Assert.IsFalse(mirror.Render(camera, root.transform, null, style, 0, null, prepareOnly: true));
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
+                Assert.IsFalse(mirror.Render(camera, root.transform, null, style, 0, null, prepareOnly: true));
+                Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                Assert.AreEqual(0, mirror.LastProxyDrawCount);
+                Assert.IsTrue(mirror.Render(camera, root.transform, null, style, 0, null));
+                Assert.AreEqual(2, mirror.CachedSceneMaterialCount);
+                Assert.AreEqual(65, mirror.LastProxyDrawCount);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(shared);
+                UnityEngine.Object.DestroyImmediate(last);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnimatedPropCanGrowIntoTheMirrorWithoutRebuildingTheScene(bool incremental)
+        {
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Animated bank");
+            var material = new Material(Shader.Find("Pal3/ToonOpaque"));
+            Mesh mesh = null;
+            try
+            {
+                var camera = root.AddComponent<Camera>();
+                camera.transform.SetPositionAndRotation(new Vector3(0, 4, -10), Quaternion.LookRotation(new Vector3(0, -4, 10)));
+                if (incremental)
+                    Assert.IsTrue(mirror.Render(camera, root.transform, null, style, 0, null));
+
+                var prop = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                prop.transform.SetParent(root.transform, false);
+                prop.transform.position = Vector3.up;
+                prop.GetComponent<MeshRenderer>().sharedMaterial = material;
+                var filter = prop.GetComponent<MeshFilter>();
+                mesh = UnityEngine.Object.Instantiate(filter.sharedMesh);
+                filter.sharedMesh = mesh;
+                var vertices = mesh.vertices;
+
+                // CVD animation changes vertices in place while the camera stays still.
+                void CheckPose(float scale, int expected)
+                {
+                    mesh.vertices = Array.ConvertAll(vertices, vertex => vertex * scale);
+                    mesh.RecalculateBounds();
+                    Assert.IsTrue(mirror.Render(camera, root.transform, null, style, 0, null));
+                    Assert.AreEqual(expected, mirror.LastProxyDrawCount);
+                }
+
+                mesh.vertices = Array.ConvertAll(vertices, vertex => vertex * .02f);
+                mesh.RecalculateBounds();
+                if (incremental)
+                    mirror.UpdateProp(root.transform, prop.transform, true);
+                CheckPose(.02f, 0);
+                int culls = mirror.StaticCullCount;
+                CheckPose(1f, 1);
+                CheckPose(.02f, 0);
+                CheckPose(1f, 1);
+                Assert.AreEqual(culls, mirror.StaticCullCount);
+                mirror.UpdateProp(root.transform, prop.transform, false);
+                CheckPose(1f, 0);
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
         [Test]
         public void MirrorIncludesPropsReactivatedAfterTheInitialScan()
         {
@@ -667,6 +829,22 @@ namespace Pal3.Game.Tests
                 Assert.IsFalse(renderer.forceRenderingOff);
                 CheckDraws(1);
                 Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                // Newly spawned props can share a material with an existing mesh.
+                // Removing one must neither free its neighbour's proxy nor leak a draw.
+                var second = UnityEngine.Object.Instantiate(prop, root.transform);
+                for (int i = 0; i < 3; i++)
+                {
+                    mirror.UpdateProp(root.transform, second.transform, true);
+                    CheckDraws(2);
+                    Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                    mirror.UpdateProp(root.transform, second.transform, false);
+                    CheckDraws(1);
+                    Assert.AreEqual(1, mirror.CachedSceneMaterialCount);
+                }
+                UnityEngine.Object.DestroyImmediate(second);
+                mirror.UpdateProp(root.transform, prop.transform, false);
+                CheckDraws(0);
+                Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
                 mirror.ReleaseProxyCache();
                 Assert.AreEqual(0, mirror.CachedSceneMaterialCount);
                 CheckDraws(1);
@@ -806,6 +984,24 @@ namespace Pal3.Game.Tests
                 cam.cullingMask = ~0;
                 controller.RefreshNow(forceImmediateSelection: true);
                 Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen + 1));
+
+                // Re-enter without forcing an immediate reflection. Prepare the new view at
+                // zero weight and use the same cull for the first visible reflection.
+                controller.NotifySceneChanged();
+                int beforeFade = controller.RenderCount;
+                int beforeCull = controller.Renderer.StaticCullCount;
+                controller.RefreshNow(explicitDeltaTime: 1f / 60f);
+                Assert.That(controller.LastSelection.HasActivePlane, Is.True);
+                Assert.That(controller.LastSelection.ActiveWeight, Is.Zero);
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(beforeCull + 1));
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeFade));
+                Assert.That(controller.Renderer.LastProxyDrawCount, Is.Zero);
+
+                controller.RefreshNow(explicitDeltaTime: 1f / 60f);
+                Assert.That(controller.LastSelection.ActiveWeight, Is.Positive);
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeFade + 1));
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(beforeCull + 1));
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(waterObj.transform.position.y).Within(1e-3f));
 
                 controller.Detach();
                 Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);

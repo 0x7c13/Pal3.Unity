@@ -1153,10 +1153,9 @@ namespace Pal3.Game.Scene
 
             if (_usesToonRendering)
             {
-                if (_lightingSettings.ToonWaterReflection &&
-                    (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null))
+                if (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null)
                 {
-                    NotifyWaterSceneGeometryChanged();
+                    NotifyWaterPropChanged(sceneObjectGameEntity, true);
                 }
                 if (sceneObject.GraphicsEffectType == GraphicsEffectType.Fire &&
                     sceneObjectGameEntity.GetComponent<FireEffect>() is { } fireEffect &&
@@ -1222,7 +1221,21 @@ namespace Pal3.Game.Scene
             Tilemap?.SetMonsterBarrier(sceneObject, false);
 #endif
             Tilemap?.SetPlayerBarrier(sceneObject, false);
+            if (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null)
+            {
+                NotifyWaterPropChanged(sceneObject.GetGameEntity(), false);
+            }
             sceneObject.Deactivate();
+        }
+
+        internal void NotifyWaterPropChanged(IGameEntity entity, bool active)
+        {
+            if (_usesToonRendering && _lightingSettings.ToonWaterReflection &&
+                !entity.IsNullOrDisposed() && _lightingCamera != null &&
+                _lightingCamera.TryGetComponent(out WaterReflectionController water))
+            {
+                water.Renderer.UpdateProp(transform, (Transform)entity.Transform.NativeObject, active);
+            }
         }
 
         private void CreateActorObject(GameActor actor, Color tintColor, Tilemap tileMap)

@@ -60,6 +60,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         private IMaterialManager _materialManager;
 
+        internal IGameEntity MeshRoot => _meshRoot;
+
         protected override void OnEnableGameEntity()
         {
         }

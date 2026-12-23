@@ -623,6 +623,10 @@ namespace Pal3.Game.GamePlay
 
             Pal3.Instance.Execute(new ActorActivateCommand(playerActorId, 1));
 
+            // The first poison tick or trap hit can otherwise initialize the
+            // battle attribute calculator while the player is moving.
+            _progress.PrepareFieldAttributes(playerActorId);
+
             if (_playerActorLastKnownSceneState.Count > 0 && _playerActorLastKnownSceneState.Any(_ =>
                         _.sceneInfo.ModelEquals(notification.NewSceneInfo)))
             {

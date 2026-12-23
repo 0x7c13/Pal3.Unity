@@ -27,6 +27,137 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LightweightWaterPreparesStaticBanksDuringLoadWithoutDrawing()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var camera = Camera.main;
+            var water = camera.GetComponent<WaterReflectionController>();
+            bool previousWater = settings.ToonWaterReflection;
+            bool previousDetails = settings.ToonSceneDetails;
+            try
+            {
+                Get<MainMenu>().HideMenu();
+                settings.ToonWaterReflection = false;
+                settings.ToonSceneDetails = true;
+                settings.ToonWaterReflection = true;
+                water.ResetCounters();
+
+                // These banks exceed the load budget. Changing scenes should release
+                // their materials even if the camera never saw the water.
+#if PAL3
+                Get<SceneManager>().LoadScene("m18", "1", saveCurrentScene: false);
+#elif PAL3A
+                Get<SceneManager>().LoadScene("m08", "1", saveCurrentScene: false);
+#endif
+                Call(Get<ScriptManager>(), "ClearScripts");
+                int denseBank = water.Renderer.CachedSceneMaterialCount;
+                Assert.That(water.Renderer.PreparedSectionCount, Is.EqualTo(1024));
+                Assert.That(denseBank, Is.Positive);
+                var scenes = Get<SceneManager>();
+                GameScene denseScene = scenes.GetCurrentScene();
+                scenes.SuspendOverworldForBattle(denseScene);
+                Assert.That(water.Renderer.PreparedSectionCount, Is.Zero);
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.Zero);
+                scenes.ResumeOverworldAfterBattle(denseScene, restoreScene: true);
+                Assert.That(water.Renderer.PreparedSectionCount, Is.EqualTo(1024));
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.EqualTo(denseBank));
+                Assert.That(water.RenderCount, Is.Zero);
+
+#if PAL3
+                var scene = Get<SceneManager>().LoadScene("q03", "q03", saveCurrentScene: false);
+                Vector3 pivot = scene.GetTilemap().GetWorldPosition(new Vector2Int(175, 122), 0);
+                Quaternion look = Quaternion.Euler(30f, 127f, 0f);
+                const float distance = 46f;
+#elif PAL3A
+                var scene = Get<SceneManager>().LoadScene("m03", "1", saveCurrentScene: false);
+                Vector3 pivot = new(87f, -2f, -27f);
+                Quaternion look = Quaternion.Euler(35f, 145f, 0f);
+                const float distance = 32f;
+#endif
+                Call(Get<ScriptManager>(), "ClearScripts");
+                int prepared = water.Renderer.CachedSceneMaterialCount;
+                Assert.That(prepared, Is.Positive);
+                Assert.That(water.Renderer.PreparedSectionCount, Is.Positive.And.LessThan(1024));
+                Assert.That(water.Renderer.HasReflectionTexture, Is.False);
+                Assert.That(water.RenderCount, Is.Zero);
+                Assert.That(water.LastSelection.HasActivePlane, Is.False);
+
+                camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * distance, look);
+                water.RefreshNow(explicitDeltaTime: 1f / 60f);
+                Assert.That(water.LastSelection.HasActivePlane, Is.True);
+                Assert.That(water.RenderCount, Is.Zero);
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.GreaterThanOrEqualTo(prepared));
+
+                water.RefreshNow(explicitDeltaTime: 1f / 60f);
+                Assert.That(water.RenderCount, Is.EqualTo(1));
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.GreaterThanOrEqualTo(prepared));
+                Assert.That(water.Renderer.LastProxyDrawCount, Is.Positive);
+
+                settings.ToonWaterReflection = false;
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.Zero);
+                Assert.That(water.Renderer.HasAllocatedGpuResources, Is.False);
+            }
+            finally
+            {
+                settings.ToonSceneDetails = previousDetails;
+                settings.ToonWaterReflection = previousWater;
+                settings.SaveSettings();
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LightweightWaterReplacesBrokenChestMeshesWithoutDroppingBanks()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            bool previousWater = settings.ToonWaterReflection;
+            try
+            {
+                settings.ToonWaterReflection = true;
+                var scene = SceneStorageLoad("m18", "1");
+                var water = Camera.main.GetComponent<WaterReflectionController>().Renderer;
+                var chest = (RareChestObject)scene.GetSceneObject(25);
+                var indices = (Dictionary<MeshRenderer, int>)Field(water, "_propIndices");
+                var original = chest.GetCvdModelRenderer().MeshRoot.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(original, Is.Not.Empty);
+                Assert.That(original.All(indices.ContainsKey), Is.True);
+                Assert.That(water.PreparedSectionCount, Is.EqualTo(1024));
+
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    // Resume on the frame of the swap, before deferred destruction.
+                    var interaction = GameplayFeedbackChestAttempt(chest, scene, 99);
+                    while (interaction.MoveNext())
+                    {
+                        yield return interaction.Current;
+                    }
+                }
+
+                AssertCompletedPal3Chest(chest, broken: true);
+                var replacement = chest.GetCvdModelRenderer().MeshRoot.GetComponentsInChildren<MeshRenderer>();
+                Assert.That(replacement, Is.Not.Empty);
+                Assert.That(original.Any(indices.ContainsKey), Is.False);
+                Assert.That(replacement.All(indices.ContainsKey), Is.True);
+                Assert.That(water.PreparedSectionCount, Is.EqualTo(1024));
+
+                // A water registration change can force a full scan later this frame.
+                water.MarkProxySceneDirty();
+                using var style = new WaterMaterialStyle();
+                water.Render(Camera.main, scene.transform, scene, style, 0, null, prepareOnly: true);
+                Assert.That(original.Any(indices.ContainsKey), Is.False);
+                Assert.That(replacement.All(indices.ContainsKey), Is.True);
+            }
+            finally
+            {
+                settings.ToonWaterReflection = previousWater;
+                settings.SaveSettings();
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator LightweightWaterTogglesCleanlyAndReleasesResources()
         {
             yield return BootAndEnter();

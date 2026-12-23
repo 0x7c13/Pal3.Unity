@@ -609,10 +609,11 @@ namespace Pal3.Game.State
 
             try
             {
-                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
+                GameSaveSnapshot snapshot = CaptureSlotState(out var publication);
+                var preview = new SaveScreenshot.AutoSavePreview(UnityEngine.Camera.main);
 
                 _autoSaveStarted = GameTimeProvider.Instance.RealTimeSinceStartup;
-                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots);
+                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots, preview.Finish);
                 _autoPublication = publication;
                 _sceneStateManager.NativeArchiveQueries.FinishPendingSave = FlushAutoSave;
                 return true;
@@ -695,13 +696,19 @@ namespace Pal3.Game.State
 
         private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication)
         {
+            GameSaveSnapshot snapshot = CaptureSlotState(out publication);
+            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+            return snapshot;
+        }
+
+        private GameSaveSnapshot CaptureSlotState(out NativeArchiveQueryLedger.PreparedPublication publication)
+        {
             // Finish any earlier publication before sampling the current room.
             // Only copy the history that will actually be written.
             FlushAutoSave();
             GameSaveSnapshot snapshot = CaptureSnapshotCore();
             publication = _sceneManager.PrepareNativeArchiveQueryPublication();
             snapshot.NativeArchiveQueries = publication?.Capture() ?? _sceneStateManager.NativeArchiveQueries.Capture();
-            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
             return snapshot;
         }
 
@@ -1921,6 +1928,8 @@ namespace Pal3.Game.State
                 // Rebuild minimap fog only after world state, saved leader binding, and final actor positions are restored.
                 ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
                 RestorePresentation(snapshot, scene);
+                // Entry scripts run before the final progress copy and leader binding.
+                _playerProgress.PrepareFieldAttributes(snapshot.Player);
                 Pal3.Instance.Execute(new CameraFadeInCommand());
                 return true;
             }

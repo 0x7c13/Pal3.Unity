@@ -366,6 +366,29 @@ namespace Pal3.Game.GameSystems.Team
 
         public int[] GetMaximumAttributes(int actorId) => MaximumAttributes(actorId, Get(actorId)).ToArray();
 
+        // A party member can enter the map before the first movement update
+        // initializes their progress. Leave script-only actors untouched.
+        internal void PrepareFieldAttributes(int actorId)
+        {
+#if PAL3A
+            // Match the field HUD's alternate form mapping.
+            if (actorId == 5)
+                actorId = 2;
+#endif
+            if (_team.IsActorInTeam((PlayerActorId)actorId) && TryGetActor(actorId, out _))
+            {
+                _ = MaximumAttributes(actorId, Get(actorId));
+            }
+        }
+
+        internal (int Hp, int MaxHp, int Magic, int MaxMagic) GetFieldVitals(int actorId)
+        {
+            ActorProgress progress = Get(actorId);
+            int[] maximum = MaximumAttributes(actorId, progress);
+            return (progress.AttributeOverrides[0] ?? maximum[0], maximum[0],
+                progress.AttributeOverrides[2] ?? maximum[2], maximum[2]);
+        }
+
         internal (int Current, int Maximum) GetHp(int actorId)
         {
             ActorProgress progress = Get(actorId);

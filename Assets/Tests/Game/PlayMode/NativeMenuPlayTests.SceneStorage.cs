@@ -251,6 +251,18 @@ namespace Pal3.Game.Tests
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(savedMoney));
         }
 
+        private static void AssertAutoSavePreview(GameSaveSnapshot snapshot)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.That(snapshot.Screenshot, Is.Null);
+                return;
+            }
+
+            Assert.That(snapshot.Screenshot, Is.Not.Null.And.Not.Empty);
+            Assert.That(SaveScreenshot.IsValid(snapshot.Screenshot), Is.True);
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneStorageAutoSaveFreezesTheTriggerFrameAndDrainsBeforeAnImmediateRead()
         {
@@ -273,7 +285,9 @@ namespace Pal3.Game.Tests
             Assert.That(Field(saves, "_autoSave"), Is.Null);
             bool Validate(GameSaveSnapshot value) => (bool)Call(saves, "ValidateSnapshot", value);
             Assert.That(slots.Read(SaveSlotStore.AutoSaveSlots[1], Validate).Snapshot.Money, Is.EqualTo(before + 3));
-            Assert.That(slots.Read(0, Validate).Snapshot.Money, Is.EqualTo(before));
+            var initial = slots.Read(0, Validate).Snapshot;
+            Assert.That(initial.Money, Is.EqualTo(before));
+            AssertAutoSavePreview(initial);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -298,6 +312,7 @@ namespace Pal3.Game.Tests
             var snapshot = slots.Read(SaveManager.AutoSaveSlotIndex,
                 save => (bool)Call(saves, "ValidateSnapshot", save)).Snapshot;
             Assert.That(snapshot, Is.Not.Null);
+            AssertAutoSavePreview(snapshot);
             Assert.That(snapshot.City, Is.EqualTo("m02").IgnoreCase);
             Assert.That(snapshot.Scene, Is.EqualTo("1"));
             Assert.That(saves.SaveSlotExists(99), Is.False);
