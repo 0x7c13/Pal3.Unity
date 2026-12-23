@@ -293,18 +293,8 @@ namespace Pal3.Game.Dev
                     () => _gameSettings.ToonRendering = !_gameSettings.ToonRendering, rebuild: true);
                 if (_gameSettings.ToonRendering)
                 {
-                    string EffectLabel(EffectQuality mode) => mode switch
-                    {
-                        EffectQuality.Original => "原版",
-                        EffectQuality.Low => "重制 · 低",
-                        EffectQuality.Medium => "重制 · 中",
-                        EffectQuality.High => "重制 · 高",
-                        EffectQuality.ReducedFlash => "重制 · 减弱闪光",
-                        _ => "重制 · 极致"
-                    };
-                    SettingsValue("特效", "调整新播放特效的粒子、烟雾和光照", EffectLabel(_gameSettings.SpellEffects), () =>
-                        ShowSettingsChoices("特效", Enum.GetValues(typeof(EffectQuality)).Cast<EffectQuality>().Select(mode =>
-                            (EffectLabel(mode), (Action)(() => _gameSettings.SpellEffects = mode), string.Empty)).ToArray()));
+                    SettingsToggle("新版特效", _gameSettings.EnhancedGraphicsActive ? "增强粒子、烟雾和光照，下次播放时生效" : "重启进入增强版后生效",
+                        () => _gameSettings.SpellEffects != EffectQuality.Original, v => _gameSettings.SpellEffects = v ? EffectQuality.Ultra : EffectQuality.Original);
                     SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
                     SettingsToggle("高级水面", "为地图和战场启用波纹、倒影、折射与瀑布水流", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
                     SettingsToggle("雪地足迹", "在雪景地面铺上薄雪，行走和奔跑时留下脚印", () => _gameSettings.ToonSnow, v => _gameSettings.ToonSnow = v);

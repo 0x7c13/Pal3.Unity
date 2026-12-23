@@ -17,6 +17,25 @@ namespace Pal3.Game.Tests
 
     public sealed class SettingsPreferenceTests
     {
+        [Test]
+        public void SpellEffectsDefaultToUltraAndStayOffUntilReset()
+        {
+            var store = new InMemoryKeyValueStore();
+            using (var settings = new GameSettings(store))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Ultra));
+                settings.SpellEffects = EffectQuality.Original;
+                settings.SaveSettings();
+            }
+
+            using var restarted = new GameSettings(store);
+            restarted.InitOrLoadSettings();
+            Assert.That(restarted.SpellEffects, Is.EqualTo(EffectQuality.Original));
+            restarted.ResetSettings();
+            Assert.That(restarted.SpellEffects, Is.EqualTo(EffectQuality.Ultra));
+        }
+
         [TestCase(DepthOfFieldQuality.Light)]
         [TestCase(DepthOfFieldQuality.Enhanced)]
         public void DepthOfFieldDefaultsOffAndSurvivesRestartUntilReset(DepthOfFieldQuality mode)

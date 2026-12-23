@@ -964,6 +964,7 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             bool battles = settings.IsTurnBasedCombatEnabled;
             bool toon = settings.ToonRendering;
+            var spellEffects = settings.SpellEffects;
             bool contact = settings.ToonContactShadows;
             var depthOfField = settings.DepthOfField;
             bool vibration = settings.GamepadVibration;
@@ -1026,8 +1027,14 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("画面"), "touch");
                 yield return Activate(ButtonFor("视觉效果"), "pad");
                 settings.ToonRendering = true;
+                settings.SpellEffects = EffectQuality.Ultra;
                 settings.DepthOfField = settings.EnhancedGraphicsActive ? DepthOfFieldQuality.Off : DepthOfFieldQuality.Light;
                 Call(menu, "ShowNativeSettings");
+                Assert.That(NativeLabel("新版特效 hint"), Does.Contain(settings.EnhancedGraphicsActive ? "下次播放" : "重启"));
+                yield return Activate(ButtonFor("新版特效：开启"), "pad");
+                Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Original));
+                yield return Activate(ButtonFor("新版特效：关闭"), "mouse");
+                Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Ultra));
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "关闭" : "开启")), "mouse");
@@ -1051,11 +1058,11 @@ namespace Pal3.Game.Tests
                     Assert.That(depthButton.interactable, Is.False);
                     Assert.That(NativeLabel("景深 hint"), Does.Contain("重启"));
                 }
-                string[] effects = { "环境光遮蔽", "高级水面", "雪地足迹", "火光投影", "景深" };
+                string[] effects = { "新版特效", "环境光遮蔽", "高级水面", "雪地足迹", "火光投影", "景深" };
                 bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
                     .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
                 Assert.That(effects.All(HasEffect), Is.True);
-                Assert.That(HasEffect("泛光") || HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
+                Assert.That(HasEffect("特效") || HasEffect("泛光") || HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
                 yield return Activate(ButtonFor("画面效果：增强版"), "pad");
                 Assert.That(settings.ToonRendering, Is.False);
                 Assert.That(effects.Any(HasEffect), Is.False);
@@ -1088,6 +1095,7 @@ namespace Pal3.Game.Tests
                 settings.IsTurnBasedCombatEnabled = battles;
                 settings.IsAutomaticCombatEnabled = automatic;
                 settings.ToonRendering = toon;
+                settings.SpellEffects = spellEffects;
                 settings.ToonContactShadows = contact;
                 settings.DepthOfField = depthOfField;
                 settings.GamepadVibration = vibration;
