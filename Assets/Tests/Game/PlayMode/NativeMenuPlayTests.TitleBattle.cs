@@ -12,8 +12,12 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using BattleEditor;
     using Command.Extensions;
+    using Core.Command;
     using Core.Command.SceCommands;
+    using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader;
+    using Core.DataReader.Sce;
     using Data;
     using Dev;
     using GameSystems.Battle;
@@ -23,6 +27,7 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using Scene;
     using Script;
+    using Script.Patcher;
     using Settings;
     using State;
     using UnityEngine;
@@ -31,6 +36,103 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SpiritCaptureHidesUsesButAdvancesTheEndingCounterAcrossSettlementAndRestore()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleBattleScope();
+            using var files = new SceneStorageSlotScope();
+            uint enemy = PrepareTitleBattleScene();
+            const int capture = Model.BattlePal3ARules.SpiritCaptureSkill;
+            var manager = Get<BattleManager>();
+            var coordinator = Get<BattleCoordinator>();
+            var actors = Get<PlayerProgressManager>();
+            actors.Execute(new PlayerSetProgressCommand(0, 44, actors.GetEquipment(0, EquipmentSlot.Weapon)));
+            actors.Execute(new ActorAddSkillCommand(0, capture));
+            actors.Execute(new ActorAddSkillCommand(0, 4101));
+            Assert.That(actors.TrySetSkillUses(0, 4101, 7), Is.True);
+            actors.Execute(new ActorSetAttributeToFullCommand(0, (int)ActorAttributeType.Sp));
+            var beforeActors = actors.CaptureProgress();
+            var before = manager.Progress.Capture();
+            before.SpiritWheelUseCount = 359;
+            manager.Progress.Restore(before);
+            AssertSpiritCaptureBranch(359, 2005);
+
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            menu.ShowNativeSkills(PlayerActorId.NanGongHuang, selected: capture);
+            Assert.That(NativeLabel("SkillDetailMastery"), Is.EqualTo("熟练等级：Lv.1\n熟练度：固定"));
+            Assert.That(NamedRow("SkillRow " + capture).transform.Find("Uses"), Is.Null);
+            var other = NamedRow("SkillRow 4101");
+            Assert.That(other.transform.Find("Uses"), Is.Not.Null);
+            other.onClick.Invoke();
+            Assert.That(NativeLabel("SkillDetailMastery"), Does.Contain("使用 7 次"));
+            menu.HideMenu();
+
+            bool enabled = coordinator.ScriptState.NanGongHuangAbilitiesEnabled;
+            coordinator.Execute(new NanGongHuangEnableCombatAbilitiesCommand(1));
+            Model.BattleSession session;
+            try
+            {
+                session = EnterTitleBattle(enemy);
+            }
+            finally
+            {
+                coordinator.ScriptState.NanGongHuangAbilitiesEnabled = enabled;
+            }
+            WaitForPrimaryRepeatController(session);
+            var steal = new Model.BattleCommand("party:0", Model.BattleAction.Skill, "enemy:0", 4101);
+            Assert.That(session.CanSubmit(steal), Is.Null);
+            Assert.That(session.Submit(steal), Is.True);
+            WaitForPrimaryRepeatController(session);
+            var command = new Model.BattleCommand("party:0", Model.BattleAction.Skill, "enemy:0", capture);
+            Assert.That(session.CanSubmit(command), Is.Null);
+            Assert.That(session.Submit(command), Is.True);
+            Assert.That(session.Pal3AState.SpiritWheelUseCount, Is.EqualTo(359));
+            WaitForPrimaryRepeatController(session);
+            Assert.That(session.Pal3AState.SpiritWheelUseCount, Is.EqualTo(360));
+            Call(session, "End", Model.BattleSessionStatus.Completed, Model.BattleSide.Ally, "capture settlement");
+            manager.SettleProgress();
+            Call(coordinator, "CancelActiveBattle", true, false);
+            SceneStorageLoad("q01", "n04");
+            Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
+            // Reset both counters so the assertions cannot pass using live post-battle values.
+            actors.RestoreProgress(beforeActors);
+            manager.Progress.Restore(before);
+            Assert.That(actors.GetSkills(0).Single(skill => skill.Id == 4101).Uses, Is.EqualTo(7));
+            yield return ObjectMovementRestore99();
+            AssertSpiritCaptureBranch(360, 2004);
+            Assert.That(actors.GetSkills(0).Single(skill => skill.Id == 4101).Uses, Is.EqualTo(8));
+        }
+
+        private static void AssertSpiritCaptureBranch(int expectedUses, int expectedScript)
+        {
+            // Run the installed M19/2002 comparison and jump. Stop before launching the ending.
+            var file = Get<GameResourceProvider>().GetGameResourceFile<SceFile>(FileConstants.GetSceneSceFileVirtualPath("m19"));
+            var variables = (UserVariableManager)Get<IUserVariableStore<ushort, int>>();
+            using var runner = PalScriptRunner.Create(file, PalScriptType.Scene, 2002, variables,
+                Get<ISceCommandParser>(), Get<IPalScriptPatcher>(), "m19.sce");
+            var reader = (IBinaryReader)Field(runner, "_scriptDataReader");
+            const int queryOffset = 14591;
+            Assert.That(BitConverter.ToUInt16(file.ScriptBlocks[2002].ScriptData, queryOffset), Is.EqualTo(182));
+            reader.Seek(queryOffset, System.IO.SeekOrigin.Begin);
+            int branch = 0;
+            runner.OnCommandExecutionRequested += (_, command) =>
+            {
+                if (command is ScriptExecuteCommand call)
+                {
+                    branch = call.ScriptId;
+                    reader.Seek(0, System.IO.SeekOrigin.End);
+                    return;
+                }
+
+                variables.ExecuteInScope(runner.Variables, command, Pal3.Instance.Execute);
+            };
+            runner.Update(0f);
+            Assert.That(runner.Variables.Get(0), Is.EqualTo(expectedUses));
+            Assert.That(branch, Is.EqualTo(expectedScript));
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator StoryDefeatKeepsPreBattleChargesButCommitsWheelUses()
         {

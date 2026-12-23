@@ -104,11 +104,16 @@ namespace Pal3.Battle
                 else
                     ChangeResource(actor, cost.Resource, -amount, actor, actionId, "skill cost " + ability.Id);
             }
-            if (ability.IsMagic && actor.Initial.Side == BattleSide.Ally)
+            // Spirit capture counts at action start in its own story counter, even on a story defeat.
+            if (actor.Initial.Side != BattleSide.Ally ||
+                Definitions.Variant == "PAL3A" && ability.Id == BattlePal3ARules.SpiritCaptureSkill)
+                return;
+
+            if (ability.IsMagic || ability.SkillTypeId == 0)
             {
                 BattleSkill skill = AiSkill(actor, ability.Id);
                 int maximum = Definitions.Variant == "PAL3A" ? ushort.MaxValue : byte.MaxValue;
-                actor.RecordMagicUse(skill, maximum);
+                actor.RecordSkillUse(skill, maximum);
             }
         }
 
@@ -247,7 +252,7 @@ namespace Pal3.Battle
                 ResolveSpecialAfterTarget(source, target, run);
                 TryObtainOriginalCorpse(source, target, run);
             }
-            // All targets resolve before costs and the single proficiency use; a last lethal hit must not skip payment.
+            // All targets resolve before costs and the single skill use; a last lethal hit must not skip payment.
             if (!ability.IsItem && (!ability.IsMagic || !_bossRules.SkipsMagicCost(source.Initial.ActorId)))
                 PaySkillCost(source, ability, run.Id, lastTargetReturn);
             HandleOriginalPostMagic(source, run);

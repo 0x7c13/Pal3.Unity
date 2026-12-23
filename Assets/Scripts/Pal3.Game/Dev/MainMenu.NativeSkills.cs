@@ -403,7 +403,8 @@ namespace Pal3.Game.Dev
                 detailType.text = $"{DescribeNativeSkillCategory(info)} · {DescribeNativeTargetRange(info.TargetRangeType)}";
 
                 string nextThresholdText = FormatNativeSkillNextRank(learned.Uses, learned.Proficiency, info);
-                detailMastery.text = $"熟练等级：Lv.{learned.Proficiency}\n使用 {learned.Uses} 次 · {nextThresholdText}";
+                string usage = ShowNativeSkillUses(learned.Id) ? $"使用 {learned.Uses} 次 · " : string.Empty;
+                detailMastery.text = $"熟练等级：Lv.{learned.Proficiency}\n{usage}{nextThresholdText}";
                 detailCost.text = $"消耗：气 {info.SpConsumeValue}  神 {info.MpConsumeValue}";
 
                 SplitNativeSkillDescription(info, out string longDescription, out string shortEffect);
@@ -556,7 +557,10 @@ namespace Pal3.Game.Dev
                         lvTxt.fontSizeMin = 10.5f;
                         lvTxt.fontSizeMax = 12f;
                         lvTxt.raycastTarget = false;
+                    }
 
+                    if (!columns.TwoColumn && ShowNativeSkillUses(entry.Id))
+                    {
                         TextMeshProUGUI usesTxt = view.Text("Uses", $"{entry.Uses}次",
                             new Rect(columns.UsesX, 0f, columns.UsesWidth, rowHeight), 12, NativeMutedInk, row.transform);
                         usesTxt.alignment = TextAlignmentOptions.Center;
@@ -921,6 +925,16 @@ namespace Pal3.Game.Dev
             }
 
             return info.SpecialConsumeType == 10 ? "耗钱" : "无消耗";
+        }
+
+        private static bool ShowNativeSkillUses(int id)
+        {
+#if PAL3
+            return true;
+#elif PAL3A
+            // The ending checks a separate hidden counter, not the technique slot.
+            return id != global::Pal3.Battle.BattlePal3ARules.SpiritCaptureSkill;
+#endif
         }
 
         private static string FormatNativeSkillNextRank(int uses, int proficiency, SkillInfo info)

@@ -256,6 +256,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.ActionEnded && entry.Source == "A"), Is.True);
             Assert.That(Actor(session, "A").Position, Is.EqualTo(Actor(session, "A").Home));
             Assert.That(Actor(session, "A").Sp, Is.EqualTo(remainingSp));
+            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(1));
         }
 
 #if PAL3A

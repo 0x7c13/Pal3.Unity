@@ -618,6 +618,7 @@ namespace Pal3.BattleEditor.Tests
             var ability = new BattleAbilityDefinition(new BattleAbilityData
             {
                 Id = 4102,
+                SkillTypeId = 0,
                 Range = BattleTargetRange.OpponentAll,
                 Costs = new[] { new BattleCost(1, BattleValueMode.Absolute, 4) }
             });
@@ -633,7 +634,10 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Completed), session.Result?.Reason);
             Assert.That(session.Result.Rewards.Single().ExperienceGained, Is.EqualTo(100), "Capture gives shared EXP only.");
             Assert.That(session.Result.Pal3A.SpiritWheel.Charges, Is.EqualTo(new[] { 1, 2, 0, 0, 1 }));
-            Assert.That(session.Result.Actors.Single(actor => actor.Id == "A").Sp, Is.EqualTo(96));
+            Assert.That(session.Result.Pal3A.SpiritWheelUseCount, Is.EqualTo(1));
+            var caster = session.Result.Actors.Single(actor => actor.Id == "A");
+            Assert.That(caster.Sp, Is.EqualTo(96));
+            Assert.That(caster.Skills.Single().Uses, Is.Zero, "Spirit capture has its own story counter.");
         }
 
         [Test]
@@ -646,6 +650,7 @@ namespace Pal3.BattleEditor.Tests
             enemy.GetType().GetField("Gauge").SetValue(enemy, 0);
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 4102)), Is.True);
             session.Step();
+            Assert.That(session.Pal3AState.SpiritWheelUseCount, Is.EqualTo(1));
             int before = session.Actors.Single(actor => actor.Id == "E").Gauge;
             session.Step();
             Assert.That(session.Actors.Single(actor => actor.Id == "E").Gauge, Is.EqualTo(before));

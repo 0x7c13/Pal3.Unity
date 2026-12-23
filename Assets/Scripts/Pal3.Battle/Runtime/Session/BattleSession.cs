@@ -106,7 +106,7 @@ namespace Pal3.Battle
                 return _statusSnapshots = Array.AsReadOnly(statuses);
             }
 
-            public void RecordMagicUse(BattleSkill skill, int maximum)
+            public void RecordSkillUse(BattleSkill skill, int maximum)
             {
                 int uses = Math.Min(maximum, skill.Uses + 1);
                 if (skill.Uses == uses)
