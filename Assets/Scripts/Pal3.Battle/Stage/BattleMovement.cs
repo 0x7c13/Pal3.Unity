@@ -316,7 +316,12 @@ namespace Pal3.Battle
         {
             Integrate();
             BattleMovementPoint remaining = Difference(Plan.To, Position);
-            if (Plan.Kind != BattleMovementKind.EnemyFlee && Length(remaining) < (Plan.Kind == BattleMovementKind.FastRun ? 4f : 2f) || PassedTarget(remaining))
+            // The native heading test cannot distinguish straight up from straight down.
+            // A return step can cross home without ever landing inside the arrival radius.
+            bool reached = Plan.Kind != BattleMovementKind.EnemyFlee &&
+                (Length(remaining) < (Plan.Kind == BattleMovementKind.FastRun ? 4f : 2f) ||
+                 remaining.X * _velocity.X + remaining.Y * _velocity.Y + remaining.Z * _velocity.Z <= 0f);
+            if (reached || PassedTarget(remaining))
             {
                 Position = Plan.To;
                 Finished = true;

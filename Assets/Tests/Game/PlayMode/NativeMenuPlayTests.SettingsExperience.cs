@@ -719,6 +719,7 @@ namespace Pal3.Game.Tests
 
         private sealed class DialogueFocusProbe : MonoBehaviour
         {
+            [NonSerialized]
             public DialogueManager Dialogue;
             public int Frames;
             public int MissingSpeakerFrames;

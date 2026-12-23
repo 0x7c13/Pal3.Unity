@@ -274,6 +274,34 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void VerticalRunStopsOnTheStepThatCrossesHome(
+            [Values("PAL3", "PAL3A")] string variant,
+            [Values(BattleMovementKind.Run, BattleMovementKind.FastRun, BattleMovementKind.NpcFly)] BattleMovementKind kind,
+            [Values(-1, 1)] int direction)
+        {
+            // Each stride crosses home on step five without landing inside the arrival radius.
+            // The 34.5-unit drop is the original steal repro.
+            (float height, float remaining) = kind switch
+            {
+                BattleMovementKind.Run => (34.5f, 4.1f),
+                BattleMovementKind.FastRun => (43.2f, 4.8f),
+                BattleMovementKind.NpcFly => (51.3f, 5.7f),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind))
+            };
+            var home = new BattleMovementPoint(12f, 0f, -7f);
+            var start = new BattleMovementPoint(home.X, direction * height, home.Z);
+            var movement = new BattleMovement(variant, new BattleMovementPlan(kind, start, home));
+
+            for (int step = 0; step < 4; step++)
+                movement.Step();
+            Assert.That(movement.Finished, Is.False);
+            Assert.That(movement.Position.Y, Is.EqualTo(direction * remaining).Within(0.001f));
+            movement.Step();
+            Assert.That(movement.Finished, Is.True);
+            Assert.That(movement.Position, Is.EqualTo(home));
+        }
+
+        [Test]
         public void SnapshotDoesNotExposeTheWriter()
         {
             var plan = new BattleMovementPlan(BattleMovementKind.Run, new BattleMovementPoint(0f, 0f, 0f),
