@@ -8,12 +8,14 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Linq;
+    using Actor.Controllers;
     using BattleEditor;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
     using Engine.Services;
     using GameSystems.Battle;
+    using GameSystems.Dialogue;
     using NUnit.Framework;
     using Settings;
     using State;
@@ -642,6 +644,255 @@ namespace Pal3.Game.Tests
                 menu.HideMenu();
             }
         }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DepthOfFieldFollowsTheCastWithoutMovingTheScriptedCameraPivot()
+        {
+            yield return BootAndEnter();
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var camera = UnityEngine.Camera.main;
+            var entity = Get<Scene.SceneManager>().GetCurrentScene().GetActorGameEntity(0);
+            var player = entity.Transform;
+            var pose = entity.GetComponent<ActorActionController>();
+            var states = Get<GameStateManager>();
+            var previous = player.Position;
+            float nearClip = camera.nearClipPlane;
+            states.TryGoToState(GameState.Cutscene);
+            try
+            {
+                // PAL3 M10/1004 frames the party at about 30 units, with the orbit pivot at 69.2.
+                manager.Execute(new CameraFollowPlayerCommand(0));
+                manager.Execute(new CameraSetTransformCommand(-3.3f, -19.12f, 1384f, -653.81f, 453.25f, -223.2f));
+                Vector3 pivot = camera.transform.position + camera.transform.forward * 69.2f;
+                float FocusDepth() => camera.WorldToViewportPoint(manager.GetDepthOfFieldFocus().Value).z;
+
+                void Place(float x, float depth)
+                {
+                    player.Position += camera.ViewportToWorldPoint(new Vector3(x, .55f, depth)) - pose.GetRendererBounds().center;
+                }
+
+                Place(.52f, 29.28f);
+                Assert.That(FocusDepth(), Is.EqualTo(29.28f).Within(.01f));
+                Place(.95f, 30f);
+                Assert.That(FocusDepth(), Is.EqualTo(30f).Within(.01f), "an edge subject must stay in focus");
+                Place(1.1f, 30f);
+                Assert.That(Vector3.Distance(manager.GetDepthOfFieldFocus().Value, pivot), Is.LessThan(.01f));
+                Place(.5f, -10f);
+                Assert.That(FocusDepth(), Is.EqualTo(69.2f).Within(.01f));
+                // In a downward shot the head can cross behind the lens while
+                // the body is in front of the near plane but below the image.
+                camera.nearClipPlane = .05f;
+                player.Position += camera.ViewportToWorldPoint(new Vector3(.5f, -60f, .1f)) - pose.GetRendererBounds().center;
+                Bounds cropped = pose.GetRendererBounds();
+                Assert.That(camera.WorldToViewportPoint(cropped.center + Vector3.up * cropped.extents.y).z, Is.Negative);
+                Assert.That(FocusDepth(), Is.EqualTo(69.2f).Within(.01f));
+
+                camera.nearClipPlane = 2f;
+                player.Position += camera.ViewportToWorldPoint(new Vector3(.5f, -.15f, 2.2f)) - pose.GetRendererBounds().center;
+                Assert.That(FocusDepth(), Is.EqualTo(2.2f).Within(.01f), "upper body intersects the visible frustum");
+                player.Position += camera.ViewportToWorldPoint(new Vector3(.99f, -.5f, 2.2f)) - pose.GetRendererBounds().center;
+                Assert.That(FocusDepth(), Is.EqualTo(69.2f).Within(.01f), "upper-body center line misses the lower right corner");
+                camera.nearClipPlane = nearClip;
+                Place(.5f, 18f);
+                Assert.That(FocusDepth(), Is.EqualTo(18f).Within(.01f));
+                manager.Execute(new CameraFollowPlayerCommand(1));
+                Vector3 start = camera.transform.position;
+#if PAL3
+                manager.Execute(new CameraPushCommand(1284f, 1f, 0));
+#elif PAL3A
+                manager.Execute(new CameraPushCommand(1284f, 1f, 0, 0));
+#endif
+                yield return Wait(() => Vector3.Distance(start, camera.transform.position) > 1f, "scripted push advances");
+                Assert.That(FocusDepth(), Is.EqualTo(camera.WorldToViewportPoint(pose.GetRendererBounds().center).z).Within(.01f));
+                Assert.That(Vector3.Distance((Vector3)Field(manager, "_lastLookAtPoint"), pivot), Is.LessThan(.01f));
+                manager.Execute(new CameraFocusOnPositionCommand(0, 0, 0));
+                Assert.That(manager.GetDepthOfFieldFocus(), Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                camera.nearClipPlane = nearClip;
+                player.Position = previous;
+                manager.Execute(new CameraSetDefaultTransformCommand(0));
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        private sealed class DialogueFocusProbe : MonoBehaviour
+        {
+            public DialogueManager Dialogue;
+            public int Frames;
+            public int MissingSpeakerFrames;
+
+            private void LateUpdate()
+            {
+                Frames++;
+                if (Dialogue.FocusSpeakerId != 0)
+                    MissingSpeakerFrames++;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DepthOfFieldPrefersTheSpeakingActorOverACloserSilentNpc()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadMazeWithoutCombatNpcs("m10", "5");
+            const int npc = 13;
+#elif PAL3A
+            var scene = LoadMazeWithoutCombatNpcs("m04", "1");
+            const int npc = 46;
+#endif
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var camera = UnityEngine.Camera.main;
+            var dialogue = Get<DialogueManager>();
+            try
+            {
+                Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                manager.Execute(new CameraFollowPlayerCommand(0));
+                Pal3.Instance.Execute(new ActorActivateCommand(npc, 1));
+                var actor = scene.GetActorGameEntity(npc);
+                var player = scene.GetActorGameEntity(0);
+                var near = actor.GetComponent<ActorActionController>();
+                var far = player.GetComponent<ActorActionController>();
+                actor.Transform.Position += camera.ViewportToWorldPoint(new Vector3(.45f, .55f, 15f)) - near.GetRendererBounds().center;
+                player.Transform.Position += camera.ViewportToWorldPoint(new Vector3(.78f, .55f, 34f)) - far.GetRendererBounds().center;
+
+                Vector3 Focus() => manager.GetDepthOfFieldFocus(dialogue.FocusSpeakerId).Value;
+
+                Assert.That(Focus(), Is.EqualTo(near.GetRendererBounds().center));
+                Pal3.Instance.Execute(new DialogueRenderActorAvatarCommand(0, "101A", 1));
+                Pal3.Instance.Execute(new DialogueRenderTextCommand("远景对白"));
+                yield return Wait(() => NpcPointerDialogueVisible("远景"), "speaker enters dialogue");
+                Assert.That(dialogue.FocusSpeakerId, Is.EqualTo(0));
+                Assert.That(Focus(), Is.EqualTo(far.GetRendererBounds().center));
+
+                // Batch mode has no Game view. Observe after the dialogue coroutines
+                // and before the next script update can start another line.
+                var probe = camera.gameObject.AddComponent<DialogueFocusProbe>();
+                probe.Dialogue = dialogue;
+                Pal3.Instance.Execute(new DialogueRenderActorAvatarCommand(0, "101A", 1));
+                Pal3.Instance.Execute(new DialogueRenderTextCommand("接着说"));
+                try
+                {
+                    yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Space);
+                    yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Space);
+                    yield return Wait(() => NpcPointerDialogueVisible("接着说"), "same speaker continues");
+                    Assert.That(probe.Frames, Is.Positive);
+                    Assert.That(probe.MissingSpeakerFrames, Is.Zero, "focus dropped between two lines from the same speaker");
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(probe);
+                }
+
+                player.Transform.Position += camera.ViewportToWorldPoint(new Vector3(.925f, .55f, 34f)) - far.GetRendererBounds().center;
+                Assert.That(Focus(), Is.EqualTo(far.GetRendererBounds().center), "edge speaker stays sharp beside a nearer NPC");
+                Pal3.Instance.Execute(new DialogueRenderActorAvatarCommand(npc, "217C", 0));
+                Assert.That(Focus(), Is.EqualTo(far.GetRendererBounds().center), "pending portrait cannot take focus");
+                Pal3.Instance.Execute(new ActorActivateCommand(0, 0));
+                Assert.That(Focus(), Is.EqualTo(near.GetRendererBounds().center), "hidden speaker leaves the NPC in focus");
+                Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+                manager.Execute(new CameraFollowPlayerCommand(1));
+                manager.Execute(new CameraFocusOnActorCommand(npc));
+                Assert.That(Focus(), Is.EqualTo(near.GetRendererBounds().center), "explicit actor lock takes precedence");
+                manager.Execute(new CameraFollowPlayerCommand(0));
+                Assert.That(Focus(), Is.EqualTo(far.GetRendererBounds().center), "detached camera can follow the speaker again");
+                manager.Execute(new CameraFocusOnPositionCommand(0, 0, 0));
+                Assert.That(Focus(), Is.EqualTo(Vector3.zero));
+                yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Space);
+                yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Space);
+                yield return Wait(() => dialogue.FocusSpeakerId == null, "completed dialogue releases speaker focus");
+
+                manager.Execute(new CameraSetDefaultTransformCommand(0));
+                manager.LateUpdate(1f / 60f);
+                actor.Transform.Position += camera.ViewportToWorldPoint(new Vector3(.5f, .5f, 10f)) - near.GetRendererBounds().center;
+                Assert.That(Focus(), Is.EqualTo(player.Transform.Position + Vector3.up * .9f), "a passerby cannot steal follow");
+                Assert.That(manager.GetDepthOfFieldFocus(npc), Is.EqualTo(near.GetRendererBounds().center));
+            }
+            finally
+            {
+                dialogue.Execute(new ResetGameStateCommand());
+                manager.ReturnToPlayer();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DepthOfFieldTracksTheMovingBoatCenterUntilTheScriptChangesTarget()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            // Tang Fortress departure and Zhenjiang arrival.
+            CheckBoatFocus("q05", "q05", new SceneMoveObjectCommand(60, -2000, 0, 0, 20f));
+            CheckBoatFocus("q03", "q03", new SceneMoveObjectCommand(59, 500, 0, -500, 8f));
+#elif PAL3A
+            // Both directions of the Yuzhou ferry.
+            CheckBoatFocus("q09", "b", new SceneMoveObjectCommand(37, -520, 0, -257, 5f));
+            CheckBoatFocus("q09", "x", new SceneMoveObjectCommand(13, 680, 0, -7, 5f));
+#endif
+        }
+
+        private static void CheckBoatFocus(string city, string room, SceneMoveObjectCommand movement)
+        {
+            var scene = SceneStorageLoad(city, room);
+            int id = movement.ObjectId;
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            try
+            {
+                Get<GameStateManager>().TryGoToState(GameState.Cutscene);
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                var boat = scene.GetSceneObject(id);
+                manager.Execute(new CameraFollowPlayerCommand(1));
+                manager.Execute(new CameraFocusOnSceneObjectCommand(id));
+
+                Vector3 CheckCenter()
+                {
+                    manager.LateUpdate(1f / 60f);
+                    Vector3 center = boat.GetRendererBounds().center;
+                    Assert.That(Vector3.Distance(center, boat.GetGameEntity().Transform.Position), Is.GreaterThan(.01f));
+                    Assert.That(manager.GetDepthOfFieldFocus(0), Is.EqualTo(center));
+                    return center;
+                }
+
+                Vector3 start = CheckCenter();
+                Pal3.Instance.Execute(movement);
+                scene.TickScriptObjectMovements(movement.Duration * .5f);
+                Vector3 middle = CheckCenter();
+                Assert.That(Vector3.Distance(start, middle), Is.GreaterThan(1f));
+                scene.TickScriptObjectMovements(movement.Duration * .5f);
+                Assert.That(Vector3.Distance(middle, CheckCenter()), Is.GreaterThan(1f));
+                manager.Execute(new CameraFocusOnPositionCommand(0, 0, 0));
+                Assert.That(manager.GetDepthOfFieldFocus(0), Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                manager.ReturnToPlayer();
+                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+            }
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator DepthOfFieldKeepsTheDisplayedPanPointDuringShake()
+        {
+            yield return BootAndEnter();
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            try
+            {
+                Vector3 destination = manager.GetDepthOfFieldFocus().Value + UnityEngine.Camera.main.transform.forward * 20f;
+                manager.BindNativeThreePhasePoint(destination);
+                manager.LateUpdate(1f / 60f);
+                Vector3 displayed = manager.GetDepthOfFieldFocus().Value;
+                Assert.That(Vector3.Distance(displayed, destination), Is.GreaterThan(1f));
+                manager.Execute(new CameraShakeEffectCommand(.5f, 1f));
+                Assert.That(manager.GetDepthOfFieldFocus(), Is.EqualTo(displayed));
+            }
+            finally
+            {
+                manager.ReturnToPlayer();
+            }
+        }
+#endif
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator DepthOfFieldTracksTheWorldCameraAndSkipsMenus()

@@ -715,7 +715,8 @@ namespace Pal3.Game
             if (_gameSettings.DepthOfField == DepthOfFieldQuality.Off || !_gameSettings.DepthOfFieldAvailable ||
                 _gameStateManager.GetCurrentState() is not (GameState.Gameplay or GameState.Cutscene or GameState.Debug) ||
                 _sceneManager.IsOverworldSuspendedForBattle || _sceneManager.GetCurrentScene() == null ||
-                _mainMenu?.IsInInitView == true || IsMiniGameActive() || _cameraManager?.DepthOfFieldFocus is not { } focus)
+                _mainMenu?.IsInInitView == true || IsMiniGameActive() ||
+                _cameraManager?.GetDepthOfFieldFocus(_dialogueManager?.FocusSpeakerId) is not { } focus)
                 return default;
 
             return (_gameSettings.DepthOfField, focus);

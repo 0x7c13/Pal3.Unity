@@ -218,13 +218,14 @@ namespace Pal3.Game.Rendering.Renderer
 
         public Bounds GetRendererBounds()
         {
-            StaticMeshRenderer[] renderers = GameEntity.GetComponentsInChildren<StaticMeshRenderer>();
-            if (renderers.Length == 0)
+            using var lease = UnityEngine.Pool.ListPool<StaticMeshRenderer>.Get(out var renderers);
+            GetComponentsInChildren(false, renderers);
+            if (renderers.Count == 0)
             {
                 return new Bounds(Transform.Position, Vector3.one);
             }
             Bounds bounds = renderers[0].GetRendererBounds();
-            for (int i = 1; i < renderers.Length; i++)
+            for (int i = 1; i < renderers.Count; i++)
             {
                 bounds.Encapsulate(renderers[i].GetRendererBounds());
             }

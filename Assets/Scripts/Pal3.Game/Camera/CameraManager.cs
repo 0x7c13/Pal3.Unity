@@ -10,6 +10,8 @@ namespace Pal3.Game.Camera
     using System.Collections.Generic;
     using System.Linq;
     using System.Threading;
+    using Actor;
+    using Actor.Controllers;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -27,6 +29,7 @@ namespace Pal3.Game.Camera
     using Engine.Utilities;
     using GamePlay;
     using Input;
+    using Rendering.Renderer;
     using Scene;
     using Script;
     using Script.Waiter;
@@ -995,25 +998,135 @@ namespace Pal3.Game.Camera
 #endif
         }
 
-        internal Vector3? DepthOfFieldFocus
+        internal Vector3? GetDepthOfFieldFocus(int? speakerId = null)
         {
-            get
-            {
-                if (_manualViewDepth != 0)
-                    return null;
+            if (_manualViewDepth != 0)
+                return null;
 
-                // A pan advances toward its destination over many frames. Keep the
-                // focal plane with the visible scene until the camera arrives.
-                if (_mechanismFocus != null)
-                    return _actualLookAtPoint;
-                if (IsNativeSpringActive && _cameraFollowPlayer && _cameraAnimationsInProgress == 0)
-                    return _actualLookAtPoint;
-                // Ordinary follow tracks the player's feet.
-                return _cameraFollowPlayer && !_fixedLookAtPoint.HasValue && _lookAtGameEntity.IsNullOrDisposed()
-                    ? _lastLookAtPoint + Vector3.up * .9f
-                    : _lastLookAtPoint;
+            // Shake offsets the displayed view without replacing its tracking target.
+            bool following = _cameraFollowPlayer && (_cameraAnimationsInProgress == 0 || _cameraPositionBeforeShake.HasValue);
+            if (_mechanismFocus != null || (IsNativeSpringActive && following))
+                return _actualLookAtPoint;
+
+            // Disabling follow retains the binding for later, but a detached
+            // camera can now frame a different subject.
+            if (_cameraFollowPlayer && !_lookAtGameEntity.IsNullOrDisposed())
+            {
+                Vector3 center = GetLockedModelCenter(_lookAtGameEntity);
+                if (following)
+                    return center;
+
+                // A scripted rotation suspends tracking without clearing the
+                // binding. Keep push/orbit focus only while the target is in view.
+                Vector3 view = _camera.WorldToViewportPoint(center);
+                if (view.z > _camera.nearClipPlane && view.z < _camera.farClipPlane && FrameMargin(view) > 0f)
+                    return center;
             }
+            if (_fixedLookAtPoint is { } point && (following || _lastLookAtPoint == point))
+                return _lastLookAtPoint;
+
+            // A script can move or orbit the camera without first disabling follow.
+            Vector3 fallback = following ? _lastLookAtPoint + Vector3.up * .9f : _lastLookAtPoint;
+            if (following && _gameStateManager.GetCurrentState() != GameState.Cutscene)
+                return fallback;
+
+            return GetCutsceneFocus(speakerId, following, fallback);
         }
+
+        private static Vector3 GetLockedModelCenter(IGameEntity entity)
+        {
+            // The camera tracks the script origin. The model can be offset from it
+            // and animated nodes can move even when the origin stays still.
+            if (entity.GetComponent<CvdModelRenderer>() is { } cvd)
+                return cvd.GetRendererBounds().center;
+            if (entity.GetComponent<PolyModelRenderer>() is { } poly)
+                return poly.GetRendererBounds().center;
+            if (entity.GetComponent<ActorActionController>() is { isActiveAndEnabled: true, HasVisiblePose: true } actor)
+                return actor.GetRendererBounds().center;
+            return entity.Transform.Position;
+        }
+
+        private Vector3 GetCutsceneFocus(int? speakerId, bool following, Vector3 fallback)
+        {
+            // Script distance is an orbit pivot, not necessarily the subject's depth.
+            // Keep that pivot intact for later commands and only adjust the lens.
+            var scene = _sceneManager.GetCurrentScene();
+            if (scene == null)
+                return fallback;
+
+            if (speakerId.HasValue && GetFramedActor(scene, scene.GetActor(speakerId.Value)) is { } speaker)
+                return speaker.Center;
+
+            // Climbing and ordinary interactions can enter Cutscene without
+            // directing the camera away from the leader.
+            if (following && GetFramedActor(scene, scene.GetActor(_playerActorManager.GetPlayerActorId())).HasValue)
+                return fallback;
+
+            // Use framing to rank candidates only. Blending an edge subject with
+            // the orbit pivot can leave the focal plane in empty space.
+            Vector3 subject = fallback;
+            float bestScore = 0f;
+            foreach (var (id, actor) in scene.GetAllActors())
+            {
+                if (id == speakerId || actor.Info.Type == ActorType.CombatNpc)
+                    continue;
+
+                if (GetFramedActor(scene, actor) is { } candidate && candidate.Score > bestScore)
+                {
+                    subject = candidate.Center;
+                    bestScore = candidate.Score;
+                }
+            }
+
+            return subject;
+        }
+
+        private (Vector3 Center, float Score)? GetFramedActor(GameScene scene, GameActor actor)
+        {
+            if (actor is not { IsActive: true })
+                return default;
+
+            var entity = scene.GetActorGameEntity(actor.Id);
+            if (entity.IsNullOrDisposed() ||
+                entity.GetComponent<ActorActionController>() is not { isActiveAndEnabled: true, HasVisiblePose: true } action)
+                return default;
+
+            Bounds bounds = action.GetRendererBounds();
+            Vector3 view = _camera.WorldToViewportPoint(bounds.center);
+            if (view.z <= _camera.nearClipPlane || view.z >= _camera.farClipPlane || bounds.size.y <= 0f)
+                return default;
+
+            float margin = FrameMargin(view);
+            if (view.y < .5f)
+            {
+                // Clip the upper body before projection. The middle can remain
+                // visible even when the head passes behind the near plane.
+                Vector3 top = bounds.center + Vector3.up * bounds.extents.y;
+                Vector3 head = _camera.WorldToViewportPoint(top);
+                float depth = Mathf.Clamp(head.z, _camera.nearClipPlane, _camera.farClipPlane);
+                if (depth != head.z)
+                {
+                    float t = (depth - view.z) / (head.z - view.z);
+                    head = _camera.WorldToViewportPoint(Vector3.Lerp(bounds.center, top, t));
+                }
+
+                // Along a projected segment the nearest viewport edge changes
+                // at the diagonals. Sample those crossings and both endpoints.
+                float first = Mathf.InverseLerp(view.x - view.y, head.x - head.y, 0f);
+                float second = Mathf.InverseLerp(view.x + view.y, head.x + head.y, 1f);
+                margin = Mathf.Max(margin, FrameMargin(head));
+                margin = Mathf.Max(margin, FrameMargin(Vector2.Lerp(view, head, first)));
+                margin = Mathf.Max(margin, FrameMargin(Vector2.Lerp(view, head, second)));
+            }
+            if (margin <= 0f)
+                return default;
+
+            float coverage = Mathf.SmoothStep(0f, 1f, margin / .15f);
+            return (bounds.center, coverage * margin * bounds.size.y / view.z);
+        }
+
+        private static float FrameMargin(Vector2 point) =>
+            .5f - Mathf.Max(Mathf.Abs(point.x - .5f), Mathf.Abs(point.y - .5f));
 
         internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
 
