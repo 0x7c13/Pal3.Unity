@@ -164,11 +164,12 @@ namespace Pal3.Game.Dev
         internal sealed class NativeCatalogueViewModel
         {
             internal int SelectedRaceIndex;
+            internal int PageDirection;
             internal int SelectedEntryIndex;
             internal int[] RaceCounts;
             internal IReadOnlyList<NativeCatalogueEntry> Entries;
             internal Action<int> SelectRace;
-            internal Action<int> SelectEntry;
+            internal Action<int> TurnPage;
             internal Action Back;
         }
 
@@ -198,7 +199,7 @@ namespace Pal3.Game.Dev
             NativeComplete(preferred);
         }
 
-        private float _craftListScrollY;
+        private (float Y, bool WasVisible)? _craftListScroll;
 
         internal void NativeRenderCraftingView(NativeCraftingViewModel model)
         {
@@ -283,6 +284,10 @@ namespace Pal3.Game.Dev
             Color bottomDanger = hasInfoArt ? NativeInkDanger : new Color(1f, 0.56f, 0.48f);
 
             ScrollRect listScroll = null;
+            Button listPreferred = null;
+            bool SelectedRecipeVisible() => listPreferred != null &&
+                NativeMenuView.IsPartiallyVisibleInScroll(listScroll, (RectTransform)listPreferred.transform);
+
             Button actionPreferred = null;
             if (selected != null)
             {
@@ -385,14 +390,14 @@ namespace Pal3.Game.Dev
 #if PAL3A
                 void ConfirmCraft(Action commit)
                 {
-                    float scrollY = listScroll.content.anchoredPosition.y;
+                    var position = (listScroll.content.anchoredPosition.y, SelectedRecipeVisible());
                     bool finished = false;
                     void Finish(Action action)
                     {
                         if (finished)
                             return;
                         finished = true;
-                        _craftListScrollY = scrollY;
+                        _craftListScroll = position;
                         action();
                     }
 
@@ -421,7 +426,7 @@ namespace Pal3.Game.Dev
 #if PAL3
                         () =>
                         {
-                            _craftListScrollY = listScroll.content.anchoredPosition.y;
+                            _craftListScroll = (listScroll.content.anchoredPosition.y, SelectedRecipeVisible());
                             selected.Craft();
                         },
 #elif PAL3A
@@ -486,8 +491,9 @@ namespace Pal3.Game.Dev
             listScrollRect.height = Mathf.Floor(listScrollRect.height / rowStep) * rowStep;
             float contentH = Mathf.Max(listScrollRect.height, model.Entries.Count * rowStep);
             listScroll = _nativeView.Scroll("Craft list", listScrollRect, contentH);
-            listScroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(_craftListScrollY, 0f, contentH - listScrollRect.height));
-            _craftListScrollY = 0f;
+            var resume = _craftListScroll;
+            _craftListScroll = null;
+            listScroll.content.anchoredPosition = new Vector2(0, Mathf.Clamp(resume?.Y ?? 0f, 0f, contentH - listScrollRect.height));
             float rowWidth = listScroll.content.sizeDelta.x - 2f;
 #if PAL3
             float statusDivider = rowWidth * 277.5f / 332f;
@@ -513,7 +519,6 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Recipe col status", "状态", new Rect(listScrollRect.x + statusX, headerY, statusWidth, 24), 15, NativeInk)
                 .alignment = TextAlignmentOptions.Midline;
 
-            Button listPreferred = null;
             for (int i = 0; i < model.Entries.Count; i++)
             {
                 int idx = i;
@@ -531,7 +536,7 @@ namespace Pal3.Game.Dev
 #endif
                 Button btn = NativeButton(name, row, NativeClick(() =>
                 {
-                    _craftListScrollY = listScroll.content.anchoredPosition.y;
+                    _craftListScroll = (listScroll.content.anchoredPosition.y, true);
                     model.SelectEntry(idx);
                 }, NativeSfxSelect), rowArt, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
@@ -606,7 +611,10 @@ namespace Pal3.Game.Dev
                 }
             }
 
-            NativeComplete(listPreferred ?? actionPreferred ?? activeFilterBtn);
+            // Follow a visible recipe if the dialogue shrinks the list, but respect scrolling away.
+            bool keepPosition = resume.HasValue &&
+                (!resume.Value.WasVisible || SelectedRecipeVisible());
+            NativeComplete(listPreferred ?? actionPreferred ?? activeFilterBtn, revealInitial: !keepPosition);
         }
 
         internal void NativeRenderLearnCompose(int productId, string productName,
@@ -1221,13 +1229,13 @@ namespace Pal3.Game.Dev
             }
 
             // Original left / right page turn arrows.
-            bool canPrev = currentIdx > 0;
-            bool canNext = currentIdx >= 0 && currentIdx + 1 < total;
+            bool canPrev = model.TurnPage != null && (currentIdx > 0 || activeRace > 0);
+            bool canNext = model.TurnPage != null && (currentIdx + 1 < total || activeRace + 1 < races.Length);
             Button previousPage = NativeButton("上一页", new Rect(64, 372, 22, 38),
-                NativeClick(() => model.SelectEntry(currentIdx - 1), NativeSfxPage),
+                NativeClick(() => model.TurnPage(-1), NativeSfxPage),
                 canPrev ? jbFolder + "Pgup" : jbFolder + "UnUp.tga", enabled: canPrev);
             Button nextPage = NativeButton("下一页", new Rect(694, 372, 22, 38),
-                NativeClick(() => model.SelectEntry(currentIdx + 1), NativeSfxPage),
+                NativeClick(() => model.TurnPage(1), NativeSfxPage),
                 canNext ? jbFolder + "Pgdw" : jbFolder + "UnDw.tga", enabled: canNext);
             if (!canPrev)
             {
@@ -1237,6 +1245,11 @@ namespace Pal3.Game.Dev
             {
                 BindNativeDisabledSound(nextPage);
             }
+
+            if (model.PageDirection > 0)
+                preferred = canNext ? nextPage : previousPage;
+            else if (model.PageDirection < 0)
+                preferred = canPrev ? previousPage : nextPage;
 
             if (!showToolbar && model.Back != null)
                 NativeServiceExitButton(model.Back);
@@ -1251,6 +1264,7 @@ namespace Pal3.Game.Dev
         {
             _nativeServicePage = NativeMenuPage.Tasks;
             bool showToolbar = ShouldShowServiceToolbar(back);
+            float? offset = NativeListOffset("Task list");
             NativeBegin(NativeMenuPage.Tasks, "当前任务", back, navigation: showToolbar);
 
             // Original PAL3A RWTS layout from UIPos.pos (skip solid-cyan placeholder rwdt.tga).
@@ -1369,7 +1383,7 @@ namespace Pal3.Game.Dev
                 NativeServiceExitButton(back);
             }
 
-            NativeComplete(preferred ?? shortcutFallback);
+            CompleteNativeList(listScroll, preferred ?? shortcutFallback, offset);
         }
 #endif
 

@@ -20,6 +20,7 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Services;
     using Input;
     using GamePlay;
+    using Script;
     using Script.Waiter;
     using State;
 
@@ -35,6 +36,7 @@ namespace Pal3.Game.Actor.Controllers
         ICommandExecutor<ActorSetNoTurnCommand>,
         #endif
         ICommandExecutor<ActorStopActionCommand>,
+        ICommandExecutor<ActorStopActionAndStandCommand>,
         ICommandExecutor<ActorSetScriptCommand>,
         ICommandExecutor<ActorSetYPositionCommand>,
         ICommandExecutor<ActorChangeScaleCommand>
@@ -103,13 +105,27 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorStopActionCommand command)
         {
-            // RoleEndAction can release a scene pose before the first activation
-            // (Q01/N07A, Yuan Jinchun). There may be no renderer yet.
             if (_actor.Id != command.ActorId)
                 return;
             _actionController.ClearPendingPose();
-            if (_currentBehaviour == ActorBehaviourType.Hold)
-                _currentBehaviour = ActorBehaviourType.None;
+            ReleaseScenePose();
+        }
+
+        public void Execute(ActorStopActionAndStandCommand command)
+        {
+            if (_actor.Id == command.ActorId)
+                ReleaseScenePose();
+        }
+
+        internal void ReleaseScenePose()
+        {
+            // RoleEndAction (Q01/N07A) and RoleStop (Q02/XN01) can both
+            // release a pose before the actor has a renderer.
+            if (_currentBehaviour != ActorBehaviourType.Hold)
+                return;
+
+            _currentBehaviour = ActorBehaviourType.None;
+            _actionController.DefaultAutoStand = true;
         }
 
         public ActorBehaviourType GetCurrentBehaviour()
@@ -136,11 +152,10 @@ namespace Pal3.Game.Actor.Controllers
             return center;
         }
 
-        public bool IsDirectlyInteractable(float distance)
-        {
-            if (distance > _actor.GetInteractionMaxDistance()) return false;
-            return _actor.GetScriptId() != ScriptConstants.InvalidScriptId;
-        }
+        internal bool HasInteractionScript => ServiceLocator.Instance.Get<ScriptManager>().HasInteractionScript(_actor.GetScriptId());
+
+        public bool IsDirectlyInteractable(float distance) =>
+            distance <= _actor.GetInteractionMaxDistance() && HasInteractionScript;
 
         public GameActor GetActor()
         {
@@ -158,9 +173,11 @@ namespace Pal3.Game.Actor.Controllers
             }
             #endif
 
+            if (!_actor.IsActive && _actionController.TryRestorePendingPose())
+                return;
+
             if (_actor.Info.Type == ActorType.MainActor)
             {
-                _actionController.RestorePendingPose();
                 if (string.IsNullOrEmpty(_actionController.GetCurrentAction()))
                 {
                     _actionController.PerformAction(_actor.GetIdleAction());
@@ -224,7 +241,8 @@ namespace Pal3.Game.Actor.Controllers
                 ServiceLocator.GetExisting<PlayerGamePlayManager>()?.ForgetFieldMonster(_actor.Id);
                 _movementController.FieldVelocity = Vector3.zero;
             }
-            _actionController.DeActivate();
+            _actionController.DeActivate(preserveScriptLoop: _actor.Info.Type == ActorType.StoryNpc &&
+                _currentBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold);
         }
 
         protected override void OnCollisionEnterGameEntity(IGameEntity otherGameEntity)

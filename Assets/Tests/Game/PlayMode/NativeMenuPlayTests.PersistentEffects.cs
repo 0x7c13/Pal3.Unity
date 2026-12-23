@@ -18,6 +18,53 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WaterMagicLeavesEmittedParticlesBehindWhenThePlayerMoves()
+        {
+            yield return BootAndEnter();
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var player = scene.GetActorGameEntity(Get<GamePlay.PlayerActorManager>().GetPlayerActorId());
+            Vector3 start = player.Transform.Position;
+            scene.SetWaterMagicActive(true);
+            try
+            {
+                var water = (Effect.Runtime.ParticleNode)Field(scene, "_waterMagic");
+                var root = (GameObject)Field(water, "Root");
+                var system = root.GetComponentInChildren<ParticleSystem>();
+                Assert.That(system.main.simulationSpace, Is.EqualTo(ParticleSystemSimulationSpace.World));
+                var particles = new ParticleSystem.Particle[system.main.maxParticles];
+                water.Step(.1f, .1f);
+                water.Render(Camera.main);
+                int count = system.GetParticles(particles);
+                Assert.That(count, Is.Positive);
+                Vector3 first = particles[0].position;
+                root.transform.position += Vector3.right * 12f;
+                water.Step(.2f, .1f);
+                water.Render(Camera.main);
+                int moved = system.GetParticles(particles);
+                Assert.That(moved, Is.GreaterThan(count));
+                Assert.That(particles[0].position.x, Is.EqualTo(first.x).Within(.01f));
+                Assert.That(particles[0].position.y - first.y, Is.InRange(0f, .01f));
+                Assert.That(particles[count].position.x, Is.EqualTo(root.transform.position.x).Within(2.5f));
+                for (int i = 1; i <= 500; i++)
+                    water.Step(.2f + i * .02f, .02f);
+                Assert.That(water.QuadCount, Is.Positive);
+
+                player.Transform.Position = start - Vector3.right * 12f;
+                yield return null;
+                yield return null;
+                Assert.That(root.transform.position.x, Is.EqualTo(start.x - 12f).Within(.01f));
+                Assert.That(root.transform.position.y, Is.EqualTo(player.Transform.Position.y + 2f).Within(.01f));
+            }
+            finally
+            {
+                scene.SetWaterMagicActive(false);
+                player.Transform.Position = start;
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator PersistentParticleResourcesSurviveDeferredSceneCacheTrim()
         {

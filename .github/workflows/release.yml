@@ -43,11 +43,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Check built-in packages before starting the build matrix
-        shell: bash
-        run: |
-          for game in PAL3 PAL3A; do
-            (cd "Mods/$game" && test -s index.json && sha256sum --check --strict SHA256SUMS)
-          done
+        run: python3 Tools/Release/package.py check-packs
       - name: Read Unity version
         id: unity-version
         run: python3 Tools/CI/cache_metrics.py context

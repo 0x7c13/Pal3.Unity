@@ -14,6 +14,10 @@ namespace Pal3.Game.Script.Patcher
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using Engine.Extensions;
+    using Engine.Services;
+    using GamePlay;
+    using Scene;
 
     public sealed class PalScriptPatcher : IPalScriptPatcher
     {
@@ -95,6 +99,45 @@ namespace Pal3.Game.Script.Patcher
                     positionInScript, codepage, command, out fixedCommand))
                 return true;
 
+            // Both M17/3 key doors stage the player on just one side, even for the
+            // locked response. Mirror only the approach and turn from the other side.
+            if (scriptType == PalScriptType.Scene && scriptId is 500 or 501 &&
+                string.Equals(scriptFile, "m17.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is ActorPathToCommand or ActorRotateFacingDirectionCommand &&
+                IsInsideTowerRoom(scriptId))
+            {
+                const int player = ActorConstants.PlayerActorVirtualID;
+                fixedCommand = (scriptId, command) switch
+                {
+                    (500, ActorPathToCommand { ActorId: player, TileXPosition: 146, TileYPosition: 159, Mode: 0 }) =>
+                        new ActorPathToCommand(player, 157, 159, 0),
+                    (500, ActorPathToCommand { ActorId: player, TileXPosition: 148, TileYPosition: 159, Mode: 0 }) =>
+                        new ActorPathToCommand(player, 155, 159, 0),
+                    (501, ActorPathToCommand { ActorId: player, TileXPosition: 27, TileYPosition: 13, Mode: 0 }) =>
+                        new ActorPathToCommand(player, 17, 13, 0),
+                    (500, ActorRotateFacingDirectionCommand { ActorId: player, Direction: 2 }) =>
+                        new ActorRotateFacingDirectionCommand(player, 6),
+                    (501, ActorRotateFacingDirectionCommand { ActorId: player, Direction: 6 }) =>
+                        new ActorRotateFacingDirectionCommand(player, 2),
+                    _ => command
+                };
+                return !ReferenceEquals(fixedCommand, command);
+            }
+
+            // Keep Tang Heng and Xuejian facing each other. Skip the player's walk and
+            // turn, resuming at the mode change before the rest of the entry script.
+            // Object 59 starts the Poison Dragon Gall scene (1302) on approach.
+            if (scriptType == PalScriptType.Scene && scriptId == 1501 && positionInScript == 1144 &&
+                string.Equals(scriptFile, "q05.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is ActorPathToCommand
+                {
+                    ActorId: ActorConstants.PlayerActorVirtualID, TileXPosition: 28, TileYPosition: 130, Mode: 0
+                })
+            {
+                fixedCommand = new ScriptRunnerGotoCommand(1176);
+                return true;
+            }
+
             // Penglai stages the boat offshore under the curtain. A long loading frame can
             // expire the 0.2 s timer before the next movement tick, so finish staging on
             // the first tick. The visible 8 s trip still starts after the original wait.
@@ -151,6 +194,23 @@ namespace Pal3.Game.Script.Patcher
             }
 
             return false;
+        }
+
+        private static bool IsInsideTowerRoom(uint scriptId)
+        {
+            var scene = ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene();
+            if (scene == null || !scene.GetSceneInfo().Is("m17", "3"))
+                return false;
+
+            var door = scene.GetSceneObject(scriptId == 500 ? 3 : 4);
+            var players = ServiceLocator.GetExisting<PlayerActorManager>();
+            if (door?.ObjectInfo.ScriptId != scriptId || players == null ||
+                scene.GetActorGameEntity(players.GetPlayerActorId()) is not { } player)
+                return false;
+
+            float x = player.Transform.Position.ToGameBoxPosition().X;
+            float doorX = door.ObjectInfo.GameBoxPosition.X;
+            return scriptId == 500 ? x > doorX : x < doorX;
         }
     }
 }

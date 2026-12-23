@@ -80,16 +80,26 @@ namespace Pal3.Game.State
         private HashSet<int> ListItemIds => _listItemIds ??= new HashSet<int>(_resources.GetGameItemInfos().Keys);
 #endif
 
-        internal Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        // TickPlayTime keeps the main-thread validation budget even while the menu is open.
+        // Cancelling a page stops only its readers, never the pending save.
+        private async Task WaitForAutoSaveAsync(CancellationToken cancellation)
         {
-            FlushAutoSave();
+            while (_autoSave != null && !cancellation.IsCancellationRequested)
+                await Awaitable.NextFrameAsync();
+
+            cancellation.ThrowIfCancellationRequested();
+        }
+
+        internal async Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        {
+            await WaitForAutoSaveAsync(cancellation);
 #if PAL3A
             var itemIds = ListItemIds;
 #elif PAL3
             HashSet<int> itemIds = null;
 #endif
             var cards = (SaveSlotCardData[])_listCards.Clone();
-            return Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation);
+            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation).ConfigureAwait(false);
         }
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
@@ -192,29 +202,26 @@ namespace Pal3.Game.State
 
         private readonly SemaphoreSlim _listReaders = new(3);
 
-        internal Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
+        internal async Task<SaveSlotStore.ListPreview> ReadListCardAsync(int slot, CancellationToken cancellation, bool inheritanceOnly)
         {
             if (SaveSlotStore.IsAutoSaveSlot(slot))
-                FlushAutoSave();
+                await WaitForAutoSaveAsync(cancellation);
             var revision = _listCards[slot].Revision;
             HashSet<int> itemIds = null;
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
                 itemIds = ListItemIds;
 #endif
-            return Task.Run(async () =>
+            await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
+            try
             {
-                await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
-                try
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    return _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly);
-                }
-                finally
-                {
-                    _listReaders.Release();
-                }
-            }, cancellation);
+                return await Task.Run(() => _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly),
+                    cancellation).ConfigureAwait(false);
+            }
+            finally
+            {
+                _listReaders.Release();
+            }
         }
 
         internal SaveSlotCardData ResolveListCard(int slot, SaveSlotStore.ListPreview preview, bool inheritanceOnly)
@@ -602,10 +609,11 @@ namespace Pal3.Game.State
 
             try
             {
-                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
+                GameSaveSnapshot snapshot = CaptureSlotState(out var publication);
+                var preview = new SaveScreenshot.AutoSavePreview(UnityEngine.Camera.main);
 
                 _autoSaveStarted = GameTimeProvider.Instance.RealTimeSinceStartup;
-                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots);
+                _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots, preview.Finish);
                 _autoPublication = publication;
                 _sceneStateManager.NativeArchiveQueries.FinishPendingSave = FlushAutoSave;
                 return true;
@@ -688,13 +696,19 @@ namespace Pal3.Game.State
 
         private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication)
         {
+            GameSaveSnapshot snapshot = CaptureSlotState(out publication);
+            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+            return snapshot;
+        }
+
+        private GameSaveSnapshot CaptureSlotState(out NativeArchiveQueryLedger.PreparedPublication publication)
+        {
             // Finish any earlier publication before sampling the current room.
             // Only copy the history that will actually be written.
             FlushAutoSave();
             GameSaveSnapshot snapshot = CaptureSnapshotCore();
             publication = _sceneManager.PrepareNativeArchiveQueryPublication();
             snapshot.NativeArchiveQueries = publication?.Capture() ?? _sceneStateManager.NativeArchiveQueries.Capture();
-            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
             return snapshot;
         }
 
@@ -1914,6 +1928,8 @@ namespace Pal3.Game.State
                 // Rebuild minimap fog only after world state, saved leader binding, and final actor positions are restored.
                 ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
                 RestorePresentation(snapshot, scene);
+                // Entry scripts run before the final progress copy and leader binding.
+                _playerProgress.PrepareFieldAttributes(snapshot.Player);
                 Pal3.Instance.Execute(new CameraFadeInCommand());
                 return true;
             }
@@ -1962,13 +1978,8 @@ namespace Pal3.Game.State
             _cameraManager.RestoreCheckpointView(scene.GetActorGameEntity(snapshot.Player).Transform.Position,
                 rotation, snapshot.Camera.TransformOption, snapshot.Camera.Distance, snapshot.Camera.FieldOfView);
 #if PAL3
-            _postProcessManager.Execute(new EffectShowSnowCommand(snapshot.SnowActive ? 1 : 0));
             _sceneManager.Execute(new EffectShowWaterMagicCommand(snapshot.WaterMagicActive ? 1 : 0));
 #elif PAL3A
-            // A native archives restore this byte after SceneLoad. Missing
-            // remake v2 metadata keeps the scene's existing fallback result.
-            if (snapshot.SnowActive is { } snowActive)
-                _postProcessManager.Execute(new EffectShowSnowCommand(snowActive ? 1 : 0));
             if (snapshot.WaterMagicActive is { } waterMagic)
                 _sceneManager.Execute(new EffectShowWaterMagicCommand(waterMagic ? 1 : 0));
             scene.RestoreFog(snapshot.Fog);

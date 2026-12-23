@@ -569,6 +569,178 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorDoorStopsRunningBeforeTheOpeningAnimation()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            yield return FieldCursorHoldStickThroughDoor("q03", "q03", 441, "n03");
+#elif PAL3A
+            yield return FieldCursorHoldStickThroughDoor("q01", "q01", 1003, "n02");
+#endif
+        }
+
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorDoorWaitsForScriptedOpeningBeforeTransfer()
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new ScriptVarSetValueCommand(32768, 120100));
+            // This door's script opens the model and waits another 0.2 seconds before loading.
+            yield return FieldCursorHoldStickThroughDoor("q09", "d", 1023, "dn01");
+        }
+#endif
+
+        private static IEnumerator FieldCursorHoldStickThroughDoor(string city, string room, int scriptId, string destination)
+        {
+            var scene = ObjectMovementLoad(city, room);
+            var door = scene.GetAllSceneObjects().Values.OfType<Scene.SceneObjects.DoorObject>()
+                .First(obj => obj.IsActivated && obj.ObjectInfo.ScriptId == scriptId);
+            var action = FieldCursorRunIntoTrigger(scene, door);
+            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(scene));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                var player = scene.GetActorGameEntity(0);
+                Vector3 threshold = player.Transform.Position;
+                float deadline = Time.realtimeSinceStartup + 15f;
+                while (ReferenceEquals(Get<SceneManager>().GetCurrentScene(), scene))
+                {
+                    Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), "door script transfers the player");
+                    Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+                    Assert.That(Vector3.Distance(player.Transform.Position, threshold), Is.LessThan(.001f));
+#if PAL3A
+                    Assert.That((bool)Call(Get<PlayerGamePlayManager>(), "CanAcceptPointerMovement"), Is.False,
+                        "A new click must not restart movement while the door script waits.");
+#endif
+                    InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = Vector2.up });
+                    yield return null;
+                }
+
+                // Removing the device may itself cancel movement and mask a running arrival.
+                var destinationScene = Get<SceneManager>().GetCurrentScene();
+                Assert.That(destinationScene.GetSceneInfo().Is(city, destination), Is.True);
+                var arrival = destinationScene.GetActorGameEntity(0).GetComponent<ActorActionController>();
+                Assert.That(arrival.IsCurrentActionIdleAction(), Is.True, arrival.GetCurrentAction());
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(pad);
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorElevatorInterruptedDuringApproachReleasesOnlyItsOwnWalk()
+        {
+            yield return BootAndEnter();
+            using var isolation = new Pal3SpecialIsolation();
+            foreach (bool scripted in new[] { false, true })
+            {
+                var scene = ObjectMovementLoad("m15", "2");
+                IsolateCameraResumeFieldSampling(scene);
+                var lift = (Scene.SceneObjects.ElevatorObject)scene.GetSceneObject(8);
+                if (!lift.IsActivated)
+                    Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 1));
+                var action = FieldCursorRunIntoTrigger(scene, lift);
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(ActorConstants.ActionToNameMap[Core.Contract.Enums.ActorActionType.Walk]));
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 0));
+                if (scripted)
+                    Pal3.Instance.Execute(new ActorPerformActionCommand(0, action.GetCurrentAction(), -1));
+
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift releases control");
+                Assert.That(action.IsCurrentActionIdleAction(), Is.EqualTo(!scripted));
+                Assert.That(action.IsPerformingScriptAction, Is.EqualTo(scripted));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorBoatPromptAtZhenjiang() =>
+            FieldCursorDeclineBoat("q03", "q03", 60, 21000, new Vector2Int(339, 200));
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorBoatPromptAtPenglai() =>
+            FieldCursorDeclineBoat("m06", "1", 11, 21500, new Vector2Int(20, 100));
+
+        private static IEnumerator FieldCursorDeclineBoat(string city, string room, int id, int story, Vector2Int shore)
+        {
+            yield return BootAndEnter();
+            Pal3.Instance.Execute(new ScriptVarSetValueCommand(32768, story));
+            var scene = ObjectMovementLoad(city, room);
+            var boat = (Scene.SceneObjects.AutoTriggerObject)scene.GetSceneObject(id);
+            Assert.That(boat.ObjectInfo.ScriptId, Is.EqualTo(1602));
+            var action = FieldCursorRunIntoTrigger(scene, boat);
+
+            // The boarding script asks first and only disables input after the answer.
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var choices = (System.Collections.Generic.List<GameObject>)Field(dialogue, "_selectionButtons");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "boarding prompt");
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+            for (int i = 0; i < 30 && choices.Count == 0; i++)
+                yield return NaturalOpeningKey(Key.Space);
+            Assert.That(choices.Count, Is.EqualTo(2));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+
+            choices[1].GetComponentInChildren<UnityEngine.UI.Button>().onClick.Invoke();
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            yield return Wait(() => movement.GetTilePosition() == shore &&
+                action.IsCurrentActionIdleAction(), "declining the boat walks the player back to shore");
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldCursorCutsceneStopsGroundTapButPreservesScriptedRun()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("q03", "q03");
+#elif PAL3A
+            var scene = ObjectMovementLoad("q01", "q01");
+#endif
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var action = player.GetComponent<ActorActionController>();
+            var states = Get<GameStateManager>();
+            var goal = player.Transform.Position + Vector3.forward;
+            Assert.That(movement.MoveToTapPoint(new System.Collections.Generic.Dictionary<int, (Vector3, bool)>
+            {
+                [0] = (goal, false),
+            }, isDoubleTap: true), Is.True);
+            Assert.That(movement.IsMovementInProgress(), Is.True);
+            string run = action.GetCurrentAction();
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            Assert.That(movement.IsMovementInProgress(), Is.False);
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+
+            Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            Pal3.Instance.Execute(new ActorPerformActionCommand(0, run, -1));
+            Assert.That(action.IsPerformingScriptAction, Is.True);
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(run));
+            Assert.That(action.IsPerformingScriptAction, Is.True);
+        }
+
+        private static ActorActionController FieldCursorRunIntoTrigger(GameScene scene, Scene.SceneObjects.SceneObject target)
+        {
+            var trigger = target.GetGameEntity().GetComponent<Scene.SceneObjects.Common.TilemapTriggerController>();
+            var rect = target.ObjectInfo.TileMapTriggerRect;
+            int layer = target.ObjectInfo.LayerIndex;
+            int x = (rect.Left + rect.Right) / 2;
+            int y = (rect.Top + rect.Bottom) / 2;
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+            var action = scene.GetActorGameEntity(0).GetComponent<ActorActionController>();
+            action.PerformAction(Core.Contract.Enums.ActorActionType.Run);
+            Assert.That(action.IsCurrentActionIdleAction(), Is.False);
+
+            // A held stick has no movement path and no release event before the interaction takes control.
+            trigger.Init(rect, layer);
+            trigger.Execute(new PlayerActorTilePositionUpdatedNotification(x, y, layer, movedByScript: false));
+            Assert.That(trigger.WasTriggered, Is.True);
+            return action;
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorDoorCanBeClickedWhileStandingOnItsTriggerAfterArrival()
         {

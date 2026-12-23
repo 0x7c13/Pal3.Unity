@@ -238,6 +238,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.SimulationTick, Is.EqualTo(combat));
             Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.Hit), Is.False);
             Assert.That(director.Started.Single().AbsoluteTime, Is.True);
+            Assert.That(director.Started.Single().Area, Is.True, "A lone enemy still receives the full-area sword effect.");
             Until(session, () => session.Events.Any(entry => entry.Kind == BattleEventKind.Hit));
             Assert.That(session.Events.Single(entry => entry.Kind == BattleEventKind.Hit).RequestedDelta, Is.EqualTo(-100));
             Until(session, () => session.SimulationTick > combat);

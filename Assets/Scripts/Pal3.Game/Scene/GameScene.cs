@@ -128,6 +128,10 @@ namespace Pal3.Game.Scene
         private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
         private SceneObject _nativeDoorControlSource;
 
+        // Input callbacks can run before the native object poll, including on the
+        // first frame after contact. Track the entry for its whole lifetime.
+        internal HashSet<DoorObject> PlayerDoorEntries { get; } = new();
+
         internal bool CanInitializeNativeObjectOwnership
         {
             get; private set;
@@ -285,11 +289,20 @@ namespace Pal3.Game.Scene
             {
                 AttachScenePacks();
                 SetupEnvironmentLighting(address);
+                _mesh.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
 
             InitActorObjects(actorTintColor, Tilemap);
+#if PAL3
+            if (ScnFile.SceneInfo.Is("m26", "1"))
+            {
+                var view = _sceneModel.GetComponent<StarForestView>() ?? _sceneModel.gameObject.AddComponent<StarForestView>();
+                view.Bind(this, _cameraEntity.GetComponent<UnityEngine.Camera>(), _sceneModel);
+            }
+#endif
+
             EngineLogger.Log($"Actors initialized in {timer.ElapsedMilliseconds} ms");
             timer.Restart();
 
@@ -322,6 +335,7 @@ namespace Pal3.Game.Scene
             BindCreatedPlatformObjects(ownership);
             ApplyNativeObjectRecords(ownership);
 #if PAL3A
+            RestoreShushanTreasurePortals();
             CaptureNativeWaterStates();
 #endif
 #if PAL3A
@@ -629,6 +643,7 @@ namespace Pal3.Game.Scene
         {
             var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
             WaterStyle = WaterSceneStyle.Resolve(address, color.ToUnityColor(), _isNight, _isIndoors);
+            _waterfallLook = WaterStyle.ForSurface(WaterMaterialStyle.DefaultPalette, 0, HasOpaqueToonWater(ScnFile.SceneInfo));
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
@@ -667,9 +682,29 @@ namespace Pal3.Game.Scene
             _nextFireUpdate = 0f;
         }
 
+        private WaterLook _waterfallLook;
+
+        private WaterLook? ActiveWaterfallLook =>
+            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true } ? _waterfallLook : null;
+
         private void OnLightingSettingsChanged(string propertyName)
         {
-            if (propertyName == nameof(GameSettings.ToonSceneDetails))
+            if (propertyName == nameof(GameSettings.ToonWaterReflection))
+            {
+                _mesh?.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
+                foreach (SceneObject item in _activatedSceneObjectAllocations)
+                {
+                    if (item.IsActivated)
+                        item.GetCvdModelRenderer()?.SetWaterfalls(ActiveWaterfallLook);
+                }
+            }
+
+            if (_snowSurface != null && _packs != null &&
+                propertyName is nameof(GameSettings.ToonSnow) or nameof(GameSettings.ToonSceneDetails))
+            {
+                RefreshDetailsForSettings();
+            }
+            else if (propertyName == nameof(GameSettings.ToonSceneDetails))
             {
                 ShowDetails(_lightingSettings.ToonSceneDetails);
             }
@@ -682,6 +717,10 @@ namespace Pal3.Game.Scene
             if (_mainLight == null || !_mainLight.enabled)
                 return;
             float now = Time.unscaledTime;
+            // A waterfall can run without any pool, when the reflection controller sleeps.
+            if (_lightingSettings.ToonWaterReflection)
+                Shader.SetGlobalFloat(WaterReflectionController.WaterTimeId, now);
+
             if (now < _nextFireUpdate)
                 return;
             _nextFireUpdate = now + 0.2f;
@@ -825,6 +864,36 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3A
+        // The original archive keeps the tree and the invisible return triggers,
+        // but not the three portal effects. Read their progress after record copy.
+        private void RestoreShushanTreasurePortals()
+        {
+            if (!ScnFile.SceneInfo.Is("q02", "ht") ||
+                GetSceneObject(29)?.ObjectInfo is not { ScriptId: 1301, Times: 0 } tree)
+                return;
+
+            // 1302 disables the tree upon transfer. 1303 disables both fallback
+            // triggers on return, after which none of the portals should reopen.
+            if (tree.InitActive != 0)
+            {
+                OpenPortal(30, 1302);
+            }
+            else if (GetSceneObject(33)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 } &&
+                GetSceneObject(34)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 })
+            {
+                OpenPortal(31, 1303);
+                OpenPortal(32, 1303);
+            }
+
+            void OpenPortal(int id, uint scriptId)
+            {
+                if (GetSceneObject(id) is AutoTriggerObject { IsActivated: false } portal &&
+                    portal.ObjectInfo.ScriptId == scriptId && portal.ObjectInfo.Times > 0 &&
+                    !NativeArchiveQueryEligibility.IsEligible(portal.ObjectInfo))
+                    Execute(new SceneActivateObjectCommand(id, 1));
+            }
+        }
+
         private bool TryGetProgressActivation(in ScnObjectInfo info, out bool active)
         {
             int id = info.Id;
@@ -1105,10 +1174,10 @@ namespace Pal3.Game.Scene
 
             if (_usesToonRendering)
             {
-                if (_lightingSettings.ToonWaterReflection &&
-                    (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null))
+                sceneObject.GetCvdModelRenderer()?.SetWaterfalls(ActiveWaterfallLook);
+                if (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null)
                 {
-                    NotifyWaterSceneGeometryChanged();
+                    NotifyWaterPropChanged(sceneObjectGameEntity, true);
                 }
                 if (sceneObject.GraphicsEffectType == GraphicsEffectType.Fire &&
                     sceneObjectGameEntity.GetComponent<FireEffect>() is { } fireEffect &&
@@ -1174,7 +1243,21 @@ namespace Pal3.Game.Scene
             Tilemap?.SetMonsterBarrier(sceneObject, false);
 #endif
             Tilemap?.SetPlayerBarrier(sceneObject, false);
+            if (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null)
+            {
+                NotifyWaterPropChanged(sceneObject.GetGameEntity(), false);
+            }
             sceneObject.Deactivate();
+        }
+
+        internal void NotifyWaterPropChanged(IGameEntity entity, bool active)
+        {
+            if (_usesToonRendering && _lightingSettings.ToonWaterReflection &&
+                !entity.IsNullOrDisposed() && _lightingCamera != null &&
+                _lightingCamera.TryGetComponent(out WaterReflectionController water))
+            {
+                water.Renderer.UpdateProp(transform, (Transform)entity.Transform.NativeObject, active);
+            }
         }
 
         private void CreateActorObject(GameActor actor, Color tintColor, Tilemap tileMap)
@@ -1540,7 +1623,7 @@ namespace Pal3.Game.Scene
                     InitColor = uint.MaxValue,
                 };
                 _waterMagic = new ParticleNode(root, definition, Array.Empty<EffectTask>(), Vector3.zero,
-                    0f, _resourceProvider.EffectResources, 1, edits: null, continuous: true);
+                    0f, _resourceProvider.EffectResources, 1, edits: null, continuous: true, sceneEffect: true);
                 _resourceProvider.Effects.TrackSceneEffect(new GameEntity(root));
                 StartCoroutine(UpdateWaterMagic(root, _waterMagic,
                     ServiceLocator.Instance.Get<PlayerActorManager>()));

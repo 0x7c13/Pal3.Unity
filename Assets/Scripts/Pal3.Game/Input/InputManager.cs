@@ -217,6 +217,8 @@ namespace Pal3.Game.Input
         // Unity tags the joystick synthesized by the on-screen controls.
         private static readonly InternedString OnScreenUsage = new("OnScreen");
 
+        internal static bool HasEnabledTouchscreen => InputSystem.devices.Any(device => device is Touchscreen && device.enabled);
+
         internal static bool IsTouchDevice(InputDevice device) =>
             device is Touchscreen || device is Joystick && device.usages.Contains(OnScreenUsage);
 
@@ -382,7 +384,7 @@ namespace Pal3.Game.Input
         {
             bool needsPath = _activeActionMapState is GameState.Gameplay or GameState.Combat or GameState.Cutscene;
             if (!_isDisposed && (_activeActionMapState == GameState.UI ||
-                needsPath && InputSystem.devices.Any(device => device is Touchscreen && device.enabled)))
+                needsPath && HasEnabledTouchscreen))
             {
                 if (!InputSystem.settings.disableRedundantEventsMerging)
                 {

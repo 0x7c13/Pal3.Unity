@@ -7,7 +7,6 @@ namespace Pal3.Game.GamePlay
 {
     using System.Collections;
     using Actor.Controllers;
-    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
@@ -117,7 +116,7 @@ namespace Pal3.Game.GamePlay
                 ReferenceEquals(selected.Entity, scene.GetActorGameEntity(selected.Id)) &&
                 selected.Entity.GetComponent<ActorController>() is { IsActive: true } controller &&
                 controller.GetActor().Info.Type != ActorType.CombatNpc &&
-                controller.GetActor().GetScriptId() != ScriptConstants.InvalidScriptId &&
+                controller.HasInteractionScript &&
                 selected.Entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == layer &&
                 movement.GetCurrentLayerIndex() == layer && _playerActorManager.IsPlayerInputEnabled() &&
                 _playerActorManager.IsPlayerActorControlEnabled() && _gameStateManager.GetCurrentState() == GameState.Gameplay;

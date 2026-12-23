@@ -39,8 +39,8 @@
     ]
   },
   "base-flowers": {
-    "hash": "6dba1231a6d761f0f61d47bf3b8678c80e0cecc3734884e6199ec4b99d5f8715",
-    "version": "1.0.0",
+    "hash": "1bc4e3f1e37c71b8b19b86ba7841b9009d0208536480cfab413f9a185a6b90b4",
+    "version": "1.0.1",
     "universal": false,
     "title": "山野繁花",
     "description": "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。",
@@ -82,8 +82,8 @@
     ]
   },
   "base-meadow": {
-    "hash": "2843b16725c694d5fef17ffef39c73442de667f754d52799c504d4437845cb35",
-    "version": "1.0.0",
+    "hash": "529a4532384dc313791759b34692fa55ebb448fcd0c7ccb69c17ae3d42306b08",
+    "version": "1.0.1",
     "universal": false,
     "title": "风动草地",
     "description": "让高低错落的野草随风轻摆。",
@@ -155,6 +155,19 @@
     "entries": [
       {
         "target": "scene:/current/understory",
+        "mode": "replace"
+      }
+    ]
+  },
+  "base-wildlife": {
+    "hash": "5b2f234688af325b8b64dba150e2c03a52bc28e5b130f54d780fbd8e9e215054",
+    "version": "1.0.0",
+    "universal": false,
+    "title": "飞羽游鳞",
+    "description": "燕雀穿街，白鹭掠水，黑鸢在山巅独飞。蝴蝶在花间流连，游鱼在溪涧和庭池中时游时歇。",
+    "entries": [
+      {
+        "target": "scene:/current/wildlife",
         "mode": "replace"
       }
     ]

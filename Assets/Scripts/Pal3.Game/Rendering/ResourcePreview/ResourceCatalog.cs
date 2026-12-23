@@ -155,8 +155,8 @@ namespace Pal3.ResourceBrowser
         internal static ResourceCatalog OpenBattleRuntimeData(string root, int codepage, CancellationToken cancellation = default) =>
             OpenBaseData(root, codepage, cancellation, canExport: false);
 
-        // Menu previews use known archive paths. Find resolves them directly via FileExists.
-        internal static ResourceCatalog OpenMenuModels(string root, int codepage) =>
+        // Menus and minigames resolve known paths directly. Entries stays empty, even after Find.
+        internal static ResourceCatalog OpenBaseDataByPath(string root, int codepage) =>
             OpenBaseData(root, codepage, default, canExport: false, enumerate: false);
 
         private static ResourceCatalog OpenBaseData(string root, int codepage, CancellationToken cancellation, bool canExport,

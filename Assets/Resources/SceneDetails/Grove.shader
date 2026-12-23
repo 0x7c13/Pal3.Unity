@@ -9,6 +9,7 @@ Shader "Pal3/Scene Grove"
     {
         _Sprays ("Leaf clusters", 2D) = "white" {}
         _Sprigs ("Botanical atlas", 2D) = "white" {}
+        [NoScaleOffset] _Bark ("Trunk grain", 2D) = "gray" {}
         _Accent ("Flowers and berries", Color) = (1,1,1,1)
         [HideInInspector] _TipEye ("Tip eye", Vector) = (0,0,0,0)
         [HideInInspector] _TipRange ("Tip fade range", Vector) = (26,48,0,0)
@@ -31,6 +32,8 @@ Shader "Pal3/Scene Grove"
         SAMPLER(sampler_Sprays);
         TEXTURE2D(_Sprigs);
         SAMPLER(sampler_Sprigs);
+        TEXTURE2D(_Bark);
+        SAMPLER(sampler_Bark);
         CBUFFER_START(UnityPerMaterial)
             half4 _Accent;
             half _LeafShade;
@@ -165,7 +168,14 @@ Shader "Pal3/Scene Grove"
                     half4 texel = SampleBranch(i.uv);
                     half3 pigment;
                     UNITY_BRANCH
-                    if (i.uv.z > .5)
+                    if (i.uv.z > 2.5)
+                    {
+                        // The opaque trunk uses the bark half of the timber atlas.
+                        half3 wood = SAMPLE_TEXTURE2D(_Bark, sampler_Bark, i.uv.xy).rgb;
+                        half value = dot(wood, half3(.27, .64, .09));
+                        pigment = lerp(wood, value.xxx, .42) * i.color.rgb;
+                    }
+                    else if (i.uv.z > .5)
                     {
                         half3 leafTone = i.color.rgb;
                         half value = dot(leafTone, half3(.26, .63, .11));
@@ -209,7 +219,7 @@ Shader "Pal3/Scene Grove"
                 half3 color = pigment * lit;
                 #if defined(PAL3_SURFACE_ART)
                     // A single draw can contain original cards (wind), new sprays
-                    // (UV.z = 1), and rigid bark or bamboo supports (UV.z = 2).
+                    // (UV.z = 1), rigid supports (UV.z = 2) and textured trunks (UV.z = 3).
                     bool foliage = i.windWeight > 0 || (i.uv.z > .5 && i.uv.z < 1.5);
                     float kind = _ArtKind;
                     if (kind == 10 || kind == 11)

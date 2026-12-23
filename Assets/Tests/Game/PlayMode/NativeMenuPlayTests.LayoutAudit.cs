@@ -218,6 +218,92 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchSelectingServiceRowsKeepsTheirScrolledPosition()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+#if PAL3
+            const string listName = "Antique scroll";
+            int[] antiques = Get<GameResourceProvider>().GetGameItemInfos().Values.Where(item => item.Type == ItemType.Antique)
+                .Select(item => (int)item.Id).Take(22).ToArray();
+            void Show(int id) => menu.NativeRenderPawnshopAntiques(antiques, id, Show, menu.HideMenu);
+#elif PAL3A
+            const string listName = "Task list";
+            var tasks = Enumerable.Range(0, 22).Select(i => new Core.DataReader.Txt.Task
+            {
+                Id = "test" + i,
+                Title = "任务" + i,
+                Type = "0",
+                Description = "任务详情"
+            }).ToArray();
+            void Show(int index) => menu.NativeRenderTasksView(tasks, index, Show, null, null, menu.HideMenu);
+#endif
+            try
+            {
+                Show(0);
+                yield return null;
+                var scroll = View().Scrolls.Single(list => list.name == listName);
+                scroll.content.anchoredPosition = Vector2.up * 305f;
+                yield return null;
+                yield return Activate(scroll.content.GetComponentsInChildren<Button>()[13], "touch");
+                var rebuilt = View().Scrolls.Single(list => list.name == listName);
+                Assert.That(rebuilt, Is.Not.SameAs(scroll));
+                Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(305f).Within(.5f));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator CataloguePageTurnsKeepGamepadFocusOnAvailableArrows()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var battle = Get<GameSystems.Battle.BattleManager>().Progress;
+            var original = battle.Capture();
+            var progress = battle.Capture();
+            progress.DefeatedMonsters.Clear();
+            var actors = Get<GameResourceProvider>().GetCombatActorInfos().Values;
+            progress.RecordMonsters(actors.Where(actor => actor.Type == CombatActorType.Monster).Take(3).Select(actor => (int)actor.Id));
+            progress.RecordMonsters(actors.Where(actor => actor.Type == CombatActorType.Human).Take(1).Select(actor => (int)actor.Id));
+            battle.Restore(progress, recalculateAttributes: false);
+            try
+            {
+                menu.ShowMenu();
+                Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", 3, 0, (Action)menu.HideMenu, 0);
+                yield return null;
+                foreach (var (arrow, race, page, focus) in new[]
+                {
+                    ("下一页", "妖", "2 / 3", "下一页"),
+                    ("下一页", "妖", "3 / 3", "下一页"),
+                    ("下一页", "人", "1 / 1", "下一页"),
+                    ("下一页", "魔", null, "上一页"),
+                    ("上一页", "人", "1 / 1", "上一页"),
+                    ("上一页", "妖", "3 / 3", "上一页"),
+                    ("上一页", "妖", "2 / 3", "上一页"),
+                    ("上一页", "妖", "1 / 3", "上一页"),
+                    ("上一页", "鬼", null, "上一页"),
+                    ("上一页", "仙", null, "上一页"),
+                    ("上一页", "神", null, "下一页")
+                })
+                {
+                    yield return Activate(ButtonFor(arrow), "pad");
+                    Assert.That(View().Content.Find("JB left hdr").GetComponent<TMP_Text>().text, Does.StartWith(race));
+                    Assert.That(View().Content.Find("JB page num")?.GetComponent<TMP_Text>().text, Is.EqualTo(page));
+                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.EqualTo(ButtonFor(focus).gameObject));
+                }
+            }
+            finally
+            {
+                menu.HideMenu();
+                battle.Restore(original, recalculateAttributes: false);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator StandaloneCatalogueExitUsesTheFullIconAndClosesOnTouch()
         {
             yield return BootAndEnter();
@@ -233,6 +319,8 @@ namespace Pal3.Game.Tests
             {
                 yield return null;
                 var view = View();
+                Assert.That(view.Selectables.OfType<Button>().Where(button => button.name is "上一页" or "下一页")
+                    .Any(button => button.interactable), Is.False);
                 var exit = view.Selectables.OfType<Button>().Single(button => button.name == "离开");
                 var icon = view.Art.Get(@"ui\Menu\Sub_Exit0.tga");
                 Assert.That(icon, Is.Not.Null);
@@ -522,8 +610,18 @@ namespace Pal3.Game.Tests
                         yield return Shot(smelt ? "Smelting" : "Crafting");
                     }
 #elif PAL3A
-                    Get<GameSystems.Special.CraftingManager>().ShowCrafting(0, noop);
-                    yield return Shot("Crafting");
+                    var story = Get<Script.IUserVariableStore<ushort, int>>();
+                    int previousStage = story.Get(Core.Contract.Constants.ScriptConstants.MainStoryVariableId);
+                    try
+                    {
+                        UnlockCrafting();
+                        Get<GameSystems.Special.CraftingManager>().ShowCrafting(0, noop);
+                        yield return Shot("Crafting");
+                    }
+                    finally
+                    {
+                        story.Set(Core.Contract.Constants.ScriptConstants.MainStoryVariableId, previousStage);
+                    }
 #endif
                     menu.NativeRenderLearnCompose((int)items[0].Id, items[0].Name,
                         Get<TeamManager>().GetActorsInMenuOrder().Select(actor => new MainMenu.NativeLearnComposeMember
@@ -907,7 +1005,7 @@ namespace Pal3.Game.Tests
                     var entries = monsters.Where(actor => actor.Type == races[race]).OrderBy(actor => actor.Id).ToArray();
                     for (int entry = 0; entry < Math.Max(1, entries.Length); entry++)
                     {
-                        Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", race, entry, (Action)(() => { }));
+                        Call(Get<GameSystems.Special.CraftingManager>(), "ShowCatalogueRace", race, entry, (Action)(() => { }), 0);
                         yield return null;
                         string name = "Catalogue-entry-" + race + "-" + (entries.Length > 0 ? entries[entry].Id.ToString() : "empty");
                         CaptureLayoutScreenshot(View(), name);
@@ -967,18 +1065,17 @@ namespace Pal3.Game.Tests
         private static void CaptureLayoutScreenshot(NativeMenuView view, string name)
         {
             Canvas.ForceUpdateCanvases();
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
-                Capture(view, name);
+            Capture(view, name);
         }
 
         private static void RecordLayoutGeometry(NativeMenuView view, string page, List<object> records, bool detailOnly = false)
         {
+            bool export = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES"));
             foreach (var label in view.Content.GetComponentsInChildren<TextMeshProUGUI>())
             {
                 if (detailOnly && !label.name.StartsWith("Detail", StringComparison.Ordinal) && !label.name.StartsWith("SkillDetail", StringComparison.Ordinal))
                     continue;
                 label.ForceMeshUpdate();
-                Vector2 preferred = label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity);
                 var scroll = label.GetComponentInParent<ScrollRect>();
                 Assert.That(label.isTextOverflowing, Is.False, page + " / " + label.name + ": " + label.text);
                 if (label.name is "Status" or "Recipe maker" or "Item meta" or "Line total" ||
@@ -991,6 +1088,9 @@ namespace Pal3.Game.Tests
                     Assert.That(bounds.min.x, Is.GreaterThanOrEqualTo(scroll.content.rect.xMin - .5f), page + " / " + label.name);
                     Assert.That(bounds.max.x, Is.LessThanOrEqualTo(scroll.content.rect.xMax + .5f), page + " / " + label.name);
                 }
+                if (!export)
+                    continue;
+
                 records.Add(new
                 {
                     page,
@@ -998,7 +1098,7 @@ namespace Pal3.Game.Tests
                     text = label.text,
                     width = label.rectTransform.rect.width,
                     height = label.rectTransform.rect.height,
-                    preferredHeight = preferred.y,
+                    preferredHeight = label.GetPreferredValues(label.text, label.rectTransform.rect.width, float.PositiveInfinity).y,
                     font = label.fontSize,
                     overflow = label.isTextOverflowing,
                     mode = label.overflowMode.ToString(),

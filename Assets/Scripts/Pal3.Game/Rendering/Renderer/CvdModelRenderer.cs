@@ -19,6 +19,7 @@ namespace Pal3.Game.Rendering.Renderer
     using Engine.Renderer;
     using Engine.Services;
     using Material;
+    using Water;
     using UnityEngine;
     using Color = Core.Primitives.Color;
 
@@ -50,6 +51,34 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
+        private List<Waterfall> _waterfalls;
+
+        internal void SetWaterfalls(WaterLook? look)
+        {
+            if (_waterfalls != null)
+            {
+                foreach (Waterfall waterfall in _waterfalls)
+                    waterfall.Dispose();
+                _waterfalls = null;
+            }
+            if (!look.HasValue)
+                return;
+
+            foreach (CvdNodeRenderState node in _renderers)
+            {
+                foreach (var (index, section) in node.Sections)
+                {
+                    string name = node.Node.Mesh.MeshSections[index].Material.TextureFileNames[0];
+                    if (!Waterfall.IsFlowTexture(name))
+                        continue;
+
+                    var renderer = section.MeshRenderer.GetComponent<MeshRenderer>();
+                    if (Waterfall.ForStream(renderer, section.Mesh, look.Value) is { } waterfall)
+                        (_waterfalls ??= new()).Add(waterfall);
+                }
+            }
+        }
+
         private Color _tintColor;
 
         private float _currentAnimationTime;
@@ -59,6 +88,8 @@ namespace Pal3.Game.Rendering.Renderer
         private IGameEntity _meshRoot;
 
         private IMaterialManager _materialManager;
+
+        internal IGameEntity MeshRoot => _meshRoot;
 
         protected override void OnEnableGameEntity()
         {
@@ -843,6 +874,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         public void Dispose()
         {
+            SetWaterfalls(null);
             StopCurrentAnimation();
             _animationCts?.Dispose();
             _animationCts = null;

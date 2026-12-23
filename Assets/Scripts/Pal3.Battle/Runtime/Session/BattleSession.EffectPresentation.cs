@@ -134,6 +134,18 @@ namespace Pal3.Battle
 
         public bool IsActorExternallyControlled(string actor) => _externalEffectActors.TryGetValue(actor, out ExternalEffectActor state) && state.Controlled;
 
+        public BattleMovementPoint? EffectTargetPosition(BattleEffectRequest request, int index)
+        {
+            if (!_byId.TryGetValue(request.Targets[index] ?? "", out Actor actor))
+                return request.Origin;
+            // PAL3 group masks include defeated monsters. Drop their positions
+            // once the models disappear, but keep fallen allies for revival.
+            // Single spells still land at the aimed slot on a miss.
+            if (actor.Escaped || actor.Initial.Side == BattleSide.Enemy && !actor.ModelAlive)
+                return request.UseTargetHomes && !request.Area ? actor.Home : null;
+            return request.UseTargetHomes ? actor.Home : actor.Position;
+        }
+
         public BattleEffectActorSnapshot EffectActor(string actorId) => CaptureEffectActor(actorId, null);
 
         /// <summary>Write the complete current state into caller-owned storage for synchronous rendering.</summary>

@@ -45,6 +45,11 @@ namespace Pal3.Game.Script
     {
         public event EventHandler<ICommand> OnCommandExecutionRequested;
 
+        internal static bool TraceCommands
+        {
+            get; set;
+        }
+
         public uint ScriptId { get; }
         public PalScriptType ScriptType { get; }
         public string ScriptDescription { get; }
@@ -208,15 +213,22 @@ namespace Pal3.Game.Script
 
             _interruptsGroup = false;
             _isExecuting = true;
+            long position = 0;
 
             try
             {
                 while (!_isDisposed && _scriptDataReader.Position < _scriptDataReader.Length)
                 {
-                    ExecuteNextCommand();
+                    position = _scriptDataReader.Position;
+                    ExecuteNextCommand(position);
                     if (_executionMode == ScriptExecutionMode.Asynchronous || _calledScript != null || _interruptsGroup)
                         break;
                 }
+            }
+            catch (Exception)
+            {
+                EngineLogger.LogWarning($"{ScriptType} script [{ScriptId} {ScriptDescription}] failed at offset {position}.");
+                throw;
             }
             finally
             {
@@ -226,10 +238,8 @@ namespace Pal3.Game.Script
             return !_isDisposed;
         }
 
-        private void ExecuteNextCommand()
+        private void ExecuteNextCommand(long cmdPosition)
         {
-            long cmdPosition = _scriptDataReader.Position;
-
             ICommand command = _sceCommandParser.ParseNextCommand(_scriptDataReader,
                 _codepage,
                 out ushort commandId);
@@ -246,10 +256,12 @@ namespace Pal3.Game.Script
                 command = fixedCommand;
             }
 
-            EngineLogger.Log($"{ScriptType} Script " +
-                      $"[{ScriptId} {ScriptDescription} [{cmdPosition}]: " +
-                      $"{command.GetType().Name.Replace("Command", "")} [{commandId}] " +
-                      $"{JsonConvert.SerializeObject(command)}");
+            if (TraceCommands)
+            {
+                EngineLogger.Log($"{ScriptType} Script [{ScriptId} {ScriptDescription}] [{cmdPosition}]: " +
+                    $"{command.GetType().Name.Replace("Command", "")} [{commandId}] " +
+                    $"{JsonConvert.SerializeObject(command)}");
+            }
 
             OnCommandExecutionRequested?.Invoke(this, command);
         }

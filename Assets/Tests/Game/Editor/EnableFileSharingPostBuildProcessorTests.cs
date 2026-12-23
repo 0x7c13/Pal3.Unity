@@ -167,6 +167,8 @@ namespace Pal3.Game.Tests
 
                 XElement dict = XDocument.Load(plistPath).Root?.Element("dict");
                 Assert.That(dict, Is.Not.Null);
+                Assert.That(((XElement)dict.Elements("key").Single(key => key.Value == "CFBundleDisplayName").NextNode).Value,
+                    Is.EqualTo(Constants.GameConstants.AppNameCNShort));
                 AssertPlistBooleanTrue(dict, "UIFileSharingEnabled");
                 AssertPlistBooleanTrue(dict, "LSSupportsOpeningDocumentsInPlace");
                 AssertPlistBooleanTrue(dict, "LSSupportsGameMode");
@@ -197,6 +199,34 @@ namespace Pal3.Game.Tests
             Assert.That(Directory.Exists(missingPath), Is.False);
         }
 
+#if UNITY_EDITOR_OSX
+        [Test]
+        public void MacDisplayNameMatchesBundleOnDiskAndLocalizesForFinder()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "pal3-mac-postbuild-" + Guid.NewGuid().ToString("N"));
+            string app = Path.Combine(root, "Custom.app");
+            string resources = Path.Combine(app, "Contents", "Resources");
+            string plistPath = Path.Combine(app, "Contents", "Info.plist");
+            Directory.CreateDirectory(resources);
+            try
+            {
+                File.WriteAllText(plistPath, SyntheticInfoPlist);
+                var processor = Type.GetType("Build.Editor.SetDisplaySafeAreaCompatibilityModeProcessor, Assembly-CSharp-Editor", true);
+                processor.GetMethod("ChangeXcodePlist").Invoke(null, new object[] { BuildTarget.StandaloneOSX, app });
+
+                var dict = XDocument.Load(plistPath).Root.Element("dict");
+                Assert.That(((XElement)dict.Elements("key").Single(key => key.Value == "CFBundleDisplayName").NextNode).Value,
+                    Is.EqualTo("Custom"));
+                Assert.That(File.ReadAllText(Path.Combine(resources, "InfoPlist.strings")),
+                    Does.Contain($"\"CFBundleDisplayName\" = \"{Constants.GameConstants.AppNameCNShort}\";"));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
+            }
+        }
+
+#endif
         private static MethodInfo ResolvePostBuildMethod()
         {
             Type processorType = Type.GetType(ProcessorTypeName);

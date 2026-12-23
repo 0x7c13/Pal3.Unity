@@ -29,8 +29,26 @@ namespace Pal3.Game.GamePlay
         private const float PLAYER_ACTOR_MOVEMENT_SFX_WALK_VOLUME = 0.6f;
         private const float PLAYER_ACTOR_MOVEMENT_SFX_RUN_VOLUME = 1.0f;
 
+#if PAL3A
+        private int _doorArrivalFrame = -1;
+#endif
+
+        private bool IsDoorEntryBlockingMovement()
+        {
+#if PAL3A
+            return _doorArrivalFrame == UnityEngine.Time.frameCount ||
+                _sceneManager.GetCurrentScene()?.PlayerDoorEntries.Count > 0;
+#elif PAL3
+            // PAL3 doors already hold the cutscene state.
+            return false;
+#endif
+        }
+
         private void ReadInputAndMovePlayerIfNeeded(float deltaTime)
         {
+            if (IsDoorEntryBlockingMovement())
+                return;
+
             Vector2 movement = _inputActions.Gameplay.Movement.ReadValue<Vector2>();
             if (movement.magnitude <= 0.01f)
                 return;
@@ -81,7 +99,10 @@ namespace Pal3.Game.GamePlay
             }
 
             if (_playerActorMovementController.PortalToPosition(hitResult.hitPoint, layerIndex, isPositionOnStandingPlatform))
+            {
+                _cameraManager.OnPlayerPlaced(_playerActorGameEntity.Transform.Position);
                 CancelPointerApproach();
+            }
         }
 
         // Raycast caches to avoid GC

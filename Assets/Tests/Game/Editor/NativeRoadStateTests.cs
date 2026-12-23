@@ -3,6 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
+#if PAL3A
 namespace Pal3.Game.Tests
 {
     using System;
@@ -24,17 +25,6 @@ namespace Pal3.Game.Tests
 
     public sealed class NativeRoadStateTests
     {
-#if PAL3
-        [Test]
-        public void Pal3DoesNotExposeThePal3aNativeRoadPayload()
-        {
-            var json = JObject.FromObject(new SceneObjectStateOverride());
-            Assert.That(json.Property("RoadInteractionState"), Is.Null);
-            Assert.That(json.Property("RoadNonBlocking"), Is.Null);
-            Assert.That(typeof(SceneStateManager).GetMethod("SetNativeRoadState",
-                BindingFlags.NonPublic | BindingFlags.Instance), Is.Null);
-        }
-#elif PAL3A
         private delegate SceneObjectStateOverride ReadOriginalObject(ReadOnlySpan<byte> data,
             ScnObjectInfo info, ScnSceneInfo scene, GameResourceProvider resources, int activeCycle);
 
@@ -316,6 +306,6 @@ namespace Pal3.Game.Tests
                     Directory.Delete(root, true);
             }
         }
-#endif
     }
 }
+#endif

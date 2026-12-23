@@ -329,10 +329,9 @@ namespace Pal3.Game.Tests
                 int red = pixels.Sum(pixel => pixel.r);
                 int blue = pixels.Sum(pixel => pixel.b);
                 Assert.That(Math.Max(red, blue), Is.GreaterThan(1000), sample.Room);
-                if (toon)
-                    Assert.That(red, Is.GreaterThan(blue * 2), sample.Room);
-                else
-                    Assert.That(blue, Is.GreaterThan(red), sample.Room);
+                // Flare4 has R/B around 2.3 in both archives. The toon tint raises it above 14.
+                Assert.That(red, Is.GreaterThan(blue), sample.Room);
+                Assert.That(red > 4 * blue, Is.EqualTo(toon), $"{sample.Room} halo R={red}, B={blue}");
             }
         }
 

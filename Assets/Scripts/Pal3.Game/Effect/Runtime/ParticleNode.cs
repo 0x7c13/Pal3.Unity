@@ -10,6 +10,7 @@ namespace Pal3.Game.Effect.Runtime
     using Core.DataReader.Data;
     using Core.DataReader.Par;
     using Core.Primitives;
+    using Engine.Extensions;
     using UnityEngine;
     using UnityEngine.Rendering;
 
@@ -48,6 +49,7 @@ namespace Pal3.Game.Effect.Runtime
         private bool _loopEmission;
         private readonly bool _continuous;
         private readonly bool _sceneEffect;
+        private readonly bool _worldSpace;
         private readonly bool _transformation;
 
         internal bool OnlyResidualParticles
@@ -77,6 +79,7 @@ namespace Pal3.Game.Effect.Runtime
             _transformation = transformation;
             _loopEmission = continuous;
             _file = resources.Particle(d.ParticleFileName, edits);
+            _worldSpace = sceneEffect && _file.Space == 0;
             _spaceScale = d.InitSize;
             _controllers = new Controller[_file.Controllers.Length];
             for (int i = 0; i < _controllers.Length; i++)
@@ -92,7 +95,7 @@ namespace Pal3.Game.Effect.Runtime
                 var main = c.System.main;
                 main.playOnAwake = false;
                 main.maxParticles = capacity;
-                main.simulationSpace = ParticleSystemSimulationSpace.Local;
+                main.simulationSpace = _worldSpace ? ParticleSystemSimulationSpace.World : ParticleSystemSimulationSpace.Local;
                 main.gravityModifier = 0;
                 main.startSpeed = 0;
                 main.startLifetime = 10000;
@@ -194,6 +197,8 @@ namespace Pal3.Game.Effect.Runtime
                     c.Accumulator += RandomRange(lo, hi) * dt;
                     int number = Mathf.Clamp((int)c.Accumulator, 0, c.Units.Length);
                     c.Accumulator -= number;
+                    // All particles emitted in this batch share the same world origin.
+                    Vector3 origin = _worldSpace && number > 0 ? Raw(Root.transform.position.ToGameBoxPosition()) : Vector3.zero;
                     for (int n = 0; n < number; n++)
                     {
                         int slot = Array.FindIndex(c.Units, u => !u.Alive);
@@ -203,7 +208,7 @@ namespace Pal3.Game.Effect.Runtime
                                 break;
                             slot = _file.Overflow == 2 ? _random.Next(c.Units.Length) : Oldest(c.Units);
                         }
-                        c.Units[slot] = Spawn(c, phase);
+                        c.Units[slot] = Spawn(c, phase, origin);
                     }
                 }
                 c.Count = 0;
@@ -246,7 +251,7 @@ namespace Pal3.Game.Effect.Runtime
                 Alive |= c.Count > 0;
         }
 
-        private Unit Spawn(Controller c, float t)
+        private Unit Spawn(Controller c, float t, Vector3 origin)
         {
             ParticleEmitter e = c.Emitter;
             ParticleDescription p = c.Particle;
@@ -273,7 +278,8 @@ namespace Pal3.Game.Effect.Runtime
             return new Unit
             {
                 Alive = true,
-                Position = position,
+                // Apply the emitter's translation only at birth so the water trail stays behind.
+                Position = position + origin,
                 Velocity = velocity,
                 Direction = p.RandomRotationDirection && _random.Next(2) == 0 ? -1 : 1,
                 Life = Mathf.Max(0.000001f, RandomRange(e.Life.Evaluate(t, 0), e.Life.Evaluate(t, 1))),
@@ -306,9 +312,7 @@ namespace Pal3.Game.Effect.Runtime
                         float atlasLife = (u.Row * p.Columns + frame + 0.25f) / (p.Rows * p.Columns);
                         var color = new UnityEngine.Color(p.Color.Evaluate(phase, 0) / 255, p.Color.Evaluate(phase, 1) / 255,
                             p.Color.Evaluate(phase, 2) / 255, p.Alpha.Evaluate(phase));
-                        // CEffgbParticle translates the view for the entire effect,
-                        // even for sgpar's world-space mode. Task motion therefore
-                        // moves existing particles as well as newly emitted ones.
+                        // Combat task motion applies to the whole effect, including existing particles.
                         output[n++] = new ParticleSystem.Particle
                         {
                             position = UnityPosition(u.Position * (_sceneEffect && _file.Space != 0 ? _spaceScale : 1f) + Position + Orbit),

@@ -225,9 +225,6 @@ namespace Pal3.Game.State
         private ListEntry ReadListEntry(int slot, byte[] bytes, HashSet<int> itemIds)
         {
             string payload = DecodePayload(bytes);
-            if (payload == null)
-                return null;
-
 #if PAL3A
             // Only the reserved slot can contain either an original inheritance record or a
             // completion snapshot whose world is no longer restorable. Check those fields on
@@ -260,6 +257,14 @@ namespace Pal3.Game.State
                 return save.CompletionSave || card.IsValidOrdinarySave() ? card : null;
             }
 #endif
+            return ReadOrdinaryListEntry(bytes, payload);
+        }
+
+        private ListEntry ReadOrdinaryListEntry(byte[] bytes, string payload)
+        {
+            if (payload == null)
+                return null;
+
             try
             {
                 using var reader = new JsonTextReader(new StringReader(payload))

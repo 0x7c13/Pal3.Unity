@@ -34,6 +34,44 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SituZhongStandsForTheSummonsButKeepsHisPoseBeforeTheSwordLesson()
+        {
+            yield return BootAndEnter();
+            var scripts = Get<ScriptManager>();
+            foreach (int progress in new[] { 20200, 20201 })
+            {
+                Get<IUserVariableStore<ushort, int>>().Set(32768, progress);
+                var scene = SceneStorageLoad("q02", "xn01");
+                var situ = scene.GetActorGameEntity(11);
+                var controller = situ.GetComponent<ActorController>();
+                var action = situ.GetComponent<ActorActionController>();
+                Assert.That(controller.IsActive, Is.False);
+                Assert.That(scripts.AddScript(6001), Is.True);
+                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Situ Zhong's room entry script finishes");
+
+                Assert.That(controller.IsActive, Is.True);
+                if (progress == 20200)
+                {
+                    Assert.That(action.GetCurrentAction(), Is.EqualTo("j04").IgnoreCase);
+                    Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+                    continue;
+                }
+
+                Assert.That(situ.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(14, 9)));
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(controller.GetActor().GetIdleAction()).IgnoreCase);
+                Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+                // Q02/2001 plays this gesture when he answers Nangong Huang.
+                var gesture = new Script.Waiter.WaitUntilCanceled();
+                action.PerformAction("j06", overwrite: true, loopCount: 1, waiter: gesture);
+                yield return Wait(() => !gesture.ShouldWait(), "Situ Zhong finishes his reply");
+                Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShaoyangTigerReturnsToLoopingIdleBetweenLines()
         {
             yield return BootAndEnter();
@@ -374,10 +412,90 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static void UnlockCrafting() =>
+            Get<IUserVariableStore<ushort, int>>().Set(ScriptConstants.MainStoryVariableId, CraftingManager.CraftingUnlockStage);
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WaterQuestGatesBagTasksAndPreviouslyLearnedRecipes()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var story = Get<IUserVariableStore<ushort, int>>();
+            var inventory = Get<InventoryManager>();
+            var recipe = crafting.GetRecipesForEntry(false).First();
+            Get<TeamManager>().AddActor((PlayerActorId)recipe.Actor);
+            Get<FavorManager>().AddFavor(recipe.Actor, 100);
+            inventory.TryAdd(recipe.Blueprint, 1);
+            foreach (var material in recipe.Materials)
+                inventory.TryAdd(material.Key, material.Value);
+
+            story.Set(ScriptConstants.MainStoryVariableId, 60099);
+            menu.ShowMenu();
+            menu.ShowNativeInventory();
+            yield return null;
+            Assert.That(View().Selectables.Any(b => b.name == "合成制作" && b.interactable), Is.False);
+            Call(crafting, "ShowTasks", (System.Action)menu.HideMenu);
+            yield return null;
+            Assert.That(View().Selectables.Any(b => b.name == "合成制作" && b.interactable), Is.False);
+            crafting.ShowHome(menu.HideMenu);
+            yield return null;
+            Assert.That(View().Selectables.Any(b => b.name == "合成与制作"), Is.False);
+            int returns = 0;
+            crafting.ShowCrafting(0, () => returns++);
+            Assert.That(returns, Is.EqualTo(1));
+
+            var state = crafting.Capture();
+            state.KnownBlueprints.Add(recipe.Blueprint);
+            crafting.Restore(state);
+            Assert.That(crafting.TryCraftForEntry(recipe, false, null, out _, out _), Is.False);
+            Assert.That(crafting.Capture().KnownBlueprints, Does.Contain(recipe.Blueprint));
+
+            story.Set(ScriptConstants.MainStoryVariableId, 60100);
+            Assert.That(crafting.CanCraft(recipe, false), Is.True);
+            crafting.ShowHome(menu.HideMenu);
+            yield return null;
+            Assert.That(ButtonFor("合成与制作").interactable, Is.True);
+            Call(crafting, "ShowTasks", (System.Action)menu.HideMenu);
+            yield return null;
+            Assert.That(ButtonFor("合成制作").interactable, Is.True);
+            menu.ShowNativeInventory();
+            yield return null;
+            yield return Activate(ButtonFor("合成制作"), "touch");
+            Assert.That(View().Scrolls.Any(s => s.name == "Craft list"), Is.True);
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator BlueprintGiftRechecksStoryWhenConfirmed()
+        {
+            yield return BootAndEnter();
+            UnlockCrafting();
+            var menu = Get<MainMenu>();
+            var crafting = Get<CraftingManager>();
+            var inventory = Get<InventoryManager>();
+            var favor = Get<FavorManager>();
+            var recipe = crafting.GetRecipesForEntry(false).First();
+            Get<TeamManager>().AddActor((PlayerActorId)recipe.Actor);
+            inventory.RestoreInventory(0, new System.Collections.Generic.Dictionary<int, int> { [recipe.Blueprint] = 1 });
+            Assert.That(inventory.TryGetItemInfo(recipe.Blueprint, out var item), Is.True);
+            int initial = favor.GetFavorByActor(recipe.Actor);
+            Assert.That(menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu()), false), Is.True);
+            yield return null;
+            yield return Activate(ButtonFor("待赠送"), "mouse");
+            yield return Activate(ButtonFor("赠予" + item.Name), "mouse");
+            Get<IUserVariableStore<ushort, int>>().Set(ScriptConstants.MainStoryVariableId, 60099);
+            yield return Activate(ButtonFor("是的"), "mouse");
+            Assert.That(crafting.Capture().KnownBlueprints, Has.No.Member(recipe.Blueprint));
+            Assert.That(favor.GetFavorByActor(recipe.Actor), Is.EqualTo(initial));
+            Assert.That(inventory.GetQuantity(recipe.Blueprint), Is.EqualTo(1));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator CraftingAllFourMakersUseOwnLinesAndRetainBlueprintsAcrossRestore()
         {
             yield return BootAndEnter();
+            UnlockCrafting();
             var team = Get<TeamManager>();
             var inventory = Get<InventoryManager>();
             var favor = Get<FavorManager>();
@@ -503,6 +621,7 @@ namespace Pal3.Game.Tests
         public IEnumerator CraftingFullProductKeepsMakerAndEarlierDialogueStates()
         {
             yield return BootAndEnter();
+            UnlockCrafting();
             var crafting = Get<CraftingManager>();
             var inventory = Get<InventoryManager>();
             var menu = Get<MainMenu>();

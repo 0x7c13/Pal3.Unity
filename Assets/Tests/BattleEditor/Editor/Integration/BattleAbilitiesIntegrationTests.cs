@@ -135,6 +135,91 @@ namespace Pal3.BattleEditor.Tests
         private static string Trace(BattleSession session) => string.Join("\n", session.Events.Select(entry =>
             $"{entry.Tick}|{entry.Kind}|{entry.Source}|{entry.Target}|{entry.ActionId}|{entry.AbilityId}|{entry.Resource}|{entry.ValueBefore}|{entry.ValueAfter}|{entry.RequestedDelta}|{entry.ActualDelta}|{entry.RandomState}|{entry.Detail}"));
 
+        private static void RepeatStealFromPortrait(BattleSession session, string target)
+        {
+            var hud = new BattleHudPresenter();
+            hud.Synchronize(session);
+            Assert.That(hud.Handle(new BattleHudIntent(BattleHudIntentKind.PointerDown, "repeat", 1)), Is.True);
+            Assert.That(hud.Handle(new BattleHudIntent(BattleHudIntentKind.PointerUp, "repeat", 1)), Is.True);
+            BattleInput command = session.Inputs.Last(input => input.Kind == BattleInputKind.Command);
+            Assert.That((command.Actor, command.AbilityId, command.Target), Is.EqualTo(("A", 4101, target)));
+        }
+
+        [TestCase(500)]
+        [TestCase(900)]
+        public void PortraitStealAfterTargetDeathRetargetsTheSurvivorAndAllowsVictory(int casterHp)
+        {
+            BattleScenario scenario = Scenario();
+            scenario.Encounter = BattleEncounter.Normal;
+            BattleParticipant caster = scenario.Participants[0];
+            caster.Skills.Add(new BattleSkill { Id = 4101, Level = 4, Mastered = true });
+            caster.Vitals[0] = casterHp;
+            caster.Attributes[5] = 18;
+            BattleParticipant first = scenario.Participants[1];
+            first.Slot = BattleSlot.Water;
+            first.Vitals[0] = 1;
+            first.Attributes[5] = 0;
+            BattleParticipant second = first.Copy();
+            second.InstanceId = "E2";
+            second.Slot = BattleSlot.Thunder;
+            scenario.Participants.Add(second);
+
+            // Give the ally a turn between steals and enough attack to finish either enemy.
+#if PAL3
+            const int allyId = 104;
+#elif PAL3A
+            const int allyId = 102;
+#endif
+            BattleParticipant ally = _data.CreateParticipant(allyId, BattleSide.Ally, BattleSlot.Fire);
+            ally.InstanceId = "B";
+            ally.Attributes = new[] { 1000, 100, 100, 500, 10, 7, 0, 0, 0, 0, 0, 0 };
+            ally.Vitals = new[] { 700, 100, 100 };
+            scenario.Participants.Add(ally);
+
+            BattleSession session = Create(scenario, out _, out BattleAnimationCatalog catalog);
+            BattlePreview preview = _previews.Single();
+            void AdvanceUntil(Func<bool> done)
+            {
+                for (int step = 0; step < 800 && session.Status == BattleSessionStatus.Running && !done(); step++)
+                {
+                    session.Step();
+                    preview.ApplyBattle(session, catalog);
+                }
+                Assert.That(done(), Is.True, session.Result?.Reason ?? Trace(session));
+            }
+
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            AdvanceUntil(() => session.WaitingActor == "B");
+            Assert.That(session.Submit("B", BattleAction.Attack, "E"), Is.True);
+            AdvanceUntil(() => session.WaitingActor == "A");
+            Assert.That(Actor(session, "E").Hp, Is.Zero);
+            RepeatStealFromPortrait(session, "E2");
+            AdvanceUntil(() => session.WaitingActor == "B");
+            Assert.That(session.Submit("B", BattleAction.Attack, "E2"), Is.True);
+            AdvanceUntil(() => session.Status == BattleSessionStatus.Completed);
+            Assert.That(session.Result.Winner, Is.EqualTo(BattleSide.Ally));
+            Assert.That(session.Events.Any(e => e.Kind == BattleEventKind.ActionEnded && e.Source == "A" && e.Target == "E2"), Is.True);
+            Assert.That(Actor(session, "A").Position, Is.EqualTo(Actor(session, "A").Home));
+        }
+
+        [Test]
+        public void PortraitRepeatsStealOnANewEnemyAndReturnsToTheCommandPanel()
+        {
+            BattleScenario scenario = Scenario();
+            scenario.Participants[0].Skills.Add(new BattleSkill { Id = 4101, Level = 4, Mastered = true });
+            scenario.Participants[0].Attributes[5] = 18;
+            scenario.Participants[1].Slot = BattleSlot.Thunder;
+            scenario.RepeatCommands.Add(new BattleRepeatCommand { ActorIdentity = 0, Kind = 0x104, AbilityId = 4101 });
+            BattleSession session = Create(scenario, out _, out _);
+            RepeatStealFromPortrait(session, "E");
+
+            for (int step = 0; step < 500 && session.WaitingActor != "A"; step++)
+                session.Step();
+            Assert.That(session.WaitingActor, Is.EqualTo("A"), session.Result?.Reason);
+            Assert.That(session.Events.Any(e => e.Kind == BattleEventKind.ActionEnded && e.Source == "A"), Is.True);
+            Assert.That(Actor(session, "A").Position, Is.EqualTo(Actor(session, "A").Home));
+        }
+
         [Test]
         public void SpecialItemsAreClassifiedByTheirVerifiedOriginalHandlers()
         {
@@ -256,6 +341,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Events.Any(entry => entry.Kind == BattleEventKind.ActionEnded && entry.Source == "A"), Is.True);
             Assert.That(Actor(session, "A").Position, Is.EqualTo(Actor(session, "A").Home));
             Assert.That(Actor(session, "A").Sp, Is.EqualTo(remainingSp));
+            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(1));
         }
 
 #if PAL3A

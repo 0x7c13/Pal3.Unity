@@ -66,10 +66,14 @@ namespace Pal3.Game.Actor.Controllers
         private float? _pendingActionTimeScale;
         private bool _fieldMonsterOwnsWalk;
         private bool _isFieldMonsterWalkPaused;
-        private bool _isScriptOwnedAction;
         private bool _startingScriptOwnedAction;
         private (string Name, int Loops)? _pendingPose;
         private WaitUntilCanceled _currentActionWaiter;
+
+        internal bool IsPerformingScriptAction
+        {
+            get; private set;
+        }
 
         public int CurrentActionLoopCount
         {
@@ -77,6 +81,21 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         public float CurrentActionTimeScale => _actionTimeScale;
+
+        // Releasing a scene pose changes the default, but an explicit
+        // ActorAutoStand command still controls subsequent gestures.
+        internal bool DefaultAutoStand
+        {
+            get; set;
+        }
+
+        private bool? _autoStandOverride;
+
+        protected bool AutoStand
+        {
+            get => _autoStandOverride ?? DefaultAutoStand;
+            set => _autoStandOverride = value;
+        }
 
 #if PAL3
         internal void SetOwnedActionTimeScale(WaitUntilCanceled owner, float scale)
@@ -106,6 +125,8 @@ namespace Pal3.Game.Actor.Controllers
         }
 
         protected float Opacity => _opacity;
+
+        internal virtual bool HasVisiblePose => _opacity > 0 && !string.IsNullOrEmpty(_currentAction);
 
         private CapsuleCollider _collider;
         private readonly HashSet<ActorActionController> _teamCollisionPartners = new();
@@ -362,8 +383,7 @@ namespace Pal3.Game.Actor.Controllers
             _pendingPose = null;
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
-            _isScriptOwnedAction = _startingScriptOwnedAction &&
-                !string.Equals(actionName, _actor.GetIdleAction(), StringComparison.OrdinalIgnoreCase);
+            IsPerformingScriptAction = _startingScriptOwnedAction;
             _currentActionWaiter = waiter;
             _currentAction = actionName.ToLower();
             ApplyPendingActionTimeScale();
@@ -384,7 +404,9 @@ namespace Pal3.Game.Actor.Controllers
 
         internal bool CanFieldMonsterControlAction()
         {
-            if (_currentActionWaiter?.ShouldWait() == true || _isScriptOwnedAction)
+            // A scripted idle can yield to patrol, but it still replaces a scene pose.
+            if (_currentActionWaiter?.ShouldWait() == true ||
+                (IsPerformingScriptAction && !IsCurrentActionIdleAction()))
                 return false;
 
             if (string.IsNullOrEmpty(_currentAction))
@@ -480,16 +502,22 @@ namespace Pal3.Game.Actor.Controllers
         {
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
-            _isScriptOwnedAction = false;
+            IsPerformingScriptAction = false;
             _currentActionWaiter = null;
             _currentAction = string.Empty;
             _actionTimeScale = 1f;
             CurrentActionLoopCount = 0;
         }
 
-        internal virtual void DeActivate()
+        internal void DeActivate(bool preserveScriptLoop = false)
         {
-            _pendingPose = null;
+            // M19 alternates two actors without ending their scripted loops.
+            // Keep only the action name, never the renderer or a script waiter.
+            if (!preserveScriptLoop)
+                ClearPendingPose();
+            else if (IsPerformingScriptAction && CurrentActionLoopCount == -1)
+                _pendingPose = (_currentAction, -1);
+
             DisposeCurrentAction();
             ClearEmoji();
             _fadeWaiter?.CancelWait();
@@ -780,13 +808,17 @@ namespace Pal3.Game.Actor.Controllers
 
         internal void ClearPendingPose() => _pendingPose = null;
 
-        internal void RestorePendingPose()
+        internal bool TryRestorePendingPose()
         {
             if (_pendingPose is not { } pose)
-                return;
-            _pendingPose = null;
-            if (_actor.HasAction(pose.Name))
-                PerformScriptAction(pose.Name, pose.Loops, null);
+                return false;
+
+            ClearPendingPose();
+            if (!_actor.HasAction(pose.Name))
+                return false;
+
+            PerformScriptAction(pose.Name, pose.Loops, null);
+            return !string.IsNullOrEmpty(_currentAction);
         }
 
         private void PerformScriptAction(string name, int loops, WaitUntilCanceled waiter)
@@ -821,6 +853,18 @@ namespace Pal3.Game.Actor.Controllers
                 EngineLogger.LogWarning($"Attack action {action} is not available for actor {_actor.Id} ({_actor.Name})");
         }
 #endif
+
+        protected void FinishAction()
+        {
+            // A finite script action replaces the scene pose. Playing a paused
+            // NPC animation during ordinary interaction does not.
+            if (IsPerformingScriptAction && CurrentActionLoopCount > 0 && !DefaultAutoStand &&
+                _actor is GameActor { Info: { InitBehaviour: ActorBehaviourType.Hold } })
+                GameEntity.GetComponent<ActorController>()?.ReleaseScenePose();
+
+            if (AutoStand)
+                ReturnToLoopingIdle();
+        }
 
         protected void ReturnToLoopingIdle()
         {

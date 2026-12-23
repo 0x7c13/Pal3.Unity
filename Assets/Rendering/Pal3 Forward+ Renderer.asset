@@ -86,8 +86,8 @@ MonoBehaviour:
   m_Name: Pal3 Screen Effects
   m_EditorClassIdentifier: Pal3.Game::Pal3.Game.Rendering.ScreenEffects.Pal3ScreenEffectsFeature
   m_Active: 1
+  depthOfFieldShader: {fileID: 4800000, guid: 825d69a1d88742269502e3ed65e20b15, type: 3}
   distortionShader: {fileID: 4800000, guid: 0b8bcccc572f924448668c94cfa547b4, type: 3}
-  snowShader: {fileID: 4800000, guid: 310e70fe34ae470e9e0521e3fbb649d0, type: 3}
 --- !u!114 &7317615400953120047
 MonoBehaviour:
   m_ObjectHideFlags: 1

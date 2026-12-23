@@ -9,6 +9,7 @@ namespace Pal3.Core.Tests
     using System.Collections.Generic;
     using System.IO;
     using System.Linq;
+    using System.Runtime.InteropServices;
     using System.Security.Cryptography;
     using Command;
 #if PAL3
@@ -42,6 +43,28 @@ namespace Pal3.Core.Tests
             if (!Directory.Exists(root))
                 Assert.Ignore($"Set {Variant}_TEST_DATA_ROOT to the {Variant} data directory");
             return root;
+        }
+
+        // Only cache the directory for this test run. Every payload still goes through the real reader.
+        private readonly Dictionary<string, (long Size, DateTime Modified, CpkArchive Archive, string[] Names)> _directories = new();
+
+        [OneTimeTearDown]
+        public void ClearDirectories() => _directories.Clear();
+
+        private (CpkArchive Archive, string[] Names) DirectoryFor(string path, Crc32Hash crc)
+        {
+            var file = new FileInfo(path);
+            if (!_directories.TryGetValue(path, out var cached) ||
+                cached.Size != file.Length || cached.Modified != file.LastWriteTimeUtc)
+            {
+                var archive = new CpkArchive(path, crc, 936);
+                archive.Init();
+                string[] names = Files(archive.GetRootEntries()).ToArray();
+                cached = (file.Length, file.LastWriteTimeUtc, archive, names);
+                _directories[path] = cached;
+            }
+
+            return (cached.Archive, cached.Names);
         }
 
         [Test]
@@ -108,19 +131,21 @@ namespace Pal3.Core.Tests
             int checkedPaths = 0, segmented = 0;
             foreach (string path in archives)
             {
-                var archive = new CpkArchive(path, crc, 936); archive.Init();
-                string name = Files(archive.GetRootEntries()).FirstOrDefault(n =>
+                var (archive, names) = DirectoryFor(path, crc);
+                string name = names.FirstOrDefault(n =>
                     n.EndsWith(".nav", StringComparison.OrdinalIgnoreCase) || n.EndsWith(".pol", StringComparison.OrdinalIgnoreCase));
                 if (name == null) continue;
                 string archiveName = Path.GetFileName(path);
                 archive.FileExists(name, out uint hash); byte[] expected = archive.ReadAllBytes(hash);
-                Assert.That(fs.ReadAllBytes((archiveName + "/" + name.Replace('\\', '/')).ToUpperInvariant()), Is.EqualTo(expected));
+                string normalized = (archiveName + "/" + name.Replace('\\', '/')).ToUpperInvariant();
+                Assert.That(fs.ReadAllBytes(normalized).AsSpan().SequenceEqual(expected), Is.True, normalized);
                 if (archiveName.StartsWith("q02_", StringComparison.OrdinalIgnoreCase))
                 {
                     string logical = "q02.cpk\\" + name.Replace(archiveName, "q02.cpk");
                     Assert.That(fs.FileExists(logical, out string physical), Is.True);
                     Assert.That(physical, Is.EqualTo(archiveName.ToLowerInvariant()));
-                    Assert.That(fs.ReadAllBytes(logical), Is.EqualTo(expected)); segmented++;
+                    Assert.That(fs.ReadAllBytes(logical).AsSpan().SequenceEqual(expected), Is.True, logical);
+                    segmented++;
                 }
                 checkedPaths++;
             }
@@ -143,8 +168,8 @@ namespace Pal3.Core.Tests
             foreach (string path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
                          .Where(p => p.EndsWith(".cpk", StringComparison.OrdinalIgnoreCase)).OrderBy(p => p))
             {
-                var archive = new CpkArchive(path, crc, 936); archive.Init();
-                foreach (string name in Files(archive.GetRootEntries()).Where(p => p.EndsWith(extension, StringComparison.OrdinalIgnoreCase)))
+                var (archive, names) = DirectoryFor(path, crc);
+                foreach (string name in names.Where(p => p.EndsWith(extension, StringComparison.OrdinalIgnoreCase)))
                 {
                     files++;
                     try
@@ -208,12 +233,19 @@ namespace Pal3.Core.Tests
                                 Assert.That(scn.ObjectInfos.Length, Is.EqualTo(BitConverter.ToUInt16(data, 12)));
                                 break;
                             case ".nav":
-                                var nav = new NavFileReader().Read(safe, 936); a = nav; b = new NavFileReader().Read(fast, 936);
+                                var nav = new NavFileReader().Read(safe, 936);
+                                var fastNav = new NavFileReader().Read(fast, 936);
                                 Assert.That(nav.Layers.Length, Is.EqualTo(data[5]));
-                                foreach (var layer in nav.Layers) Assert.That(layer.Tiles.Length, Is.EqualTo(layer.Width * layer.Height));
+                                AssertNavigation(nav, fastNav);
+                                a = nav.Layers;
+                                b = fastNav.Layers;
                                 break;
                             default:
-                                var cvd = new CvdFileReader().Read(safe, 936); a = cvd; b = new CvdFileReader().Read(fast, 936);
+                                var cvd = new CvdFileReader().Read(safe, 936);
+                                var fastCvd = new CvdFileReader().Read(fast, 936);
+                                AssertAnimationFrames(cvd, fastCvd);
+                                a = cvd;
+                                b = fastCvd;
                                 Assert.That(safe.Position, Is.EqualTo(data.Length));
                                 foreach (var node in Nodes(cvd.RootNodes).Where(n => n.IsGeometryNode))
                                 {
@@ -231,6 +263,56 @@ namespace Pal3.Core.Tests
             TestContext.WriteLine($"{Variant}: {files} {extension} files, {commands} commands, {nonzeroTimes} animated CVD nodes; compact legacy scripts: {compactScripts}; failures: {failures.Count}");
             Assert.That(files, Is.GreaterThan(0));
             Assert.That(failures, Is.Empty, string.Join("\n", failures.Take(20)));
+        }
+
+        // These two fresh decodes belong to this assertion. Compare bulk arrays directly, then
+        // leave only metadata for the JSON comparison instead of formatting millions of numbers.
+        private static void AssertNavigation(NavFile left, NavFile right)
+        {
+            Assert.That(right.Layers.Length, Is.EqualTo(left.Layers.Length));
+            Assert.That(left.MeshData.Length, Is.EqualTo(left.Layers.Length));
+            Assert.That(right.MeshData.Length, Is.EqualTo(left.MeshData.Length));
+            for (int i = 0; i < left.Layers.Length; i++)
+            {
+                var a = left.Layers[i].Tiles;
+                var b = right.Layers[i].Tiles;
+                Assert.That(a.Length, Is.EqualTo(left.Layers[i].Width * left.Layers[i].Height));
+                Assert.That(b.Length, Is.EqualTo(a.Length));
+                for (int tile = 0; tile < a.Length; tile++)
+                {
+                    if (!a[tile].GameBoxYPosition.Equals(b[tile].GameBoxYPosition) ||
+                        a[tile].DistanceToNearestObstacle != b[tile].DistanceToNearestObstacle ||
+                        a[tile].FloorType != b[tile].FloorType || a[tile].IsObstacle != b[tile].IsObstacle)
+                        Assert.Fail($"Layer {i}, tile {tile} differs between readers");
+                }
+                left.Layers[i].Tiles = right.Layers[i].Tiles = null;
+                var mesh = left.MeshData[i];
+                var other = right.MeshData[i];
+                Assert.That(MemoryMarshal.AsBytes(mesh.GameBoxVertices.AsSpan()).SequenceEqual(
+                    MemoryMarshal.AsBytes(other.GameBoxVertices.AsSpan())), Is.True, $"Layer {i} vertices");
+                Assert.That(mesh.GameBoxTriangles.AsSpan().SequenceEqual(other.GameBoxTriangles), Is.True, $"Layer {i} triangles");
+                Assert.That(mesh.NativeGameBoxTriangleIndices.AsSpan().SequenceEqual(other.NativeGameBoxTriangleIndices),
+                    Is.True, $"Layer {i} original indices");
+            }
+        }
+
+        private static void AssertAnimationFrames(CvdFile left, CvdFile right)
+        {
+            var a = Nodes(left.RootNodes).Where(node => node.IsGeometryNode).SelectMany(node => node.Mesh.MeshSections).ToArray();
+            var b = Nodes(right.RootNodes).Where(node => node.IsGeometryNode).SelectMany(node => node.Mesh.MeshSections).ToArray();
+            Assert.That(b.Length, Is.EqualTo(a.Length));
+            for (int i = 0; i < a.Length; i++)
+            {
+                var frames = a[i].FrameVertices;
+                var other = b[i].FrameVertices;
+                Assert.That(other.Length, Is.EqualTo(frames.Length));
+                for (int frame = 0; frame < frames.Length; frame++)
+                {
+                    if (!MemoryMarshal.AsBytes(frames[frame].AsSpan()).SequenceEqual(MemoryMarshal.AsBytes(other[frame].AsSpan())))
+                        Assert.Fail($"Mesh section {i}, frame {frame} differs between readers");
+                    frames[frame] = other[frame] = null;
+                }
+            }
         }
 
         private static string Sha256(byte[] data)

@@ -15,7 +15,7 @@ namespace Pal3.BattleEditor
     // The stage supplies the role-pool lookup (-1 means the five-lineup
     // origin) and consumes raw GameBox poses. Rendering conversion stays at
     // that boundary; none of the original camera arithmetic uses Unity axes.
-    public sealed class BattleCameraDirector : IEffectCamera
+    public sealed class BattleCameraDirector : IVersionedEffectCamera
     {
         private readonly Action<BattleCameraPose, float, bool> _output;
 

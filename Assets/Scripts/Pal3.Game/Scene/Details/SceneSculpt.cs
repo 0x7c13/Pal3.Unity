@@ -61,14 +61,13 @@ namespace Pal3.Game.Scene.Details
             get; private set;
         }
 
-        internal void Sculpt(SceneDetailLayer owner, PolyModelRenderer model, PolFile pol, ScnSceneInfo info, ScenePackRule rule)
+        internal void Sculpt(SceneDetailLayer owner, PolyModelRenderer model, PolFile pol, ScnSceneInfo info, ScenePackRule rule, ScenePlantPalette palette = null)
         {
             float end = rule.render?.TipEnd ?? 48;
             _tipLimitSquared = (end + 1) * (end + 1);
             var map = rule.table.Find(info);
             Texture2D sprigs = null;
             Texture2D timber = null;
-            Reduction reduction = null;
             foreach (var pair in model.SourceTextures)
             {
                 if (!map.TryGetValue(pair.Key, out string value) || pair.Value?.NativeObject is not Texture atlas || atlas.width < 32)
@@ -79,16 +78,18 @@ namespace Pal3.Game.Scene.Details
                 {
                     continue;
                 }
+                bool broadleaf = rule.timber != null && (string.Equals(pair.Key, "s1.tga", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(pair.Key, "s2.tga", StringComparison.OrdinalIgnoreCase));
+                if (timber == null && (broadleaf || value is "fallen" or "stump"))
+                {
+                    timber = owner.Own(new Texture2D(512, 512, TextureFormat.RGBA32, true));
+                    timber.SetPixelData(rule.timber, 0);
+                    timber.filterMode = FilterMode.Trilinear;
+                    timber.anisoLevel = 4;
+                    timber.Apply(true, true);
+                }
                 if (value is "fallen" or "stump")
                 {
-                    if (timber == null)
-                    {
-                        timber = owner.Own(new Texture2D(512, 512, TextureFormat.RGBA32, true));
-                        timber.SetPixelData(rule.timber, 0);
-                        timber.filterMode = FilterMode.Trilinear;
-                        timber.anisoLevel = 4;
-                        timber.Apply(true, true);
-                    }
                     if (SculptTimber(owner, pol, pair.Key, value == "stump", timber))
                     {
                         owner.Reserve(targets);
@@ -96,7 +97,7 @@ namespace Pal3.Game.Scene.Details
                     }
                     continue;
                 }
-                var cells = new Dictionary<Vector2Int, (List<Vector3> pos, List<Vector2> uv)>();
+                var cells = new Dictionary<Vector2Int, (List<Vector3> pos, List<Vector2> uv, List<(int Start, int Count)> trunks)>();
                 int vertices = 0;
                 foreach (var node in pol.Meshes)
                 {
@@ -118,7 +119,11 @@ namespace Pal3.Game.Scene.Details
                         var cell = new Vector2Int(Mathf.FloorToInt(origin.x / 24), Mathf.FloorToInt(origin.z / 24));
                         if (!cells.TryGetValue(cell, out var group))
                         {
-                            cells.Add(cell, group = (new(), new()));
+                            cells.Add(cell, group = (new(), new(), new()));
+                        }
+                        if (broadleaf && indices.Length is 88 * 3 or 90 * 3)
+                        {
+                            group.trunks.Add((group.pos.Count, indices.Length));
                         }
                         foreach (int index in indices)
                         {
@@ -137,16 +142,24 @@ namespace Pal3.Game.Scene.Details
                     continue;
                 }
                 byte[] recipe = Convert.FromBase64String(value.Substring(1).Replace('_', '/'));
+                // This recipe is local to the batch. Both crown tiers and their tips use it.
+                palette?.TintLeaves(recipe);
                 var mat = owner.CreateMaterial("Grove");
                 mat.EnableKeyword("PAL3_CANOPY");
                 mat.SetTexture("_Sprays", atlas);
                 mat.SetTexture("_Sprigs", sprigs);
+                if (broadleaf)
+                {
+                    mat.SetTexture("_Bark", timber);
+                }
                 mat.SetColor("_Accent", new Color32(recipe[6], recipe[7], recipe[8], 255));
                 mat.SetFloat("_LeafShade", rule.render?.Shade ?? .34f);
                 mat.SetVector("_TipRange", new Vector4(rule.render?.TipStart ?? 26, end, 0, 0));
+                var atlasTint = new Color32(197, 197, 197, 0);
+                atlasTint = palette?.TintAtlas(atlasTint) ?? atlasTint;
                 var sources = cells.Values.ToArray();
                 var groups = new Branches[sources.Length];
-                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(), recipe);
+                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(), recipe, atlasTint, sources[i].trunks);
 #if !UNITY_WEBGL || UNITY_EDITOR
                 if (vertices >= 900 && sources.Length > 1)
                 {
@@ -180,31 +193,7 @@ namespace Pal3.Game.Scene.Details
                     var go = new GameObject("枝影 " + pair.Key);
                     go.transform.SetParent(transform, false);
                     go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var close = go.AddComponent<MeshRenderer>();
-                    close.sharedMaterial = mat;
-                    if (group.Main.Coarse.Count > 0 && group.Main.Coarse.Count * 4 < group.Main.Faces.Count * 3)
-                    {
-                        var far = new GameObject("远景");
-                        far.transform.SetParent(go.transform, false);
-                        var reduced = (reduction ??= new Reduction()).Create(owner, group.Main, mesh);
-                        reduced.UploadMeshData(true);
-                        far.AddComponent<MeshFilter>().sharedMesh = reduced;
-                        var distant = far.AddComponent<MeshRenderer>();
-                        distant.sharedMaterial = mat;
-
-                        // Unity selects one renderer for the entire crown cell, including shadows.
-                        // Include its radius so a nearby tree cannot lose detail in a wide cell.
-                        var lod = go.AddComponent<LODGroup>();
-                        float radius = mesh.bounds.extents.magnitude;
-                        lod.localReferencePoint = mesh.bounds.center;
-                        lod.size = 2 * radius;
-                        float threshold = lod.size * QualitySettings.lodBias / (.87f * (radius + 38));
-                        lod.SetLODs(new[]
-                        {
-                            new LOD(Mathf.Clamp(threshold, .001f, .95f), new Renderer[] { close }),
-                            new LOD(0, new Renderer[] { distant })
-                        });
-                    }
+                    go.AddComponent<MeshRenderer>().sharedMaterial = mat;
                     mesh.UploadMeshData(true);
                     Count++;
                 }
@@ -227,22 +216,12 @@ namespace Pal3.Game.Scene.Details
             internal readonly List<Color32> Colors = new();
             internal readonly List<int> Faces = new();
 
-            internal readonly List<int> Coarse = new();
-
-            internal void CoarseTriangle(int a, int b, int c)
-            {
-                Coarse.Add(a);
-                Coarse.Add(b);
-                Coarse.Add(c);
-            }
-
-            internal void Reserve(int vertices, int indices, int coarse, bool anchors = false)
+            internal void Reserve(int vertices, int indices, bool anchors = false)
             {
                 Points.Capacity = Math.Max(Points.Capacity, Points.Count + vertices);
                 UV.Capacity = Points.Capacity;
                 Colors.Capacity = Points.Capacity;
                 Faces.Capacity = Math.Max(Faces.Capacity, Faces.Count + indices);
-                Coarse.Capacity = Math.Max(Coarse.Capacity, Coarse.Count + coarse);
                 if (anchors)
                 {
                     Anchors.Capacity = Points.Capacity;
@@ -256,7 +235,7 @@ namespace Pal3.Game.Scene.Details
                 Faces.Add(c);
             }
 
-            internal Mesh Create(SceneDetailLayer owner, List<Vector3> normals = null)
+            internal Mesh Create(SceneDetailLayer owner)
             {
                 var mesh = owner.Own(new Mesh());
                 mesh.name = "枝影";
@@ -269,62 +248,11 @@ namespace Pal3.Game.Scene.Details
                 }
                 mesh.SetColors(Colors);
                 mesh.SetTriangles(Faces, 0);
-                if (normals == null)
-                {
-                    mesh.RecalculateNormals();
-                }
-                else
-                {
-                    mesh.SetNormals(normals);
-                }
+                mesh.RecalculateNormals();
                 var bounds = mesh.bounds;
                 bounds.Expand(.4f);
                 mesh.bounds = bounds;
                 return mesh;
-            }
-        }
-
-        // Unity copies the buffers in Create. Reuse one set of scratch lists for
-        // all distant meshes in this forest, without retaining them across scenes.
-        private sealed class Reduction
-        {
-            private readonly Geometry _compact = new();
-            private readonly List<Vector3> _normals = new();
-            private readonly List<Vector3> _shared = new();
-            private int[] _remap = Array.Empty<int>();
-
-            internal Mesh Create(SceneDetailLayer owner, Geometry geometry, Mesh source)
-            {
-                int count = geometry.Points.Count;
-                if (_remap.Length < count)
-                {
-                    _remap = new int[Mathf.NextPowerOfTwo(count)];
-                }
-                else
-                {
-                    Array.Clear(_remap, 0, count);
-                }
-                _compact.Points.Clear();
-                _compact.UV.Clear();
-                _compact.Colors.Clear();
-                _compact.Faces.Clear();
-                _shared.Clear();
-                source.GetNormals(_normals);
-                foreach (int i in geometry.Coarse)
-                {
-                    if (_remap[i] == 0)
-                    {
-                        _compact.Points.Add(geometry.Points[i]);
-                        _compact.UV.Add(geometry.UV[i]);
-                        _compact.Colors.Add(geometry.Colors[i]);
-                        _shared.Add(_normals[i]);
-                        _remap[i] = _compact.Points.Count;
-                    }
-                    _compact.Faces.Add(_remap[i] - 1);
-                }
-                var reduced = _compact.Create(owner, _shared);
-                reduced.bounds = source.bounds;
-                return reduced;
             }
         }
 
@@ -357,6 +285,13 @@ namespace Pal3.Game.Scene.Details
         private sealed class Twigs
         {
             private readonly Dictionary<Vector2Int, List<(Vector3 A, Vector3 D)>> _edges = new();
+
+            private readonly Color32 _color;
+
+            internal Twigs(Color32 tint, bool bamboo)
+            {
+                _color = bamboo ? WoodTint(tint, 66, 83, 42) : WoodTint(tint, 74, 51, 32);
+            }
 
             private static Vector2Int Cell(Vector3 p) => new(Mathf.FloorToInt(p.x / 4), Mathf.FloorToInt(p.z / 4));
 
@@ -424,18 +359,13 @@ namespace Pal3.Game.Scene.Details
                         var radial = i == 0 ? up : side * (i == 1 ? .866f : -.866f) - up * .5f;
                         mesh.Points.Add(p + radial * (width * (1 - .8f * t)));
                         mesh.UV.Add(new Vector3(0, 0, 2));
-                        mesh.Colors.Add(bamboo ? new Color32(66, 83, 42, 0) : new Color32(74, 51, 32, 0));
+                        mesh.Colors.Add(_color);
                         if (ring > 0)
                         {
                             int a = first + ring * 3 + i;
                             int b = first + ring * 3 + (i + 1) % 3;
                             mesh.Triangle(a - 3, b - 3, a);
                             mesh.Triangle(a, b - 3, b);
-                            if (ring == 2)
-                            {
-                                mesh.CoarseTriangle(a - 6, b - 6, a);
-                                mesh.CoarseTriangle(a, b - 6, b);
-                            }
                         }
                     }
                 }
@@ -467,7 +397,7 @@ namespace Pal3.Game.Scene.Details
             var tops = new Dictionary<Vector3, Vector3>();
             // Three four-segment sprays per eligible culm.
             int crowns = rings.Values.Count(ring => ring.Faces == 3);
-            mesh.Reserve(45 * crowns, 144 * crowns, 72 * crowns);
+            mesh.Reserve(45 * crowns, 144 * crowns);
             foreach (var pair in rings)
             {
                 if (pair.Value.Faces != 3)
@@ -502,7 +432,8 @@ namespace Pal3.Game.Scene.Details
 
         // Keep bark smooth across UV seams, but join leaf cards only at a
         // shared position AND UV. Two crossed cards may share a world pivot.
-        private static Branches Refine(Vector3[] p, Vector2[] uv, byte[] recipe)
+        private static Branches Refine(Vector3[] p, Vector2[] uv, byte[] recipe, Color32 atlasTint,
+            List<(int Start, int Count)> trunks)
         {
             var result = new Branches();
             var main = result.Main;
@@ -515,7 +446,7 @@ namespace Pal3.Game.Scene.Details
             {
                 FinishBamboo(main, p, uv, recipe);
             }
-            var supports = (kind is 0 or 1 or 2 or 4 or 5 or 6 or 10 or 11) && recipe[9] == 0 ? new Twigs() : null;
+            var supports = (kind is 0 or 1 or 2 or 4 or 5 or 6 or 10 or 11) && recipe[9] == 0 ? new Twigs(atlasTint, kind == 4) : null;
             float low = recipe[1] / 255f;
             float high = recipe[2] / 255f;
             int Root(int i)
@@ -572,14 +503,13 @@ namespace Pal3.Game.Scene.Details
             }
             // Count connected crowns once. A fan may contain many triangles,
             // but only its root emits sprays. Reserve their buffers before growth.
-            int vertices = 0, indices = 0, coarse = 0, tips = 0;
+            int vertices = 0, indices = 0, tips = 0;
             for (int i = 0; i < parent.Length; i++)
             {
                 if (parent[i] < 0)
                 {
                     vertices += 6;
                     indices += 12;
-                    coarse += 3;
                 }
                 else if (parent[i] == i)
                 {
@@ -594,14 +524,12 @@ namespace Pal3.Game.Scene.Details
                             int segments = Segments(Tile(kind, shrub, j), false);
                             vertices += 3 * (segments + 1);
                             indices += 12 * segments;
-                            coarse += 6 * segments;
                         }
                         if (supports != null)
                         {
                             // At most one three-ring support per crown.
                             vertices += 9;
                             indices += 36;
-                            coarse += 18;
                         }
                         if (HasTips(kind, radius, shrub))
                         {
@@ -612,16 +540,31 @@ namespace Pal3.Game.Scene.Details
                     {
                         vertices += 3 * fan.Faces;
                         indices += 3 * fan.Faces;
-                        coarse += 3 * fan.Faces;
                     }
                 }
             }
-            main.Reserve(vertices, indices, coarse);
+            // Each rebuilt stem replaces twelve subdivided triangles with one shared strip.
+            vertices += trunks.Count * ((TrunkSides + 1) * TrunkRows - TrunkFaces * 6);
+            indices += trunks.Count * (TrunkSides * (TrunkRows - 1) * 6 - TrunkFaces * 12);
+            main.Reserve(vertices, indices);
+            if (kind is 1 or 16)
+            {
+                foreach (var (start, count) in trunks)
+                {
+                    RoundTrunk(main, p, uv, start, count, parent, normals, atlasTint);
+                }
+            }
+            var forkColor = ForkTint(atlasTint);
             int tipSegments = Segments(kind is 6 or 7 or 8 ? kind : 14, true);
-            result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, 0, anchors: true);
+            result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, anchors: true);
             for (int i = 0; i < p.Length; i += 3)
             {
-                bool leaf = parent[i / 3] >= 0;
+                int part = parent[i / 3];
+                if (part == RebuiltTrunk)
+                {
+                    continue;
+                }
+                bool leaf = part >= 0;
                 if (leaf)
                 {
                     int id = Root(i / 3);
@@ -637,23 +580,24 @@ namespace Pal3.Game.Scene.Details
                     }
                 }
                 int start = main.Points.Count;
+                atlasTint.a = (byte)(leaf ? 74 : 0);
                 for (int j = 0; j < (leaf ? 3 : 6); j++)
                 {
                     int a = i + j % 3;
                     int b = j < 3 ? a : i + (j + 1) % 3;
-                    var q = (p[a] + p[b]) * .5f;
-                    if (a != b)
+                    main.Points.Add(a == b ? p[a] : BarkMidpoint(p[a], p[b], normals));
+                    var st = (uv[a] + uv[b]) * .5f;
+                    if (part == WoodBranch)
                     {
-                        var d = p[b] - p[a];
-                        var na = normals[p[a]].normalized;
-                        var nb = normals[p[b]].normalized;
-                        q += Vector3.ClampMagnitude((nb * Vector3.Dot(d, nb) - na * Vector3.Dot(d, na)) * .135f, d.magnitude * .095f);
+                        main.UV.Add(new Vector3(Mathf.Clamp01((st.x - .756f) * 4), .02f + .46f * Mathf.Clamp01(st.y), 3));
+                        main.Colors.Add(forkColor);
                     }
-                    main.Points.Add(q);
-                    main.UV.Add((uv[a] + uv[b]) * .5f);
-                    main.Colors.Add(new Color32(197, 197, 197, (byte)(leaf ? 74 : 0)));
+                    else
+                    {
+                        main.UV.Add(st);
+                        main.Colors.Add(atlasTint);
+                    }
                 }
-                main.CoarseTriangle(start, start + 1, start + 2);
                 if (leaf)
                 {
                     main.Triangle(start, start + 1, start + 2);
@@ -844,21 +788,6 @@ namespace Pal3.Game.Scene.Details
                 {
                     mesh.Triangle(i, i + 1, i + 3);
                     mesh.Triangle(i + 1, i + 4, i + 3);
-                }
-            }
-            if (!tip)
-            {
-                // Keep both ends and the midpoint of each spray. Keep the fold on
-                // long bamboo leaves and drop the central crease on short sprays.
-                int step = segments / 2 * 3;
-                int width = segments == 4 ? 1 : 2;
-                for (int row = first; row < first + segments * 3; row += step)
-                {
-                    for (int i = row; i < row + 2; i += width)
-                    {
-                        mesh.CoarseTriangle(i, i + width, i + step);
-                        mesh.CoarseTriangle(i + width, i + width + step, i + step);
-                    }
                 }
             }
             return mesh.Points[first + segments / 2 * 3 + 1];

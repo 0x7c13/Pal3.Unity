@@ -83,13 +83,20 @@ namespace Pal3.BattleEditor.Tests
             Vitals = new[] { 1000, 100, 200 }
         };
 
-        private static (BattleSetup Setup, BattleDefinitions Definitions, BattleSession Session) Create(string variant)
+        private static (BattleSetup Setup, BattleDefinitions Definitions, BattleSession Session) Create(string variant, BattleState? allyState = null)
         {
             var scenario = new BattleScenario { Variant = variant, Scene = "native-slot", DataFingerprint = "native-slot", Seed = variant == "PAL3" ? 1 : 2 };
             scenario.Participants.Add(Participant("Ally", BattleSide.Ally, BattleSlot.Water, 101));
             scenario.Participants.Add(Participant("Fleeing", BattleSide.Enemy, variant == "PAL3" ? BattleSlot.Water : BattleSlot.Fire));
             scenario.Participants.Add(Participant("Summoner", BattleSide.Enemy, BattleSlot.Center));
-            scenario.Participants[0].Skills.Add(new BattleSkill { Id = FinishEncounter, Level = 4, Mastered = true });
+            if (allyState.HasValue)
+            {
+                scenario.Participants[0].Statuses.Add(new BattleStatus { Id = (int)allyState.Value, Rounds = 10 });
+            }
+            else
+            {
+                scenario.Participants[0].Skills.Add(new BattleSkill { Id = FinishEncounter, Level = 4, Mastered = true });
+            }
             scenario.Participants[2].Skills.Add(new BattleSkill { Id = Summon, Level = 4, Mastered = true });
             var definitions = new BattleDefinitions(variant, scenario.DataFingerprint, new[]
             {
@@ -118,6 +125,28 @@ namespace Pal3.BattleEditor.Tests
             }
             Assert.That(session.Status, Is.Not.EqualTo(BattleSessionStatus.Faulted), session.Result?.Reason);
             Assert.That(done(), Is.True);
+        }
+
+        [TestCase("PAL3", BattleState.Chaos)]
+        [TestCase("PAL3A", BattleState.Chaos)]
+        [TestCase("PAL3", BattleState.Madness)]
+        [TestCase("PAL3A", BattleState.Madness)]
+        public void UncontrolledAllyKeepsAttackingAfterAnEnemyEscapes(string variant, BattleState state)
+        {
+            var fixture = Create(variant, state);
+            BattleSession session = fixture.Session;
+            Advance(session, () => session.Actors.Single(actor => actor.Id == "Fleeing").Escaped);
+            long escapedAt = session.Tick;
+            int rounds = session.Actors.Single(actor => actor.Id == "Ally").Rounds;
+            IEnumerable<BattleEvent> commands = session.Events.Where(entry => entry.Tick > escapedAt &&
+                entry.Source == "Ally" && entry.Kind == BattleEventKind.Command);
+            Advance(session, () => commands.Count() >= 2);
+            Assert.That(commands.Select(entry => entry.Target), Is.All.EqualTo("Summoner"));
+
+            BattleActorSnapshot ally = session.Actors.Single(actor => actor.Id == "Ally");
+            Assert.That(ally.Rounds, Is.GreaterThan(rounds));
+            Assert.That(ally.States.Single(status => status.State == state).RemainingRounds, Is.EqualTo(10 - ally.Rounds));
+            AssertReplay(fixture);
         }
 
         [TestCase("PAL3")]
@@ -158,13 +187,20 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Result.Winner, Is.EqualTo(BattleSide.Ally));
             Assert.That(session.StageTasks, Is.Empty);
 
-            BattleSession replay = BattleReplay.Play(fixture.Setup, new Catalog(variant), session.Inputs, session.Tick,
+            BattleSession replay = AssertReplay(fixture);
+            Assert.That(replay.Result.Winner, Is.EqualTo(session.Result.Winner));
+            Assert.That(replay.StageTasks, Is.Empty);
+        }
+
+        private static BattleSession AssertReplay((BattleSetup Setup, BattleDefinitions Definitions, BattleSession Session) fixture)
+        {
+            BattleSession session = fixture.Session;
+            BattleSession replay = BattleReplay.Play(fixture.Setup, new Catalog(session.Variant), session.Inputs, session.Tick,
                 new Rules(), fixture.Definitions);
             Assert.That(replay.Status, Is.EqualTo(session.Status));
-            Assert.That(replay.Result.Winner, Is.EqualTo(session.Result.Winner));
             Assert.That(replay.Events.Select(entry => (entry.Tick, entry.Kind, entry.Source, entry.Target, entry.ActionId, entry.ActualDelta, entry.RandomState)),
                 Is.EqualTo(session.Events.Select(entry => (entry.Tick, entry.Kind, entry.Source, entry.Target, entry.ActionId, entry.ActualDelta, entry.RandomState))));
-            Assert.That(replay.StageTasks, Is.Empty);
+            return replay;
         }
     }
 }

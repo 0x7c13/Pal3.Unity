@@ -10,6 +10,8 @@ namespace Pal3.Game.Camera
     using System.Collections.Generic;
     using System.Linq;
     using System.Threading;
+    using Actor;
+    using Actor.Controllers;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -27,6 +29,7 @@ namespace Pal3.Game.Camera
     using Engine.Utilities;
     using GamePlay;
     using Input;
+    using Rendering.Renderer;
     using Scene;
     using Script;
     using Script.Waiter;
@@ -196,6 +199,10 @@ namespace Pal3.Game.Camera
         private CancellationTokenSource _restFadeAnimation;
         private readonly ScriptManager _scripts;
         private PalScriptRunner _scriptFadeOwner;
+
+#if PAL3
+        private bool _isStarForest;
+#endif
 
         private Quaternion? _initRotationOnSceneLoad = null;
         private int? _initTransformOptionOnSceneLoad = null;
@@ -433,17 +440,18 @@ namespace Pal3.Game.Camera
                 return;
             }
 
+            SnapToPlayer(targetLookAtPoint);
+        }
+
+        private void SnapToPlayer(Vector3 targetLookAtPoint)
+        {
             Vector3 followOffset = GetEffectiveFollowOffset();
             Vector3 targetPosition = targetLookAtPoint + followOffset;
+            EndReturnPan();
 #if PAL3A
             if (_legacyPositionLocked)
             {
                 targetPosition = _legacyConstraintPosition;
-            }
-
-            if (_nativeThreePhaseSpring)
-            {
-                _nativeThreePhaseLookAt = targetLookAtPoint;
             }
 #endif
 
@@ -463,7 +471,7 @@ namespace Pal3.Game.Camera
                 shouldLookAt = true;
                 _restoreLookDirectionAfterConstraint = false;
             }
-            else if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked || _nativeThreePhaseSpring)
+            else if (HorizontalDirectionConstraint.HasValue || _legacyPositionLocked || IsNativeSpringActive)
             {
                 shouldLookAt = true;
             }
@@ -499,13 +507,12 @@ namespace Pal3.Game.Camera
                 _lastLookAtPoint = playerPosition;
             }
 
-#if PAL3A
-            if (_nativeThreePhaseSpring)
+            if (IsNativeSpringActive)
             {
-                UpdateNativeThreePhaseSpring(deltaTime, _lastLookAtPoint, followOffset);
+                UpdateNativeSpring(deltaTime, _lastLookAtPoint, followOffset);
                 return;
             }
-#endif
+
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
             Vector3 targetPosition = _lastLookAtPoint + followOffset;
 #if PAL3A
@@ -522,11 +529,9 @@ namespace Pal3.Game.Camera
             {
                 _actualPosition = targetPosition;
                 _actualLookAtPoint = _lastLookAtPoint;
-                if (_shouldResetVelocity)
-                {
-                    _cameraMoveVelocity = Vector3.zero;
-                    _shouldResetVelocity = false;
-                }
+                // A teleport also ends any velocity inherited from a return pan.
+                _cameraMoveVelocity = Vector3.zero;
+                _shouldResetVelocity = false;
             }
             else if (deltaTime > 0f && float.IsFinite(deltaTime))
             {
@@ -887,6 +892,9 @@ namespace Pal3.Game.Camera
         private void ApplySceneSettings(ScnSceneInfo sceneInfo,
             int? initTransformOption = null, Quaternion? initRotation = null)
         {
+#if PAL3
+            _isStarForest = sceneInfo.Is("m26", "1");
+#endif
             switch (sceneInfo.SceneType)
             {
                 case SceneType.OutDoor:
@@ -933,6 +941,12 @@ namespace Pal3.Game.Camera
                     _freeToRotate = true;
                     cameraFov = HorizontalToVerticalFov(26.0f, 4f / 3f);
                     cameraDistance = CAMERA_DEFAULT_DISTANCE;
+#if PAL3
+                    // Old M26 checkpoints store the previous default explicitly.
+                    // Preserve any other distance supplied by a script or archive.
+                    if (_isStarForest && (!distance.HasValue || Mathf.Approximately(distance.Value, CAMERA_DEFAULT_DISTANCE)))
+                        distance = 1144f.ToUnityDistance();
+#endif
                     break;
                 case 1:
                     _freeToRotate = false;
@@ -984,6 +998,136 @@ namespace Pal3.Game.Camera
 #endif
         }
 
+        internal Vector3? GetDepthOfFieldFocus(int? speakerId = null)
+        {
+            if (_manualViewDepth != 0)
+                return null;
+
+            // Shake offsets the displayed view without replacing its tracking target.
+            bool following = _cameraFollowPlayer && (_cameraAnimationsInProgress == 0 || _cameraPositionBeforeShake.HasValue);
+            if (_mechanismFocus != null || (IsNativeSpringActive && following))
+                return _actualLookAtPoint;
+
+            // Disabling follow retains the binding for later, but a detached
+            // camera can now frame a different subject.
+            if (_cameraFollowPlayer && !_lookAtGameEntity.IsNullOrDisposed())
+            {
+                Vector3 center = GetLockedModelCenter(_lookAtGameEntity);
+                if (following)
+                    return center;
+
+                // A scripted rotation suspends tracking without clearing the
+                // binding. Keep push/orbit focus only while the target is in view.
+                Vector3 view = _camera.WorldToViewportPoint(center);
+                if (view.z > _camera.nearClipPlane && view.z < _camera.farClipPlane && FrameMargin(view) > 0f)
+                    return center;
+            }
+            if (_fixedLookAtPoint is { } point && (following || _lastLookAtPoint == point))
+                return _lastLookAtPoint;
+
+            // A script can move or orbit the camera without first disabling follow.
+            Vector3 fallback = following ? _lastLookAtPoint + Vector3.up * .9f : _lastLookAtPoint;
+            if (following && _gameStateManager.GetCurrentState() != GameState.Cutscene)
+                return fallback;
+
+            return GetCutsceneFocus(speakerId, following, fallback);
+        }
+
+        private static Vector3 GetLockedModelCenter(IGameEntity entity)
+        {
+            // The camera tracks the script origin. The model can be offset from it
+            // and animated nodes can move even when the origin stays still.
+            if (entity.GetComponent<CvdModelRenderer>() is { } cvd)
+                return cvd.GetRendererBounds().center;
+            if (entity.GetComponent<PolyModelRenderer>() is { } poly)
+                return poly.GetRendererBounds().center;
+            if (entity.GetComponent<ActorActionController>() is { isActiveAndEnabled: true, HasVisiblePose: true } actor)
+                return actor.GetRendererBounds().center;
+            return entity.Transform.Position;
+        }
+
+        private Vector3 GetCutsceneFocus(int? speakerId, bool following, Vector3 fallback)
+        {
+            // Script distance is an orbit pivot, not necessarily the subject's depth.
+            // Keep that pivot intact for later commands and only adjust the lens.
+            var scene = _sceneManager.GetCurrentScene();
+            if (scene == null)
+                return fallback;
+
+            if (speakerId.HasValue && GetFramedActor(scene, scene.GetActor(speakerId.Value)) is { } speaker)
+                return speaker.Center;
+
+            // Climbing and ordinary interactions can enter Cutscene without
+            // directing the camera away from the leader.
+            if (following && GetFramedActor(scene, scene.GetActor(_playerActorManager.GetPlayerActorId())).HasValue)
+                return fallback;
+
+            // Use framing to rank candidates only. Blending an edge subject with
+            // the orbit pivot can leave the focal plane in empty space.
+            Vector3 subject = fallback;
+            float bestScore = 0f;
+            foreach (var (id, actor) in scene.GetAllActors())
+            {
+                if (id == speakerId || actor.Info.Type == ActorType.CombatNpc)
+                    continue;
+
+                if (GetFramedActor(scene, actor) is { } candidate && candidate.Score > bestScore)
+                {
+                    subject = candidate.Center;
+                    bestScore = candidate.Score;
+                }
+            }
+
+            return subject;
+        }
+
+        private (Vector3 Center, float Score)? GetFramedActor(GameScene scene, GameActor actor)
+        {
+            if (actor is not { IsActive: true })
+                return default;
+
+            var entity = scene.GetActorGameEntity(actor.Id);
+            if (entity.IsNullOrDisposed() ||
+                entity.GetComponent<ActorActionController>() is not { isActiveAndEnabled: true, HasVisiblePose: true } action)
+                return default;
+
+            Bounds bounds = action.GetRendererBounds();
+            Vector3 view = _camera.WorldToViewportPoint(bounds.center);
+            if (view.z <= _camera.nearClipPlane || view.z >= _camera.farClipPlane || bounds.size.y <= 0f)
+                return default;
+
+            float margin = FrameMargin(view);
+            if (view.y < .5f)
+            {
+                // Clip the upper body before projection. The middle can remain
+                // visible even when the head passes behind the near plane.
+                Vector3 top = bounds.center + Vector3.up * bounds.extents.y;
+                Vector3 head = _camera.WorldToViewportPoint(top);
+                float depth = Mathf.Clamp(head.z, _camera.nearClipPlane, _camera.farClipPlane);
+                if (depth != head.z)
+                {
+                    float t = (depth - view.z) / (head.z - view.z);
+                    head = _camera.WorldToViewportPoint(Vector3.Lerp(bounds.center, top, t));
+                }
+
+                // Along a projected segment the nearest viewport edge changes
+                // at the diagonals. Sample those crossings and both endpoints.
+                float first = Mathf.InverseLerp(view.x - view.y, head.x - head.y, 0f);
+                float second = Mathf.InverseLerp(view.x + view.y, head.x + head.y, 1f);
+                margin = Mathf.Max(margin, FrameMargin(head));
+                margin = Mathf.Max(margin, FrameMargin(Vector2.Lerp(view, head, first)));
+                margin = Mathf.Max(margin, FrameMargin(Vector2.Lerp(view, head, second)));
+            }
+            if (margin <= 0f)
+                return default;
+
+            float coverage = Mathf.SmoothStep(0f, 1f, margin / .15f);
+            return (bounds.center, coverage * margin * bounds.size.y / view.z);
+        }
+
+        private static float FrameMargin(Vector2 point) =>
+            .5f - Mathf.Max(Mathf.Abs(point.x - .5f), Mathf.Abs(point.y - .5f));
+
         internal float GetCheckpointDistance() => (_cameraOffset - Vector3.up * _lookAtPointYOffset).magnitude;
 
         internal GameBoxVector3 CaptureCheckpointFocus()
@@ -1006,11 +1150,14 @@ namespace Pal3.Game.Camera
             Vector3 target = saved.ToUnityPosition();
             _actualLookAtPoint = target - Vector3.up * _lookAtPointYOffset;
             _actualPosition = _actualLookAtPoint + GetEffectiveFollowOffset();
+            float followLimit = CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE;
 #if PAL3A
-            if (_nativeThreePhaseSpring)
-                _nativeThreePhaseLookAt = _actualLookAtPoint;
             if (_legacyPositionLocked)
+            {
+                // A fixed position leaves no movement for SmoothDamp to turn into a pan.
                 _actualPosition = _legacyConstraintPosition;
+                followLimit = NativeSpringSnapDistance;
+            }
 #endif
             _cameraTransform.Position = _actualPosition;
 #if PAL3A
@@ -1020,6 +1167,11 @@ namespace Pal3.Game.Camera
 #endif
             _cameraMoveVelocity = Vector3.zero;
             _shouldResetVelocity = false;
+            // An autosave can land on the first frame of a long return pan.
+            // Without its spring, ordinary follow treats the gap as a teleport.
+            if (!IsNativeSpringActive && TryGetLivePlayerPosition(out Vector3 player) &&
+                Vector3.Distance(_actualLookAtPoint, player) > followLimit)
+                BindSpringPlayer(SpringMode.Returning);
             _checkpointFocusPending = true;
         }
 
@@ -1131,11 +1283,21 @@ namespace Pal3.Game.Camera
         // the view even if the previous mechanism's delayed release is still queued.
         private MechanismFocus _mechanismFocus;
 
-        private sealed class MechanismFocus : IDisposable
+        internal sealed class MechanismFocus : IDisposable
         {
             private readonly CameraManager _camera;
 
             internal MechanismFocus(CameraManager camera) => _camera = camera;
+
+#if PAL3
+            // Only a completed hold can start the return. Disposal alone also
+            // runs when a scene, script or cancelled interaction takes over.
+            internal void Complete()
+            {
+                if (ReferenceEquals(_camera._mechanismFocus, this))
+                    _camera.BindSpringPlayer(SpringMode.Returning);
+            }
+#endif
 
             public void Dispose()
             {
@@ -1144,13 +1306,16 @@ namespace Pal3.Game.Camera
             }
         }
 
-        internal IDisposable BeginMechanismFocus(Vector3 point)
+        internal MechanismFocus BeginMechanismFocus(Vector3 point)
         {
             if (!_cameraFollowPlayer || _manualViewDepth != 0 || _cameraAnimationsInProgress > 0 ||
                 !_lookAtGameEntity.IsNullOrDisposed() || (_fixedLookAtPoint.HasValue && _mechanismFocus == null))
                 return null;
 
             _checkpointFocusPending = false;
+            if (_shouldResetVelocity)
+                SynchronizeAfterGameplayResume();
+            EndReturnPan();
             _fixedLookAtPoint = point;
             _cameraMoveVelocity = Vector3.zero;
             _mechanismFocus = new MechanismFocus(this);
@@ -1175,13 +1340,11 @@ namespace Pal3.Game.Camera
         private void CancelScriptCameraMotion(bool preserveMechanismFocus = false)
         {
             if (!preserveMechanismFocus)
+            {
                 _mechanismFocus?.Dispose();
+                _springMode = SpringMode.Off;
+            }
             _checkpointFocusPending = false;
-#if PAL3A
-            // An explicit camera command takes ownership of its normal path.
-            // Native55 target binding itself never calls this cancellation.
-            _nativeThreePhaseSpring = false;
-#endif
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
             _scriptCameraAnimationCts = new CancellationTokenSource();
@@ -1542,9 +1705,6 @@ namespace Pal3.Game.Camera
         public void Execute(ScenePreLoadingNotification notification)
         {
             ClearClimbCameraLease();
-#if PAL3A
-            _nativeThreePhaseSpring = false;
-#endif
             ResetSceneRotation();
             CancelScriptCameraMotion();
             _sceneVersion++;
@@ -1621,6 +1781,9 @@ namespace Pal3.Game.Camera
             if (command.NewState == GameState.Gameplay && _manualViewDepth == 0)
             {
                 _cameraFollowPlayer = true;
+                // Releasing input often coincides with the first frame of a return pan.
+                if (_springMode == SpringMode.Returning && command.PreviousState == GameState.Cutscene)
+                    return;
                 if (command.PreviousState != GameState.Gameplay)
                 {
                     SynchronizeAfterGameplayResume();
@@ -1631,9 +1794,6 @@ namespace Pal3.Game.Camera
         public void Execute(ResetGameStateCommand command)
         {
             ClearClimbCameraLease();
-#if PAL3A
-            _nativeThreePhaseSpring = false;
-#endif
 #if PAL3A
             HorizontalDirectionConstraint = null;
             _restoreLookDirectionAfterConstraint = false;
@@ -1654,6 +1814,9 @@ namespace Pal3.Game.Camera
             _initTransformOptionOnSceneLoad = null;
             _initRotationOnSceneLoad = null;
             _lastOutdoorCamera = null;
+#if PAL3
+            _isStarForest = false;
+#endif
             _cameraFollowPlayer = true;
         }
 
@@ -1747,17 +1910,35 @@ namespace Pal3.Game.Camera
                 Pal3.Instance.Execute(input);
         }
 
+        // 188/189 bind RoleCamera targets (0x4194A5/0x419474) just like
+        // the three-phase bridges. Neither command waits for arrival.
+        private void PrepareScriptPan()
+        {
+            // Consume pending scene resets before cancellation can release a
+            // mechanism and request a reset of its own.
+            if (_shouldResetVelocity)
+                SynchronizeAfterGameplayResume();
+            CancelScriptCameraMotion();
+
+            // Scripted shots can move while follow is suspended. A locked view
+            // already tracks its displayed focus independently of its position.
+            if (!_cameraFollowPlayer && !_legacyPositionLocked)
+                _actualLookAtPoint = _cameraTransform.Position - GetEffectiveFollowOffset();
+            _shouldResetVelocity = false;
+        }
+
         public void Execute(CameraMoveToLookAtPointCommand command)
         {
-            FocusOnPoint(new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
+            PrepareScriptPan();
+            BindNativeThreePhasePoint(new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
                 command.GameBoxZPosition).ToUnityPosition());
             SetLookAtInputState(command, command.EnableInput);
         }
 
         public void Execute(CameraMoveToDefaultLookAtPointCommand command)
         {
-            CancelScriptCameraMotion();
-            FocusOnPlayer();
+            PrepareScriptPan();
+            BindSpringPlayer(SpringMode.Returning);
             SetLookAtInputState(command, command.EnableInput);
         }
 #endif

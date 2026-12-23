@@ -41,7 +41,6 @@ namespace Pal3.Game.Dev
             internal string[] Categories;
             internal IReadOnlyList<NativeTradeOffer> Offers;
             internal int SelectedItemId;
-            internal bool RevealSelection;
             internal int Quantity;
             internal bool AllowsBargaining;
             internal int CartItemCount;
@@ -373,7 +372,7 @@ namespace Pal3.Game.Dev
         }
 
         internal void NativeRenderTradeBrowser(NativeTradeBrowseModel model,
-            (int Actor, EquipmentSlot Slot)? trialFocus = null)
+            (int Actor, EquipmentSlot Slot)? trialFocus = null, bool revealSelection = false)
         {
             NativeTradeScrollContext context = new(model);
             bool preserveScroll = _nativeView != null &&
@@ -558,7 +557,7 @@ namespace Pal3.Game.Dev
             Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);
-            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll || model.RevealSelection);
+            NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll || revealSelection);
         }
 
         private void ShowNativeQuantityPicker(string itemName, int quantity, int maximum, int unitPrice,

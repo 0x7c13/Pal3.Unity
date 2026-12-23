@@ -137,6 +137,8 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 _isInteractionInProgress = true;
                 RequestForInteraction();
+                if (HasNativeDoorAction)
+                    _nativeContext.CurrentScene.PlayerDoorEntries.Add(this);
             }
             #endif
         }

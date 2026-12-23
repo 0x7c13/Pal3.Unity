@@ -13,6 +13,7 @@ namespace Pal3.Game
     using System.Linq;
     using System.Reflection;
     using System.Threading;
+    using System.Threading.Tasks;
     using Constants;
     using Core.Command;
     using Core.Contract.Constants;
@@ -81,33 +82,20 @@ namespace Pal3.Game
             ReleaseImportCancellation();
         }
 
-        private void BeginPackWarmUp(Scene.Details.ScenePackStore store, CancellationToken cancellation)
-        {
-            // Pal3 subscribes to lowMemory only once the starting component is enabled.
-            _warmingPacks = store;
-            Application.lowMemory += store.TrimCache;
-            _ = store.WarmUpAsync(cancellation);
-        }
-
-        private void EndPackWarmUp(bool handOff)
-        {
-            if (_warmingPacks == null)
-            {
-                return;
-            }
-
-            Application.lowMemory -= _warmingPacks.TrimCache;
-            if (!handOff)
-            {
-                _warmingPacks.DiscardCache();
-            }
-            _warmingPacks = null;
-        }
-
         private void CancelStartup()
         {
             _resourceImportCancellation?.Cancel();
-            EndPackWarmUp(handOff: false);
+            _warmingPacks?.DiscardCache();
+            StopMonitoringPackMemory();
+        }
+
+        private void StopMonitoringPackMemory()
+        {
+            if (_warmingPacks == null)
+                return;
+
+            Application.lowMemory -= _warmingPacks.TrimCache;
+            _warmingPacks = null;
         }
 
         private void ReleaseImportCancellation()
@@ -132,10 +120,15 @@ namespace Pal3.Game
             GameSettings gameSettings = new (settingsStore);
             gameSettings.InitOrLoadSettings();
             ServiceLocator.Instance.Register<GameSettings>(gameSettings);
+
+            Task packWarmUp = Task.CompletedTask;
 #if !UNITY_WEBGL || UNITY_EDITOR
             if (gameSettings.EnhancedGraphicsActive && gameSettings.ToonSceneDetails && Scene.Details.ScenePackStore.Current.HasCapabilities)
             {
-                BeginPackWarmUp(Scene.Details.ScenePackStore.Current, _resourceImportCancellation.Token);
+                // Keep decoding in parallel with game data and battle setup.
+                _warmingPacks = Scene.Details.ScenePackStore.Current;
+                Application.lowMemory += _warmingPacks.TrimCache;
+                packWarmUp = _warmingPacks.WarmUpAsync(_resourceImportCancellation.Token);
             }
 #endif
 
@@ -445,9 +438,23 @@ namespace Pal3.Game
                 EngineLogger.LogError($"Battle startup data could not be loaded: {error}");
                 yield break;
             }
-            EngineLogger.Log($"Game resources initialized");
 
-            loadingText.text = $"正在启动 {startingComponent.name}...";
+            if (!packWarmUp.IsCompleted)
+            {
+                loadingText.text = "正在准备插件...";
+                while (!packWarmUp.IsCompleted && !InitializationRetired)
+                    yield return null;
+                if (InitializationRetired)
+                    yield break;
+            }
+
+            // Active retries missing packs on demand. Optional packs must not block game startup.
+            if (packWarmUp.IsFaulted)
+                EngineLogger.LogWarning($"Plugin warm-up failed: {packWarmUp.Exception.GetBaseException().Message}");
+
+            EngineLogger.Log("Game resources initialized");
+
+            loadingText.text = $"正在启动 {GameConstants.AppNameCNShort}...";
             yield return null; // Wait for next frame to make sure the text is updated
             if (InitializationRetired)
             {
@@ -462,9 +469,8 @@ namespace Pal3.Game
             GameObject startingGameObject = Instantiate(startingComponent, null);
             startingGameObject.name = startingComponent.name;
 
-            // Destroying a successful initializer must not cancel pack work that can
-            // continue in the main menu. Early retirement still cancels through OnDisable.
-            EndPackWarmUp(handOff: true);
+            // Pal3 now handles low-memory notifications. Keep the completed cache.
+            StopMonitoringPackMemory();
             ReleaseImportCancellation();
             FinalizeInit();
         }

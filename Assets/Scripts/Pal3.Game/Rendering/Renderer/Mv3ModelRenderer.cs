@@ -44,6 +44,17 @@ namespace Pal3.Game.Rendering.Renderer
 
         internal uint AnimationDurationTicks => _totalGameBoxTicks;
 
+        // Animation advances while culled, even when mesh uploads are skipped.
+        internal uint PlaybackTick
+        {
+            get; private set;
+        }
+
+        internal int PlaybackVersion
+        {
+            get; private set;
+        }
+
         private Mv3Mesh[] _meshes;
         private int _meshCount;
         private bool _hasSampledGeometry;
@@ -399,6 +410,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         private CancellationToken BeginAnimation()
         {
+            PlaybackVersion++;
+            PlaybackTick = 0;
             PauseAnimation();
             _animationCts?.Dispose();
             _animationCts = new CancellationTokenSource();
@@ -659,6 +672,7 @@ namespace Pal3.Game.Rendering.Renderer
                 if (tick >= endTick)
                     yield break;
 
+                PlaybackTick = tick;
                 if (pausedAtEvent || IsVisibleToCamera())
                     SampleGeometry(tick, _totalGameBoxTicks);
 

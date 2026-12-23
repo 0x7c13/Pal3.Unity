@@ -8,7 +8,6 @@ namespace Pal3.Game.GamePlay
     using System.Collections;
     using System.Collections.Generic;
     using Actor.Controllers;
-    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
@@ -25,8 +24,7 @@ namespace Pal3.Game.GamePlay
         internal FieldCursor GetFieldCursor(Vector2 point)
         {
             if (IsTitleReplay || _gameStateManager.IsDebugging || _gameStateManager.GetCurrentState() != GameState.Gameplay ||
-                !_playerActorManager.IsPlayerInputEnabled() || !_playerActorManager.IsPlayerActorControlEnabled() ||
-                _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() == null ||
+                !CanAcceptPointerMovement() || _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() == null ||
                 !_inputActions.Gameplay.OnTap.enabled || IsPointerOverUi(point))
                 return FieldCursor.Normal;
 
@@ -89,8 +87,8 @@ namespace Pal3.Game.GamePlay
 
         private bool CanTalkToPointerTarget(IGameEntity entity)
         {
-            var actor = entity.GetComponent<ActorController>().GetActor();
-            return actor.Info.Type != ActorType.CombatNpc && actor.GetScriptId() != ScriptConstants.InvalidScriptId &&
+            var controller = entity.GetComponent<ActorController>();
+            return controller.GetActor().Info.Type != ActorType.CombatNpc && controller.HasInteractionScript &&
                 entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex() == _playerActorMovementController.GetCurrentLayerIndex();
         }
 

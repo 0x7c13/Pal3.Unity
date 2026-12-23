@@ -117,7 +117,7 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public bool SnowActive;
         [JsonProperty(Required = Required.Always)] public bool WaterMagicActive;
 #elif PAL3A
-        // Older A v2 slots omit snow: null preserves scene-entry fallback.
+        // Preserve absent and explicit legacy values. The current scene selects snowfall.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? SnowActive;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? WaterMagicActive;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public SavedSceneFog Fog;

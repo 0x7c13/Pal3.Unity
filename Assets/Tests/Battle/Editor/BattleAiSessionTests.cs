@@ -761,13 +761,16 @@ namespace Pal3.BattleEditor.Tests
             Replay(fixture);
         }
 
-        [TestCase(0, false)]
-        [TestCase(1, false)]
-        [TestCase(0, true)]
-        public void Pal3ARepeatRetargetsEnemyDebuffsAndThrowablesAfterTheOriginalTargetDies(int skillType, bool item)
+        [TestCase("PAL3", 0, false)]
+        [TestCase("PAL3", 1, false)]
+        [TestCase("PAL3", 0, true)]
+        [TestCase("PAL3A", 0, false)]
+        [TestCase("PAL3A", 1, false)]
+        [TestCase("PAL3A", 0, true)]
+        public void RepeatRetargetsEnemyDebuffsAndThrowablesAfterTheOriginalTargetDies(string variant, int skillType, bool item)
         {
             const int id = 9001;
-            BattleScenario scenario = Scenario("PAL3A");
+            BattleScenario scenario = Scenario(variant);
             scenario.Participants[1].Vitals[0] = 1;
             scenario.Participants.Add(Actor("B", BattleSide.Ally, BattleSlot.Fire));
             scenario.Participants.Add(Actor("E2", BattleSide.Enemy, BattleSlot.Fire));

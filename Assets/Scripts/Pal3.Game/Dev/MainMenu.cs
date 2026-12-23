@@ -602,10 +602,9 @@ namespace Pal3.Game.Dev
         {
             CancelNativeMedicinePresentation();
 #if PAL3A
+            _nativeInventorySort = NativeInventorySortMode.ById;
             _sceneManager.GetCurrentScene()?.CancelNativePaperweightSelection();
             CancelNativePaperweightMenuSelection();
-#endif
-#if PAL3A
             CancelInheritancePrompt();
 #endif
             CancelNativeGallerySession();

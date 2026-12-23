@@ -36,7 +36,8 @@ namespace Pal3.Game.GameSystems.Caption
         private const float COLUMN_SECONDS = 2f;
 #if PAL3A
         private const float HOLD_SECONDS = 3f;
-        private const float NEXT_ROW_GAP_PIXELS = 6f;
+        private const float FIRST_ROW_TOP = 50f;
+        private const float SECOND_ROW_TOP = FIRST_ROW_TOP + 262f;
 #elif PAL3
         private const float HOLD_SECONDS = 5f;
 #endif
@@ -53,7 +54,6 @@ namespace Pal3.Game.GameSystems.Caption
         private bool _skipRequested;
 #if PAL3A
         private bool _expectsNextRow;
-        private RectTransform _firstRow;
         private RawImage[] _nextColumns;
         private ITexture2D _nextTexture;
 #endif
@@ -106,7 +106,6 @@ namespace Pal3.Game.GameSystems.Caption
             _nextTexture?.Destroy();
             _nextTexture = null;
             _expectsNextRow = false;
-            _firstRow = null;
             _nextColumns = null;
 #endif
             _skipRequested = false;
@@ -137,7 +136,16 @@ namespace Pal3.Game.GameSystems.Caption
                 RawImage[] columns = BuildRow(parent, texture, numberOfLines, out RectTransform row, fitColumns: !hasNextPage);
 #if PAL3A
                 _expectsNextRow = hasNextPage;
-                _firstRow = row;
+                if (hasNextPage)
+                {
+                    // Paired captions use the full original frame, outside CaptionImage's padding.
+                    _page.AddComponent<LayoutElement>().ignoreLayout = true;
+                    parent.SetParent(_captionImage.canvas.transform, false);
+                    var frame = _page.AddComponent<AspectRatioFitter>();
+                    frame.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                    frame.aspectRatio = 800f / 600f;
+                    PositionCaptionRow(row, texture, FIRST_ROW_TOP);
+                }
 #endif
 
                 if (!hasNextPage)
@@ -264,6 +272,14 @@ namespace Pal3.Game.GameSystems.Caption
         }
 
 #if PAL3A
+        private static void PositionCaptionRow(RectTransform row, Texture texture, float top)
+        {
+            // UICaption draws 42-pixel strips leftwards from x=760. The unused
+            // part of the 1024-wide sheet may extend beyond the left frame edge.
+            row.anchorMin = new Vector2((760f - texture.width) / 800f, 1f - (top + texture.height) / 600f);
+            row.anchorMax = new Vector2(760f / 800f, 1f - top / 600f);
+        }
+
         public void Execute(UIDisplayNextCaptionCommand command)
         {
             if (!_expectsNextRow)
@@ -284,12 +300,7 @@ namespace Pal3.Game.GameSystems.Caption
 
                 _nextColumns = BuildRow((RectTransform)_page.transform, texture, command.NumberOfLines,
                     out RectTransform row);
-                float combinedHeight = _texture.Height + NEXT_ROW_GAP_PIXELS + texture.height;
-                var fit = _page.AddComponent<AspectRatioFitter>();
-                fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-                fit.aspectRatio = Mathf.Max(_texture.Width, texture.width) / combinedHeight;
-                SetRowBounds(_firstRow, 1f - _texture.Height / combinedHeight, 1f);
-                SetRowBounds(row, 0f, texture.height / combinedHeight);
+                PositionCaptionRow(row, texture, SECOND_ROW_TOP);
                 _waiter = new WaitUntilCanceled();
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_waiter));
             }

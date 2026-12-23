@@ -24,7 +24,7 @@ they skip it; otherwise they remove unused host SDK directories until enough
 space is available. Unity uses the Android toolchain inside its container.
 They preserve Docker layers and swap, instead of unconditionally removing them.
 
-To build and publish a release manually, see the [release workflow guide](../Tools/Release/README.md).
+To build and publish a release manually, see the [release workflow guide](Release.md).
 
 The README badges show each workflow's latest pull request build using
 `event=pull_request`, with no branch filter. Without the event filter, GitHub's
@@ -50,7 +50,29 @@ Default and `--base` runs apply formatting only to changed lines and deletion
 boundaries, preserving existing formatting elsewhere. Explicit file/directory
 paths and `--all` format whole files. Check mode operates on temporary copies.
 This checks whitespace and layout, not semantic correctness or Unity behavior.
-See the [tool README](../Tools/CodeStyle/README.md) for commands and scope.
+See the [formatter guide](CodeStyle.md) and [regression tests](CodeStyle.Tests.md) for commands and scope.
+
+The same workflow runs standalone game tests from the repository's `Tests/`
+directory without starting Unity. `Core.Tests` compiles the production SCE parser,
+model color readers and BMP loader. It reuses the Unity tests and reads the selected
+game's checked-in command snapshot from `Assets/Tests/Editor/Baselines/`.
+`MiniGames.Tests` runs the shared inventory, session and sailing simulations.
+Both projects default to PAL3 and keep each game's restore and build files in
+separate `obj/<game>/` and `bin/<game>/` directories. Run the CI selection from
+the repository root with the pinned SDK and no original game data.
+
+```sh
+dotnet test Tests/Core.Tests -p:GameVariant=PAL3
+dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3
+dotnet test Tests/Core.Tests -p:GameVariant=PAL3A
+dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3A
+dotnet test Tests/Battle.Tests
+dotnet test Tests/Pathfinding.Tests/Pathfinding.Tests.csproj
+dotnet test Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj
+dotnet test Tests/Bink.Tests/Pal3.Bink.Portable.Tests.csproj --filter 'FullyQualifiedName!~OriginalMovie'
+```
+
+The [display checks](Display.Tests.md) also cover the Android adapter and Java receipt tests.
 
 Codacy is not part of this repository's CI. Its repository webhook is disabled;
 there is no Codacy workflow or Codacy-required branch protection check. Re-enabling

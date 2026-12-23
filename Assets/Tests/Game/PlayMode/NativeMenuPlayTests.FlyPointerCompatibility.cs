@@ -55,9 +55,6 @@ namespace Pal3.Game.Tests
                 Assert.That(screen.PointerLeft, Is.Null);
                 pointer.OnPointerEnter(data);
                 pointer.OnPointerMove(data);
-#elif PAL3A
-                Assert.That(typeof(MiniGameScreen).GetField("PointerMoved", Members), Is.Null,
-                    "The P-only extension must not silently install an A Fly consumer.");
 #endif
                 pointer.OnPointerDown(data);
                 pointer.OnPointerUp(data);

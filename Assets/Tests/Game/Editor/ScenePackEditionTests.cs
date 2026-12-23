@@ -19,13 +19,75 @@ namespace Pal3.Game.Tests
     public sealed class ScenePackEditionTests
     {
         [Test]
+        public void SnowRefreshInvalidatesCachedMapsAndContacts()
+        {
+            var maps = SnowCatalog.Maps;
+            var contacts = SnowCatalog.Contacts;
+            ScenePackEdition.RefreshSnow();
+            Assert.That(SnowCatalog.Maps, Is.Not.SameAs(maps));
+            Assert.That(SnowCatalog.Contacts, Is.Not.SameAs(contacts));
+        }
+
+        [Test]
+        public void SnowContactsMustIncludeThisGamesPlayerClips()
+        {
+            var contacts = SnowCatalog.LoadContacts();
+            ScenePackEdition.ValidateSnowContacts(contacts);
+            Assert.That(contacts["101"].Remove("c03"), Is.True);
+            var missing = Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidateSnowContacts(contacts));
+            StringAssert.Contains("101/c03", missing.Message);
+#if PAL3
+            const string other = "PAL3A";
+#elif PAL3A
+            const string other = "PAL3";
+#endif
+            var json = File.ReadAllText($"Assets/SnowData/{other}/Contacts.json");
+            var wrongGame = SnowGait.Decode(Newtonsoft.Json.Linq.JObject.Parse(json));
+            Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidateSnowContacts(wrongGame));
+        }
+
+        [Test]
+        public void SnowIndexMustMatchEveryWeatherScene()
+        {
+            var scenes = SnowCatalog.Scenes.ToArray();
+            Assert.That(scenes, Is.Not.Empty);
+            ScenePackEdition.ValidateSnowScenes(scenes);
+            Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidateSnowScenes(scenes.Skip(1)));
+            Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidateSnowScenes(scenes.Append("test/extra")));
+            Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidateSnowScenes(scenes.Skip(1).Append("test/renamed")));
+        }
+
+        [Test]
+        public void SnowPageRequiresWalkableCoverageInTheMaskChannel()
+        {
+            Assert.That(SnowCatalog.HasFootprintCoverage(new byte[8]), Is.False);
+            Assert.That(SnowCatalog.HasFootprintCoverage(new byte[] { 0, 255, 47, 255 }), Is.False);
+            Assert.That(SnowCatalog.HasFootprintCoverage(new byte[] { 0, 0, 48, 1 }), Is.True);
+        }
+
+        [Test]
         public void PlayerReportRequiresExactEditionAndRenderingResources()
         {
+            ScenePackEdition.ValidateSnowResources();
             var bundle = ScenePackBundle.FromResources();
             var files = Directory.GetFiles("Assets/Resources/Pal3Packs")
                 .Where(path => Path.GetExtension(path) is ".bytes" or ".json")
                 .Concat(Directory.GetFiles("Assets/Resources/SceneDetails", "*.shader"))
-                .Append("Assets/Resources/SceneDetails/Sprigs.png").ToArray();
+                .Append("Assets/Resources/SceneDetails/Sprigs.png")
+                .Append("Assets/Resources/Shaders/Pal3SnowParticles.shader")
+                .Append("Assets/Resources/Snow/Powder.bytes")
+                .Concat(Directory.GetFiles(ScenePackEdition.SnowResources + SnowCatalog.Root)
+                    .Where(path => Path.GetExtension(path) is ".bytes" or ".json")).ToArray();
+            foreach (string stale in new[]
+            {
+                ScenePackEdition.SnowResources + "Snow/other/Maps.json",
+                "Assets/Resources/Snow/other/Contacts.json",
+                @"Assets\Legacy\Resources\snow\other\Maps.json",
+                "Assets/SnowData/other/Maps.json"
+            })
+            {
+                Assert.Throws<BuildFailedException>(() => ScenePackEdition.ValidatePackedAssets(files.Append(stale), bundle), stale);
+            }
             ScenePackEdition.ValidatePackedAssets(files.Select(path => path.Replace('/', '\\')), bundle);
             foreach (string missing in files)
             {
@@ -116,6 +178,11 @@ namespace Pal3.Game.Tests
                 Assert.IsTrue(store.Installed().All(row => store.IsBuiltIn(row.Target) && row.Enabled));
                 var shaders = Resources.LoadAll<Shader>("SceneDetails");
                 Assert.IsNotEmpty(shaders);
+                var detail = Resources.Load<Shader>("SceneDetails/SceneSurfaceDetail");
+                Assert.That(detail, Is.Not.Null);
+                Assert.That(detail.name, Is.EqualTo("Hidden/Pal3/SceneSurfaceDetail"));
+                Assert.That(detail.FindPropertyIndex("_ArtAtlas"), Is.GreaterThanOrEqualTo(0));
+                Assert.That(detail.FindPropertyIndex("_SnowField"), Is.GreaterThanOrEqualTo(0));
                 foreach (var shader in shaders)
                 {
                     Assert.IsFalse(ShaderUtil.ShaderHasError(shader), shader.name);

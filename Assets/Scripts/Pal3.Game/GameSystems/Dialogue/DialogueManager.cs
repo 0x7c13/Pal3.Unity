@@ -92,6 +92,11 @@ namespace Pal3.Game.GameSystems.Dialogue
         private bool _trackingReactionTime;
         private CancellationTokenSource _flashingAnimationCts = new();
 
+        internal int? FocusSpeakerId
+        {
+            get; private set;
+        }
+
         private (PalScriptRunner Owner, DialogueRenderActorAvatarCommand Command) _pendingAvatar;
         private readonly Queue<(PalScriptRunner Owner, IEnumerator Routine)> _dialogueRenderQueue = new();
         private (PalScriptRunner Owner, IEnumerator Routine) _activeDialogue;
@@ -308,6 +313,11 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Update(float deltaTime)
         {
+            // A line can finish after Update. Keep its focus through that render
+            // so consecutive lines don't cut to a bystander for one frame.
+            if (_activeDialogue.Routine == null)
+                FocusSpeakerId = null;
+
             // A paused menu owns input even if the state is still UI. Do not
             // start queued text or carry an unfinished gesture across the pause.
             if (GameTimeProvider.Instance.IsPaused)
@@ -369,6 +379,8 @@ namespace Pal3.Game.GameSystems.Dialogue
             Action onFinished,
             DialogueRenderActorAvatarCommand avatarCommand = null)
         {
+            // Only a displayed line owns the camera cue. Queued portraits may belong to later lines.
+            FocusSpeakerId = avatarCommand?.ActorId;
             Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             _totalTimeUsedBeforeSkippingTheLastDialogue = 0f;
 
@@ -781,7 +793,15 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         // The UI module stays active while a different state owns input.
         // Releasing a finger after returning must not answer the dialogue.
-        public void Execute(GameStateChangedNotification command) => RetireDialoguePresses();
+        public void Execute(GameStateChangedNotification command)
+        {
+            // A line can finish before or during a break in dialogue updates.
+            // Only carry its final frame of focus within the same game state.
+            if (_activeDialogue.Routine == null)
+                FocusSpeakerId = null;
+
+            RetireDialoguePresses();
+        }
 
         private void RetireDialoguePresses()
         {
@@ -944,6 +964,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         private void StopActiveDialogue()
         {
+            FocusSpeakerId = null;
             if (_activeDialogue.Routine == null)
                 return;
 
@@ -973,6 +994,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
+            FocusSpeakerId = null;
 #if PAL3
             CancelStarForestDialogue();
 #endif

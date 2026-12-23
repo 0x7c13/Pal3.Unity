@@ -22,6 +22,7 @@ namespace Pal3.Battle
         {
             public BattleAbilityStageProfile Profile;
             public Actor Owner;
+            public bool TrackMovingTargets;
             public bool OwnsMovement;
             public bool ReturnTurnQueued;
             public readonly AbilityPresentationSubtask[] Steps = Enumerable.Range(0, 7).Select(_ => new AbilityPresentationSubtask()).ToArray();
@@ -63,7 +64,9 @@ namespace Pal3.Battle
                 {
                     Profile = run.ElementWheel ? ((IBattleElementWheelTimings)_catalog).ElementWheelStage(actor.Initial.InstanceId, run.Ability) :
                         catalog.AbilityStage(actor.Initial.InstanceId, run.Ability),
-                    Owner = actor
+                    Owner = actor,
+                    TrackMovingTargets = run.Ability.Range is (BattleTargetRange.OwnSingle or BattleTargetRange.OpponentAll) &&
+                        !RequiresTargetAtHome(run.Ability)
                 };
                 stage.Steps[0].Status = 1;
                 stage.Steps[0].Started = context.CreatedTime;
@@ -227,6 +230,11 @@ namespace Pal3.Battle
                         stage.SecondStarted = true;
                         stage.SecondHandle = StartAbilityEffect(actor, run, stage.Profile, stage.Profile.Second);
                     }
+                    // Area attacks and single-target revivals can land on moving actors.
+                    // Sample both groups up to and including the work tick.
+                    if (!stage.Worked && stage.TrackMovingTargets)
+                        RefreshAbilityTargets(stage);
+
                     if (!stage.Worked && elapsed >= stage.Profile.WorkSeconds &&
                         (stage.Profile.Kind != BattleAbilityStageKind.Item || stage.FirstStarted) &&
                         (stage.Profile.WorkBoundary != BattleAbilityWorkBoundary.WorkTimeAndFirstGroupFinished ||
@@ -383,6 +391,26 @@ namespace Pal3.Battle
             return true;
         }
 
+        private void RefreshPendingAbilityTargets()
+        {
+            foreach (var stage in _abilityPresentations.Values)
+            {
+                if (!stage.Worked)
+                    RefreshAbilityTargets(stage);
+            }
+        }
+
+        private void RefreshAbilityTargets(AbilityPresentationRun stage)
+        {
+            if (_effects is not IBattleEffectTargets targets)
+                return;
+
+            if (stage.FirstHandle != 0)
+                targets.RefreshTargets(stage.FirstHandle);
+            if (stage.SecondHandle != 0)
+                targets.RefreshTargets(stage.SecondHandle);
+        }
+
         private long StartAbilityEffect(Actor source, ActionRun run, BattleAbilityStageProfile profile, BattleAbilityEffectBinding binding)
         {
             if (binding.GroupId < 0)
@@ -400,7 +428,13 @@ namespace Pal3.Battle
             BattleMovementPoint sourceCenter = Center(source);
             BattleMovementPoint targetCenter = centerActor == null ? sourceCenter : Center(centerActor);
             BattleMovementPoint origin = binding.Resolve(sourceCenter, targetCenter, source.Home, target?.Home ?? targetCenter, singleTarget && target != null);
-            return StartEffect(new BattleEffectRequest(binding.GroupId, source.Initial.InstanceId, run.Targets, origin, unchecked((uint)_scenario.Seed)));
+            // Some single-ally items reuse a formation-centred spell. Keep the native
+            // origin and place only the replacement visual on the chosen recipient.
+            bool singleAllyItem = run.Ability is { IsItem: true, Range: BattleTargetRange.OwnSingle };
+            return StartEffect(new BattleEffectRequest(binding.GroupId, source.Initial.InstanceId, run.Targets, origin, unchecked((uint)_scenario.Seed),
+                impactSeconds: Math.Max(0f, profile.WorkSeconds - binding.WaitSeconds), area: !singleTarget,
+                useTargetHomes: RequiresTargetAtHome(run.Ability), abilityId: run.Ability.Id,
+                anchorToReceiver: singleTarget && target != null && (binding.IsReceiverActor || singleAllyItem)));
         }
 
         private void EndEquipmentFlight(AbilityPresentationRun stage)

@@ -54,13 +54,14 @@ namespace Pal3.BattleEditor.Tests
             public PhysicalHit Hit(BattleParticipant source, BattleParticipant target, bool guarding, BattleRandom random, bool targetAtHome = true, int damageDivisor = 1) => new(-1, false, false);
         }
 
-        private sealed class Director : IBattleEffectDirector, IBattleMovementAudio
+        private sealed class Director : IBattleEffectDirector, IBattleMovementAudio, IBattleEffectTails
         {
             public readonly List<(long Frame, long Handle, BattleEffectRequest Request)> Started = new();
             public readonly List<long> Stopped = new();
             private readonly Dictionary<long, (int Frames, bool Absolute)> _active = new();
             private long _frame, _next;
             public int FirstFrames = 5, SecondFrames = 5;
+            public int TailFrames;
             public bool FailDuringAdvance, FailDuringCleanup;
 
             public long Start(BattleEffectRequest request)
@@ -72,6 +73,9 @@ namespace Pal3.BattleEditor.Tests
             }
 
             public bool IsRunning(long handle) => _active.TryGetValue(handle, out var state) && state.Frames > 0;
+
+            public bool HasVisualTail(long handle) =>
+                _active.TryGetValue(handle, out var state) && state.Frames <= 0 && state.Frames > -TailFrames;
 
             public void Advance(long frame, float scaledSeconds, float unscaledSeconds)
             {
@@ -179,6 +183,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(director.Started[0].Request.GroupId, Is.EqualTo(10));
             Assert.That(director.Started[1].Frame, Is.GreaterThan(director.Started[0].Frame));
             Assert.That(director.Started.All(entry => !entry.Request.AbsoluteTime), Is.True);
+            Assert.That(director.Started.All(entry => entry.Request.UseTargetHomes), Is.True);
+            Assert.That(director.Started[0].Request.AnchorToReceiver, Is.False);
+            Assert.That(director.Started[1].Request.AnchorToReceiver, Is.True);
             Assert.That(director.Started[0].Request.Origin.Z, Is.EqualTo(100));
             Assert.That(director.Started[1].Request.Origin.Z, Is.Zero);
             Assert.That(session.SimulationTick, Is.EqualTo(session.Tick));
@@ -194,8 +201,39 @@ namespace Pal3.BattleEditor.Tests
             BattleSession session = Session(Scenario(), catalog, director, range: BattleTargetRange.OpponentAll);
             session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 4201));
             Until(session, () => director.Started.Count > 0);
+            Assert.That(director.Started[0].Request.UseTargetHomes, Is.False);
             BattleMovementPoint origin = director.Started[0].Request.Origin;
             Assert.That((origin.X, origin.Y, origin.Z), Is.EqualTo((-10f, -20f, -30f)));
+        }
+
+        [Test]
+        public void SingleAllyItemKeepsTheNativeCenterButAnchorsItsReplacementToTheRecipient()
+        {
+            var catalog = new Catalog { Profile = Profile(BattleAbilityStageKind.Item, work: 1.5f, firstFlags: 2) };
+            var director = new Director();
+            BattleSession session = Session(Scenario(6210, item: true), catalog, director, 6210, item: true, range: BattleTargetRange.OwnSingle);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "A", 6210)), Is.True);
+            Until(session, () => director.Started.Count > 0);
+            BattleEffectRequest request = director.Started[0].Request;
+            Assert.That(request.Origin.Z, Is.EqualTo(30));
+            Assert.That(request.AnchorToReceiver, Is.True);
+            Assert.That(session.EffectTargetPosition(request, 0)?.Z, Is.EqualTo(100));
+        }
+
+        [Test]
+        public void AreaMagicUsesHomeOffsetsWhileATargetIsReturning()
+        {
+            var catalog = new Catalog { Profile = Profile(BattleAbilityStageKind.Magic) };
+            var director = new Director();
+            BattleSession session = Session(Scenario(301), catalog, director, 301, magic: true, range: BattleTargetRange.OpponentAll);
+            session.SetEffectActorPosition("E", new BattleMovementPoint(0, 0, 42));
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: 301)), Is.True);
+            Until(session, () => director.Started.Count > 0);
+            BattleEffectRequest request = director.Started[0].Request;
+            Assert.That(request.AbilityId, Is.EqualTo(301));
+            Assert.That(request.Targets.Single(), Is.EqualTo("E"));
+            Assert.That(session.EffectActor("E").Position.Z, Is.EqualTo(42));
+            Assert.That(session.EffectTargetPosition(request, 0)?.Z, Is.Zero);
         }
 
         [Test]
@@ -282,6 +320,40 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(director.IsRunning(tail), Is.True);
             session.Abort();
             Assert.That(director.Stopped, Does.Contain(tail));
+        }
+
+        [TestCase(400, true)]
+        [TestCase(1, false)]
+        public void VisualTailsNeverDelayTreasureWorkAndOnlyLiveTailsStopOnAbort(int duration, bool retained)
+        {
+            var catalog = new Catalog { Profile = Profile(BattleAbilityStageKind.Item, body: 0, boundary: BattleAbilityWorkBoundary.WorkTimeAndFirstGroupFinished) };
+            var director = new Director { FirstFrames = 20, TailFrames = duration };
+            BattleSession session = Session(Scenario(6119, item: true, treasure: true), catalog, director, 6119, item: true, treasure: true);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "E", 6119)), Is.True);
+            Until(session, () => director.Started.Count > 0);
+            long started = session.Tick;
+            long first = director.Started[0].Handle;
+            Until(session, () => session.Events.Any(entry => entry.Kind == BattleEventKind.ActionEnded));
+            Assert.That(session.Events.Single(entry => entry.Kind == BattleEventKind.Hit).Tick, Is.EqualTo(started + 20));
+            session.Step();
+            Assert.That(director.Stopped, Is.Empty);
+            Assert.That(director.HasVisualTail(first), Is.EqualTo(retained));
+            session.Abort();
+            Assert.That(director.Stopped.Contains(first), Is.EqualTo(retained));
+        }
+
+        [Test]
+        public void CancellingDuringVisualTailsReleasesBothHandlesOnce()
+        {
+            var catalog = new Catalog { Profile = Profile(work: 1f) };
+            var director = new Director { FirstFrames = 1, SecondFrames = 1, TailFrames = 100 };
+            BattleSession session = Session(Scenario(), catalog, director);
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4201)), Is.True);
+            Until(session, () => director.Started.Count == 2 && director.Started.All(entry => director.HasVisualTail(entry.Handle)));
+            Assert.That(session.CancelAction("A"), Is.True);
+            Assert.That(director.Stopped, Is.EquivalentTo(director.Started.Select(entry => entry.Handle)));
+            session.Abort();
+            Assert.That(director.Stopped, Has.Count.EqualTo(2));
         }
 
         [Test]

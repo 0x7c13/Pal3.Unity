@@ -134,7 +134,11 @@ namespace Pal3.Game.GameSystems.Trading
                 int money = _inventory.GetTotalMoney();
                 IEnumerable<int> sourceIds = purchase
                     ? shop.Stock
+#if PAL3
                     : _inventory.GetItemsInBagOrder().Select(item => item.Key);
+#elif PAL3A
+                    : _inventory.GetAllItems().Select(item => item.Key); // Same item-ID order as SortFunc.
+#endif
 
                 var offers = new List<MainMenu.NativeTradeOffer>();
                 foreach (int id in sourceIds)
@@ -201,7 +205,6 @@ namespace Pal3.Game.GameSystems.Trading
                     Categories = !purchase ? SellCategories : splitStock ? WeaponShopCategories : null,
                     Offers = offers,
                     SelectedItemId = activeId,
-                    RevealSelection = revealSelection,
                     Quantity = activeQty,
 #if PAL3
                     Fitting = purchase && shop.SellsEquipment(activeId) ? fitting : null,
@@ -313,7 +316,7 @@ namespace Pal3.Game.GameSystems.Trading
                     }
                     : null,
                     Back = Home,
-                });
+                }, revealSelection: revealSelection);
             }
 
             int ComputeSingleMax(bool purchase, int price, int money, int capacity)

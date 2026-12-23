@@ -18,12 +18,22 @@ namespace Pal3.Game.Scene.Details
             internal Vector3[] Positions;
             internal bool IsBladePatch;
             internal bool IsBloom;
+            internal bool IsHerb;
+
+            // Positive samples each blade locally. Negative keeps a flower head together.
+            internal float BendMode => IsBladePatch ? 1 : IsBloom || IsHerb ? -1 : 0;
+
             internal byte[] Mineral;
             internal Color32[] Colors;
             internal Vector2[] Uv;
             internal int[] Indices;
-            internal int[] Medium;
-            internal int[] Distant;
+
+            internal Model WithColors(Color32[] colors)
+            {
+                var copy = (Model)MemberwiseClone();
+                copy.Colors = colors;
+                return copy;
+            }
         }
 
         internal const int MineralSize = 512;
@@ -36,8 +46,7 @@ namespace Pal3.Game.Scene.Details
         internal ScenePackModels(byte[] kit, byte[] trees, SceneDetailProfile profile)
         {
             using var props = new BinaryReader(new MemoryStream(kit));
-            int version = props.ReadInt32();
-            if (version is not (1 or 2))
+            if (props.ReadInt32() != 1)
             {
                 throw new InvalidDataException("不支持的构件格式");
             }
@@ -51,11 +60,7 @@ namespace Pal3.Game.Scene.Details
                 }
                 string name = Encoding.UTF8.GetString(props.ReadBytes(length));
                 var model = ReadModel(props, false);
-                if (version == 2)
-                {
-                    model.Medium = ReadLevel(props, model.Positions.Length, model.Indices.Length);
-                    model.Distant = ReadLevel(props, model.Positions.Length, model.Medium.Length);
-                }
+                model.IsHerb = name is "Grass" or "Meadow" or "Aster" or "Buttercup" or "Peach" or "Fern" or "Herb";
                 model.IsBladePatch = name.StartsWith("Sward", System.StringComparison.Ordinal);
                 model.IsBloom = name.StartsWith("Bloom", System.StringComparison.Ordinal);
                 if (!Kit.TryAdd(name, model))
@@ -111,27 +116,6 @@ namespace Pal3.Game.Scene.Details
                 throw new InvalidDataException("模型数据超出限制");
             }
             return n;
-        }
-
-        // Version 2 shares positions, normals and animation data across all levels.
-        private static int[] ReadLevel(BinaryReader reader, int vertices, int previous)
-        {
-            int count = ReadCount(reader, previous - 3);
-            if (count % 3 != 0 || reader.BaseStream.Length - reader.BaseStream.Position < count * 2)
-            {
-                throw new InvalidDataException("简化网格数据不完整");
-            }
-            var indices = new int[count];
-            for (int i = 0; i < count; i++)
-            {
-                int index = reader.ReadUInt16();
-                if (index >= vertices)
-                {
-                    throw new InvalidDataException("简化网格索引超出顶点范围");
-                }
-                indices[i] = index;
-            }
-            return indices;
         }
 
         private static float ReadValue(BinaryReader reader)

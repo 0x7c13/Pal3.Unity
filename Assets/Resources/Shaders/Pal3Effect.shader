@@ -13,6 +13,7 @@ Shader "Pal3/Effect"
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("Depth test", Float) = 4
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 0
         _AlphaMode ("Original alpha operation", Float) = 0
+        _StrokeWeight ("Stroke weight", Float) = 1
         _ScreenWeight ("Screen blend weight", Float) = 0
     }
     SubShader
@@ -51,6 +52,9 @@ Shader "Pal3/Effect"
             CBUFFER_START(UnityPerMaterial)
                 float _AlphaMode;
                 float _ScreenWeight;
+                float _StrokeWeight;
+                float _SrcBlend;
+                float _DstBlend;
             CBUFFER_END
             Varyings Vert(Attributes i)
             {
@@ -78,6 +82,18 @@ Shader "Pal3/Effect"
                 {
                     half opacity = _AlphaMode > 0.5 ? 1.0h : col.a;
                     col.rgb = saturate(col.rgb * (opacity * _ScreenWeight));
+                }
+                // ONE_MINUS_SRC_ALPHA must also release the background.
+                // For straight alpha the source factor already includes col.a.
+                if (_DstBlend == 10.0)
+                {
+                    col.a *= _StrokeWeight;
+                    if (_SrcBlend == 1.0)
+                        col.rgb *= _StrokeWeight;
+                }
+                else if (_DstBlend != 0.0)
+                {
+                    col.rgb *= _StrokeWeight;
                 }
                 return col;
             }

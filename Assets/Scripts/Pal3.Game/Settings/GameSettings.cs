@@ -30,6 +30,9 @@ namespace Pal3.Game.Settings
 
         internal bool EnhancedGraphicsActive => _startupToonRendering ?? ToonRendering;
 
+        // Only offer and render depth of field when both the running and selected modes are enhanced.
+        internal bool DepthOfFieldAvailable => EnhancedGraphicsActive && ToonRendering;
+
         internal int ActiveFireShadowBudget =>
             EnhancedGraphicsActive && ToonRealtimeShadows && ToonFireLighting && ToonFireShadows &&
             ToonShadowStrength > 0f && ToonFireIntensityScale > 0f && ToonFireRangeScale > 0f
@@ -139,6 +142,7 @@ namespace Pal3.Game.Settings
 
             RegisterVisualOption(nameof(ToonContactShadows), "环境光遮蔽", enabled => ToonContactShadows = enabled);
             RegisterVisualOption(nameof(ToonWaterReflection), "高级水面", enabled => ToonWaterReflection = enabled);
+            RegisterVisualOption(nameof(ToonSnow), "雪地足迹", enabled => ToonSnow = enabled);
             RegisterVisualOption(nameof(ToonFireShadows), "火光投影", enabled => ToonFireShadows = enabled);
 
             RegisterVisualOption(nameof(ToonEnvironmentContrast), "环境明暗对比", enabled => ToonEnvironmentContrast = enabled);
@@ -289,10 +293,15 @@ namespace Pal3.Game.Settings
 
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
             _startupToonRendering ??= ToonRendering;
+            SpellEffects = SettingsStore.TryGet(nameof(SpellEffects), out EffectQuality quality) && quality == EffectQuality.Original
+                ? EffectQuality.Original : EffectQuality.Ultra;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
+            DepthOfField = SettingsStore.TryGet(nameof(DepthOfField), out DepthOfFieldQuality depthOfField) &&
+                           Enum.IsDefined(typeof(DepthOfFieldQuality), depthOfField) ? depthOfField : DepthOfFieldQuality.Off;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
             ToonWaterReflection = !SettingsStore.TryGet(nameof(ToonWaterReflection), out bool toonWaterReflection) || toonWaterReflection;
+            ToonSnow = !SettingsStore.TryGet(nameof(ToonSnow), out bool toonSnow) || toonSnow;
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
                 ? fireShadows : true;
 

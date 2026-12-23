@@ -168,7 +168,7 @@ namespace Pal3.Game.GameSystems.Rest
                 if (!scriptedStay)
                 {
 #if PAL3A
-                    if (_variables.Get(ScriptConstants.MainStoryVariableId) >= 60100 &&
+                    if (CraftingManager.IsCraftingUnlocked(_variables) &&
                         _team.GetActorsInTeam().Any(id => id is >= PlayerActorId.WenHui and <= PlayerActorId.LeiYuanGe))
                     {
                         // The hotel already owns the script waiter. Resume this stay

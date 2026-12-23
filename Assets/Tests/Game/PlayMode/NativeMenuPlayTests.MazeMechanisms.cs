@@ -908,6 +908,54 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TowerLiftExposedEdgesKeepFeetOnTheDeckAtBothStops()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m11", "4");
+            var map = scene.GetTilemap();
+            for (int id = 3; id <= 8; id++)
+            {
+                var lift = scene.GetSceneObject(id);
+                var deck = lift.GetGameEntity().GetComponent<StandingPlatformController>();
+                var pose = deck.GetCollider().transform;
+                foreach (int layer in new[] { 0, 1 })
+                {
+                    if (layer == 1)
+                    {
+                        var top = pose.position;
+                        top.y = lift.ObjectInfo.GetParameterValue(0).ToUnityYPosition();
+                        pose.position = top;
+                        deck.SetLayerIndex(layer);
+                    }
+                    Physics.SyncTransforms();
+                    // M11/4's _d.pol deck ends at 6.977 by 5.856 in local space.
+                    foreach (float x in new[] { -7f, 7f })
+                    {
+                        foreach (float z in new[] { -5.88f, 5.88f })
+                            Assert.That(deck.AllowsStandingAt(pose.TransformPoint(x, 0f, z), layer), Is.False);
+                    }
+                    foreach (var direction in new[] { Vector3.left, Vector3.right, Vector3.back, Vector3.forward })
+                    {
+                        float extent = direction.x == 0f ? 5.856f : 6.977f;
+                        Vector3 At(float offset) => pose.TransformPoint(direction * (extent + offset));
+                        Vector3 bank = At(.6f);
+                        if (layer == 1 && map.TryGetTile(bank, layer, out var tile) && tile.IsWalkable() &&
+                            Mathf.Abs(tile.GameBoxYPosition.ToUnityYPosition() - bank.y) <= scene.MaxWalkingStep)
+                        {
+                            Assert.That(deck.CanStepOnDeck(At(-.2f), At(.2f), layer, map), Is.True, $"bridge {id}");
+                            continue;
+                        }
+
+                        string edge = $"lift {id} layer {layer} direction {direction}";
+                        Assert.That(deck.AllowsStandingAt(At(-.02f), layer), Is.True, edge);
+                        Assert.That(deck.CanStepOnDeck(At(-.02f), At(.02f), layer, map), Is.False, edge);
+                        Assert.That(deck.CanStepOnDeck(At(.02f), At(-.02f), layer, map), Is.True, edge);
+                    }
+                }
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionTowerLiftEdgesFollowTheDeck()
         {
@@ -1081,10 +1129,16 @@ namespace Pal3.Game.Tests
             var point = new Vector3(10f, 2f, 3f);
             using var first = camera.BeginMechanismFocus(point);
             using var next = camera.BeginMechanismFocus(point);
+#if PAL3
+            first.Complete();
+#endif
             first.Dispose();
             Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
             var scripted = point.ToGameBoxPosition();
             Pal3.Instance.Execute(new CameraFocusOnPositionCommand(scripted.X, scripted.Y, scripted.Z));
+#if PAL3
+            next.Complete();
+#endif
             next.Dispose();
             Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(point));
             Assert.That(camera.BeginMechanismFocus(Vector3.zero), Is.Null);
@@ -1106,7 +1160,167 @@ namespace Pal3.Game.Tests
             camera.ReturnToPlayer();
         }
 
+        private static IEnumerator CheckMechanismReturnPan(GameScene scene, Vector3 destination)
+        {
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "control restored");
+            bool intermediate = false;
+            yield return Wait(() =>
+            {
+                Vector3 focus = camera.CaptureCheckpointFocus().ToUnityPosition();
+                float distance = Vector3.Distance(focus, player.Transform.Position);
+                intermediate |= distance > 2f && Vector3.Distance(focus, destination) > 2f;
+                return distance < .1f;
+            }, "camera caught up with the player");
+            Assert.That(camera.IsNativeSpringActive, Is.False);
+            Assert.That(intermediate, Is.True, "Releasing the last mechanism must pan back across gameplay resume.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazePlacementAndFocusInOneFramePanFromTheNewPlayerPosition()
+        {
+            yield return BootAndEnter();
 #if PAL3
+            var scene = ObjectMovementLoad("m19", "1");
+#elif PAL3A
+            var scene = ObjectMovementLoad("m17", "2");
+#endif
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            var tile = player.GetComponent<ActorMovementController>().GetTilePosition();
+            const float step = 1f / 60f;
+            foreach (bool mechanism in new[] { true, false })
+            {
+                camera.ReturnToPlayer();
+                player.Transform.Position += Vector3.back * 20f;
+                camera.SynchronizeAfterGameplayResume();
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+                Vector3 start = player.Transform.Position;
+                Vector3 target = start + Vector3.right * (mechanism ? 40f : 5f);
+                using var focus = mechanism ? camera.BeginMechanismFocus(target) : null;
+                if (!mechanism)
+                {
+                    var point = target.ToGameBoxPosition();
+                    Pal3.Instance.Execute(new CameraFocusOnPositionCommand(point.X, point.Y, point.Z));
+                }
+
+                camera.LateUpdate(step);
+                Vector3 actual = camera.CaptureCheckpointFocus().ToUnityPosition();
+                Assert.That(actual.x, Is.InRange(start.x + .01f, start.x + 1f));
+                Assert.That(actual.z, Is.EqualTo(start.z).Within(.01f));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeMechanismReturnYieldsToPlayerTeleport()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = ObjectMovementLoad("m19", "1");
+#elif PAL3A
+            var scene = ObjectMovementLoad("m17", "2");
+#endif
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            var map = scene.GetTilemap();
+            var layer = map.GetLayer(0);
+            const float step = 1f / 60f;
+            foreach (var (nearby, afterHandoff) in new[] { (true, false), (false, false), (true, true), (false, true) })
+            {
+                Vector3 start = player.Transform.Position;
+                Vector2Int tile = Enumerable.Range(0, layer.Tiles.Length)
+                    .Where(i => layer.Tiles[i].DistanceToNearestObstacle > 1)
+                    .Select(i => new Vector2Int(i % layer.Width, i / layer.Width))
+                    .First(t =>
+                    {
+                        float distance = Vector3.Distance(start, map.GetWorldPosition(t, 0));
+                        // Stay on the intended side of the 7 m snap threshold even
+                        // when the camera still trails the player by up to 3.5 m.
+                        return nearby ? distance > .1f && distance < 3.5f : distance > 12f;
+                    });
+                camera.SynchronizeAfterGameplayResume();
+                Vector3 target = start + Vector3.right * 40f;
+#if PAL3
+                using var focus = camera.BeginMechanismFocus(target);
+#elif PAL3A
+                var point = target.ToGameBoxPosition();
+                camera.Execute(new CameraMoveToLookAtPointCommand(point.X, point.Y, point.Z, 0));
+#endif
+                for (int i = 0; i < 90; i++)
+                    camera.LateUpdate(step);
+#if PAL3
+                focus.Complete();
+#elif PAL3A
+                camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+#endif
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
+
+                // Switching twice in a single tick deactivates the original leader
+                // but does not place them on a new tile.
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True, "Leader changes must preserve the pan.");
+
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
+                Pal3.Instance.Execute(new ActorSetWorldPositionCommand(1, 100000f, 100000f));
+                camera.LateUpdate(step);
+                Assert.That(camera.IsNativeSpringActive, Is.True, "Rejected placement must preserve the pan.");
+
+                if (afterHandoff)
+                {
+                    for (int i = 0; i < 120 && camera.IsNativeSpringActive; i++)
+                        camera.LateUpdate(step);
+                    Assert.That(camera.IsNativeSpringActive, Is.False);
+                    Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), start), Is.InRange(1f, 3.5f));
+                }
+
+                // SetCtrl and SetPosition can run in the same script tick.
+                Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
+                Vector3 destination = map.GetWorldPosition(tile, 0);
+                if (nearby)
+                    Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+                else
+                    Pal3.Instance.Execute(new ActorSetWorldPositionCommand(0, destination.x, destination.z));
+                Assert.That(Vector3.Distance(player.Transform.Position, destination), Is.LessThan(.01f));
+                // A stale follow velocity only moves the camera on the frame after the snap.
+                for (int frame = 0; frame < 6; frame++)
+                {
+                    camera.LateUpdate(step);
+                    Assert.That(camera.IsNativeSpringActive, Is.False);
+                    Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), destination),
+                        Is.LessThan(.01f), $"Camera drift after teleport on frame {frame}.");
+                }
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeMechanismReturnSurvivesLateControlRelease()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m19", "1");
+            var camera = Get<CameraManager>();
+            var states = Get<GameStateManager>();
+            Vector3 start = scene.GetActorGameEntity(0).Transform.Position;
+            camera.SynchronizeAfterGameplayResume();
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            using var focus = camera.BeginMechanismFocus(start + Vector3.right * 3f);
+            const float step = 1f / 60f;
+            for (int i = 0; i < 90; i++)
+                camera.LateUpdate(step);
+            focus.Complete();
+            camera.LateUpdate(step);
+            Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), start), Is.InRange(1f, 3f));
+            Assert.That(camera.IsNativeSpringActive, Is.False);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator MazeRegressionRotatingBridgesPassFocusDirectlyToNextSpan()
         {
@@ -1126,9 +1340,151 @@ namespace Pal3.Game.Tests
                 var expected = scene.GetSceneObject(Mathf.Min(id + 1, 4)).GetGameEntity().Transform.Position;
                 Assert.That(Field(camera, "_fixedLookAtPoint"), Is.EqualTo(expected));
             }
+            Vector3 lastSpan = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
             yield return Wait(() => Field(camera, "_fixedLookAtPoint") == null, "final bridge released camera");
+            yield return CheckMechanismReturnPan(scene, lastSpan);
         }
 #elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeScriptCameraTakesOverTheVisibleMechanismFocus()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m17", "2");
+            var camera = Get<CameraManager>();
+            camera.SynchronizeAfterGameplayResume();
+            const float step = 1f / 60f;
+            Vector3 start = scene.GetActorGameEntity(0).Transform.Position;
+            Vector3 focus = start + Vector3.right * 40f;
+            using var mechanism = camera.BeginMechanismFocus(focus);
+            for (int i = 0; i < 90; i++)
+                camera.LateUpdate(step);
+
+            var first = (focus + Vector3.forward * 10f).ToGameBoxPosition();
+            camera.Execute(new CameraMoveToLookAtPointCommand(first.X, first.Y, first.Z, 0));
+            var point = (focus + Vector3.forward * 20f).ToGameBoxPosition();
+            camera.Execute(new CameraMoveToLookAtPointCommand(point.X, point.Y, point.Z, 0));
+            mechanism.Dispose();
+            camera.LateUpdate(step);
+            Vector3 visible = camera.CaptureCheckpointFocus().ToUnityPosition();
+            Assert.That(Vector3.Distance(visible, focus), Is.InRange(.1f, 3f));
+
+            // Freeze before reaching the new target. With the camera position
+            // locked, the visible focus cannot be inferred from the offset.
+            camera.Execute(new CameraLockLegacyPositionCommand(1f, 2f, 3f));
+            camera.LateUpdate(step);
+            visible = camera.CaptureCheckpointFocus().ToUnityPosition();
+            var states = Get<GameStateManager>();
+            if (states.GetCurrentState() != GameState.Cutscene)
+                Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            camera.Execute(new CameraFollowPlayerCommand(0));
+            camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+            if (states.GetCurrentState() != GameState.Gameplay)
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            camera.LateUpdate(step);
+            float travel = Vector3.Distance(visible, camera.CaptureCheckpointFocus().ToUnityPosition());
+            Assert.That(travel, Is.InRange(.1f, 5f));
+            camera.Execute(new CameraUnlockLegacyPositionCommand());
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeScriptCameraReturnsFromTheLastScriptedPose()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m17", "2");
+            var camera = Get<CameraManager>();
+            var states = Get<GameStateManager>();
+            camera.SynchronizeAfterGameplayResume();
+            Assert.That(states.TryGoToState(GameState.Cutscene), Is.True);
+            camera.Execute(new CameraSetTransformCommand(-45f, -25f, 664f, 2759f, 434f, 4799f));
+            Vector3 shot = camera.CaptureCheckpointFocus().ToUnityPosition();
+            float distance = Vector3.Distance(shot, scene.GetActorGameEntity(0).Transform.Position);
+            Assert.That(distance, Is.GreaterThan(10f));
+            camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+            if (states.GetCurrentState() != GameState.Gameplay)
+                Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
+            camera.LateUpdate(1f / 60f);
+            float travel = Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), shot);
+            Assert.That(travel, Is.InRange(.01f, distance * .2f));
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator MazeShushanPedalPansToGateAndBackAcrossGameplayResume()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m10", "1");
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            var gate = scene.GetSceneObject(1);
+            Vector3 destination = gate.GetGameEntity().Transform.Position;
+            var pedal = scene.GetSceneObject(8).GetGameEntity().GetComponent<StandingPlatformController>();
+            Physics.SyncTransforms();
+            Vector3 start = pedal.GetCollider().bounds.center;
+            start.y = pedal.GetPlatformHeight();
+            player.Transform.Position = start;
+            Physics.SyncTransforms();
+
+            Vector3 Focus() => camera.CaptureCheckpointFocus().ToUnityPosition();
+            bool BetweenEndpoints() => Vector3.Distance(Focus(), destination) > 5f &&
+                Vector3.Distance(Focus(), player.Transform.Position) > 5f;
+
+            // M10/1301 issues 188, hides gate 1 after 0.9 s, then ends on 189.
+            yield return Wait(() => Field(camera, "_fixedLookAtPoint") != null, "pedal 8 started the gate pan");
+            bool pannedOut = false;
+            yield return Wait(() =>
+            {
+                pannedOut |= BetweenEndpoints();
+                return !gate.IsActivated;
+            }, "gate 1 opened");
+            Assert.That(pannedOut, Is.True, "The camera must travel to the distant gate.");
+            Assert.That(Vector3.Distance(Focus(), destination), Is.LessThan(4f));
+            yield return Wait(() => Field(camera, "_fixedLookAtPoint") == null, "script returned to player");
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "gameplay resumed");
+            Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerInputEnabled(), Is.True);
+            yield return CheckMechanismReturnPan(scene, destination);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeScriptCameraRetargetsAndReleasesWhileLeaderRunsAway()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m17", "2");
+            var camera = Get<CameraManager>();
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = scene.GetSceneObject(4).GetGameEntity().Transform.Position;
+            camera.SynchronizeAfterGameplayResume();
+            Vector3 Focus() => camera.CaptureCheckpointFocus().ToUnityPosition();
+
+            // M17/1301 changes the fixed point without returning to the player.
+            const float step = 1f / 60f;
+            camera.Execute(new CameraMoveToLookAtPointCommand(-570.51f, 0f, 636.82f, 0));
+            for (int i = 0; i < 12; i++)
+                camera.LateUpdate(step);
+            Vector3 previous = Focus();
+            camera.Execute(new CameraMoveToLookAtPointCommand(-190.51f, 0f, 840.82f, 0));
+            Vector3 next = (Vector3)Field(camera, "_fixedLookAtPoint");
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(Focus(), previous), Is.InRange(.01f, Vector3.Distance(previous, next) * .5f));
+            for (int i = 1; i < 90; i++)
+                camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(Focus(), next), Is.LessThan(.1f));
+
+            camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+            Vector3 origin = player.Transform.Position;
+            Vector3 velocity = (origin - next).normalized * scene.GetActor(0).GetMovementSpeed(MovementMode.Run);
+            for (int i = 0; i < 120; i++)
+            {
+                player.Transform.Position += velocity * step;
+                camera.LateUpdate(step);
+            }
+
+            // Ordinary follow still lags a runner, but must instantly track
+            // a subsequent teleport instead of continuing the return pan.
+            Assert.That(Vector3.Distance(Focus(), player.Transform.Position), Is.LessThan(3f));
+            player.Transform.Position = origin;
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(Focus(), origin), Is.LessThan(.01f));
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MazeRegressionLinkedCameraUsesNativeRoomAndTargetPairs()
         {
@@ -2439,6 +2795,7 @@ namespace Pal3.Game.Tests
                 yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift released input");
                 Assert.That(Engine.Services.GameTimeProvider.Instance.TimeSinceStartup - arrival, Is.InRange(1.8d, 3d));
                 Assert.That(Field(camera, "_fixedLookAtPoint"), Is.Null);
+                yield return CheckMechanismReturnPan(scene, lift.GetGameEntity().Transform.Position);
             }
         }
 

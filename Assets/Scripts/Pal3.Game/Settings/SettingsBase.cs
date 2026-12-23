@@ -13,6 +13,23 @@ namespace Pal3.Game.Settings
     using Core.Utilities;
     using UnityEngine;
 
+    public enum EffectQuality
+    {
+        Original = 0,
+        Low = 1,
+        Medium = 2,
+        High = 3,
+        Ultra = 4,
+        ReducedFlash = 5
+    }
+
+    public enum DepthOfFieldQuality
+    {
+        Off = 0,
+        Light = 1,
+        Enhanced = 2,
+    }
+
     /// <summary>
     /// Base class to hold all settings properties.
     /// </summary>
@@ -191,6 +208,14 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _gamepadVibration, value);
         }
 
+        private DepthOfFieldQuality _depthOfField;
+
+        public DepthOfFieldQuality DepthOfField
+        {
+            get => _depthOfField;
+            internal set => SetEnumOption(ref _depthOfField, value);
+        }
+
         private bool _toonContactShadows = true;
 
         public bool ToonContactShadows
@@ -223,12 +248,28 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonSceneDetails, value);
         }
 
+        private bool _toonSnow;
+
+        public bool ToonSnow
+        {
+            get => _toonSnow;
+            internal set => SetBooleanOption(ref _toonSnow, value);
+        }
+
         private bool _toonWaterReflection;
 
         public bool ToonWaterReflection
         {
             get => _toonWaterReflection;
             internal set => SetBooleanOption(ref _toonWaterReflection, value);
+        }
+
+        private EffectQuality _effectQuality;
+
+        public EffectQuality SpellEffects
+        {
+            get => _effectQuality;
+            internal set => SetEnumOption(ref _effectQuality, value);
         }
 
         private bool _toonFireLighting;

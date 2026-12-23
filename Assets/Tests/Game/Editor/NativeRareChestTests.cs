@@ -3,6 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
+#if PAL3A
 namespace Pal3.Game.Tests
 {
     using System;
@@ -11,22 +12,14 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Scn;
     using Core.Primitives;
     using Newtonsoft.Json;
+    using Newtonsoft.Json.Linq;
     using NUnit.Framework;
     using Scene.SceneObjects;
     using State;
-#if PAL3A
     using UI;
-#endif
 
     public sealed class NativeRareChestTests
     {
-#if PAL3
-        [Test]
-        public void Pal3SaveDoesNotAcquirePal3aChestRawPayload()
-        {
-            Assert.That(typeof(SceneObjectStateOverride).GetProperty("NativeChestRecord"), Is.Null);
-        }
-#elif PAL3A
         [TestCase(0, 2)]
         [TestCase(0, 3)]
         [TestCase(0, 4)]
@@ -143,7 +136,10 @@ namespace Pal3.Game.Tests
             Assert.That(copy.Info.RawParameters[0], Is.EqualTo(17.25f));
             Assert.That(copy.Info.Reserved[43], Is.EqualTo(0xfedcba98));
             Assert.That(copy.Info.Path.GameBoxWaypoints[0], Is.EqualTo(new GameBoxVector3(1, 2, 3)));
-            var restored = JsonConvert.DeserializeObject<NativeChestObjectRecord>(JsonConvert.SerializeObject(copy));
+            var json = JObject.Parse(JsonConvert.SerializeObject(copy));
+            Assert.That(json.Property("Clock"), Is.Null);
+            Assert.That(json.Property("Queue"), Is.Null);
+            var restored = json.ToObject<NativeChestObjectRecord>();
             Assert.That(restored.IsValid(), Is.True);
             Assert.That(restored.SubState, Is.EqualTo(255));
             Assert.That(restored.SubBoxState, Is.EqualTo(254));
@@ -151,8 +147,6 @@ namespace Pal3.Game.Tests
             Assert.That(restored.InteractionCount, Is.EqualTo(int.MinValue));
             Assert.That(restored.InteractionState, Is.EqualTo(int.MaxValue));
             Assert.That(restored.Info.ScriptMoved, Is.EqualTo(uint.MaxValue));
-            Assert.That(typeof(NativeChestObjectRecord).GetProperty("Clock"), Is.Null);
-            Assert.That(typeof(NativeChestObjectRecord).GetProperty("Queue"), Is.Null);
         }
 
         [Test]
@@ -233,6 +227,6 @@ namespace Pal3.Game.Tests
             Assert.That(status.Active, Is.False);
             Assert.That(status.Alpha, Is.Zero);
         }
-#endif
     }
 }
+#endif

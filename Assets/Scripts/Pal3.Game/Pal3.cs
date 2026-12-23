@@ -196,6 +196,8 @@ namespace Pal3.Game
 
         private void OnEnable()
         {
+            // Static fields survive a new Play session when domain reload is disabled.
+            PalScriptRunner.TraceCommands = false;
             EngineLogger.Log("Game setup and initialization started...");
 
             // These are services initialized and registered by the GameResourceInitializer. <see cref="Game"/>
@@ -351,13 +353,8 @@ namespace Pal3.Game
                    worldMapBackground)
             );
 
-#if PAL3
-            Func<Texture2D> snowTextureSource = () => _gameResourceProvider.EffectResources.Texture("effect\\snow.tga");
-#elif PAL3A
-            Func<Texture2D> snowTextureSource = null;
-#endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, snowTextureSource)
+                new PostProcessManager(postProcessProfile, mainCamera, GetDepthOfField)
             );
 
             // Bind after post-processing has installed the camera's distortion component.
@@ -389,6 +386,7 @@ namespace Pal3.Game
             miniGameContext.Music = _audioManager.BeginMiniGameMusic;
 #if PAL3
             miniGameContext.CaptureFlyBackground = () => MiniGames.MiniGameWorldSnapshot.Capture(mainCamera);
+            miniGameContext.EncampInputDevice = _inputManager.GetLastActiveInputDevice;
             miniGameContext.EncampSeed = Scene.SceneObjects.NativeType17Random.Seed;
             miniGameContext.EncampNext = Scene.SceneObjects.NativeType17Random.Next;
             miniGameContext.EncampUiMilliseconds = () => unchecked((uint)Environment.TickCount);
@@ -643,7 +641,11 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(titles);
 #endif
             ServiceLocator.Instance.Register(new GameSystems.Special.CraftingManager(_gameResourceProvider, _inventoryManager,
-                _playerProgressManager, _teamManager, _favorManager, () => _mainMenu));
+                _playerProgressManager, _teamManager, _favorManager,
+#if PAL3A
+                _userVariableManager,
+#endif
+                () => _mainMenu));
             ServiceLocator.Instance.Register(new GameSystems.Presentation.ScriptViewManager(_gameStateManager, _mainMenu, _worldMapManager, miniGames));
 
 #if PAL3
@@ -675,6 +677,12 @@ namespace Pal3.Game
             DebugLogManager.Instance.OnLogWindowHidden += OnDebugWindowHidden;
 
             DebugLogConsole.AddCommand("info", "Get current game info.", PrintCurrentGameInfo);
+            DebugLogConsole.AddCommand<bool>("Script.Trace", "Log each script command and its JSON arguments.",
+                enabled =>
+                {
+                    PalScriptRunner.TraceCommands = enabled;
+                    EngineLogger.Log($"Script.Trace = {enabled}");
+                });
 
             DisableInGameDebugConsoleButtonNavigation();
 
@@ -700,6 +708,18 @@ namespace Pal3.Game
 #if PAL3
             _sailingMiniGame?.ClearHeldInputs();
 #endif
+        }
+
+        private (DepthOfFieldQuality Mode, Vector3 Focus) GetDepthOfField()
+        {
+            if (_gameSettings.DepthOfField == DepthOfFieldQuality.Off || !_gameSettings.DepthOfFieldAvailable ||
+                _gameStateManager.GetCurrentState() is not (GameState.Gameplay or GameState.Cutscene or GameState.Debug) ||
+                _sceneManager.IsOverworldSuspendedForBattle || _sceneManager.GetCurrentScene() == null ||
+                _mainMenu?.IsInInitView == true || IsMiniGameActive() ||
+                _cameraManager?.GetDepthOfFieldFocus(_dialogueManager?.FocusSpeakerId) is not { } focus)
+                return default;
+
+            return (_gameSettings.DepthOfField, focus);
         }
 
         private bool IsMiniGameActive()
@@ -911,6 +931,13 @@ namespace Pal3.Game
                 }
 
                 _cameraManager.LateUpdate(deltaTime);
+                // Sample after movement and camera updates, once per game frame.
+                if (_sceneManager.GetCurrentScene() is { DetailLayer: { isActiveAndEnabled: true } details } scene)
+                {
+                    int leader = _playerActorManager.GetPlayerActorId();
+                    details.UpdatePlantTrails(scene, mainCamera, leader, deltaTime);
+                    details.Snow?.Advance(scene, leader, deltaTime);
+                }
                 _minimapManager.LateUpdate(deltaTime);
             }
             UpdateFieldDamage(currentState, deltaTime);

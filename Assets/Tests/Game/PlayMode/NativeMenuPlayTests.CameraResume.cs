@@ -38,6 +38,38 @@ namespace Pal3.Game.Tests
     {
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator CameraLockedReturnRestoresNearbyFocus()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m17", "2");
+            var camera = Get<CameraManager>();
+            const float step = 1f / 60f;
+            var player = scene.GetActorGameEntity(0).Transform.Position;
+            camera.Execute(new CameraLockLegacyPositionCommand(1f, 2f, 3f));
+            camera.SynchronizeAfterGameplayResume();
+            Vector3 Focus() => camera.CaptureCheckpointFocus().ToUnityPosition();
+            var start = Focus();
+            var point = (player + Vector3.right * 5f).ToGameBoxPosition();
+            camera.Execute(new CameraMoveToLookAtPointCommand(point.X, point.Y, point.Z, 0));
+            for (int i = 0; i < 90; i++)
+                camera.LateUpdate(step);
+            camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+            camera.LateUpdate(step);
+            var saved = camera.CaptureCheckpointFocus();
+            float gap = Vector3.Distance(Focus(), start);
+            Assert.That(gap, Is.InRange(3f, 6f));
+            camera.LateUpdate(step);
+            var expected = Focus();
+            camera.ReturnToPlayer();
+            camera.RestoreCheckpointFocus(saved);
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(Focus(), saved.ToUnityPosition()), Is.LessThan(.01f));
+            camera.LateUpdate(step);
+            Assert.That(Vector3.Distance(Focus(), expected), Is.LessThan(.01f));
+            camera.Execute(new CameraUnlockLegacyPositionCommand());
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ConstrainedIndoorCameraPreservesFocusAcrossRepeatedRestores()
         {
             yield return BootAndEnter();
@@ -103,6 +135,50 @@ namespace Pal3.Game.Tests
             yield return Wait(() => !saves.IsRestoring, "legacy camera without focus");
             Assert.That(Vector3.Distance(camera.CaptureCheckpointFocus().ToUnityPosition(), centered), Is.LessThan(.001f));
             AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator CameraResumesAnUnfinishedReturnAfterLoading()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            var slots = (SaveSlotStore)Field(saves, "_slots");
+            var camera = Get<CameraManager>();
+            camera.SynchronizeAfterGameplayResume();
+            Vector3 Focus() => camera.CaptureCheckpointFocus().ToUnityPosition();
+            Vector3 start = Focus();
+            Vector3 target = start + Vector3.right * 60f;
+#if PAL3
+            using var focus = camera.BeginMechanismFocus(target);
+#elif PAL3A
+            var point = target.ToGameBoxPosition();
+            camera.Execute(new CameraMoveToLookAtPointCommand(point.X, point.Y, point.Z, 0));
+#endif
+            for (int i = 0; i < 90; i++)
+                camera.LateUpdate(1f / 60f);
+#if PAL3
+            focus.Complete();
+#elif PAL3A
+            camera.Execute(new CameraMoveToDefaultLookAtPointCommand(1));
+#endif
+            camera.LateUpdate(1f / 60f);
+            Vector3 saved = Focus();
+            Assert.That(Vector3.Distance(saved, start), Is.GreaterThan(40f));
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            Assert.That(slots.Write(99, snapshot, state => (bool)Call(saves, "ValidateSnapshot", state)), Is.True);
+            Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
+                Get<MainMenu>().HideMenu, out _), Is.True);
+            yield return Wait(() => !saves.IsRestoring, "return pan restored");
+            Assert.That(Vector3.Distance(Focus(), saved), Is.LessThan(.01f));
+            bool intermediate = false;
+            yield return Wait(() =>
+            {
+                float distance = Vector3.Distance(Focus(), start);
+                intermediate |= distance > 5f && Vector3.Distance(Focus(), saved) > 5f;
+                return distance < .1f;
+            }, "return pan resumed");
+            Assert.That(intermediate, Is.True, "Loading must not snap a distant focus to the leader.");
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
@@ -349,7 +425,7 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
                 // PAL3A active native three-phase bridge point focus must stay protected on menu resume.
-                FieldInfo springLookAtField = typeof(CameraManager).GetField("_nativeThreePhaseLookAt", Members);
+                FieldInfo springLookAtField = typeof(CameraManager).GetField("_actualLookAtPoint", Members);
                 Vector3 bridgeFocusPoint = origin + new Vector3(4f, 0f, 2f);
                 Vector3 midSpringPoint = origin + new Vector3(1.5f, 0f, 0.75f);
                 cameraManager.BindNativeThreePhasePoint(bridgeFocusPoint);
@@ -358,7 +434,7 @@ namespace Pal3.Game.Tests
                 yield return null;
                 menu.HideMenu();
                 Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True,
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True,
                     "PAL3A native three-phase spring mode must remain active across menu resume.");
                 Assert.That(Field(cameraManager, "_fixedLookAtPoint"), Is.EqualTo(bridgeFocusPoint),
                     "PAL3A active three-phase point focus must not be cleared on menu resume.");
@@ -376,7 +452,7 @@ namespace Pal3.Game.Tests
                 yield return null;
                 menu.HideMenu();
                 Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True,
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True,
                     "Player-bound three-phase spring mode must be retained after menu resume.");
                 Assert.That(Vector3.Distance((Vector3)springLookAtField.GetValue(cameraManager), springStopPos),
                     Is.LessThan(1e-4f), "Player-bound three-phase spring look-at must center immediately on menu resume.");
@@ -388,10 +464,10 @@ namespace Pal3.Game.Tests
                 AssertCenteredWithZeroVelocity(cameraManager, springStopPos, customOffset, customRotation, customFov,
                     "on first visible frame after menu resume in player-bound three-phase spring mode");
                 yield return BuildCameraFollowLag(cameraManager, player, springStopPos, -walkStep, 10);
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True);
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True);
                 Assert.That(Vector3.Distance((Vector3)springLookAtField.GetValue(cameraManager), player.Transform.Position),
                     Is.GreaterThan(0.1f), "Ordinary player-bound three-phase spring smoothing must continue after resume.");
-                typeof(CameraManager).GetField("_nativeThreePhaseSpring", Members).SetValue(cameraManager, false);
+                cameraManager.ReturnToPlayer();
 
                 // PAL3A legacy position lock must keep locked position while updating look-at.
                 Vector3 lockedPos = player.Transform.Position + new Vector3(0f, 12f, -15f);
@@ -619,7 +695,7 @@ namespace Pal3.Game.Tests
             {
                 Time.captureDeltaTime = 1f / 60f;
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True,
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True,
                     "Completed native three-phase bridge retains spring player-follow mode.");
                 Assert.That(Field(cameraManager, "_fixedLookAtPoint"), Is.Null,
                     "Completed native three-phase bridge clears explicit point focus.");
@@ -633,7 +709,7 @@ namespace Pal3.Game.Tests
                 Vector3 followOffset = (Vector3)Field(cameraManager, "_cameraOffset");
                 Quaternion followRotation = cameraManager.GetCameraTransform().Rotation;
                 float followFov = cameraManager.GetFieldOfView();
-                FieldInfo springLookAtField = typeof(CameraManager).GetField("_nativeThreePhaseLookAt", Members);
+                FieldInfo springLookAtField = typeof(CameraManager).GetField("_actualLookAtPoint", Members);
 
                 yield return BuildCameraFollowLag(cameraManager, leader, origin, walkStep, 14);
                 Vector3 stoppedPosition = leader.Transform.Position;
@@ -650,7 +726,7 @@ namespace Pal3.Game.Tests
 
                 menu.HideMenu();
                 Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True,
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True,
                     "Menu resume after completed bridge must retain native spring mode.");
                 Assert.That(Vector3.Distance((Vector3)springLookAtField.GetValue(cameraManager), stoppedPosition),
                     Is.LessThan(1e-4f), "Spring look-at must center immediately on menu resume.");
@@ -669,7 +745,7 @@ namespace Pal3.Game.Tests
 
                 // Ordinary spring smoothing must continue working when walking again afterward.
                 yield return BuildCameraFollowLag(cameraManager, leader, stoppedPosition, -walkStep, 10);
-                Assert.That((bool)Field(cameraManager, "_nativeThreePhaseSpring"), Is.True);
+                Assert.That(cameraManager.IsNativeSpringActive, Is.True);
                 Assert.That(Vector3.Distance((Vector3)springLookAtField.GetValue(cameraManager), leader.Transform.Position),
                     Is.GreaterThan(0.1f), "Ordinary spring smoothing must remain active after post-bridge resume.");
                 Assert.That(Vector3.Distance(cameraManager.GetCameraTransform().Position, leader.Transform.Position + followOffset),

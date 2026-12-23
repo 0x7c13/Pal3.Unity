@@ -30,25 +30,19 @@ namespace Pal3.Game.Tests
         private sealed class SceneStorageSlotScope : IDisposable
         {
             private readonly string _directory;
+            private readonly string _manualFile;
             private readonly Dictionary<string, (byte[] Bytes, DateTime ModifiedUtc)> _files;
 
             private readonly MazeSavingScope _permission;
 
-            internal SceneStorageSlotScope(bool allowMazeSaving = false)
+            internal SceneStorageSlotScope(bool allowMazeSaving = false, int manualSlot = 99)
             {
                 Get<SaveManager>().FlushAutoSave();
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
-#if PAL3
-                const string variant = "PAL3";
-#elif PAL3A
-                const string variant = "PAL3A";
-#endif
-                _directory = Path.Combine(Application.persistentDataPath, "Saves", variant);
+                _manualFile = $"slot_{manualSlot}.save";
+                _directory = Path.Combine(Application.persistentDataPath, "Saves", GameSaveSnapshot.CurrentGame);
                 Directory.CreateDirectory(_directory);
-                _files = Directory.GetFiles(_directory).Where(path =>
-                    Path.GetFileName(path).StartsWith("slot_99.save", StringComparison.Ordinal) ||
-                    Path.GetFileName(path).StartsWith("auto_", StringComparison.Ordinal) ||
-                    Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal))
+                _files = SlotFiles()
                     .ToDictionary(path => path, path => (File.ReadAllBytes(path), File.GetLastWriteTimeUtc(path)));
                 foreach (string path in _files.Keys)
                     File.Delete(path);
@@ -56,15 +50,17 @@ namespace Pal3.Game.Tests
                     _permission = new MazeSavingScope(true);
             }
 
+            private IEnumerable<string> SlotFiles() => Directory.GetFiles(_directory).Where(path =>
+                Path.GetFileName(path).StartsWith(_manualFile, StringComparison.Ordinal) ||
+                Path.GetFileName(path).StartsWith("auto_", StringComparison.Ordinal) ||
+                Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal));
+
             public void Dispose()
             {
                 _permission?.Dispose();
                 Get<MainMenu>().HideMenu();
                 Get<SaveManager>().FlushAutoSave();
-                foreach (string path in Directory.GetFiles(_directory).Where(path =>
-                    Path.GetFileName(path).StartsWith("slot_99.save", StringComparison.Ordinal) ||
-                    Path.GetFileName(path).StartsWith("auto_", StringComparison.Ordinal) ||
-                    Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal)))
+                foreach (string path in SlotFiles())
                     File.Delete(path);
                 foreach (var file in _files)
                 {
@@ -221,6 +217,53 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SceneStorageAutoSaveMenuStaysResponsiveAndLoadsTheTriggerFrame()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var saves = Get<SaveManager>();
+            saves.IsAutoSaveEnabled = false;
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            int savedMoney = inventory.GetTotalMoney();
+            Assert.That((bool)Call(saves, "TryAutoSave"), Is.True);
+            Pal3.Instance.Execute(new InventoryAddMoneyCommand(3));
+
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Auto);
+            Assert.That(Field(saves, "_autoSave"), Is.Not.Null, "Opening the list must not drain the writer.");
+
+            // The old page's requests must cancel without interrupting the write.
+            var list = View().Content.GetComponentsInChildren<ScrollRect>().Single(scroll => scroll.name == "Save slots");
+            var recent = saves.MostRecentSlotAsync(list.destroyCancellationToken);
+            var preview = saves.ReadListCardAsync(0, list.destroyCancellationToken, false);
+            Assert.That(Field(saves, "_autoSave"), Is.Not.Null);
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
+            Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Auto);
+            yield return WaitForSaveRows();
+            Assert.That(recent.IsCanceled && preview.IsCanceled, Is.True);
+            Assert.That(Field(saves, "_autoSave"), Is.Null);
+            var first = View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_Auto_1");
+            Assert.That(first.interactable, Is.True);
+            first.onClick.Invoke();
+            ButtonFor("读取此存档").onClick.Invoke();
+            yield return Wait(() => !saves.IsRestoring, "load newly published automatic save");
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(savedMoney));
+        }
+
+        private static void AssertAutoSavePreview(GameSaveSnapshot snapshot)
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.That(snapshot.Screenshot, Is.Null);
+                return;
+            }
+
+            Assert.That(snapshot.Screenshot, Is.Not.Null.And.Not.Empty);
+            Assert.That(SaveScreenshot.IsValid(snapshot.Screenshot), Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneStorageAutoSaveFreezesTheTriggerFrameAndDrainsBeforeAnImmediateRead()
         {
             yield return BootAndEnter();
@@ -242,7 +285,9 @@ namespace Pal3.Game.Tests
             Assert.That(Field(saves, "_autoSave"), Is.Null);
             bool Validate(GameSaveSnapshot value) => (bool)Call(saves, "ValidateSnapshot", value);
             Assert.That(slots.Read(SaveSlotStore.AutoSaveSlots[1], Validate).Snapshot.Money, Is.EqualTo(before + 3));
-            Assert.That(slots.Read(0, Validate).Snapshot.Money, Is.EqualTo(before));
+            var initial = slots.Read(0, Validate).Snapshot;
+            Assert.That(initial.Money, Is.EqualTo(before));
+            AssertAutoSavePreview(initial);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -267,6 +312,7 @@ namespace Pal3.Game.Tests
             var snapshot = slots.Read(SaveManager.AutoSaveSlotIndex,
                 save => (bool)Call(saves, "ValidateSnapshot", save)).Snapshot;
             Assert.That(snapshot, Is.Not.Null);
+            AssertAutoSavePreview(snapshot);
             Assert.That(snapshot.City, Is.EqualTo("m02").IgnoreCase);
             Assert.That(snapshot.Scene, Is.EqualTo("1"));
             Assert.That(saves.SaveSlotExists(99), Is.False);

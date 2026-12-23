@@ -141,6 +141,9 @@ namespace Pal3.Game.Scene.SceneObjects
             yield return CoroutineYieldInstruction.WaitForGameSeconds(2f);
             if (next != null && IsCurrentRoom(ctx))
                 yield return ActivateOrInteractWithObjectIfAnyAsync(ctx, nextId);
+
+            if (IsCurrentRoom(ctx) && ReferenceEquals(entity, GetGameEntity()) && !entity.IsNullOrDisposed())
+                focus?.Complete();
         }
 
         public override void Deactivate()

@@ -80,15 +80,23 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.nuget/packages
-          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Battle.Tests/**/*.csproj', 'Tools/Pathfinding.Tests/Pathfinding.Tests.csproj') }}
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tests/Directory.Build.props', 'Tests/Core.Tests/Core.Tests.csproj', 'Tests/MiniGames.Tests/MiniGames.Tests.csproj', 'Tests/Battle.Tests/**/*.csproj', 'Tests/Pathfinding.Tests/Pathfinding.Tests.csproj') }}
           restore-keys: |
             NuGet-v1-${{ runner.os }}-${{ runner.arch }}-battle-rules-${{ hashFiles('global.json') }}-
       - name: Start checks timing
         run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
+      - name: Run PAL3 script, color, texture and minigame tests
+        run: |
+          dotnet test Tests/Core.Tests -p:GameVariant=PAL3
+          dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3
+      - name: Run PAL3A script, color, texture and minigame tests
+        run: |
+          dotnet test Tests/Core.Tests -p:GameVariant=PAL3A
+          dotnet test Tests/MiniGames.Tests -p:GameVariant=PAL3A
       - name: Run engine-independent battle tests
-        run: dotnet test Tools/Battle.Tests
+        run: dotnet test Tests/Battle.Tests
       - name: Run engine-independent pathfinding regressions
-        run: dotnet test Tools/Pathfinding.Tests/Pathfinding.Tests.csproj
+        run: dotnet test Tests/Pathfinding.Tests/Pathfinding.Tests.csproj
       - name: Save NuGet packages
         id: nuget-save
         if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''
@@ -124,7 +132,7 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.nuget/packages
-          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-display-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Display.Tests/Pal3.Display.Portable.Tests.csproj') }}
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-display-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj') }}
           restore-keys: |
             NuGet-v1-${{ runner.os }}-${{ runner.arch }}-display-rules-${{ hashFiles('global.json') }}-
       - name: Start checks timing
@@ -134,7 +142,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Run display policy and production Android adapter tests
-        run: dotnet test Tools/Display.Tests/Pal3.Display.Portable.Tests.csproj
+        run: dotnet test Tests/Display.Tests/Pal3.Display.Portable.Tests.csproj
       - name: Run Android receipt state tests
         shell: bash
         run: |
@@ -142,7 +150,7 @@ jobs:
           mkdir -p "$receipt_classes"
           javac --release 8 -Xlint:all -Werror -d "$receipt_classes" \
             Assets/Plugins/Android/DisplayRequestState.java \
-            Tools/Display.Tests/DisplayRequestStateTest.java
+            Tests/Display.Tests/DisplayRequestStateTest.java
           java -cp "$receipt_classes" DisplayRequestStateTest
       - name: Save NuGet packages
         id: nuget-save
@@ -179,13 +187,13 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.nuget/packages
-          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-bink-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tools/Bink.Tests/Pal3.Bink.Portable.Tests.csproj') }}
+          key: NuGet-v1-${{ runner.os }}-${{ runner.arch }}-bink-rules-${{ hashFiles('global.json') }}-${{ hashFiles('Tests/Bink.Tests/Pal3.Bink.Portable.Tests.csproj') }}
           restore-keys: |
             NuGet-v1-${{ runner.os }}-${{ runner.arch }}-bink-rules-${{ hashFiles('global.json') }}-
       - name: Start checks timing
         run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
       - name: Run Bink tests without original game assets
-        run: dotnet test Tools/Bink.Tests/Pal3.Bink.Portable.Tests.csproj --filter 'FullyQualifiedName!~SteamPal3BinkIntegrationTests&FullyQualifiedName!~OriginalMovie'
+        run: dotnet test Tests/Bink.Tests/Pal3.Bink.Portable.Tests.csproj --filter 'FullyQualifiedName!~OriginalMovie'
       - name: Save NuGet packages
         id: nuget-save
         if: steps.nuget-cache.outputs.cache-hit != 'true' && steps.nuget-cache.outputs.cache-primary-key != ''

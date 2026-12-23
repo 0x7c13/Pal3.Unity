@@ -68,6 +68,20 @@ namespace Pal3.Battle
         public bool IsAttackHit => Kind == BattleEventKind.Hit && ActualDelta < 0 &&
             Source != null && Source != Target && ActionId > 0;
 
+        // Physical impact cues share the hit flash clock. Tick remains the event log clock.
+        public long PhysicalHitSimulationTick { get; internal set; } = -1;
+
+        // A replacement monster may reuse the same instance ID before the next render.
+        public int PhysicalHitTargetGeneration
+        {
+            get; internal set;
+        }
+
+        public bool Guarded
+        {
+            get; internal set;
+        }
+
         public bool Critical
         {
             get; internal set;

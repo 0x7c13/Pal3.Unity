@@ -26,6 +26,7 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Navigation;
     using Engine.Services;
     using Engine.Utilities;
+    using GamePlay;
     using Scene;
     using Scene.SceneObjects.Common;
     using Script.Waiter;
@@ -267,6 +268,41 @@ namespace Pal3.Game.Actor.Controllers
             get; private set;
         }
 
+        internal int PlacementVersion
+        {
+            get; private set;
+        }
+
+        internal bool HasVisiblePose => _actor is { IsActive: true } && isActiveAndEnabled && _actionController.HasVisiblePose;
+
+        internal bool TryGetGroundPose(out string model, out string action, out Rendering.Renderer.Mv3ModelRenderer pose)
+        {
+            model = _actor?.Name;
+            action = _actionController?.GetCurrentAction();
+            pose = (_actionController as VertexAnimationActorActionController)?.SampledModel;
+            return model != null && !string.IsNullOrEmpty(action) && pose is { IsInitialized: true } &&
+                HasVisiblePose && !_spaceMovement && _slideSpeed == null && _actor.Info.Type != ActorType.CombatNpc &&
+                !IsNearOrOnTopOfPlatform();
+        }
+
+        // The leading foot can already be one or two cells up a slope.
+        // Project onto the current navigation layer, never onto another deck.
+        internal bool TryProjectFoot(ref Vector3 position)
+        {
+            if ((uint)_currentLayerIndex >= _tilemap.GetLayerCount() ||
+                !_tilemap.TryGetTile(position, _currentLayerIndex, out var tile) || !tile.HasGround())
+            {
+                return false;
+            }
+            float height = tile.GameBoxYPosition.ToUnityYPosition();
+            if (Mathf.Abs(height - position.y) > _movementMaxYDifferential)
+            {
+                return false;
+            }
+            position.y = height;
+            return true;
+        }
+
         internal bool IsOnSpawnLayer => _currentLayerIndex == _spawnLayer;
 
         internal void RestoreMonsterReturnPortal(int? portal)
@@ -287,6 +323,7 @@ namespace Pal3.Game.Actor.Controllers
             RotateTowards(position, landing, MovementMode.Walk, Mathf.PI);
             SetNavLayer(other);
             Transform.Position = landing;
+            PlacementVersion++;
             RestoreMonsterReturnPortal(index);
             return true;
         }
@@ -823,6 +860,7 @@ namespace Pal3.Game.Actor.Controllers
             CancelMovement();
             _actionController.PerformAction(_actor.GetIdleAction());
             SetNavLayer(layerIndex);
+            PlacementVersion++;
             if (isPositionOnStandingPlatform)
             {
                 Transform.Position = position;
@@ -956,6 +994,13 @@ namespace Pal3.Game.Actor.Controllers
                 return;
 #endif
             Transform.Position = recovered;
+        }
+
+        internal void CancelTapMovement()
+        {
+            // Ground taps use -1 and stair taps use the portal index. Script paths have neither.
+            if (_tapPortal.HasValue && !HasScriptedMovement)
+                CancelMovement();
         }
 
         internal void RunToTappedPoint()
@@ -2138,33 +2183,44 @@ namespace Pal3.Game.Actor.Controllers
             CancelMovement();
             CancellationToken cancellationToken = MovementToken;
             PerformMovementAction(movementMode);
-            while (!cancellationToken.IsCancellationRequested)
+            try
             {
-                float deltaTime = GameTimeProvider.Instance.DeltaTime;
-                if (deltaTime <= 0f)
+                while (!cancellationToken.IsCancellationRequested)
                 {
+                    float deltaTime = GameTimeProvider.Instance.DeltaTime;
+                    if (deltaTime <= 0f)
+                    {
+                        yield return null;
+                        continue;
+                    }
+
+                    Vector3 currentPosition = Transform.Position;
+                    MovementResult result = MoveTowardsPositionWriteCore(position,
+                        movementMode,
+                        ignoreObstacle,
+                        _actor.GetMovementSpeed(movementMode) * deltaTime,
+                        _actor.GetRotationSpeed() * deltaTime,
+                        allowLayerChange: true, navigationCheck: null, navigationHeight: null,
+                        nativeQueuedPathPositionWrite: false, onAcceptedPositionWrite: null, crossingBank: crossingBank);
+                    bool advanced = Transform.Position != currentPosition;
+
                     yield return null;
-                    continue;
+
+                    if (result != MovementResult.InProgress || !advanced)
+                        break;
                 }
-
-                Vector3 currentPosition = Transform.Position;
-                MovementResult result = MoveTowardsPositionWriteCore(position,
-                    movementMode,
-                    ignoreObstacle,
-                    _actor.GetMovementSpeed(movementMode) * deltaTime,
-                    _actor.GetRotationSpeed() * deltaTime,
-                    allowLayerChange: true, navigationCheck: null, navigationHeight: null,
-                    nativeQueuedPathPositionWrite: false, onAcceptedPositionWrite: null, crossingBank: crossingBank);
-                bool advanced = Transform.Position != currentPosition;
-
-                yield return null;
-
-                if (result != MovementResult.InProgress || !advanced)
-                    break;
             }
-
-            if (!cancellationToken.IsCancellationRequested)
-                _actionController.PerformAction(_actor.GetIdleAction());
+            finally
+            {
+                // Hiding a lift can dispose the approach before the next step. Only
+                // restore idle if this movement still owns the actor's animation.
+                if (!cancellationToken.IsCancellationRequested && _actor.IsActive &&
+                    _actionController != null && _actionController.isActiveAndEnabled &&
+                    !_actionController.IsPerformingScriptAction &&
+                    string.Equals(_actionController.GetCurrentAction(), _actor.GetMovementAction(movementMode),
+                        StringComparison.OrdinalIgnoreCase))
+                    _actionController.PerformAction(_actor.GetIdleAction());
+            }
 #endif
         }
 
@@ -2423,19 +2479,19 @@ namespace Pal3.Game.Actor.Controllers
         public void Execute(ActorSetWorldPositionCommand command)
         {
             if (_actor.Id == command.ActorId && ResolveWorldPosition(command) is { } target)
-                PlaceOnTile(target.Layer, target.Tile);
+                PlaceOnTile(target.Layer, target.Tile, tileCommand: false);
         }
 
-        internal (int Layer, Vector2Int Tile)? ResolveWorldPosition(ActorSetWorldPositionCommand command) =>
+        private (int Layer, Vector2Int Tile)? ResolveWorldPosition(ActorSetWorldPositionCommand command) =>
             ResolvePosition(default, new Vector3(command.XPosition, 0f, command.ZPosition));
 
         public void Execute(ActorSetTilePositionCommand command)
         {
             if (_actor.Id == command.ActorId && ResolveTilePosition(command) is { } target)
-                PlaceOnTile(target.Layer, target.Tile);
+                PlaceOnTile(target.Layer, target.Tile, tileCommand: true);
         }
 
-        internal (int Layer, Vector2Int Tile)? ResolveTilePosition(ActorSetTilePositionCommand command) =>
+        private (int Layer, Vector2Int Tile)? ResolveTilePosition(ActorSetTilePositionCommand command) =>
             ResolvePosition(new Vector2Int(command.TileXPosition, command.TileYPosition));
 
         private (int Layer, Vector2Int Tile)? ResolvePosition(Vector2Int tile, Vector3? world = null)
@@ -2463,12 +2519,17 @@ namespace Pal3.Game.Actor.Controllers
             return inside || !world.HasValue ? (layer, tile) : null;
         }
 
-        private void PlaceOnTile(int layer, Vector2Int tile)
+        private void PlaceOnTile(int layer, Vector2Int tile, bool tileCommand)
         {
             CancelMovement();
             if (layer != _currentLayerIndex)
                 SetNavLayer(layer);
             Transform.Position = _tilemap.GetWorldPosition(tile, layer);
+            PlacementVersion++;
+
+            // A room can restore the player's tile before the gameplay manager
+            // binds the new actor. Only this controller knows the applied position.
+            ServiceLocator.GetExisting<PlayerGamePlayManager>()?.OnActorPlaced(_actor.Id, Transform.Position, tileCommand);
 
             // Cancel current action if any
             if (_actionController.GetCurrentAction() != string.Empty)
@@ -2622,6 +2683,7 @@ namespace Pal3.Game.Actor.Controllers
             if (_actor.Id == command.ActorId && command.IsActive == 0)
             {
                 CancelMovement();
+                PlacementVersion++;
 
                 _activeColliders.Clear();
                 _activeStandingPlatforms.Clear();

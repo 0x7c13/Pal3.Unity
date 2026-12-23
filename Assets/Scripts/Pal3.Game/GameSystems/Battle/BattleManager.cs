@@ -466,10 +466,10 @@ namespace Pal3.Game.GameSystems.Battle
                     _view.Effects.AudioPlaybackEnabled = _effectsAudioPlaybackBeforeDebug;
                 }
 
-                // AudioSources play at normal pitch. Only battle actions and
+                // Audio and water run in real time. Only battle actions and
                 // settlement animations follow the gameplay speed multiplier.
                 float mediaDelta = unscaledDeltaTime ?? deltaTime;
-                _view.AdvanceRuntimeAudio(mediaDelta);
+                _view.AdvanceRuntimeMedia(mediaDelta);
                 _view.Audio.Update();
                 _view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 _view.Audio.SetSfxGain(_settings.SfxVolume);

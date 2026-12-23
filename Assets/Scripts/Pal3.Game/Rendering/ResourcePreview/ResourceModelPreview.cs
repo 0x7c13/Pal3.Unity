@@ -92,6 +92,7 @@ namespace Pal3.ResourceBrowser
         private float _distance = 5;
         private Bounds? _fallbackBounds;
         private bool _disposed;
+        private bool _renderingIsolated;
 
         public GameObject Root
         {
@@ -629,7 +630,14 @@ namespace Pal3.ResourceBrowser
                 }
                 string original = GetTexturePath(name);
                 ResourceEntry entry = PreparedEnvironment.FindTexture(_owner._catalog, original);
-                string path = entry?.Path ?? original;
+                return LoadTexture(entry, entry?.Path ?? original, out hasAlphaChannel);
+            }
+
+            internal Texture GetWaterFrame(ResourceEntry entry) =>
+                (Texture)LoadTexture(entry, entry.Path, out _, waterFrame: true).NativeObject;
+
+            private ITexture2D LoadTexture(ResourceEntry entry, string path, out bool hasAlphaChannel, bool waterFrame = false)
+            {
                 _owner.Dependencies[path] = entry != null;
                 if (entry == null)
                 {
@@ -666,7 +674,11 @@ namespace Pal3.ResourceBrowser
                     {
                         byte[] bytes = ResourceImageData.Prepare(entry.Extension, _owner._catalog.Read(entry));
                         using ITextureDataSource source = new TextureLoaderFactory().GetTextureLoader(entry.Extension).Load(bytes, out alpha);
-                        texture = new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
+                        // DDS animation frames are only sampled by the GPU. Keep the
+                        // compressed pixel reader instead of a readable RGBA copy.
+                        texture = waterFrame && entry.Extension == ".dds"
+                            ? PreparedEnvironment.UploadTexture(source)
+                            : new UnityTextureFactory().CreateTexture(source, TextureCreateOptions.Readable);
                     }
                     var nativeTexture = (Texture2D)texture.NativeObject;
                     nativeTexture.name = path;
@@ -888,11 +900,28 @@ namespace Pal3.ResourceBrowser
             return fallbackLayer;
         }
 
+        // Point lights are owned by the effect that samples them during Rendering.
+        // Never turn them on here: a dark frame or reduced flash must stay dark.
+        private static void DisablePointLights(List<GameObject> roots)
+        {
+            using var lightsLease = Pool.ListPool<Light>.Get(out var lights);
+            foreach (GameObject root in roots)
+            {
+                root.GetComponentsInChildren(true, lights);
+                foreach (Light light in lights)
+                {
+                    if (light != null && light.type == LightType.Point && light.enabled)
+                        light.enabled = false;
+                }
+            }
+        }
+
         internal void HideFromRuntimeCameras()
         {
             using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
             using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
             GetPreviewRoots(roots);
+            DisablePointLights(roots);
             foreach (GameObject root in roots)
             {
                 root.GetComponentsInChildren(true, renderers);
@@ -912,6 +941,7 @@ namespace Pal3.ResourceBrowser
         {
             // Runtime additive scenes share camera visibility. Keep these models hidden
             // between explicit draws, and use an otherwise unused layer for this draw.
+            bool nested = _renderingIsolated;
             int previousMask = _camera.cullingMask;
             Color previousBackground = _camera.backgroundColor;
             int previousRootLayer = Root.layer;
@@ -949,6 +979,7 @@ namespace Pal3.ResourceBrowser
 
             try
             {
+                _renderingIsolated = true;
                 if (background.HasValue)
                 {
                     _camera.backgroundColor = background.Value;
@@ -982,13 +1013,20 @@ namespace Pal3.ResourceBrowser
             }
             finally
             {
+                _renderingIsolated = nested;
                 _camera.cullingMask = previousMask;
                 _camera.backgroundColor = previousBackground;
                 if (_toonKey != null)
                 {
                     _toonKey.cullingMask = previousToonKeyMask;
-                    _toonKey.enabled = Application.isPlaying ? false : previousToonKeyEnabled;
+                    _toonKey.enabled = previousToonKeyEnabled && (nested || !Application.isPlaying);
                 }
+
+                // Rendering can create lights and then throw before SyncLateIsolation.
+                // Collect from the live scene and leave an enclosing draw in control.
+                GetPreviewRoots(roots);
+                if (!nested)
+                    DisablePointLights(roots);
 
                 foreach (KeyValuePair<Transform, int> entry in previousLayers)
                 {
@@ -998,7 +1036,6 @@ namespace Pal3.ResourceBrowser
                     }
                 }
 
-                GetPreviewRoots(roots);
                 foreach (GameObject root in roots)
                 {
                     root.GetComponentsInChildren(true, transforms);
@@ -1015,7 +1052,7 @@ namespace Pal3.ResourceBrowser
                     {
                         if (renderer != null)
                         {
-                            renderer.forceRenderingOff = true;
+                            renderer.forceRenderingOff = !nested;
                         }
                     }
                 }
@@ -1039,10 +1076,19 @@ namespace Pal3.ResourceBrowser
                 Rendering?.Invoke(_camera);
                 beforeSubmit?.Invoke();
                 NativeLighting?.Apply(_camera);
-                RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
+                try
                 {
-                    destination = _target,
-                });
+                    _water?.Prepare(_camera, _toonLightingProfile, UsesToonRendering &&
+                        _runtimeSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true });
+                    RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
+                    {
+                        destination = _target,
+                    });
+                }
+                finally
+                {
+                    _water?.RestoreCamera();
+                }
                 RenderTexture output = FrameEffect?.Composite(_target, width, height) ?? _target;
                 _camera.rect = new Rect(0, 0, 1, 1);
                 PostComposite?.Invoke(_camera, output);
@@ -1106,6 +1152,8 @@ namespace Pal3.ResourceBrowser
             }
 
             _disposed = true;
+            _water?.Dispose();
+            _water = null;
             _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
             if (Root != null)
             {

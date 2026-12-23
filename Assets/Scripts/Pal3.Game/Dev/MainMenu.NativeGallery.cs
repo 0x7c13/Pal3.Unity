@@ -1470,6 +1470,7 @@ namespace Pal3.Game.Dev
 
         private void ShowNativeGalleryMusic()
         {
+            float? offset = NativeListOffset("MusicListScroll");
             BeginNativeGalleryPage(NativeGalleryTab.Music, "音乐鉴赏");
             NativeTitleBackground();
 #if PAL3A
@@ -1679,12 +1680,7 @@ namespace Pal3.Game.Dev
             footer.alignment = TextAlignmentOptions.MidlineLeft;
 
             DrawNativeGalleryExitButton();
-            if (preferred != null)
-            {
-                NativeMenuView.RevealInScroll(scroll, (RectTransform)preferred.transform);
-            }
-
-            NativeComplete(preferred);
+            CompleteNativeList(scroll, preferred, offset);
             pageCompleted = true;
         }
 
@@ -1859,11 +1855,13 @@ namespace Pal3.Game.Dev
             return labels;
         }
 
-        private void ShowNativeGalleryArtwork(bool fullscreen)
+        private void ShowNativeGalleryArtwork(bool fullscreen) =>
+            RenderNativeGalleryArtwork(GetInstalledNativeGalleryArtworks(), fullscreen, null, revealSelection: true);
+
+        private void RenderNativeGalleryArtwork(
+            List<NativeGalleryArtworkEntry> artworks, bool fullscreen, float? offset, bool revealSelection)
         {
             DisposeNativeGalleryCaptionTexture();
-
-            List<NativeGalleryArtworkEntry> artworks = GetInstalledNativeGalleryArtworks();
             if (artworks.Count == 0)
             {
                 BeginNativeGalleryPage(NativeGalleryTab.Artwork, "原画图鉴");
@@ -1885,9 +1883,23 @@ namespace Pal3.Game.Dev
             _nativeGallerySelectedArtwork = Math.Clamp(_nativeGallerySelectedArtwork, 0, artworks.Count - 1);
             NativeGalleryArtworkEntry selected = artworks[_nativeGallerySelectedArtwork];
 
+            void Turn(int delta)
+            {
+                _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + artworks.Count + delta) % artworks.Count;
+                PlayNativeGallerySfx();
+                float? position = fullscreen ? offset : NativeListOffset("ArtworkListScroll");
+                RenderNativeGalleryArtwork(artworks, fullscreen, position, revealSelection: true);
+            }
+
             if (fullscreen)
             {
-                ShowNativeGalleryArtworkFullscreen(artworks, selected);
+                void BackToList()
+                {
+                    PlayNativeGallerySfx();
+                    RenderNativeGalleryArtwork(artworks, false, offset, revealSelection);
+                }
+
+                ShowNativeGalleryArtworkFullscreen(artworks.Count, selected, Turn, BackToList);
                 return;
             }
 
@@ -1898,12 +1910,7 @@ namespace Pal3.Game.Dev
 #endif
             DrawNativeGalleryModeTabs(NativeGalleryTab.Artwork);
 
-            _nativeView.ActorRequested = delta =>
-            {
-                _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + artworks.Count + delta) % artworks.Count;
-                PlayNativeGallerySfx();
-                ShowNativeGalleryArtwork(fullscreen: false);
-            };
+            _nativeView.ActorRequested = Turn;
 
             NativePanel(new Rect(34f, 58f, 248f, 480f));
             NativePanel(new Rect(296f, 58f, 470f, 466f));
@@ -1940,7 +1947,7 @@ namespace Pal3.Game.Dev
                         {
                             _nativeGallerySelectedArtwork = capturedIndex;
                             PlayNativeGallerySfx();
-                            ShowNativeGalleryArtwork(fullscreen: false);
+                            RenderNativeGalleryArtwork(artworks, false, scroll.content.anchoredPosition.y, revealSelection: false);
                         }
                     },
                     parent: scroll.content);
@@ -1976,34 +1983,13 @@ namespace Pal3.Game.Dev
             DrawNativeGallerySolidBox("ArtworkMatte", frameRect, NativeGalleryPanelTint);
             RenderNativeGalleryArtworkPreview(selected, new Rect(326f, 138f, 410f, 306f));
 
-            NativeButton(
-                "上一张",
-                new Rect(318f, 468f, 118f, 36f),
-                () =>
-                {
-                    _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + artworks.Count - 1) % artworks.Count;
-                    PlayNativeGallerySfx();
-                    ShowNativeGalleryArtwork(fullscreen: false);
-                });
-
-            NativeButton(
-                "下一张",
-                new Rect(448f, 468f, 118f, 36f),
-                () =>
-                {
-                    _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + 1) % artworks.Count;
-                    PlayNativeGallerySfx();
-                    ShowNativeGalleryArtwork(fullscreen: false);
-                });
-
-            NativeButton(
-                "全屏预览",
-                new Rect(586f, 468f, 158f, 36f),
-                () =>
-                {
-                    PlayNativeGallerySfx();
-                    ShowNativeGalleryArtwork(fullscreen: true);
-                });
+            NativeButton("上一张", new Rect(318f, 468f, 118f, 36f), () => Turn(-1));
+            NativeButton("下一张", new Rect(448f, 468f, 118f, 36f), () => Turn(1));
+            NativeButton("全屏预览", new Rect(586f, 468f, 158f, 36f), () =>
+            {
+                PlayNativeGallerySfx();
+                RenderNativeGalleryArtwork(artworks, true, scroll.content.anchoredPosition.y, revealSelection: false);
+            });
 
             Rect footerRect = new(34f, 558f, 696f, 28f);
             DrawNativeGallerySolidBox("ArtworkFooterBackdrop", footerRect, NativeGalleryInfoBoxTint);
@@ -2016,65 +2002,29 @@ namespace Pal3.Game.Dev
             footer.alignment = TextAlignmentOptions.MidlineLeft;
 
             DrawNativeGalleryExitButton();
-            if (preferred != null)
-            {
-                NativeMenuView.RevealInScroll(scroll, (RectTransform)preferred.transform);
-            }
-
-            NativeComplete(preferred);
+            CompleteNativeList(scroll, preferred, offset, revealSelection);
         }
 
         private void ShowNativeGalleryArtworkFullscreen(
-            List<NativeGalleryArtworkEntry> artworks,
-            NativeGalleryArtworkEntry selected)
+            int count, NativeGalleryArtworkEntry selected, Action<int> turn, Action backToList)
         {
-            Action backToList = () =>
-            {
-                PlayNativeGallerySfx();
-                ShowNativeGalleryArtwork(fullscreen: false);
-            };
-
             BeginNativeGalleryPage(NativeGalleryTab.Artwork, selected.Title, backToList);
             DrawNativeGallerySolidBox("FullscreenMatte", new Rect(0f, 0f, 800f, 600f), new Color(0f, 0f, 0f, 0.94f));
-
-            _nativeView.ActorRequested = delta =>
-            {
-                _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + artworks.Count + delta) % artworks.Count;
-                PlayNativeGallerySfx();
-                ShowNativeGalleryArtwork(fullscreen: true);
-            };
+            _nativeView.ActorRequested = turn;
 
             RenderNativeGalleryArtworkPreview(selected, new Rect(20f, 18f, 760f, 514f));
 
             DrawNativeGallerySolidBox("FullscreenBar", new Rect(0f, 540f, 800f, 60f), NativeGalleryInfoBoxTint);
             TextMeshProUGUI caption = _nativeView.Text(
                 "FullscreenCaption",
-                $"{selected.Title}（{_nativeGallerySelectedArtwork + 1}/{artworks.Count}）",
+                $"{selected.Title}（{_nativeGallerySelectedArtwork + 1}/{count}）",
                 new Rect(20f, 554f, 380f, 30f),
                 18,
                 NativeLight);
             caption.overflowMode = TextOverflowModes.Ellipsis;
 
-            NativeButton(
-                "上一张",
-                new Rect(418f, 552f, 108f, 36f),
-                () =>
-                {
-                    _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + artworks.Count - 1) % artworks.Count;
-                    PlayNativeGallerySfx();
-                    ShowNativeGalleryArtwork(fullscreen: true);
-                });
-
-            NativeButton(
-                "下一张",
-                new Rect(536f, 552f, 108f, 36f),
-                () =>
-                {
-                    _nativeGallerySelectedArtwork = (_nativeGallerySelectedArtwork + 1) % artworks.Count;
-                    PlayNativeGallerySfx();
-                    ShowNativeGalleryArtwork(fullscreen: true);
-                });
-
+            NativeButton("上一张", new Rect(418f, 552f, 108f, 36f), () => turn(-1));
+            NativeButton("下一张", new Rect(536f, 552f, 108f, 36f), () => turn(1));
             Button backButton = NativeButton("返回列表", new Rect(654f, 552f, 126f, 36f), backToList);
             NativeComplete(backButton);
         }

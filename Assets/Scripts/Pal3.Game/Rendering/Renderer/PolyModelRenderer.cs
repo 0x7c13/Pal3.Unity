@@ -54,6 +54,7 @@ namespace Pal3.Game.Rendering.Renderer
         private bool _isStaticObject;
         private Color _tintColor;
         private bool _forceOpaqueWater;
+        private bool _animateWater;
         private PolModelMode _modelMode;
         private List<(RenderModelOpacity materials, ITexture2D firstFrame, WaterSurfaceCandidate candidate)> _waterSurfaces;
         private List<WaterSurfaceCandidate> _waterCandidates;
@@ -92,7 +93,7 @@ namespace Pal3.Game.Rendering.Renderer
                 renderer.RetainMeshOnDisable = false;
             gameObject.SetActive(true);
             RegisterWaterCandidates();
-            if (_waterSurfaces != null)
+            if (_animateWater && _waterSurfaces != null)
                 _waterAnimation = StartCoroutine(AnimateWaterTextures());
         }
 
@@ -115,6 +116,7 @@ namespace Pal3.Game.Rendering.Renderer
             _isStaticObject = isStaticObject;
             _tintColor = tintColor ?? Color.White;
             _forceOpaqueWater = forceOpaqueWater;
+            _animateWater = animateWater;
             _modelMode = modelMode;
             _textureCache = BuildTextureCache(polFile, textureProvider);
 
@@ -218,13 +220,14 @@ namespace Pal3.Game.Rendering.Renderer
 
         public Bounds GetRendererBounds()
         {
-            StaticMeshRenderer[] renderers = GameEntity.GetComponentsInChildren<StaticMeshRenderer>();
-            if (renderers.Length == 0)
+            using var lease = UnityEngine.Pool.ListPool<StaticMeshRenderer>.Get(out var renderers);
+            GetComponentsInChildren(false, renderers);
+            if (renderers.Count == 0)
             {
                 return new Bounds(Transform.Position, Vector3.one);
             }
             Bounds bounds = renderers[0].GetRendererBounds();
-            for (int i = 1; i < renderers.Length; i++)
+            for (int i = 1; i < renderers.Count; i++)
             {
                 bounds.Encapsulate(renderers[i].GetRendererBounds());
             }
@@ -354,7 +357,7 @@ namespace Pal3.Game.Rendering.Renderer
                     _waterSurfaces ??= new();
                     waterSurfaceIndex = _waterSurfaces.Count;
                     _waterSurfaces.Add((materials, mainTexture.texture, null));
-                    if (_materialManager.UsesToonRendering)
+                    if (_animateWater && _materialManager.UsesToonRendering)
                     {
                         lightweightWaterTexture = mainTexture.texture;
                     }

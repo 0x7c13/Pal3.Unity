@@ -45,6 +45,214 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TangjiabaoFlightLeavesPlayerAtLandingUntilTheyApproachXuejian()
+        {
+            yield return BootAndEnter();
+            var variables = Get<IUserVariableStore<ushort, int>>();
+            variables.Set(32768, 121200);
+            variables.Set(32784, 0);
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(131, isWorldMapScript: true), Is.True);
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("q05", "q05") == true &&
+                scripts.GetNumberOfRunningScripts() == 0, "Tangjiabao flight and entry scripts finish");
+
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var player = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(61, 307)));
+            Assert.That(scene.GetActor(13).IsActive && scene.GetActor(1).IsActive, Is.True);
+            Assert.That(variables.Get(32784), Is.Zero);
+
+            // Start just outside object 59 and cross its boundary with a normal tap.
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 28, 130));
+            yield return null;
+            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+            var destination = scene.GetTilemap().GetWorldPosition(new Vector2Int(28, 127), 0);
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
+            try
+            {
+                Assert.That(player.MoveToTapPoint(new()
+                {
+                    [0] = (destination, false)
+                }, false), Is.True);
+                yield return Wait(() => canvas.alpha > .9f, "approaching Tang Heng and Xuejian starts dialogue");
+                Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(29, 132)));
+            }
+            finally
+            {
+                Call(scripts, "ClearScripts");
+                dialogue.Execute(new ResetGameStateCommand());
+            }
+        }
+#endif
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GaoYongKeepsHisScriptedIdleAfterTalking()
+        {
+            yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 50300);
+            var scene = SceneStorageLoad("q07", "n02");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(1505), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Gao Yong's entry script finishes");
+
+            var entity = scene.GetActorGameEntity(11);
+            var action = entity.GetComponent<ActorActionController>();
+            Assert.That(scene.GetActor(11).GetScriptId(), Is.EqualTo(1007));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            bool finished = false;
+            IEnumerator Interact()
+            {
+                yield return (IEnumerator)Call(Get<PlayerGamePlayManager>(), "InteractWithActorAsync", 11, entity);
+                finished = true;
+            }
+
+            Pal3.Instance.StartCoroutine(Interact());
+            yield return Wait(() =>
+            {
+                Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                return finished;
+            }, "Gao Yong finishes speaking");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScriptedIdleReplacesThePausedScenePose()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q04", "nn03y");
+            var entity = scene.GetActorGameEntity(13);
+            var action = entity.GetComponent<ActorActionController>();
+            var controller = entity.GetComponent<ActorController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c12"));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(13, "c01", -1));
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(13, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c01"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            using var capture = new WaiterCapture();
+            Pal3.Instance.Execute(new ActorPerformActionCommand(13, "c01", 1));
+            var waiter = capture.LastWaiter;
+            Assert.That(waiter, Is.Not.Null);
+            yield return Wait(() => !waiter.ShouldWait(), "finite idle finishes");
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("c01"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryNpcKeepsRunningScriptLoopAcrossVisibilityChangesUntilStopped()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q12", "q12");
+            const int id = 12;
+            const string pose = "04";
+#elif PAL3A
+            // M19/2003 and 2005 alternate the beast and Xing Xuan twice during dialogue.
+            var scene = SceneStorageLoad("m19", "4");
+            const int id = 26;
+            const string pose = "j01";
+#endif
+            var actor = scene.GetActor(id);
+            var action = scene.GetActorGameEntity(id).GetComponent<ActorActionController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, pose, -1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(pose));
+            for (int i = 0; i < 2; i++)
+            {
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+                Assert.That(action.GetCurrentAction(), Is.Empty);
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+                yield return null;
+                Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+                Assert.That(action.GetCurrentAction(), Is.EqualTo(pose));
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+            }
+
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+            Pal3.Instance.Execute(new ActorStopActionCommand(id));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(actor.GetIdleAction()).IgnoreCase);
+
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, pose, -1));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 0));
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(id));
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(actor.GetIdleAction()).IgnoreCase);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StoryNpcFinishesFiniteScriptActionAfterLeavingScenePose()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q17", "q17");
+            const string gesture = "c04";
+#elif PAL3A
+            // Q04/2016, Wang Pengxu apologizes after the night conversation.
+            var scene = SceneStorageLoad("q04", "nn03y");
+            const string gesture = "c09";
+#endif
+            const int id = 13;
+            var npc = scene.GetActorGameEntity(id);
+            var controller = npc.GetComponent<ActorController>();
+            var action = npc.GetComponent<ActorActionController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(id, 1));
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+            using var capture = new WaiterCapture();
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, gesture, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(gesture));
+            var waiter = capture.LastWaiter;
+            Assert.That(waiter, Is.Not.Null);
+            yield return Wait(() => !waiter.ShouldWait(), "NPC finishes scripted gesture");
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+
+            Pal3.Instance.Execute(new ActorAutoStandCommand(id, 0));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, gesture, 1));
+            var frozen = capture.LastWaiter;
+            Assert.That(frozen, Is.Not.SameAs(waiter));
+            yield return Wait(() => !frozen.ShouldWait(), "explicitly held final frame");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(gesture));
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(id));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StandReleasesScenePoseAcrossNpcReactivation()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q17", "n04");
+#elif PAL3A
+            var scene = SceneStorageLoad("q01", "n07a");
+#endif
+            var npc = scene.GetActorGameEntity(11);
+            var controller = npc.GetComponent<ActorController>();
+            var action = npc.GetComponent<ActorActionController>();
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.Hold));
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 1));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo(controller.GetActor().GetInitAction()).IgnoreCase);
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(11));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(11, 1));
+            Assert.That(controller.GetCurrentBehaviour(), Is.EqualTo(ActorBehaviourType.None));
+            Assert.That(action.IsCurrentActionIdleAction(), Is.True);
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator HiddenMainActorDefersPosesWithoutWaitingOrRendering()
         {
@@ -1722,9 +1930,12 @@ namespace Pal3.Game.Tests
             Call(plate, "OnPlayerActorEntered", null, player);
             yield return Wait(() => plate.ObjectInfo.Times == 0 &&
                 Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "retry and open water route");
+            var tilted = pot.GetGameEntity().Transform.Rotation;
+            Assert.That(Quaternion.Angle(tilted, rotation * Quaternion.Euler(0f, 0f, -7f)), Is.LessThan(.1f));
             var save = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
             Get<SceneStateManager>().RestoreOverrides(save.World);
             scene = ObjectMovementLoad("m07", "1");
+            Assert.That(Quaternion.Angle(scene.GetSceneObject(3).GetGameEntity().Transform.Rotation, tilted), Is.LessThan(.1f));
             Assert.That(scene.GetSceneObject(4).ObjectInfo.SwitchState, Is.EqualTo(1));
             Assert.That(scene.GetSceneObject(4).ObjectInfo.Times, Is.Zero);
             Assert.That(scene.GetSceneObject(4).GetGameEntity().Transform.Position.y, Is.EqualTo(origin.y - .25f).Within(.01f));

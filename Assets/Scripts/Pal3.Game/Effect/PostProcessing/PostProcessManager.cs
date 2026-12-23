@@ -10,10 +10,10 @@ namespace Pal3.Game.Effect.PostProcessing
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-    using Core.Utilities;
     using Engine.Services;
     using Rendering.ScreenEffects;
     using Scene;
+    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -24,9 +24,7 @@ namespace Pal3.Game.Effect.PostProcessing
         ICommandExecutor<EffectShowSnowCommand>,
         ICommandExecutor<SceneEnableRainCommand>,
         ICommandExecutor<GameStateChangedNotification>,
-#if PAL3A
         ICommandExecutor<ScenePostLoadingNotification>,
-#endif
         ICommandExecutor<SceneLeavingCurrentSceneNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -34,19 +32,19 @@ namespace Pal3.Game.Effect.PostProcessing
         private readonly GameObject _rain;
         private readonly RainRenderer _rainRenderer;
         private readonly SceneManager _sceneManager;
-#if PAL3
         private readonly SnowRenderer _snowRenderer;
         private readonly SnowRenderer _originalParticleSnow;
+#if PAL3
         private readonly UnderwaterEffect _underwaterEffect;
         private readonly UnderwaterEffect _originalUnderwaterEffect;
 #endif
 
         private bool _rainEnabled;
-        private bool _rainSuspendedByState;
+        private bool _weatherSuspendedByState;
 
         internal bool IsRainActive => _rainEnabled;
 
-        internal bool IsRainPresentationSuspended => IsRainSuspended();
+        internal bool IsRainPresentationSuspended => IsWeatherSuspended();
 
         private readonly UniversalAdditionalCameraData _cameraData;
         private readonly VolumeFrameworkUpdateMode _originalVolumeUpdateMode;
@@ -54,6 +52,8 @@ namespace Pal3.Game.Effect.PostProcessing
         private readonly bool _originalPostProcessing;
         private readonly bool _originalHdr;
         private readonly Pal3ScreenEffects _screenEffects;
+        private readonly Func<(DepthOfFieldQuality Mode, Vector3 Focus)> _depthOfField;
+        private readonly Func<(DepthOfFieldQuality Mode, Vector3 Focus)> _originalDepthOfField;
         private readonly bool _originalScreenEffectsEnabled;
         private readonly bool _originalDistortion;
         private readonly bool _originalSnow;
@@ -66,20 +66,16 @@ namespace Pal3.Game.Effect.PostProcessing
         private bool _disposed;
 
         public PostProcessManager(VolumeProfile profile, Camera camera,
-            Func<Texture2D> snowTextureSource = null)
+            Func<(DepthOfFieldQuality Mode, Vector3 Focus)> depthOfField = null)
         {
             if (profile == null)
                 throw new ArgumentNullException(nameof(profile));
             if (camera == null)
                 throw new ArgumentNullException(nameof(camera));
             camera.TryGetComponent(out Pal3ScreenEffects existingEffects);
-#if PAL3
-            if (snowTextureSource == null)
-                throw new ArgumentNullException(nameof(snowTextureSource));
-            // An ordinary off command retains its pool, so an attached owner
-            // remains exclusive even while its Snow flag is false.
             if (existingEffects != null && existingEffects.ParticleSnow != null)
                 throw new InvalidOperationException("This camera already has a snow presentation owner.");
+#if PAL3
             if (existingEffects != null && existingEffects.NativeUnderwater != null)
                 throw new InvalidOperationException("This camera already has an underwater presentation owner.");
 #endif
@@ -91,36 +87,33 @@ namespace Pal3.Game.Effect.PostProcessing
             _originalHdr = camera.allowHDR;
             _screenEffects = existingEffects != null ? existingEffects : camera.gameObject.AddComponent<Pal3ScreenEffects>();
             _originalScreenEffectsEnabled = existingEffects != null && existingEffects.enabled;
+            _depthOfField = depthOfField;
+            _originalDepthOfField = _screenEffects.DepthOfField;
             _originalDistortion = _screenEffects.Distortion;
             _originalSnow = _screenEffects.Snow;
-#if PAL3
             _originalParticleSnow = _screenEffects.ParticleSnow;
+#if PAL3
             _originalUnderwaterEffect = _screenEffects.NativeUnderwater;
-            GameObject snowRoot = null;
 #endif
+            GameObject snowRoot = null;
             try
             {
 #if PAL3
-                // Create both owners before publishing either camera binding.
-                // Any later failure uses the same identity-aware cleanup.
                 _underwaterEffect = new UnderwaterEffect(camera, _screenEffects);
+#endif
                 snowRoot = new GameObject("Native snow");
                 snowRoot.transform.SetParent(camera.transform, false);
                 _snowRenderer = snowRoot.AddComponent<SnowRenderer>();
-                _snowRenderer.Initialize(camera, _screenEffects, snowTextureSource);
-#endif
-#if PAL3A
-                _screenEffects.enabled = true;
-#endif
+                _snowRenderer.Initialize(camera, _screenEffects, IsWeatherSuspended);
                 GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();
-                _rainSuspendedByState = states != null &&
+                _weatherSuspendedByState = states != null &&
                     states.GetCurrentState() is GameState.Combat or GameState.VideoPlaying;
                 _sceneManager = ServiceLocator.GetExisting<SceneManager>();
 
                 _rain = new GameObject("Native rain");
                 _rain.transform.SetParent(camera.transform, false);
                 _rainRenderer = _rain.AddComponent<RainRenderer>();
-                _rainRenderer.SuspendRequested = IsRainSuspended;
+                _rainRenderer.SuspendRequested = IsWeatherSuspended;
                 _rain.SetActive(false);
                 if (_sceneManager != null)
                 {
@@ -129,11 +122,13 @@ namespace Pal3.Game.Effect.PostProcessing
                 profile.TryGet(out _colorGrading);
                 profile.TryGet(out _vignette);
 
-#if PAL3
+                _screenEffects.DepthOfField = depthOfField;
                 _screenEffects.ParticleSnow = _snowRenderer;
+                _screenEffects.Snow = false;
+#if PAL3
                 _screenEffects.NativeUnderwater = _underwaterEffect;
-                _screenEffects.enabled = true;
 #endif
+                _screenEffects.enabled = true;
                 _camera.allowHDR = false;
                 UpdateCameraPostProcessing();
                 RenderPipelineManager.beginCameraRendering += RefreshVolumeStack;
@@ -142,11 +137,9 @@ namespace Pal3.Game.Effect.PostProcessing
             catch
             {
                 Dispose();
-#if PAL3
                 // AddComponent can fail before the readonly renderer is set.
                 if (_snowRenderer == null && snowRoot != null)
                     UnityEngine.Object.Destroy(snowRoot);
-#endif
                 if (existingEffects == null && _screenEffects != null)
                 {
                     _screenEffects.enabled = false;
@@ -206,14 +199,20 @@ namespace Pal3.Game.Effect.PostProcessing
         {
             if (_disposed) return;
             _disposed = true;
-#if PAL3
             // Each binding has independent ownership. Owning snow cannot
             // authorize restoring flags over a replacement underwater owner.
             if (_screenEffects != null)
             {
-                bool ownsSnow = _snowRenderer != null && ReferenceEquals(_screenEffects.ParticleSnow, _snowRenderer);
+                bool ownsSnow = _snowRenderer is not null && ReferenceEquals(_screenEffects.ParticleSnow, _snowRenderer);
+#if PAL3
                 bool ownsUnderwater = _underwaterEffect != null &&
                     ReferenceEquals(_screenEffects.NativeUnderwater, _underwaterEffect);
+#elif PAL3A
+                const bool ownsUnderwater = true;
+#endif
+                bool ownsDepthOfField = ReferenceEquals(_screenEffects.DepthOfField, _depthOfField);
+                if (ownsDepthOfField)
+                    _screenEffects.DepthOfField = _originalDepthOfField;
                 if (ownsSnow)
                 {
                     _screenEffects.ParticleSnow = _originalParticleSnow;
@@ -221,12 +220,15 @@ namespace Pal3.Game.Effect.PostProcessing
                 }
                 if (ownsUnderwater)
                 {
+#if PAL3
                     _screenEffects.NativeUnderwater = _originalUnderwaterEffect;
+#endif
                     _screenEffects.Distortion = _originalDistortion;
                 }
-                if (ownsSnow && ownsUnderwater)
+                if (ownsSnow && ownsUnderwater && ownsDepthOfField)
                     _screenEffects.enabled = _originalScreenEffectsEnabled;
             }
+#if PAL3
             _underwaterEffect?.Dispose();
 #endif
             if (_sceneManager != null)
@@ -242,19 +244,13 @@ namespace Pal3.Game.Effect.PostProcessing
             UnityEngine.Object.Destroy(_rain);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             RenderPipelineManager.beginCameraRendering -= RefreshVolumeStack;
-#if PAL3A
-            if (_screenEffects != null)
-            {
-                _screenEffects.Distortion = _originalDistortion;
-                _screenEffects.Snow = _originalSnow;
-                _screenEffects.enabled = _originalScreenEffectsEnabled;
-            }
-#endif
-#if PAL3
-            // Remove output ownership before deferred Unity destruction.
+            // A never-active camera can be destroyed before this manager. Its
+            // renderer then compares equal to null without having run OnDestroy.
+            _snowRenderer?.ReleaseResources();
             if (_snowRenderer != null)
+            {
                 UnityEngine.Object.Destroy(_snowRenderer.gameObject);
-#endif
+            }
             DestroyVolumeStack(_volumeStack);
             if (_cameraData != null)
             {
@@ -315,9 +311,7 @@ namespace Pal3.Game.Effect.PostProcessing
         {
             Execute(new EffectSetScreenEffectCommand(-1));
             _screenEffects.Snow = false;
-#if PAL3
             _snowRenderer.Clear();
-#endif
             _rainEnabled = false;
             _rain.SetActive(false);
         }
@@ -346,15 +340,15 @@ namespace Pal3.Game.Effect.PostProcessing
                 return;
             }
 
-            _rainSuspendedByState = command.NewState is GameState.Combat or GameState.VideoPlaying;
+            _weatherSuspendedByState = command.NewState is GameState.Combat or GameState.VideoPlaying;
             if (_rainEnabled)
             {
                 _rainRenderer.SyncVisibility();
             }
         }
 
-        private bool IsRainSuspended() =>
-            _rainSuspendedByState || _sceneManager is { IsOverworldSuspendedForBattle: true };
+        private bool IsWeatherSuspended() =>
+            _weatherSuspendedByState || _sceneManager is { IsOverworldSuspendedForBattle: true };
 
         private void OnOverworldBattleSuspensionChanged(bool _)
         {
@@ -368,25 +362,18 @@ namespace Pal3.Game.Effect.PostProcessing
 
         public void Execute(EffectShowSnowCommand command)
         {
-            _screenEffects.Snow = command.Active != 0;
+            // Keep decoding the original opcode. Outdoor snowfall belongs to the map.
         }
 
-#if PAL3A
         public void Execute(ScenePostLoadingNotification command)
         {
-            if (command.NewSceneInfo.Is("q02", "hs") ||
-                command.NewSceneInfo.Is("q02", "qs") ||
-                command.NewSceneInfo.Is("q02", "xs") ||
-                command.NewSceneInfo.Is("q02", "zs"))
-            {
-                _screenEffects.Snow = true;
-            }
+            _screenEffects.Snow = _snowRenderer.Configure(command.NewSceneInfo);
         }
-#endif
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
             _screenEffects.Snow = false;
+            _snowRenderer.Clear();
         }
     }
 }

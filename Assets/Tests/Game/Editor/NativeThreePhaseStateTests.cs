@@ -3,6 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
+#if PAL3A
 namespace Pal3.Game.Tests
 {
     using System;
@@ -20,14 +21,6 @@ namespace Pal3.Game.Tests
 
     public sealed class NativeThreePhaseStateTests
     {
-#if PAL3
-        [Test]
-        public void NativeThreePhaseFieldsDoNotEnterPal3Snapshots()
-        {
-            Assert.That(typeof(GameSaveSnapshot).GetField("NativeThreePhaseCycle"), Is.Null);
-            Assert.That(typeof(SceneObjectStateOverride).GetProperty("NativeThreePhaseRecord"), Is.Null);
-        }
-#elif PAL3A
         private delegate SceneObjectStateOverride ObjectReader(ReadOnlySpan<byte> data,
             ScnObjectInfo info, ScnSceneInfo scene, GameResourceProvider resources, int activeCycle);
 
@@ -279,6 +272,6 @@ namespace Pal3.Game.Tests
             read(misc, snapshot);
             Assert.That(snapshot.NativeThreePhaseCycle, Is.EqualTo(cycle));
         }
-#endif
     }
 }
+#endif

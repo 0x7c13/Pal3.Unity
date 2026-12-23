@@ -31,6 +31,43 @@ namespace Pal3.Game.Tests
     {
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanCampCaptionUsesTheOriginalTwoRowFrame()
+        {
+            yield return BootAndEnter();
+            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            try
+            {
+                captions.Execute(new UIDisplayCaptionCommand("S81", 13, 1));
+                captions.Execute(new UIDisplayNextCaptionCommand("S82", 14));
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var page = (GameObject)Field(captions, "_page");
+                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                Assert.That(columns.Length, Is.EqualTo(29));
+                float scale = Mathf.Min(Screen.width / 800f, Screen.height / 600f);
+                Vector2 origin = new((Screen.width - 800f * scale) / 2f, (Screen.height + 600f * scale) / 2f);
+                CheckColumn(0, 760, 50);
+                CheckColumn(13, 214, 50);
+                CheckColumn(14, 760, 312);
+                CheckColumn(28, 172, 312);
+
+                void CheckColumn(int index, int right, int top)
+                {
+                    var corners = new Vector3[4];
+                    columns[index].rectTransform.GetWorldCorners(corners);
+                    Assert.That(corners[2].x, Is.EqualTo(origin.x + right * scale).Within(1f));
+                    Assert.That(corners[2].y, Is.EqualTo(origin.y - top * scale).Within(1f));
+                    Assert.That(corners[2].x - corners[0].x, Is.EqualTo(42 * scale).Within(1f));
+                    Assert.That(corners[2].y - corners[0].y, Is.EqualTo(256 * scale).Within(1f));
+                }
+            }
+            finally
+            {
+                captions.Execute(new ResetGameStateCommand());
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShushanLibraryCaptionFitsTheFourteenVisibleColumns()
         {
             yield return BootAndEnter();

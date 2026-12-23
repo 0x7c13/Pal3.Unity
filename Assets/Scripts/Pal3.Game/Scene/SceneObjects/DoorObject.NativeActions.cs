@@ -248,11 +248,13 @@ namespace Pal3.Game.Scene.SceneObjects
                         break;
                 }
             }
+            scene.PlayerDoorEntries.Remove(this);
             _isInteractionInProgress = false;
         }
 
         internal void CancelNativeDoorActions()
         {
+            _nativeContext.CurrentScene?.PlayerDoorEntries.Remove(this);
             _nativeDoorVersion++;
             _isInteractionInProgress = false;
             _nativeDoorPhase = NativeDoorPhase.None;

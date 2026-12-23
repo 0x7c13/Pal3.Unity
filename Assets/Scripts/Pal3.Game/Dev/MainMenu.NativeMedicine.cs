@@ -58,6 +58,15 @@ namespace Pal3.Game.Dev
         {
             if (IsNativeMedicinePresenting || _nativePage != NativeMenuPage.Crafting || _nativeView?.Content == null)
                 return;
+            // Only returning from this result dialog should restore the previous list.
+            var position = _craftListScroll;
+            _craftListScroll = null;
+            void ResumeCrafting()
+            {
+                _craftListScroll = position;
+                returnToCrafting();
+            }
+
             var view = _nativeView.Content.gameObject.AddComponent<NativeMedicineCraftingView>();
             _medicinePresentation = view;
             try
@@ -70,7 +79,7 @@ namespace Pal3.Game.Dev
                         return;
                     _medicinePresentation = null;
                     PlayNativeUiFeedbackSfx(succeeded ? "wa006" : "wa007");
-                    ShowMedicineResult(succeeded ? "合成成功" : "合成失败", feedback, returnToCrafting);
+                    ShowMedicineResult(succeeded ? "合成成功" : "合成失败", feedback, ResumeCrafting);
                 }, () =>
                 {
                     if (_medicinePresentation == view)
@@ -82,7 +91,7 @@ namespace Pal3.Game.Dev
                 if (!result.committed)
                 {
                     CancelNativeMedicinePresentation();
-                    ShowMedicineResult("药品合成", feedback, returnToCrafting);
+                    ShowMedicineResult("药品合成", feedback, ResumeCrafting);
                     return;
                 }
                 view.BeginStartSound(TryGetNativeService<Audio.AudioManager>(), _partyResources.GetSfxFilePath("wa025"));

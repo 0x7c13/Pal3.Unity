@@ -65,6 +65,11 @@ namespace Pal3.Game.Tests
             if (!_startedWithoutHost || !Application.companyName.StartsWith("Pal3 Native Menus QA", StringComparison.Ordinal))
                 return;
 
+            DestroyGameHost();
+        }
+
+        private static void DestroyGameHost()
+        {
             var host = UnityEngine.Object.FindAnyObjectByType<Pal3>(FindObjectsInactive.Include);
             var locator = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include);
             if (host != null)
@@ -106,6 +111,24 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScriptTraceStartsDisabledAndRespondsToConsole()
+        {
+            yield return BootAndEnter();
+            try
+            {
+                Assert.That(PalScriptRunner.TraceCommands, Is.False);
+                IngameDebugConsole.DebugLogConsole.ExecuteCommand("Script.Trace true");
+                Assert.That(PalScriptRunner.TraceCommands, Is.True);
+                IngameDebugConsole.DebugLogConsole.ExecuteCommand("Script.Trace false");
+                Assert.That(PalScriptRunner.TraceCommands, Is.False);
+            }
+            finally
+            {
+                PalScriptRunner.TraceCommands = false;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MenuCapturePreservesSceneColorAndOpaqueTitleHidesIt()
         {
             yield return BootAndEnter();
@@ -122,13 +145,13 @@ namespace Pal3.Game.Tests
                 scene.cullingMask = 0;
                 View().Begin("Scene capture", null, darkBackdrop: false);
                 yield return null;
-                Color32 transparent = Capture(View(), "Capture-transparent-scene")[Screen.width * 2 + 2];
+                Color32 transparent = CapturePixels(View(), "Capture-transparent-scene")[Screen.width * 2 + 2];
                 Assert.That(transparent.g, Is.GreaterThan(220));
                 Assert.That(transparent.r, Is.LessThan(20));
                 Assert.That(transparent.b, Is.LessThan(20));
                 View().Begin("Title capture", null, opaqueBackdrop: true);
                 yield return null;
-                Color32 opaque = Capture(View(), "Capture-opaque-title")[Screen.width * 2 + 2];
+                Color32 opaque = CapturePixels(View(), "Capture-opaque-title")[Screen.width * 2 + 2];
                 Assert.That(opaque.r + opaque.g + opaque.b, Is.LessThan(10));
             }
             finally
@@ -510,6 +533,10 @@ namespace Pal3.Game.Tests
         public IEnumerator OriginalPagesRenderInsideTheSafeViewportAtFourResolutions()
         {
             yield return BootAndEnter();
+#if PAL3A
+            UnlockCrafting();
+#endif
+            using var files = new SceneStorageSlotScope(manualSlot: 1);
             var menu = Get<MainMenu>();
             var inventory = Get<InventoryManager>();
             var items = Get<GameResourceProvider>().GetGameItemInfos();
@@ -536,6 +563,13 @@ namespace Pal3.Game.Tests
                     yield return null;
                     yield return null;
                     Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(size));
+                    Rect expected = NativeMenuView.FitViewport(Screen.safeArea);
+                    Rect actual = GetScreenRect(View().Viewport);
+                    Assert.That(actual.xMin, Is.EqualTo(expected.xMin).Within(1f), size.ToString());
+                    Assert.That(actual.yMin, Is.EqualTo(expected.yMin).Within(1f), size.ToString());
+                    Assert.That(actual.xMax, Is.EqualTo(expected.xMax).Within(1f), size.ToString());
+                    Assert.That(actual.yMax, Is.EqualTo(expected.yMax).Within(1f), size.ToString());
+
                     foreach (string page in new[] { "Status", "Inventory", "Equipment", "Skills", "Formation", "System", "Settings", "Catalogue", "Crafting", "Hotel",
 #if PAL3
                     "Sword", "Investment", "PawnshopPolicy",
@@ -563,6 +597,7 @@ namespace Pal3.Game.Tests
                                 break;
                             case "System":
                                 Call(menu, "ShowNativeSystem");
+                                yield return WaitForSaveRows();
                                 break;
                             case "Settings":
                                 Call(menu, "ShowNativeSettings");
@@ -598,6 +633,10 @@ namespace Pal3.Game.Tests
                         Canvas.ForceUpdateCanvases();
                         var view = View();
                         Assert.That(view.IsVisible, Is.True, page);
+#if PAL3A
+                        if (page == "Crafting")
+                            Assert.That(view.Scrolls.Any(s => s.name == "Craft list"), Is.True, size.ToString());
+#endif
                         Assert.That(view.Content.GetComponentsInChildren<Image>().Any(image => image.sprite != null), Is.True, page);
                         AssertVisibleControlsFit(view, page);
                         Capture(view, page + "-" + size.x + "x" + size.y);
@@ -608,7 +647,6 @@ namespace Pal3.Game.Tests
                     restoreSize();
                 }
             }
-            menu.HideMenu();
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -2377,6 +2415,134 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator TouchSelectingGalleryRowsKeepsTheirScrolledPosition()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.GetType().GetField("_isInInitView", Members).SetValue(menu, true);
+            menu.ShowMenu();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                var touch = CreateTestDevice<Touchscreen>();
+                Call(menu, "ShowNativeGalleryMusic");
+                yield return null;
+                var tracks = View().Scrolls.Single(scroll => scroll.name == "MusicListScroll");
+                var rows = tracks.content.GetComponentsInChildren<Button>();
+                // A slow frame between press and movement would trigger long-press preview.
+                float previousCapture = Time.captureDeltaTime;
+                try
+                {
+                    Time.captureDeltaTime = 1f / 60f;
+                    yield return DragMenuRow(touch, MenuButtonCenter(rows[8]), MenuButtonCenter(rows[1]));
+                }
+                finally
+                {
+                    Time.captureDeltaTime = previousCapture;
+                }
+
+                tracks.StopMovement();
+                yield return null;
+                float position = tracks.content.anchoredPosition.y;
+                Assert.That(position, Is.GreaterThan(90f));
+                int track = Array.FindIndex(rows, (int)(position / 40f) + 3, row => row.interactable);
+                Assert.That(track, Is.GreaterThanOrEqualTo(0));
+                yield return Activate(rows[track], "touch");
+                tracks = View().Scrolls.Single(scroll => scroll.name == "MusicListScroll");
+                Assert.That(tracks.content.anchoredPosition.y, Is.EqualTo(position).Within(.5f));
+                Assert.That(tracks.content.GetComponentsInChildren<Button>()[track].name, Does.StartWith("▶"));
+
+                yield return SelectRow("MusicListScroll");
+                // Playback controls should not scroll back to a track outside the viewport.
+                var music = View().Scrolls.Single(list => list.name == "MusicListScroll");
+                music.content.anchoredPosition = Vector2.zero;
+                yield return null;
+                yield return Activate(ButtonFor("停止播放"), "touch");
+                music = View().Scrolls.Single(list => list.name == "MusicListScroll");
+                Assert.That(music.content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
+
+                Call(menu, "ShowNativeGalleryArtwork", false);
+                yield return null;
+                ScrollRect ArtworkList() => View().Scrolls.Single(scroll => scroll.name == "ArtworkListScroll");
+
+                // Take over while the flick is still moving and the next row is already visible.
+                var moving = ArtworkList();
+                var pictures = moving.content.GetComponentsInChildren<Button>();
+                yield return DragMenuRow(touch, MenuButtonCenter(pictures[6]), MenuButtonCenter(pictures[3]));
+                Assert.That(moving.velocity.y, Is.Positive);
+                yield return PulseGamepadButton(pad, GamepadButton.DpadUp);
+                Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(pictures[5].gameObject));
+                Assert.That(moving.velocity.y, Is.Zero.Within(.5f));
+
+                yield return SelectRow("ArtworkListScroll");
+                // Returning from a preview should keep the selected row in the same place.
+                ArtworkList().content.anchoredPosition = Vector2.up * 240f;
+                yield return null;
+                float previewOffset = ArtworkList().content.anchoredPosition.y;
+                Assert.That(previewOffset, Is.EqualTo(240f).Within(.5f));
+                yield return Activate(ButtonFor("全屏预览"), "touch");
+                yield return Activate(ButtonFor("返回列表"), "touch");
+                Assert.That(ArtworkList().content.anchoredPosition.y, Is.EqualTo(previewOffset).Within(.5f));
+
+                // At the top of the list only eight pixels of row 11 are visible.
+                ArtworkList().content.anchoredPosition = Vector2.zero;
+                yield return null;
+                yield return Activate(ArtworkList().content.GetComponentsInChildren<Button>()[9], "touch");
+                View().ActorRequested(1);
+                yield return null;
+                var artwork = ArtworkList();
+                Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(10));
+                Assert.That(artwork.content.anchoredPosition.y + artwork.viewport.rect.height, Is.GreaterThanOrEqualTo(436f));
+                yield return Activate(ButtonFor("全屏预览"), "touch");
+                yield return Activate(ButtonFor("下一张"), "touch");
+                yield return Activate(ButtonFor("返回列表"), "touch");
+                artwork = ArtworkList();
+                Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(11));
+                Assert.That(artwork.content.anchoredPosition.y + artwork.viewport.rect.height, Is.GreaterThanOrEqualTo(476f));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+
+            IEnumerator SelectRow(string name)
+            {
+                yield return null;
+                var scroll = View().Scrolls.Single(list => list.name == name);
+                var rows = scroll.content.GetComponentsInChildren<Button>();
+                int index = Array.FindIndex(rows, 12, row => row.interactable);
+                Assert.That(index, Is.GreaterThanOrEqualTo(12));
+                // The row center is tappable even when the lower edge is clipped.
+                scroll.content.anchoredPosition = Vector2.up * (index * 40 - 380);
+                yield return null;
+                float offset = scroll.content.anchoredPosition.y;
+                yield return Activate(rows[index], "touch");
+                var rebuilt = View().Scrolls.Single(list => list.name == name);
+                Assert.That(rebuilt, Is.Not.SameAs(scroll));
+                Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(offset).Within(.5f), name);
+                if (name == "MusicListScroll")
+                    Assert.That(rebuilt.content.GetComponentsInChildren<Button>()[index].name, Does.StartWith("▶"));
+                else
+                {
+                    Assert.That(Field(menu, "_nativeGallerySelectedArtwork"), Is.EqualTo(index));
+
+                    // A second tap keeps this button selected without rebuilding the list.
+                    var current = rebuilt.content.GetComponentsInChildren<Button>()[index];
+                    yield return Activate(current, "touch");
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(current.gameObject));
+                    Assert.That(rebuilt.content.anchoredPosition.y, Is.EqualTo(offset).Within(.5f));
+                    // Select changes the input device without leaving the title gallery.
+                    yield return PulseGamepadButton(pad, GamepadButton.Select);
+                    Assert.That(View().ShouldSelectInitial(), Is.True);
+                    Assert.That(EventSystem.current.currentSelectedGameObject, Is.SameAs(current.gameObject));
+                    var row = (RectTransform)current.transform;
+                    Assert.That(rebuilt.content.anchoredPosition.y + rebuilt.viewport.rect.height,
+                        Is.GreaterThanOrEqualTo(-row.anchoredPosition.y + row.rect.height - .5f));
+                }
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator MusicDragDoesNotTintThePressedOrCrossedTrackAsSelected()
         {
             yield return BootAndEnter();
@@ -2653,14 +2819,28 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
             var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+            var size = new Vector2Int(2360, 1640);
+            Action restoreSize = SetRenderSize(size);
             try
             {
+                yield return WaitForRenderSize(size);
+                menu.ShowMenu();
+                Call(menu, "ShowNativeSpecial", NativeMenuPage.Sword);
+                yield return null;
                 var component = View().Content.GetComponentsInChildren<NativeMenuModelPreview>()
                     .Single(p => p.name.EndsWith("Sword.pol", StringComparison.OrdinalIgnoreCase));
                 var preview = (ResourceModelPreview)Field(component, "_preview");
                 var host = (RectTransform)component.transform;
+                var crystal = View().Content.GetComponentsInChildren<NativeMenuModelPreview>()
+                    .Single(p => p.name.EndsWith("ljs.pol", StringComparison.OrdinalIgnoreCase));
+                var crystalRect = (RectTransform)crystal.transform;
+                Assert.That(crystal.GetComponent<RawImage>().texture.height,
+                    Is.EqualTo(Mathf.RoundToInt(crystalRect.rect.height * crystalRect.lossyScale.y)));
+                var texture = (RenderTexture)component.GetComponent<RawImage>().texture;
+                Assert.That(texture.filterMode, Is.EqualTo(FilterMode.Bilinear));
+                Assert.That(texture.antiAliasing, Is.EqualTo(1));
+                Assert.That(texture.height, Is.GreaterThan(1024).And.LessThanOrEqualTo(2048));
+                Assert.That(texture.width / (float)texture.height, Is.EqualTo(host.rect.width / host.rect.height).Within(.002f));
                 var bounds = preview.Root.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
                 float firstOffset = 0f;
                 foreach (float time in new[] { 0f, 3.75f, 7.5f })
@@ -2690,6 +2870,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 menu.HideMenu();
+                restoreSize();
             }
         }
 
@@ -2787,7 +2968,7 @@ namespace Pal3.Game.Tests
 #if PAL3
             Pal3.Instance.Execute(new SceneLoadCommand("q15", "q15"));
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Snow Ridge setup");
-            Assert.That(effects.IsSnowActive, Is.False, "The released Snow Ridge town script does not enable snowfall");
+            Assert.That(effects.IsSnowActive, Is.True, "The town has snowfall even without a script trigger");
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 236, 23));
             yield return null;
@@ -2795,35 +2976,36 @@ namespace Pal3.Game.Tests
             Assert.That(scripts.AddScript(2051), Is.True);
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original Snow Ridge to Icewind Valley transition");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m22", "1"), Is.True);
-            Assert.That(effects.IsSnowActive, Is.True, "Original exit script 2051 enables snow after loading Icewind Valley");
+            Assert.That(effects.IsSnowActive, Is.True, "Icewind Valley retains its own weather after script 2051");
             var pCamera = UnityEngine.Camera.main;
             var nativeSnow = pCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
             Assert.That(nativeSnow, Is.Not.Null);
-            yield return Wait(() => nativeSnow.AliveCount > 100, "actual enabled Icewind world callbacks emit original snow particles");
+            yield return Wait(() => nativeSnow.AliveCount > 100, "Icewind has an active snow field");
             Func<bool> pause = GameTimeProvider.Instance.PauseRequested;
             try
             {
                 GameTimeProvider.Instance.PauseRequested = () => true;
                 Color32[] snowPixels = null, clearPixels = null;
                 yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-native-snow", pixels => snowPixels = pixels);
-                Assert.That(((Material)Field(nativeSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
                 Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+                Assert.That(effects.IsSnowActive, Is.True);
+                pCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow = false;
                 yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(pCamera, "icewind-valley-clear", pixels => clearPixels = pixels);
                 Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100),
-                    "Original script2051 enables the real textured owner; the negative is a distinct normal render frame.");
+                    "The snow field must affect a normal Icewind Valley render.");
             }
             finally
             {
                 GameTimeProvider.Instance.PauseRequested = pause;
             }
-            Pal3.Instance.Execute(new EffectShowSnowCommand(1));
             Pal3.Instance.Execute(new SceneLoadCommand("m22", "4"));
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Icewind Valley setup");
             Assert.That(scripts.AddScript(105), Is.True);
-            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original indoor transition");
-            Assert.That(effects.IsSnowActive, Is.False);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Icewind Valley entrance");
+            Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m22", "5"), Is.True);
+            Assert.That(effects.IsSnowActive, Is.True, "The outdoor entrance stays snowy despite the legacy off command.");
             Assert.That(scripts.AddScript(106), Is.True);
-            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "original outdoor transition");
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "return to Icewind Valley west");
             Assert.That(effects.IsSnowActive, Is.True);
             Pal3.Instance.Execute(new SceneLoadCommand("q01", "b"));
 #elif PAL3A
@@ -2834,6 +3016,8 @@ namespace Pal3.Game.Tests
             yield return null;
             var snowPixels = ScreenEffectsPlayTests.CaptureCamera(camera, "mount-shu-snow");
             Pal3.Instance.Execute(new EffectShowSnowCommand(0));
+            Assert.That(effects.IsSnowActive, Is.True);
+            camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow = false;
             var clearPixels = ScreenEffectsPlayTests.CaptureCamera(camera, "mount-shu-clear");
             Assert.That(snowPixels.Where((pixel, i) => pixel.r > clearPixels[i].r + 10).Count(), Is.GreaterThan(100));
             Pal3.Instance.Execute(new SceneLoadCommand("q01", "n04"));
@@ -2856,50 +3040,13 @@ namespace Pal3.Game.Tests
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring, "restore weather from the actual save slot");
             Assert.That(effects.IsRainActive, Is.True);
-#if PAL3
-            Assert.That(effects.IsSnowActive, Is.True);
-#endif
+            Assert.That(effects.IsSnowActive, Is.False);
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(1));
-#if PAL3
-            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True);
-#elif PAL3A
-            Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.True,
-                "The new known Snow1 checkpoint overrides A q01/n04's non-snow fallback.");
-#endif
-#if PAL3
-            var restoredSnow = activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow;
-            Assert.That(restoredSnow, Is.Not.Null);
-            yield return Wait(() => restoredSnow.AliveCount > 100, "cross-city and saved-weather restore keeps a live textured snow owner");
-            Func<bool> restoredPause = GameTimeProvider.Instance.PauseRequested;
-            try
-            {
-                GameTimeProvider.Instance.PauseRequested = () => true;
-                // Filter and rain are intentionally removed only after their
-                // preserved restore assertions, to isolate actual snow pixels.
-                Pal3.Instance.Execute(new SceneEnableRainCommand(0));
-                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(-1));
-                Color32[] restoredPixels = null, restoredClear = null;
-                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-native-snow", pixels => restoredPixels = pixels);
-                Assert.That(((Material)Field(restoredSnow, "_material")).mainTexture.name.ToLowerInvariant(), Does.EndWith("effect\\snow.dds"));
-                Pal3.Instance.Execute(new EffectShowSnowCommand(0));
-                yield return ScreenEffectsPlayTests.CaptureCameraAfterFrames(activeCamera, "restored-city-snow-clear", pixels => restoredClear = pixels);
-                Assert.That(restoredPixels.Where((pixel, i) => pixel.r > restoredClear[i].r + 10).Count(), Is.GreaterThan(100));
-                Pal3.Instance.Execute(new EffectShowSnowCommand(1));
-                Pal3.Instance.Execute(new SceneEnableRainCommand(1));
-                Pal3.Instance.Execute(new EffectSetScreenEffectCommand(1));
-            }
-            finally
-            {
-                GameTimeProvider.Instance.PauseRequested = restoredPause;
-            }
-#endif
             Pal3.Instance.Execute(new ResetGameStateCommand());
             Assert.That(effects.IsRainActive, Is.False);
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().Snow, Is.False);
             Assert.That(effects.GetCurrentAppliedEffectMode(), Is.EqualTo(-1));
-#if PAL3
             Assert.That(activeCamera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>().ParticleSnow.AliveCount, Is.Zero);
-#endif
             AssertQaAudioMuted();
         }
 
@@ -3543,7 +3690,14 @@ namespace Pal3.Game.Tests
 #endif
         }
 
-        private static Color32[] Capture(NativeMenuView view, string name, bool overlayOnly = false)
+        // Only tests that inspect pixels need a GPU readback when screenshots are disabled.
+        private static void Capture(NativeMenuView view, string name, bool overlayOnly = false)
+        {
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))
+                CapturePixels(view, name, overlayOnly);
+        }
+
+        private static Color32[] CapturePixels(NativeMenuView view, string name, bool overlayOnly = false)
         {
             string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!string.IsNullOrEmpty(output))

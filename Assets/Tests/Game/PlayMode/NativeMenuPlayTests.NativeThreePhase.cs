@@ -71,8 +71,7 @@ namespace Pal3.Game.Tests
                 }
                 Get<MainMenu>().HideMenu();
                 var camera = Get<CameraManager>();
-                camera.BindNativeThreePhasePlayer();
-                typeof(CameraManager).GetField("_nativeThreePhaseSpring", Members).SetValue(camera, false);
+                camera.ReturnToPlayer();
                 ThreePhaseProcess.RestoreMemento(_previous);
             }
         }
@@ -289,7 +288,7 @@ namespace Pal3.Game.Tests
                 var camera = Get<CameraManager>();
                 Assert.That((Vector3?)Field(camera, "_fixedLookAtPoint"),
                     Is.EqualTo(ThreePhaseExpectedCameraTarget(scene, source)));
-                Assert.That((bool)Field(camera, "_nativeThreePhaseSpring"), Is.True);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
                 scene.TickScriptObjectMovements(.5f);
                 Assert.That(bridge.ObjectInfo.GameBoxPosition.X - start, Is.EqualTo(-74.6f * .25f).Within(.001f));
                 while (source.HasNativeThreePhaseActions)
@@ -365,7 +364,7 @@ namespace Pal3.Game.Tests
                 Assert.That(previousLeader.Transform.Position, Is.EqualTo(frozenPosition));
                 Assert.That(Vector3.Distance(cameraTransform.Position, cameraPosition), Is.GreaterThan(.5f),
                     "The installed scene camera must visibly follow the switched role.");
-                Assert.That((bool)Field(camera, "_nativeThreePhaseSpring"), Is.True);
+                Assert.That(camera.IsNativeSpringActive, Is.True);
                 yield return GhostAiFrameAssertActualOrbitInput(camera);
                 AssertQaAudioMuted();
             }
@@ -1121,13 +1120,13 @@ namespace Pal3.Game.Tests
             {
                 sampler.Observe = () =>
                 {
-                    if (!(bool)Field(camera, "_nativeThreePhaseSpring") || Field(camera, "_fixedLookAtPoint") is not Vector3 target)
+                    if (!camera.IsNativeSpringActive || Field(camera, "_fixedLookAtPoint") is not Vector3 target)
                     {
                         previousFrame = -1;
                         return;
                     }
-                    Vector3 actual = (Vector3)Field(camera, "_nativeThreePhaseLookAt");
-                    Vector3 actualLookAt = (Vector3)Field(camera, "_actualLookAtPoint");
+                    Vector3 actual = (Vector3)Field(camera, "_actualLookAtPoint");
+                    Vector3 actualLookAt = camera.CaptureCheckpointFocus().ToUnityPosition();
                     Vector3 lastLookAt = (Vector3)Field(camera, "_lastLookAtPoint");
                     if (previousFrame == Time.frameCount - 1 && target == previousTarget)
                     {

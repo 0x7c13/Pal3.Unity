@@ -22,7 +22,6 @@ namespace Pal3.Game.Dev
             _editHint = "修改剧情变量或飞行区域可能导致事件无法继续，请保留原档。";
             EditorNumber("游戏时间（秒）", (int)Editing.PlayTimeSeconds, 99999999, v => Editing.PlayTimeSeconds = v);
             EditorToggle("下雨", Editing.RainActive, v => Editing.RainActive = v);
-            EditorToggle("下雪", Editing.SnowActive == true, v => Editing.SnowActive = v);
             EditorChoice("宠物行为", _editDraft.PetMode, new[] { "隐藏", "跟随", "单飞" }, _editDraft.SetPetMode);
             EditorSection("当前小地图", "全开 / 重置", () =>
             {

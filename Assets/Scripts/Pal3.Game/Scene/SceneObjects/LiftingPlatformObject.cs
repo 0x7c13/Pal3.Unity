@@ -416,10 +416,13 @@ namespace Pal3.Game.Scene.SceneObjects
             float remaining = (float)(releaseAt - GameTimeProvider.Instance.TimeSinceStartup);
             if (remaining > 0f && !cancellationToken.IsCancellationRequested && IsCurrentRoom(ctx))
                 yield return CoroutineYieldInstruction.WaitForGameSeconds(remaining);
+
+            if (!cancellationToken.IsCancellationRequested && IsCurrentRoom(ctx))
+                focus?.Complete();
         }
 #endif
 
-        private System.IDisposable FocusOnLift(bool raise)
+        private CameraManager.MechanismFocus FocusOnLift(bool raise)
         {
             // SceneObj type 22 (PAL3A 0x42845F..0x4284B9) locks a copy of
             // renderpos, replacing only Y on ascent. Never follow the moving deck.

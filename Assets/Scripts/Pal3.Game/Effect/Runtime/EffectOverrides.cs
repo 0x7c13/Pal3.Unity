@@ -38,8 +38,15 @@ namespace Pal3.Game.Effect.Runtime
         public List<EffectObjectOverride> Objects = new();
         public List<ParticleCurveOverride> ParticleCurves = new();
 
-        public EffectObjectOverride Find(int group, int index) =>
-            Objects.Find(o => o.GroupId == group && o.ObjectIndex == index);
+        public EffectObjectOverride Find(int group, int index)
+        {
+            foreach (var entry in Objects)
+            {
+                if (entry.GroupId == group && entry.ObjectIndex == index)
+                    return entry;
+            }
+            return null;
+        }
 
         internal static bool Resolve(EffectOverrides edits, int group, int index,
             ref EffectDefinition definition, ref EffectTask[] tasks)
@@ -71,7 +78,10 @@ namespace Pal3.Game.Effect.Runtime
                         throw new InvalidOperationException("An effect task duration cannot be negative");
                 }
             }
-            tasks = tasks.Where(t => t != null && t.IsValid).ToArray();
+            // The file reader already strips invalid slots. Only copy when
+            // filtering is necessary or an editable override owns the array.
+            if (edit != null || Array.Exists(tasks, task => task == null || !task.IsValid))
+                tasks = tasks.Where(t => t != null && t.IsValid).ToArray();
             return true;
         }
 

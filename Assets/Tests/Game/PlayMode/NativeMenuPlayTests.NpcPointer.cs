@@ -38,6 +38,68 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ActorScriptIceValleyArchiveKeepsTheEncounterOnItsTrigger()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope();
+            var resources = Get<GameResourceProvider>();
+            var archive = System.IO.Path.Combine(resources.DataRoot, "..", "..", "others", "游戏存档", "PAL3", "save", "pal32.arc");
+            var save = OriginalSaveImporter.Read(System.IO.File.ReadAllBytes(archive), resources, Get<GameSystems.Team.PlayerProgressManager>());
+            var slots = (SaveSlotStore)Field(Get<SaveManager>(), "_slots");
+            Assert.That(slots.Write(99, save, LegacyCheckpointValidate), Is.True);
+            yield return ObjectMovementRestore99();
+
+            var scene = Get<SceneManager>().GetCurrentScene();
+            Assert.That(scene.GetSceneInfo().Is("m22", "3"), Is.True);
+            var scripts = Get<ScriptManager>();
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Ice Valley initialization");
+            var player = scene.GetActorGameEntity(0);
+            var xueJian = scene.GetActorGameEntity(1);
+            Assert.That(scene.GetActor(1).GetScriptId(), Is.EqualTo(1044));
+            Assert.That(scene.GetActor(1).IsActive, Is.True);
+            player.Transform.Position = xueJian.Transform.Position + Vector3.left;
+            player.Transform.Forward = Vector3.right;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(xueJian.GetComponent<ActorController>().IsDirectlyInteractable(1), Is.False);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
+
+            var encounter = scene.GetAllSceneObjects().Values.Single(item => item.ObjectInfo.ScriptId == 1006);
+            Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(encounter.ObjectInfo.Id));
+            Assert.That(scripts.CreateInteractionScriptWaiter(1006), Is.Not.Null);
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ActorScriptPointerRechecksTheTargetDuringApproach()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            yield return null;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var actor = world.Scene.GetActor(world.NpcId);
+            var script = actor.GetScriptId();
+            var point = world.PointAtNpc();
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Talk));
+            actor.ChangeScriptId(uint.MaxValue);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Normal));
+            typeof(PlayerGamePlayManager).GetField("_lastInputTapPosition", Members).SetValue(gameplay, (Vector2?)point);
+            Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.True);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.False);
+
+            actor.ChangeScriptId(script);
+            Assert.That(gameplay.GetFieldCursor(point), Is.EqualTo(FieldCursor.Talk));
+            Assert.That((bool)Call(gameplay, "TryInteractWithTappedTarget"), Is.True);
+            Assert.That(gameplay.IsApproachingNpcByPointer, Is.True);
+            actor.ChangeScriptId(uint.MaxValue);
+            yield return Wait(() => !gameplay.IsApproachingNpcByPointer, "stale NPC approach cancellation");
+            Assert.That(Get<ScriptManager>().GetNumberOfRunningScripts(), Is.Zero);
+            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator StationaryNpcReloadCorrectsOnlyTheLegacySpawn()
         {

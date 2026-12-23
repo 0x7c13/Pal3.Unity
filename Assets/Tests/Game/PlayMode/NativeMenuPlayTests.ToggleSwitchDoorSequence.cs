@@ -143,7 +143,7 @@ namespace Pal3.Game.Tests
 
             var tea = ObjectMovementLoad("m07", "1").GetSceneObject(3);
             Assert.That(tea.ObjectInfo.GameBoxZRotation, Is.EqualTo(7f));
-            Assert.That(tea.GetGameEntity().Transform.EulerAngles.z, Is.EqualTo(7f).Within(.01f));
+            Assert.That(Mathf.DeltaAngle(0f, tea.GetGameEntity().Transform.EulerAngles.z), Is.EqualTo(-7f).Within(.01f));
             yield return tea.InteractAsync(default);
             Assert.That(Saved("m07", "1", 3).InteractionCount, Is.EqualTo(1));
 

@@ -44,7 +44,8 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly PointerContacts _touchPointers = new();
         private int? _automaticToggleFinger;
         private bool _touchEvents;
-        private bool _touchInput;
+        private bool _touchLayout;
+        private bool _checkTouchLayout;
         private bool _hadHudInput;
         private bool _blocksHud;
         private int _suppressGuiPointerThroughFrame = -1;
@@ -150,10 +151,6 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
-        private static bool UseTouchLayout(InputDevice device) => device == null
-            ? Application.isMobilePlatform || Touchscreen.current != null
-            : InputManager.IsTouchDevice(device);
-
         internal void Bind(BattleManager manager, BattleData data, BattlePreview view)
         {
             _manager = manager;
@@ -173,7 +170,11 @@ namespace Pal3.Game.GameSystems.Battle
             _displayCamera.clearFlags = CameraClearFlags.SolidColor;
             _displayCamera.backgroundColor = Color.black;
             _displayCamera.cullingMask = 0;
-            _touchInput = UseTouchLayout(activeDevice);
+            // Layout follows touch capability for the whole battle. Input ownership can still
+            // move freely between touch, mouse, keyboard and gamepad.
+            _touchLayout = Application.isMobilePlatform || InputManager.HasEnabledTouchscreen ||
+                InputManager.IsTouchDevice(activeDevice) && activeDevice.enabled;
+            _checkTouchLayout = false;
             _hud.AcceptGuiPointer = !Application.isMobilePlatform;
             EnhancedTouchSupport.Enable();
             _touchEvents = true;
@@ -306,6 +307,8 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
+            if (!_touchLayout && device is Touchscreen && change is InputDeviceChange.Added or InputDeviceChange.Enabled or InputDeviceChange.Reconnected)
+                _checkTouchLayout = true;
             if (!InputManager.InterruptsPress(change))
                 return;
             if (device is Keyboard)
@@ -865,9 +868,12 @@ namespace Pal3.Game.GameSystems.Battle
                 if (allowUserInput && !_hud.AcceptGuiPointer && !automaticPointer && (input.isMouse || input.isScrollWheel))
                     input.Use();
                 bool repaint = input.type == EventType.Repaint;
-                // Wait for release so a change of device cannot move a pressed control.
-                if (repaint && _touchEvents && Touch.activeFingers.Count == 0 && _hud.CanChangeInteractionProfile)
-                    _touchInput = UseTouchLayout(ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice());
+                // A touchscreen connected mid-battle can enlarge the layout once, between gestures.
+                if (repaint && _checkTouchLayout && _touchEvents && Touch.activeFingers.Count == 0 && _hud.CanChangeInteractionProfile)
+                {
+                    _checkTouchLayout = false;
+                    _touchLayout = InputManager.HasEnabledTouchscreen;
+                }
                 bool clicked = allowUserInput && !HasForeignGuiHotControl && _hud.AcceptGuiPointer &&
                     input.type == EventType.MouseDown && rect.Contains(input.mousePosition);
                 bool key = allowUserInput && !HasForeignGuiHotControl && BattleHudView.CanReadBattleKey(input);
@@ -951,7 +957,7 @@ namespace Pal3.Game.GameSystems.Battle
                     try
                     {
                         _hud.Draw(battle, _data, _view, rect, null, null, insets,
-                            interaction: new BattleHudInteractionProfile(_touchInput));
+                            interaction: new BattleHudInteractionProfile(_touchLayout));
                     }
                     finally
                     {

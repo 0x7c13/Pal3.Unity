@@ -51,13 +51,13 @@ namespace Pal3.Game.Scene
 
                         if (source.Pack.HasSceneFiles &&
                             placements.TryEmit(source.Pack,
-                                ScenePlacements.Key(source, layer, ScnFile, NavFile, ScenePolyMesh.PolFile), PlaceInstance))
+                                ScenePlacements.Key(source, layer, ScnFile, NavFile, ScenePlacementSource), PlaceInstance))
                         {
                             details.BakedLayers++;
                             return;
                         }
                         automatic ??= new SceneScatter(Tilemap, ScnFile);
-                        automatic.Populate(ScenePolyMesh.PolFile, source, layer, PlaceInstance);
+                        automatic.Populate(ScenePlacementSource, source, layer, PlaceInstance);
                     }
                 }
                 var grass = plan.Get(SceneFeature.Grass, layer);
@@ -106,7 +106,7 @@ namespace Pal3.Game.Scene
                 (name, p, size, yaw, tone) => Place(SceneFeature.Grass, name, p, size, yaw, tone));
         }
 
-        partial void BuildDetails(ScenePackPlan plan)
+        partial void BuildDetails(ScenePackPlan plan, SnowSurface snow)
         {
             bool restore = DetailLayer != null && DetailLayer.gameObject.activeSelf;
             var root = new GameObject("Scene Details");
@@ -120,7 +120,8 @@ namespace Pal3.Game.Scene
                 {
                     DetailLayer.gameObject.SetActive(false);
                 }
-                layer.Build(_sceneModel, add => PopulateDetails(layer, plan, add));
+                var palette = ScenePlantPalette.Find(ScnFile.SceneInfo);
+                layer.Build(_sceneModel, add => PopulateDetails(layer, plan, add), palette);
                 var art = plan.Get(ScenePack.ArtAddress);
                 bool paintEnabled = art.Enabled && SceneDetailTextures.SupportsArt;
                 SceneDetailGeometry topology = null;
@@ -146,7 +147,7 @@ namespace Pal3.Game.Scene
                     var forest = root.AddComponent<SceneDetailForest>();
                     if (trees.Rule?.table != null)
                     {
-                        forest.Sculpt(layer, _sceneModel, ScenePolyMesh.PolFile, ScnFile.SceneInfo, trees.Rule);
+                        forest.Sculpt(layer, _sceneModel, ScenePolyMesh.PolFile, ScnFile.SceneInfo, trees.Rule, palette);
                     }
                     else if (trees.Rule?.canopy != null)
                     {
@@ -169,6 +170,22 @@ namespace Pal3.Game.Scene
                 {
                     var surfaces = root.GetComponent<SceneDetailTextures>() ?? root.AddComponent<SceneDetailTextures>();
                     surfaces.PrepareArt(layer, _sceneModel, art.Pack.ArtAtlas, art.Rule.ArtKinds[ScenePack.VisualKey(ScnFile.SceneInfo)]);
+                }
+                if (snow != null)
+                {
+                    var surfaces = root.GetComponent<SceneDetailTextures>() ?? root.AddComponent<SceneDetailTextures>();
+                    try
+                    {
+                        surfaces.PrepareSnow(layer, _sceneModel, snow);
+                    }
+                    catch (Exception e) when (e is System.IO.IOException or System.IO.InvalidDataException or FormatException or OverflowException or ArgumentException)
+                    {
+                        Debug.LogWarning($"积雪数据无效，沿用原有地表 {e.Message}");
+                    }
+                }
+                if (!_isIndoors && plan.Get(ScenePackRule.WildlifeAddress) is { Enabled: true } wildlife)
+                {
+                    root.AddComponent<Wildlife>().Prepare(layer, wildlife.Rule, ScenePack.VisualKey(ScnFile.SceneInfo), _isNight, _lightingCamera);
                 }
                 layer.EndPreparation();
                 root.SetActive(!_detailsSuspended);

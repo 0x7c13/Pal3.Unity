@@ -26,10 +26,15 @@ namespace Pal3.Battle
         private bool IsStageEffectBlocking(long handle) => handle != 0 &&
             (_effects is IBattleEffectTasks tasks ? tasks.IsEffectBlocking(handle) : _effects.IsRunning(handle));
 
+        private Predicate<long> _expiredEffect;
+
+        private bool EffectExpired(long handle) =>
+            !_effects.IsRunning(handle) && !(_effects is IBattleEffectTails tails && tails.HasVisualTail(handle));
+
         private void PruneEffects()
         {
-            if (_effects != null)
-                _effectHandles.RemoveWhere(handle => !_effects.IsRunning(handle));
+            if (_effects != null && _effectHandles.Count != 0)
+                _effectHandles.RemoveWhere(_expiredEffect ??= EffectExpired);
         }
 
         private void StopEffect(long handle)

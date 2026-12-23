@@ -10,6 +10,7 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using System.Reflection;
+    using System.Xml.Linq;
     using NUnit.Framework;
     using UnityEditor;
     using UnityEditor.Build;
@@ -508,6 +509,34 @@ namespace Pal3.Game.Tests
                 {
                     Directory.Delete(tempRoot, recursive: true);
                 }
+            }
+        }
+
+        [Test]
+        public void GradlePostProcessorSetsLauncherNameForActiveGame()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "Pal3Launcher-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string library = Directory.CreateDirectory(Path.Combine(root, "unityLibrary")).FullName;
+                string main = Path.Combine(root, "launcher", "src", "main");
+                string values = Directory.CreateDirectory(Path.Combine(main, "res", "values")).FullName;
+                string icons = Directory.CreateDirectory(Path.Combine(main, "res", "mipmap-mdpi")).FullName;
+                File.WriteAllText(Path.Combine(main, "AndroidManifest.xml"), "<manifest/>");
+                File.WriteAllBytes(Path.Combine(icons, "app_icon.png"), CreateSolidPngBytes(48, 48, Color.white));
+                string path = Path.Combine(values, "strings.xml");
+                File.WriteAllText(path, "<resources><string name='other'>keep</string><string name='app_name'>PAL3</string></resources>");
+
+                var processor = (UnityEditor.Android.IPostGenerateGradleAndroidProject)Activator.CreateInstance(ResolveRequiredType(GradlePostProcessorTypeName));
+                processor.OnPostGenerateGradleAndroidProject(library);
+
+                var strings = XDocument.Load(path).Root.Elements("string").ToDictionary(entry => (string)entry.Attribute("name"), entry => entry.Value);
+                Assert.That(strings["other"], Is.EqualTo("keep"));
+                Assert.That(strings["app_name"], Is.EqualTo(Constants.GameConstants.AppNameCNShort));
+            }
+            finally
+            {
+                Directory.Delete(root, true);
             }
         }
 

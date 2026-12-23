@@ -9,7 +9,6 @@ namespace Pal3.Game.MiniGames
     using System;
     using System.Collections.Generic;
     using System.IO;
-    using Engine.Services;
     using Input;
     using TMPro;
     using UnityEngine;
@@ -379,7 +378,7 @@ namespace Pal3.Game.MiniGames
             float eased = (1 - Mathf.Cos(progress * Mathf.PI)) * .5f;
             _promptPanel.localScale = Vector3.one * Mathf.Lerp(.1f, 1, eased);
             _promptFace.alpha = _display.DialogAdmitted ? 1 : .5f;
-            InputDevice device = _screen.IsManual ? null : ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice();
+            InputDevice device = _screen.IsManual ? null : _screen.Context.EncampInputDevice?.Invoke();
             if (device is Gamepad)
                 _promptText.text = Localized("按手柄下方键让指针减速。\n指针停下的位置决定全队恢复多少精。", "按手把下方鍵讓指針減速。\n指針停下的位置決定全隊恢復多少精。");
             else if (InputManager.IsTouchDevice(device) || device == null && Application.isMobilePlatform)

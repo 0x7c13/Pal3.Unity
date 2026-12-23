@@ -244,7 +244,9 @@ namespace Pal3.Game.Tests
             using var inventory = new InventoryManager(items);
             using var favor = new FavorManager();
             using var actors = CreateProgress(items, team, inventory);
-            using var crafting = new CraftingManager(items, inventory, actors, team, favor);
+            using var variables = new Script.UserVariableManager();
+            variables.Set(ScriptConstants.MainStoryVariableId, CraftingManager.CraftingUnlockStage);
+            using var crafting = new CraftingManager(items, inventory, actors, team, favor, variables);
 
             inventory.TryAdd(6201, 2);
             Assert.That(crafting.GetRecipesForEntry(isSmeltingEntry: true), Is.Empty);

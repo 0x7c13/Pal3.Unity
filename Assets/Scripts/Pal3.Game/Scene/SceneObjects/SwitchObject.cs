@@ -23,7 +23,10 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
+    using Engine.Services;
     using Rendering.Renderer;
+    using Script;
+    using Script.Waiter;
 
     using Color = Core.Primitives.Color;
     using Vector3 = UnityEngine.Vector3;
@@ -150,7 +153,29 @@ namespace Pal3.Game.Scene.SceneObjects
 
             if (ObjectInfo.Parameters[1] == 2) // 2 means interactable but executing script only
             {
-                ExecuteScriptIfAny();
+                // M17/3 scripts 500 and 501 trigger their own door with opcode 124.
+                // Play the door once before 85 hides it, without restarting the key script.
+                if (!ctx.StartedByPlayer && SceneInfo.Is("m17", "3") &&
+                    (ObjectInfo.Id, ObjectInfo.ScriptId) is (3, 500) or (4, 501) &&
+                    ServiceLocator.GetExisting<ScriptManager>()?.ExecutingScript is { ScriptType: PalScriptType.Scene } script &&
+                    script.ScriptId == ObjectInfo.ScriptId)
+                {
+                    var opening = new WaitUntilCanceled();
+                    script.Execute(new ScriptRunnerAddWaiterRequest(opening, interruptsGroup: true));
+                    try
+                    {
+                        PlaySfxIfAny();
+                        yield return GetCvdModelRenderer().PlayOneTimeAnimationAsync(true);
+                    }
+                    finally
+                    {
+                        opening.CancelWait();
+                    }
+                }
+                else
+                {
+                    ExecuteScriptIfAny();
+                }
                 yield break;
             }
 

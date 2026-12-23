@@ -15,6 +15,7 @@ namespace Pal3.Game.Effect
     using Runtime;
     using UnityEngine;
 
+    [DefaultExecutionOrder(WorldEffectStrokes.AfterCamera)]
     public sealed class SavingPointEffect : GameEntityScript, IEffect
     {
         private Scene.SceneManager _scenes;
@@ -24,10 +25,12 @@ namespace Pal3.Game.Effect
         private IGameEntity _stone, _discEntity, _coneEntity;
         private PolyModelRenderer _stoneRenderer;
         private EffectMeshBuffer _disc, _cone;
+        private ModernCanvas _strokes;
         private float _time;
 
         public void Init(GameResourceProvider resourceProvider, uint effectParameter)
         {
+            Dispose();
             resourceProvider.Effects.TrackSceneEffect(GameEntity);
             _scenes = ServiceLocator.Instance.Get<Scene.SceneManager>();
             EffectResources resources = resourceProvider.EffectResources;
@@ -39,6 +42,7 @@ namespace Pal3.Game.Effect
             _stoneRenderer = _stone.AddComponent<PolyModelRenderer>();
             _stoneRenderer.Render(resourceProvider.GetGameResourceFile<PolFile>(@"basedata.cpk\effect\stone.pol"),
                 resources.ModelTextureProvider(@"effect\stone.pol"), resourceProvider.GetMaterialManager(), isStaticObject: false);
+            _strokes = WorldEffectStrokes.Create(gameObject, resources);
             Sample(0f);
         }
 
@@ -65,16 +69,20 @@ namespace Pal3.Game.Effect
             _cone.Upload();
             _stone.Transform.LocalPosition = Vector3.up * ((25f + 8f * Mathf.Sin(time * 3f)) / 20f);
             _stone.Transform.LocalRotation = Quaternion.AngleAxis(time * 3f, Vector3.up);
+            if (_strokes != null)
+                WorldEffectStrokes.SavePoint(_strokes, Camera.main, time, _stone.Transform.LocalPosition);
         }
 
-        private void Update()
+        private void LateUpdate()
         {
-            if (!_scenes.IsOverworldSuspendedForBattle)
+            if (!_scenes.IsOverworldSuspendedForBattle && !GameTimeProvider.Instance.IsPaused)
                 Sample(_time + GameTimeProvider.Instance.DeltaTime);
         }
 
         public void Dispose()
         {
+            _strokes?.Dispose();
+            _strokes = null;
             _disc?.Dispose();
             _cone?.Dispose();
             _disc = _cone = null;

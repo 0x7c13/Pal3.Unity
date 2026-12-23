@@ -67,6 +67,7 @@ Desktop builds follow the current system refresh rate of the window's display wi
 Open these tools from the `PAL3 / PAL3A` menu without entering Play Mode. Select the matching game's original data directory containing `basedata/` on first use.
 
 - **Battle Editor**: Configure and test battles with random examples, presets, pause/step controls and replay. Tests do not update story progress.
+- **Mini Game Editor** lets you select a game, set a random seed, pause, step and restart. Rewards and character changes stay in the sandbox.
 - **Resource Browser**: Index, search and preview textures, models, scenes, scripts and other resources. Export original files or parsed data while keeping the game data read-only.
 
 ## How to run the game
@@ -86,6 +87,8 @@ Both games default to **Enhanced**. Open **Game Settings → Graphics → Visual
 
 Enhanced includes toon shading, real-time lighting, character lighting and stronger firelight at night. Ambient occlusion, advanced water and fire shadows are on by default and can be turned off individually. The global plugin switch and new built-in plugins also default to on. Updates preserve saved preferences. Fire shadows also work in dark dungeons. The default limit is four shadowed lights on desktop and one on mobile. Set `Settings.ToonFireShadowBudget` to 0–4 in the debug console to adjust this limit.
 
+Both games include **Wildlife** (飞羽游鳞). In Enhanced mode, birds fly over rooftops, butterflies settle on flowers, and fish swim through ponds and streams in selected outdoor scenes. You can toggle Wildlife in the plugin manager.
+
 The screenshots above show the previous toon renderer. Supported story and scene effects in both games use the original data: effect groups, tasks, particles, textures, and models loaded from local CPK archives, rendered with this project's URP shaders and Unity components. Open `PAL3 / PAL3A → Effect Editor` in Unity to select a game, play effects, inspect objects, and edit group tasks and legacy particle curves. Save overrides to `Assets/Resources/Effects/PAL3Overrides.asset` or `PAL3AOverrides.asset` for use in the game. The resource browser links effect resources to Effect Editor. Group ID `-1` supports transport points in both games.
 
 The current inventory covers all 56 PAL3 and 93 PAL3A story and scene root groups using original data. Transport points reproduce the original disc, two light cones, and colors selected by scene parameters. SPar keyframes, paths, six controller slots, and material blending are implemented independently; raw SPar fields are read-only in the editor. Battle-specific types receive context from the independent battle session; missing resources and unsupported inputs produce diagnostics.
@@ -99,14 +102,17 @@ All implementation code, shaders, and build resources are included in this repos
   - Touchscreen: Only enabled on handheld devices with a touch screen, virtual joystick for movement, interaction button for interaction.
 
 ## Project State and Roadmap
-The stories of both games are complete and can be played from start to finish;
-the story selection menu also provides shortcuts to preset story points. Most
-maze puzzles and story effects have been implemented. The independent Battle
-Editor provides battle configuration, execution, original rules and presentation,
-and replay testing for both games. Story-triggered battles, the regular inventory,
-full equipment management and progress/save writeback still need integration.
-Further work on mini-games, the main menu, other interfaces and mobile adaptation
-is planned separately.
+Both games include the main story, most maze puzzles and most story effects.
+Story battles, party progression, inventory, equipment and save/load are integrated.
+PAL3 includes sword upgrades, the pawnshop, appraisal, fly swatting, camping, skiing
+and sailing. PAL3A includes crafting, smelting and ghost hunting. End-to-end playthroughs,
+branching endings and release builds on each platform are still being verified.
+
+### Development and regression tests
+
+- Use `Script.Trace true` in the in-game debug console to log the script ID, instruction offset and JSON arguments. Use `Script.Trace false` to turn it off. Tracing defaults to off. Warnings and exceptions remain enabled.
+- From the repository root, run `dotnet test Tests/Core.Tests` for script protocols, model colors and BMP textures, or `dotnet test Tests/MiniGames.Tests` for minigame rules. Both default to PAL3. Append `-p:GameVariant=PAL3A` to test PAL3A. Neither requires Unity or game assets. See the [CI guide](.github/CI.md).
+- Menus and minigames open known resource paths directly. Battles still index the archive to discover scenes.
 
 ## How to Contribute?
 After changing owned C# sources, use the .NET SDK pinned in `global.json` and run
@@ -124,7 +130,7 @@ PAL3A conditional branches. By default, it formats changed lines and deletion
 boundaries, preserving existing formatting elsewhere; explicit paths or `--all`
 check whole files. The `Code style` workflow runs `dotnet test Tools/CodeStyle.Tests`
 and the same formatting check for pull requests. See the
-[tool README](Tools/CodeStyle/README.md) for commands and scope. Run the relevant
+[tool README](.github/CodeStyle.md) for commands and scope. Run the relevant
 Unity tests after formatting; ShaderLab/HLSL still needs manual formatting and
 rendering validation.
 

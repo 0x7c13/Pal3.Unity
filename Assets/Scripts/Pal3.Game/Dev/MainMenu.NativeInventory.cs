@@ -12,6 +12,9 @@ namespace Pal3.Game.Dev
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using GameSystems.Team;
+#if PAL3A
+    using GameSystems.Special;
+#endif
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
@@ -24,9 +27,7 @@ namespace Pal3.Game.Dev
             Default = 0,
             Price = 1,
             Priority = 2,
-#if PAL3
             ById = 3,
-#endif
         }
 
         private readonly struct NativeInventoryTabSpec
@@ -70,7 +71,12 @@ namespace Pal3.Game.Dev
         private static readonly float[] NativeInventoryTabX = { 271f, 337f, 403f, 469f, 535f };
 #endif
 
+#if PAL3
         private NativeInventorySortMode _nativeInventorySort = NativeInventorySortMode.Default;
+#elif PAL3A
+        // Start in function order, matching the shop. SortUse still restores stack order.
+        private NativeInventorySortMode _nativeInventorySort = NativeInventorySortMode.ById;
+#endif
 
         internal void ShowNativeInventory(int category = 0, int page = 0, int? selected = null,
             (int Row, float ScrollY)? resume = null)
@@ -431,7 +437,8 @@ namespace Pal3.Game.Dev
                 NativeInventorySortMode.ById => "按编号排序",
                 NativeInventorySortMode.Priority => "可用优先",
 #elif PAL3A
-                NativeInventorySortMode.Priority => "按功能排序",
+                NativeInventorySortMode.ById => "按功能排序",
+                NativeInventorySortMode.Default => "按使用序排列",
 #endif
                 _ => "默认排序",
             };
@@ -440,6 +447,10 @@ namespace Pal3.Game.Dev
             sub.alignment = TextAlignmentOptions.MidlineLeft;
             sub.raycastTarget = false;
 
+#if PAL3A
+            if (!CraftingManager.IsCraftingUnlocked(_userVariableStore))
+                return;
+#endif
             NativeButton("合成制作", new Rect(summaryBounds.center.x - 64f, 76f, 128f, 28f),
                 NativeClick(() => ShowNativeSpecial(NativeMenuPage.Crafting)));
         }
@@ -450,9 +461,11 @@ namespace Pal3.Game.Dev
             // Keep the same 303-pixel strip for both pages. PAL3 retains the remake's
             // usability/attribute ranking alongside the original three controls.
 #if PAL3
+            const string useLabel = "默认排序";
             const float width = 72f;
             const float stride = 77f;
 #elif PAL3A
+            string useLabel = equipment ? "默认排序" : "使用序";
             const float width = 93f;
             const float stride = 105f;
 #endif
@@ -468,13 +481,14 @@ namespace Pal3.Game.Dev
                 x += stride;
             }
 
-            AddSort(NativeInventorySortMode.Default, "默认排序", @"ui\GameMainUI\Communal\SortUse");
+            AddSort(NativeInventorySortMode.Default, useLabel, @"ui\GameMainUI\Communal\SortUse");
             AddSort(NativeInventorySortMode.Price, "价格排序", @"ui\GameMainUI\Communal\SortPrice");
 #if PAL3
             AddSort(NativeInventorySortMode.ById, "功能排序", @"ui\GameMainUI\Communal\SortFunc");
             AddSort(NativeInventorySortMode.Priority, equipment ? "属性排序" : "可用优先");
 #elif PAL3A
-            AddSort(NativeInventorySortMode.Priority, equipment ? "属性排序" : "功能排序", @"ui\GameMainUI\Communal\SortFunc");
+            AddSort(equipment ? NativeInventorySortMode.Priority : NativeInventorySortMode.ById,
+                equipment ? "属性排序" : "功能排序", @"ui\GameMainUI\Communal\SortFunc");
 #endif
         }
 
@@ -484,11 +498,16 @@ namespace Pal3.Game.Dev
             int Price(KeyValuePair<int, int> pair) =>
                 _inventory.TryGetItemInfo(pair.Key, out GameItemInfo info) ? info.Price : 0;
 
+            // Both pages build a fresh list with one stack per item ID.
+            if (mode == NativeInventorySortMode.ById)
+            {
+                items.Sort(static (a, b) => a.Key.CompareTo(b.Key));
+                return items;
+            }
+
             return mode switch
             {
 #if PAL3
-                // Original PlayerMgr SORT_FUNC compares item IDs. SORT_PRICE is ascending.
-                NativeInventorySortMode.ById => items.OrderBy(pair => pair.Key).ToList(),
                 NativeInventorySortMode.Price => items.OrderBy(Price).ThenBy(pair => pair.Key).ToList(),
 #elif PAL3A
                 NativeInventorySortMode.Price => items.OrderByDescending(Price).ThenBy(pair => pair.Key).ToList(),

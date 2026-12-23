@@ -30,7 +30,7 @@ half4 ArtSample(float2 uv, int kind)
 
 // Build a world-space offset. Both side projections run along Y so bedding
 // lines up across the corners of cliffs. Only stone needs three samples.
-half2 ArtRelief(int kind, float3 world, half3 n, float2 uv, half3 color, out half3 offset)
+void ArtRelief(int kind, float3 world, half3 n, float2 uv, half3 color, inout half3 offset, inout half2 finish)
 {
     float3 p = world * ArtRepeats[kind];
     UNITY_BRANCH
@@ -43,7 +43,8 @@ half2 ArtRelief(int kind, float3 world, half3 n, float2 uv, half3 color, out hal
         half4 y = ArtSample(p.xz, kind) * weight.y;
         half4 z = ArtSample(p.xy, kind) * weight.z;
         offset = half3(y.r + z.r, x.g + z.g, x.r + y.g);
-        return x.ba + y.ba + z.ba;
+        finish = x.ba + y.ba + z.ba;
+        return;
     }
 
     float3 u = float3(1, 0, 0);
@@ -93,7 +94,7 @@ half2 ArtRelief(int kind, float3 world, half3 n, float2 uv, half3 color, out hal
         data = lerp(data, ArtSample(world.xz * ArtRepeats[1], 1), earth);
     }
     offset = u * data.r + v * data.g;
-    return data.ba;
+    finish = data.ba;
 }
 
 half3 ApplySurfaceArt(half3 color, float3 world, float3 normal, float2 uv, half shadowVisibility, float artKind)
@@ -107,8 +108,9 @@ half3 ApplySurfaceArt(half3 color, float3 world, float3 normal, float2 uv, half 
     if (dot(toEye, toEye) > 46 * 46)
         return color;
     half3 n = SafeNormalize(normal);
-    half3 offset;
-    half2 finish = ArtRelief(kind, world, n, uv, color, offset);
+    half3 offset = 0;
+    half2 finish = 0;
+    ArtRelief(kind, world, n, uv, color, offset, finish);
     half fade = 1 - smoothstep(13, 46, distance(world, _WorldSpaceCameraPos));
     half roughness = finish.x;
     half cavity = saturate(1 - finish.y);
@@ -170,7 +172,6 @@ half3 ArtGround(half3 color, float3 world, half3 n, half2 mask)
 {
     float2 uv = world.xz * .36;
     float2 dx = ddx(uv), dy = ddy(uv);
-    UNITY_BRANCH
     if (max(mask.x, mask.y) < .025 || _ArtKind > 5)
         return color;
     half4 grain = SAMPLE_TEXTURE2D_ARRAY_GRAD(_ArtAtlas, sampler_ArtAtlas, uv, 1, dx, dy);

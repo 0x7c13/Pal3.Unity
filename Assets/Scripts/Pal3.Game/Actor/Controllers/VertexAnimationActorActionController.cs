@@ -48,11 +48,12 @@ namespace Pal3.Game.Actor.Controllers
         private ActorBase _actor;
         private Color? _tintColor;
 
-        // Auto perform idle action when the current action is finished.
-        private bool _autoStand;
         private bool _canPerformHoldAnimation;
 
         private Mv3ModelRenderer _mv3ModelRenderer;
+
+        internal Mv3ModelRenderer SampledModel => _mv3ModelRenderer;
+
         private WaitUntilCanceled _animationLoopPointWaiter;
 
         private Bounds _rendererBounds;
@@ -70,6 +71,8 @@ namespace Pal3.Game.Actor.Controllers
         private VertexAnimationActorActionController _skillCompanion;
         private int _presentationSuppressions;
         private WaitUntilCanceled _completedActionWaiter;
+
+        internal override bool HasVisiblePose => _presentationSuppressions == 0 && base.HasVisiblePose;
 
         // Replacing an action also releases its waiter. Only the final animation
         // loop authorizes a mechanism to consume its use.
@@ -113,7 +116,7 @@ namespace Pal3.Game.Actor.Controllers
 
             _resourceProvider = resourceProvider;
             _actor = actor;
-            _autoStand = autoStand;
+            DefaultAutoStand = autoStand;
             _canPerformHoldAnimation = canPerformHoldAnimation;
             _tintColor = tintColor;
 
@@ -338,8 +341,8 @@ namespace Pal3.Game.Actor.Controllers
                 RestoreSkillCompanion();
 #endif
             _animationLoopPointWaiter?.CancelWait();
-            if (completed && _autoStand && _mv3ModelRenderer.IsInitialized)
-                ReturnToLoopingIdle();
+            if (completed && _mv3ModelRenderer.IsInitialized)
+                FinishAction();
         }
 
         internal override void DisposeCurrentAction()
@@ -355,16 +358,10 @@ namespace Pal3.Game.Actor.Controllers
             base.DisposeCurrentAction();
         }
 
-        internal override void DeActivate()
-        {
-            DisposeCurrentAction();
-            base.DeActivate();
-        }
-
         public void Execute(ActorAutoStandCommand command)
         {
             if (command.ActorId == _actor.Id)
-                _autoStand = (command.AutoStand == 1);
+                AutoStand = (command.AutoStand == 1);
         }
 
         public void Execute(ActorStopActionCommand command)

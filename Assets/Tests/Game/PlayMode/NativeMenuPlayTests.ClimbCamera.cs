@@ -239,6 +239,96 @@ namespace Pal3.Game.Tests
             yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "lift arrival");
         }
 
+#if PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator DengyunChainsKeepArrowsAndClimbersOnTheInclinedModel()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("m01", "2");
+            var player = scene.GetActorGameEntity(0);
+            var action = player.GetComponent<ActorActionController>();
+            var movement = player.GetComponent<ActorMovementController>();
+            foreach (int id in new[] { 2, 5, 6, 7, 8, 9, 10, 11, 13, 14, 16 })
+            {
+                var chain = scene.GetSceneObject(id);
+                if (!chain.IsActivated)
+                    Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+                Transform model = chain.GetGameEntity().GetComponent<Transform>();
+                // Once activated, GetRendererBounds also includes the animated arrows.
+                Bounds bounds = model.GetComponentsInChildren<MeshRenderer>()
+                    .Single(mesh => mesh.GetComponentInParent<Rendering.Renderer.CvdModelRenderer>() == null).bounds;
+                foreach (string end in new[] { "Upper", "Lower" })
+                {
+                    Transform arrow = model.Find("Climbable_Interaction_Indicator_" + end);
+                    Assert.That(arrow, Is.Not.Null, $"chain {id} {end}");
+                    float height = end == "Upper" ? bounds.max.y : bounds.min.y + 1f;
+                    Assert.That(arrow.position.y, Is.EqualTo(height).Within(.001f), $"chain {id} {end}");
+                    var local = model.InverseTransformPoint(arrow.position);
+                    Assert.That(Mathf.Abs(local.x), Is.LessThan(.02f), $"chain {id} {end}");
+                    Assert.That(Mathf.Abs(local.z), Is.LessThan(.25f), $"chain {id} {end}");
+                }
+                if (id != 7 && id != 8)
+                    continue;
+
+                int[] p = chain.ObjectInfo.Parameters;
+                var fixture = new ClimbCameraFixture
+                {
+                    LowerTile = new Vector2Int(p[0], p[1]),
+                    UpperTile = new Vector2Int(p[2], p[3]),
+                };
+                float lowerY = scene.GetTilemap().GetWorldPosition(fixture.LowerTile, 0).y;
+                float upperY = scene.GetTilemap().GetWorldPosition(fixture.UpperTile, 0).y;
+                foreach (bool up in new[] { true, false })
+                {
+                    PlaceActorForClimbCamera(fixture, up);
+                    if (id == 8 && !up)
+                    {
+                        // The upper landing is outside interaction range. Start three
+                        // walkable tiles closer to the chain, facing its upper arrow.
+                        for (int step = 1; step <= 3; step++)
+                        {
+                            Vector2Int tile = fixture.UpperTile + Vector2Int.up * step;
+                            Vector3 position = scene.GetTilemap().GetWorldPosition(tile, 0);
+                            Assert.That(scene.GetTilemap().TryGetTile(position, 0, out var ground) && ground.IsWalkable(), Is.True);
+                            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+                        }
+                    }
+                    yield return null;
+                    if (id == 8)
+                    {
+                        string end = up ? "Lower" : "Upper";
+                        Vector3 toward = model.Find("Climbable_Interaction_Indicator_" + end).position - player.Transform.Position;
+                        toward.y = 0f;
+                        player.Transform.Forward = toward.normalized;
+                        Pal3.Instance.Execute(new PlayerInteractionRequest());
+                        Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene), end);
+                    }
+                    else
+                    {
+                        Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(id));
+                    }
+                    string expected = GetExpectedClimbActionName(up);
+                    yield return Wait(() => action.GetCurrentAction() == expected, "climbing the inclined chain");
+                    float low = float.MaxValue;
+                    float high = float.MinValue;
+                    while (action.GetCurrentAction() == expected)
+                    {
+                        Assert.That(player.Transform.Position.y, Is.InRange(lowerY - .001f, upperY + .001f));
+                        Vector3 feet = model.InverseTransformPoint(player.Transform.Position);
+                        low = Mathf.Min(low, feet.y);
+                        high = Mathf.Max(high, feet.y);
+                        Assert.That(Mathf.Abs(feet.x), Is.LessThan(.05f));
+                        Assert.That(feet.z, Is.InRange(.8f, 1.1f));
+                        yield return null;
+                    }
+                    Assert.That(high - low, Is.GreaterThan((upperY - lowerY) * .9f), $"chain {id}");
+                    yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "climb ends");
+                    Assert.That(movement.GetTilePosition(), Is.EqualTo(up ? fixture.UpperTile : fixture.LowerTile));
+                }
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator ClimbCameraActualClimbAllowsAllOrbitInputsBlocksGameplayControlsPreservesYawAndCaptures()
         {

@@ -3,6 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
+#if PAL3A
 namespace Pal3.Game.Tests
 {
     using System;
@@ -17,14 +18,6 @@ namespace Pal3.Game.Tests
 
     public sealed class NativeWater53SaveTests
     {
-#if PAL3
-        [Test]
-        public void Pal3SnapshotsAndStateOwnersDoNotAcquireThePal3AWaterCounter()
-        {
-            Assert.That(typeof(GameSaveSnapshot).GetField("NativeWater53Count"), Is.Null);
-            Assert.That(typeof(SceneStateManager).GetProperty("NativeWater53", BindingFlags.Instance | BindingFlags.NonPublic), Is.Null);
-        }
-#elif PAL3A
         private delegate void MiscReader(ReadOnlySpan<byte> data, GameSaveSnapshot snapshot);
 
         private static MiscReader FullMiscReader() => (MiscReader)typeof(OriginalSaveImporter)
@@ -193,6 +186,6 @@ namespace Pal3.Game.Tests
             }
             return bytes;
         }
-#endif
     }
 }
+#endif

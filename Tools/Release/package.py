@@ -26,8 +26,11 @@ def require(condition, message):
 
 
 def sha256(path):
+    digest = hashlib.sha256()
     with path.open("rb") as content:
-        return hashlib.file_digest(content, "sha256").hexdigest()
+        while chunk := content.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def command(*args, capture=False):
@@ -63,6 +66,32 @@ def version_code(version, published_tags=()):
     baseline = int(re.search(r"^  AndroidBundleVersionCode: (\d+)$", SETTINGS.read_text(), re.M)[1])
     require(baseline <= code <= 2_100_000_000, f"Android versionCode must be at least {baseline} and at most 2100000000.")
     return code
+
+
+def check_builtin_packs(game, root=Path("Mods")):
+    folder = root / game
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    files = {path.name for path in folder.glob("*.pal3pack")}
+    require(isinstance(index, dict) and index and files == {f"{key}.pal3pack" for key in index},
+            f"{folder}: package files do not match the index.")
+    checksums = []
+    for key, info in index.items():
+        path = folder / f"{key}.pal3pack"
+        digest = sha256(path)
+        require(info["hash"] == digest, f"{path}: SHA-256 differs from the index.")
+        checksums.append(f"{digest}  {path.name}")
+        with zipfile.ZipFile(path) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        require(manifest["id"] == key and manifest["games"] == [game] and info["universal"] is False,
+                f"{path}: expected {key} for {game} only.")
+        entries = [{"target": entry["target"], "mode": entry.get("mode", "replace")}
+                   for entry in manifest["entries"]]
+        metadata = ("version", "title", "description")
+        require(all(manifest[field] == info[field] for field in metadata) and entries == info["entries"],
+                f"{path}: metadata or entries differ from the index.")
+        print(f"{game} {key} {info['version']} {digest}")
+    require(checksums == (folder / "SHA256SUMS").read_text(encoding="utf-8").splitlines(),
+            f"{folder}: SHA256SUMS differs from the package set.")
 
 
 def prepare(game):
@@ -206,6 +235,7 @@ def main():
     version = sub.add_parser("version-code")
     version.add_argument("version")
     version.add_argument("--published-tags", type=json.loads, default=[])
+    sub.add_parser("check-packs")
     sub.add_parser("prepare").add_argument("game", choices=GAMES)
     pack = sub.add_parser("package")
     pack.add_argument("game", choices=GAMES)
@@ -217,7 +247,10 @@ def main():
     sums.add_argument("version")
     args = parser.parse_args()
 
-    if args.command == "prepare":
+    if args.command == "check-packs":
+        for game in GAMES:
+            check_builtin_packs(game)
+    elif args.command == "prepare":
         prepare(args.game)
     elif args.command == "version-code":
         print(version_code(args.version, args.published_tags))

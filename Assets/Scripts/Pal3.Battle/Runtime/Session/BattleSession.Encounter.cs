@@ -201,7 +201,11 @@ namespace Pal3.Battle
             Add(BattleEventKind.ResourceChanged, target: instanceId, actionId: actionId,
                 detail: "native enemy slot " + nativeIndex + " created actor " + actorId);
             if (_effects != null)
+            {
+                // Pending spells can still target a slot reused by this summon.
+                RefreshPendingAbilityTargets();
                 StartEffect(new BattleEffectRequest(321, instanceId, new[] { instanceId }, actor.Home, unchecked((uint)_scenario.Seed)));
+            }
         }
     }
 }

@@ -13,6 +13,7 @@ namespace Pal3.Game.Dev
     using Settings;
     using SimpleFileBrowser;
     using TMPro;
+    using UI.NativeMenus;
     using UnityEngine;
 
     public sealed partial class MainMenu
@@ -22,9 +23,10 @@ namespace Pal3.Game.Dev
         private void DrawScenePacks()
         {
             const int pageSize = 5;
+            SettingsText("Pack help", "点选名称查看详情", new Rect(332, 143, 180, 20), 13, SettingsMuted);
             SettingsText("Scene pack switch", "全局开关：", new Rect(524, 139, 92, 26), 15);
             SettingsCycleButton("全局开关", new Rect(616, 131, 132, 36),
-                () => _gameSettings.ToonSceneDetails ? "启用插件" : "禁用插件",
+                () => _gameSettings.ToonSceneDetails ? "已启用" : "已禁用",
                 () => _gameSettings.ToonSceneDetails = !_gameSettings.ToonSceneDetails, rebuild: true);
             var store = ScenePackStore.Current;
             List<(ScenePackTarget Target, bool Enabled)> targets;
@@ -52,6 +54,7 @@ namespace Pal3.Game.Dev
                 string title = target.Id;
                 string description = "未安装";
                 string version = "";
+                string warning = null;
                 bool installed = store.Exists(target);
                 bool supported = false;
                 if (installed)
@@ -62,7 +65,11 @@ namespace Pal3.Game.Dev
                         title = info.Title;
                         description = string.IsNullOrEmpty(info.Description) ? "暂无简介" : info.Description;
                         supported = info.Supported;
-                        version = supported ? (info.Universal ? "通用" : "本作") + " · " + info.Version : "当前版本不支持";
+                        version = (info.Universal ? "通用" : "本作") + " · " + info.Version;
+                        if (!supported)
+                        {
+                            warning = "当前版本不支持";
+                        }
                     }
                     catch (Exception)
                     {
@@ -71,15 +78,32 @@ namespace Pal3.Game.Dev
                 }
                 float y = 178 + (i - start) * 60;
                 SettingsFill("Pack separator " + target.Id, new Rect(236, y, 512, 1), SettingsSeparator);
-                PackLabel("Pack " + target.Id, title, new Rect(236, y + 5, 202, 24), 16, SettingsTextColor);
-                PackLabel("Revision " + target.Id, version, new Rect(440, y + 5, 120, 24), 12, SettingsMuted);
-                PackLabel("Description " + target.Id, description, new Rect(236, y + 30, 324, 23), 13, SettingsMuted);
+                string packFocus = "Pack " + target.Id;
+                var row = NativeButton(string.Empty, new Rect(236, y + 1, 324, 58), NativeClick(() =>
+                {
+                    _settingsFocus = packFocus;
+                    ShowPackDescription(title, version, warning == null ? description : $"{warning}\n{description}");
+                }));
+                row.name = packFocus;
+                row.image.sprite = null;
+                row.image.color = SettingsSeparator;
+                var colors = row.colors;
+                colors.normalColor = Color.clear;
+                colors.disabledColor = Color.clear;
+                row.colors = colors;
+                PackLabel(packFocus, title, new Rect(236, y + 2, 202, 21), 16, SettingsTextColor);
+                PackLabel("Revision " + target.Id, warning ?? version, new Rect(440, y + 3, 120, 20), 12, SettingsMuted);
+                var summary = SettingsText("Description " + target.Id, description, new Rect(236, y + 23, 324, 36), 13, SettingsMuted);
+                summary.richText = false;
+                summary.overflowMode = TextOverflowModes.Ellipsis;
                 string focus = "Toggle " + target.Id;
-                SettingsButton(enabled ? "停用" : "启用", new Rect(570, y + 11, 84, 38), () =>
+                var toggle = SettingsButton(enabled ? "停用" : "启用", new Rect(570, y + 11, 84, 38), () =>
                 {
                     _settingsFocus = focus;
                     ChangePack(() => store.SetEnabled(target, !enabled));
-                }, enabled: editable && installed && (supported || enabled)).name = focus;
+                }, enabled: editable && installed && (supported || enabled));
+                toggle.name = focus;
+                _nativeView.LinkHorizontal(row, toggle);
                 if (store.IsBuiltIn(target))
                 {
                     SettingsText("Built-in " + target.Id, "内置", new Rect(664, y + 11, 84, 38), 14, SettingsMuted)
@@ -93,10 +117,10 @@ namespace Pal3.Game.Dev
                 }
             }
             SettingsText("Pack hint", ScenePackHint(_gameSettings, editable), new Rect(236, 478, 512, 25), 12, SettingsMuted);
-            SettingsButton("导入插件", new Rect(236, 511, 182, 42), PickScenePack);
+            var import = SettingsButton("导入插件", new Rect(236, 511, 182, 42), PickScenePack);
             if (pages > 1)
             {
-                SettingsButton("上一页", new Rect(461, 511, 102, 42), () =>
+                var previous = SettingsButton("上一页", new Rect(461, 511, 102, 42), () =>
                 {
                     _packPage--;
                     _settingsFocus = _packPage > 0 ? "上一页" : "下一页";
@@ -104,12 +128,14 @@ namespace Pal3.Game.Dev
                 }, enabled: _packPage > 0);
                 var page = SettingsText("Page", $"{_packPage + 1} / {pages}", new Rect(563, 511, 83, 42), 15);
                 page.alignment = TextAlignmentOptions.Midline;
-                SettingsButton("下一页", new Rect(646, 511, 102, 42), () =>
+                var next = SettingsButton("下一页", new Rect(646, 511, 102, 42), () =>
                 {
                     _packPage++;
                     _settingsFocus = _packPage + 1 < pages ? "下一页" : "上一页";
                     ShowNativeSettingsPage();
                 }, enabled: _packPage + 1 < pages);
+                _nativeView.LinkHorizontal(import, previous);
+                _nativeView.LinkHorizontal(previous.interactable ? previous : import, next);
             }
         }
 
@@ -145,6 +171,25 @@ namespace Pal3.Game.Dev
             label.overflowMode = TextOverflowModes.Ellipsis;
         }
 
+        private void ShowPackDescription(string title, string version, string description)
+        {
+            _nativePage = NativeMenuPage.Dialog;
+            _pageBack = ShowNativeSettingsPage;
+            _nativeView.BeginOverlay("插件详情", _pageBack);
+            SettingsFill("Pack dialog background", new Rect(137, 133, 526, 334), NativeMenuSkin.PanelColor);
+            NativePanel(new Rect(135, 131, 530, 338));
+            SettingsText("Dialog title", "插件详情", new Rect(165, 151, 200, 32), 23);
+            SettingsText("Pack version", version, new Rect(365, 156, 270, 24), 15, SettingsMuted)
+                .alignment = TextAlignmentOptions.MidlineRight;
+            SettingsFill("Pack divider", new Rect(165, 191, 470, 1), SettingsLine);
+            var text = NativeDescription("Pack description", new Rect(159, 209, 482, 176), 18, out var scroll);
+            text.richText = false;
+            text.color = SettingsTextColor;
+            text.text = $"{title}\n\n{description}";
+            ResizeNativeDescription(text, scroll);
+            NativeComplete(SettingsButton("确定", new Rect(340, 408, 120, 40), ShowNativeSettingsPage));
+        }
+
         private void ChangePack(Action change)
         {
             try
@@ -162,36 +207,22 @@ namespace Pal3.Game.Dev
 
         private async Task RunPackImportAsync(string path, Func<ScenePackStore.StagedImport> stage)
         {
-            var store = ScenePackStore.Current;
-            Action<bool> release = null;
-            bool OwnsMenu() => ReferenceEquals(_releaseOriginalSaveReadMenu, release) && IsOpen;
-            release = back =>
-            {
-                if (!ReferenceEquals(_releaseOriginalSaveReadMenu, release))
-                {
-                    return;
-                }
-                _releaseOriginalSaveReadMenu = null;
-                _cancelOriginalDocuments = null;
-                if (back && IsOpen)
-                {
-                    ShowNativeSettingsPage();
-                }
-            };
             string status = stage == null ? "正在读取并检查插件……" : "正在写入并校验插件……";
-            ShowOriginalImportLoadingDialog("导入插件", status, () => release(true));
-            _releaseOriginalSaveReadMenu = release;
-            _cancelOriginalDocuments = () => release(false);
+            NativeBegin(NativeMenuPage.Dialog, "导入插件", null, navigation: false);
+            var owner = _nativeView.Content;
+            NativePanel(new Rect(165, 168, 470, 264));
+            _nativeView.Text("Dialog title", "导入插件", new Rect(195, 205, 410, 36), 24, NativeLight);
+            _nativeView.LoadingIndicator("PackImport", new Rect(195, 280, 410, 40), status);
+            NativeComplete();
+            _mainMenuCanvasGroup.interactable = false;
+
+            bool OwnsPage() => owner != null && owner == _nativeView?.Content && IsOpen;
             try
             {
                 if (stage != null)
                 {
-#if UNITY_WEBGL && !UNITY_EDITOR
-                    using var staged = stage();
-#else
-                    using var staged = await Task.Run(stage);
-#endif
-                    if (OwnsMenu())
+                    using var staged = await RunPackWorkerAsync(stage);
+                    if (OwnsPage())
                     {
                         staged.Apply();
                         ShowNativeSettingsPage();
@@ -199,24 +230,16 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // Android's document provider uses Unity's Java bridge on the main thread.
-                if (FileBrowserHelpers.GetFilesize(path) is <= 0 or > ScenePack.MaximumBytes)
+                var store = ScenePackStore.Current;
+                var read = PackReader(path);
+                var pack = await RunPackWorkerAsync(() =>
                 {
-                    throw new InvalidDataException("请选择不超过 64 MiB 的插件");
-                }
-                var bytes = FileBrowserHelpers.ReadBytesFromFile(path);
-                var pack = await Task.Run(() => store.PrepareImport(bytes, extension));
-#elif UNITY_WEBGL && !UNITY_EDITOR
-                var pack = store.PrepareImport(ScenePack.ReadFile(path), extension);
-#else
-                var pack = await Task.Run(() => store.PrepareImport(ScenePack.ReadFile(path), extension));
-#endif
-                if (!OwnsMenu())
-                {
+                    var source = read();
+                    return store.PrepareImport(source.Bytes, source.Extension);
+                });
+                if (!OwnsPage())
                     return;
-                }
+
                 bool replace = store.Exists(pack.Target);
                 string action = replace ? "替换" : "安装";
                 string note = replace ? "原包将被覆盖，不保留旧版。" : "";
@@ -225,15 +248,71 @@ namespace Pal3.Game.Dev
             }
             catch (Exception error)
             {
-                if (OwnsMenu())
-                {
+                if (OwnsPage())
                     NativeMessage("无法导入插件", error.GetBaseException().Message, ShowNativeSettingsPage);
-                }
             }
-            finally
+        }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // The single-threaded WebGL player has no worker to race against a timer.
+        private static Task<T> RunPackWorkerAsync<T>(Func<T> work) => Task.FromResult(work());
+#else
+        private static async Task<T> RunPackWorkerAsync<T>(Func<T> work)
+        {
+            using var timer = new System.Threading.CancellationTokenSource();
+            var worker = Task.Run(work);
+            if (await Task.WhenAny(worker, Task.Delay(TimeSpan.FromSeconds(30), timer.Token)) == worker)
             {
-                release(false);
+                timer.Cancel();
+                return await worker;
             }
+
+            // A blocked provider may finish later. Only the waiting page can publish a staged file.
+            _ = worker.ContinueWith(late =>
+            {
+                if (late.IsFaulted)
+                    _ = late.Exception;
+                else if (late.Status == TaskStatus.RanToCompletion && late.Result is ScenePackStore.StagedImport staged)
+                    staged.Dispose();
+            }, TaskScheduler.Default);
+            throw new TimeoutException("导入插件超时，未安装插件。请检查文件后重试。");
+        }
+#endif
+
+        private static Func<(byte[] Bytes, string Extension)> PackReader(string path)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (FileBrowserHelpers.ShouldUseSAFForPath(path))
+            {
+                // Resolve the Java bridge on Unity's thread. ReadBytesFromFile shares a single
+                // temporary path, which a timed-out provider could overwrite during a retry.
+                _ = FileBrowserHelpers.Context;
+                string temp = Path.Combine(Application.temporaryCachePath, Path.GetRandomFileName());
+                return () =>
+                {
+                    if (AndroidJNI.AttachCurrentThread() != 0)
+                        throw new IOException("无法连接 Android 文件服务");
+                    try
+                    {
+                        string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
+                        long size = FileBrowserHelpers.GetFilesize(path);
+                        if (size is <= 0 or > ScenePack.MaximumBytes)
+                            throw new InvalidDataException("请选择不超过 64 MiB 的插件");
+
+                        FileBrowserHelpers.CopyFile(path, temp);
+                        if (new FileInfo(temp).Length != size)
+                            throw new InvalidDataException("插件读取不完整");
+                        return (ScenePack.ReadFile(temp), extension);
+                    }
+                    finally
+                    {
+                        AndroidJNI.DetachCurrentThread();
+                        File.Delete(temp);
+                    }
+                };
+            }
+#endif
+            return () => (ScenePack.ReadFile(path), Path.GetExtension(path));
         }
 
         private void PickScenePack()

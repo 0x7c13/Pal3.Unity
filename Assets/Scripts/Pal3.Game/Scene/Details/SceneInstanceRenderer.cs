@@ -26,7 +26,7 @@ namespace Pal3.Game.Scene.Details
                 _x = pose.GetRow(0);
                 _y = pose.GetRow(1);
                 _z = pose.GetRow(2);
-                _style = new Vector4(item.Tone, item.Wind, item.Model.IsBladePatch ? 1 : 0, fadeEnd > 0 ? -fadeEnd : contactDepth);
+                _style = new Vector4(item.Tone, item.Wind, item.Model.BendMode, fadeEnd > 0 ? -fadeEnd : contactDepth);
             }
         }
 
@@ -108,14 +108,6 @@ namespace Pal3.Game.Scene.Details
                 mesh.colors32 = model.Colors;
                 mesh.triangles = model.Indices;
                 mesh.RecalculateNormals();
-                // Keep the full mesh normals. Recalculating after adding the other
-                // index sets would change even the close-up lighting.
-                if (model.Medium != null)
-                {
-                    mesh.subMeshCount = 3;
-                    mesh.SetTriangles(model.Medium, 1, false);
-                    mesh.SetTriangles(model.Distant, 2, false);
-                }
                 mesh.UploadMeshData(true);
                 var local = mesh.bounds;
                 var material = InstancedMaterial(model);
@@ -128,7 +120,6 @@ namespace Pal3.Game.Scene.Details
                 }
                 int first = index;
                 int firstSlice = _slices.Count;
-                List<DetailRoot> roots = model.Medium == null ? null : new();
                 foreach (var (group, end) in ranges)
                 {
                     int start = index;
@@ -148,14 +139,13 @@ namespace Pal3.Game.Scene.Details
                         {
                             combined.Encapsulate(bounds);
                         }
-                        roots?.Add(new DetailRoot(pose, local.size.y));
                         data[index++] = new InstanceData(item, pose, local.extents.z, end);
                     }
-                    combined.Expand(.8f);
+                    combined.Expand(model.BendMode != 0 ? new Vector3(1.2f, .8f, 1.2f) : Vector3.one * .8f);
                     _slices.Add(new Slice(start, group.Count, combined, end));
                     Triangles += group.Count * (model.Indices.Length / 3);
                 }
-                _batches.Add(new Batch(mesh, material, contact, first, firstSlice, _slices.Count, roots));
+                _batches.Add(new Batch(mesh, material, contact, first, firstSlice, _slices.Count));
             }
             if (index != data.Length)
             {

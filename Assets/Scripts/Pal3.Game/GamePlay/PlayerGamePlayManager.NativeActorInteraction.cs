@@ -7,7 +7,6 @@ namespace Pal3.Game.GamePlay
 {
     using Actor.Controllers;
     using Core.Command.SceCommands;
-    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Engine.Core.Abstraction;
@@ -114,10 +113,10 @@ namespace Pal3.Game.GamePlay
 
         private void InteractWithSelectedNativeActor((int Id, IGameEntity Entity) selected)
         {
-            var actor = selected.Entity.GetComponent<ActorController>().GetActor();
+            var controller = selected.Entity.GetComponent<ActorController>();
             // Selection precedes TalkTo's rejection. An unresponsive/combat NPC
             // still consumes the investigation; it cannot fall through to a point.
-            if (actor.Info.Type == ActorType.CombatNpc || actor.GetScriptId() == ScriptConstants.InvalidScriptId)
+            if (controller.GetActor().Info.Type == ActorType.CombatNpc || !controller.HasInteractionScript)
                 return;
             StartInteraction(InteractWithActorAsync(selected.Id, selected.Entity));
         }

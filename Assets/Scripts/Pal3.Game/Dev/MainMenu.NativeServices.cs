@@ -704,6 +704,7 @@ namespace Pal3.Game.Dev
         internal void NativeRenderPawnshopAntiques(int[] antiqueIds, int? selectedId, Action<int> selectAntique, Action back)
         {
             _nativeServicePage = NativeMenuPage.Pawnshop;
+            float? offset = NativeListOffset("Antique scroll");
             NativeBegin(NativeMenuPage.Pawnshop, "古董陈列室", back, navigation: false);
 
             int chosen = selectedId.HasValue && antiqueIds.Contains(selectedId.Value)
@@ -755,7 +756,7 @@ namespace Pal3.Game.Dev
 
             Button backBtn = NativeArtLabelButton("返回当铺", new Rect(332, 520, 136, 34),
                 NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
-            NativeComplete(preferred ?? backBtn);
+            CompleteNativeList(scroll, preferred ?? backBtn, offset);
         }
 #endif
 

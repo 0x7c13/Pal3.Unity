@@ -233,19 +233,30 @@ namespace Pal3.BattleEditor.Tests
             Replay(seeded);
         }
 
-        [TestCase("PAL3")]
-        [TestCase("PAL3A")]
-        public void CrossEncounterHealingMemoryChoosesTheCurrentLowestHpAlly(string variant)
+        [Test]
+        public void CrossEncounterHealingRepeatTargetsTheLowestHpAllyOrTheWholeParty(
+            [Values("PAL3", "PAL3A")] string variant,
+            [Values(0x104, 0x105, 0x106)] int kind,
+            [Values(false, true)] bool group)
         {
             var scenario = Scenario(variant);
             scenario.Participants[0].Vitals[0] = 900;
-            scenario.Participants[0].Skills.Add(new BattleSkill { Id = 9001, Level = 4, Mastered = true });
+            scenario.Participants[1].Vitals[0] = 1;
             scenario.Participants.Add(Actor("B", BattleSide.Ally, BattleSlot.Fire, 20));
-            scenario.RepeatCommands.Add(new BattleRepeatCommand { ActorIdentity = 0, Kind = 0x105, AbilityId = 9001 });
-            var fixture = Create(scenario, new[] { Ability(9001, 20, true, BattleTargetRange.OwnSingle) }, true, false);
-            fixture.Session.SetAutomatic(BattleSide.Enemy, false);
-            Assert.That(fixture.Session.RequestAiRepeat("A"), Is.True);
-            Assert.That(fixture.Session.Inputs.Last(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo("B"));
+            if (kind == 0x106)
+                scenario.Items.Add(new BattleItem { Id = 9001, Count = 1 });
+            else
+                scenario.Participants[0].Skills.Add(new BattleSkill { Id = 9001, Level = 4, Mastered = true });
+            scenario.RepeatCommands.Add(new BattleRepeatCommand { ActorIdentity = 0, Kind = kind, AbilityId = 9001 });
+            BattleTargetRange range = group ? BattleTargetRange.OwnAll : BattleTargetRange.OwnSingle;
+            var fixture = Create(scenario, new[] { Ability(9001, 20, kind == 0x105, range, item: kind == 0x106) }, true, false);
+            BattleSession session = fixture.Session;
+            session.SetAutomatic(BattleSide.Enemy, false);
+            Assert.That(session.RequestAiRepeat("A"), Is.True);
+            Assert.That(session.Inputs.Last(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(group ? null : "B"));
+            AdvanceUntil(session, () => Snapshot(session, "B").Hp > 20);
+            Assert.That(Snapshot(session, "A").Hp, group ? Is.GreaterThan(900) : Is.EqualTo(900));
+            Assert.That(Snapshot(session, "E").Hp, Is.EqualTo(1));
             Replay(fixture);
         }
 

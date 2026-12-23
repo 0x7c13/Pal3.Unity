@@ -782,7 +782,7 @@ namespace Pal3.Game.Tests
                 canvas.worldCamera = camera;
                 canvas.planeDistance = Mathf.Max(1f, camera.nearClipPlane + .1f);
                 Canvas.ForceUpdateCanvases();
-                return Capture(View(), name);
+                return CapturePixels(View(), name);
             }
             finally
             {

@@ -105,9 +105,8 @@ namespace Pal3.Game.UI
 #endif
                 if (hasActor)
                 {
-                    int[] values = _progress.GetCurrentAttributes(identity);
-                    int[] maximum = _progress.GetMaximumAttributes(identity);
-                    _view.SetVitals(values[0], maximum[0], values[2], maximum[2]);
+                    var vitals = _progress.GetFieldVitals(identity);
+                    _view.SetVitals(vitals.Hp, vitals.MaxHp, vitals.Magic, vitals.MaxMagic);
                 }
                 else
                     _view.SetVitals(0, 0, 0, 0);

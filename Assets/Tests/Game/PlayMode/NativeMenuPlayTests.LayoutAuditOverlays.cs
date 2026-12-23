@@ -222,6 +222,9 @@ namespace Pal3.Game.Tests
                         continue;
                     label.ForceMeshUpdate();
                     Assert.That(label.isTextOverflowing, Is.False, name + " / " + label.name + ": " + label.text);
+                    if (string.IsNullOrEmpty(output))
+                        continue;
+
                     records.Add(new
                     {
                         page = name,

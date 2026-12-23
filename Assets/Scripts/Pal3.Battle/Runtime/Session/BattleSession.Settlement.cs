@@ -15,6 +15,13 @@ namespace Pal3.Battle
         {
             int settlementEventStart = _events.Count;
             IReadOnlyList<BattleActorSnapshot> preSettlementActors = Actors;
+            // ProcDefence ends guard when combat stops. Preserve the flag in
+            // the combat snapshot before selecting the post-victory idle pose.
+            if (status == BattleSessionStatus.Completed)
+            {
+                foreach (Actor actor in _actors)
+                    actor.Guard = false;
+            }
             FlushPal3ASpiritOrbs();
             IReadOnlyList<BattleActorReward> rewards = Array.Empty<BattleActorReward>();
             IReadOnlyList<BattleItemSnapshot> loot = Array.Empty<BattleItemSnapshot>();

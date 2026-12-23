@@ -67,10 +67,10 @@
 通过 Unity 菜单 `PAL3 / PAL3A` 打开，无需进入 Play Mode；首次使用时选择对应作品包含 `basedata/` 的原版数据目录。
 
 - **Battle Editor**：配置并测试战斗，支持随机示例、预设、暂停／单步和重放，测试结果不写入剧情进度。
+- **Mini Game Editor** 支持调整参数、固定随机种子、暂停、单步和重开。奖励、金钱及角色变化只作用于沙盒。
 - **Resource Browser**：索引、搜索和预览贴图、模型、场景、脚本等资源，支持导出原始文件及解析数据，原版数据只读。
 
 ## 如何在终端设备上运行游戏
-  - Mac 上可运行 `./Tools/iOS/deploy.sh` 自动编译、签名并覆盖更新已连接 iPhone 上的两作，保留存档与待导入文件，安装后不自动启动。环境要求、断连后继续安装及单独更新某一作的用法见 [iOS 自动更新工具](Tools/iOS/README.md)。
   - 在打包后的运行时，第一次游戏启动的时候，游戏会搜索 [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) 目录或者 [StreamingAssets](https://docs.unity3d.com/6000.0/Documentation/Manual/StreamingAssets.html) 目录来检测游戏数据是否存在。在桌面版本的游戏中，如果未能检测到原始游戏的数据文件，游戏则会弹出文件夹选择窗口，请选择当前设备上原游戏安装文件的根目录即可。
   - iOS 未找到可用数据时会自动打开系统「文件」。请选择自己持有的原版游戏数据文件夹，或仅包含一部作品的 ZIP 压缩包。文件夹应直接包含 `basedata/`、`music/`、`scene/` 等目录。ZIP 也可在外层包含作品目录。导入时请留出临时副本和解压所需的空间。取消或选错后，轻触屏幕可重新搜索并选择。
   - 也可通过 Finder 文件共享等方式将完整游戏目录复制到应用的 [Application.persistentDataPath](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Application-persistentDataPath.html) 下。仙剑三目录名为 `PAL3`，外传为 `PAL3A`，例如 `PAL3/basedata/basedata.cpk`。
@@ -83,17 +83,6 @@
 ![PAL3A 卡通渲染+光影](Screenshots/PAL3A_ToonShading_Lighting.png?raw=true)
 ![PAL3 卡通渲染+光追](Screenshots/PAL3_ToonShading_RayTracing.png?raw=true)
 
-## 关于特效和卡通渲染
-两作默认使用增强版。进入「游戏设置 → 画面 → 视觉效果」，将「画面效果」切换为原版或增强版，重启游戏后生效。原版使用原有的烘焙光影，隐藏增强选项并保留已选设置。两种模式均使用仓库内的着色器和玩家本地的游戏资源。
-
-增强版启用卡通渲染、实时光影、角色光照和夜景火光。环境光遮蔽、高级水面和火光投影默认开启，可单独关闭。插件总开关与新增的内置插件也默认开启，更新时保留已保存的开关选择。火光投影也适用于暗色迷宫，默认上限为桌面四盏、移动端一盏，可在控制台用 `Settings.ToonFireShadowBudget` 调整为 0–4 盏。
-
-上方截图来自旧版卡通渲染。两作已支持的剧情与场景特效由原版数据驱动，运行时读取本地 CPK 的特效组、任务、粒子、贴图和模型，使用自有 URP shader 与 Unity 原生渲染组件。Unity 菜单 `PAL3 / PAL3A → Effect Editor` 可选择作品、播放、检查对象、修改组任务和旧粒子曲线；覆盖资产分别保存到 `Assets/Resources/Effects/PAL3Overrides.asset` 或 `PAL3AOverrides.asset` 后供游戏读取。资源浏览器的特效视图可直接打开 Effect Editor；组 ID `-1` 支持 PAL3／PAL3A 两作传送点。
-
-PAL3 已覆盖当前清单中的 56 个剧情／场景根组，PAL3A 已覆盖 93 个，均由原版数据驱动。传送点按原版圆盘、双光锥及场景参数配色播放。SPar 关键帧、路径、六槽控制器和材质混合独立实现，原始 SPar 字段在编辑器中只读。战斗专用类型由独立战斗会话提供上下文；缺失资源或不支持的输入会给出诊断。
-
-实现所需的代码、Shader 和构建资源均随本仓库提供。运行时读取玩家本地的原版游戏数据；原版数据不随项目分发。
-
 ## 按键以及操作
   - 鼠标键盘：鼠标左键点击操作人物行走方向（键盘方向键也可以），AD控制镜头旋转，空格与周边附近的物品或者NPC交互（也是跳跃键），M键打开大地图，U键或ESC键打开状态与系统菜单，Tab键切换角色（迷宫中）。
   - 手柄：左摇杆控制人物行走，右摇杆控制镜头旋转，下方键（Xbox A / NS B）交互和确认，右侧键（Xbox B / NS A）返回，按下右摇杆（R3，键盘 N）展开或收起小地图，Start 打开大地图，Select 打开系统菜单，LB/RB切换上一个/下一个角色（迷宫中）。
@@ -101,13 +90,17 @@ PAL3 已覆盖当前清单中的 56 个剧情／场景根组，PAL3A 已覆盖 9
   - 触屏：仅在有触摸屏的手持设备上才会启用，虚拟摇杆控制行走，交互键互动。
 
 ## 项目进度以及路线图
-仙剑奇侠传三以及仙剑奇侠传三外传的剧情部分已经全部完成，两部游戏都可以完整地从头玩到尾体验一遍剧情。两部游戏中的迷宫机关也基本全部实现，剧情中出现的大部分特效也已经重新实现。独立 Battle Editor 提供两作战斗的配置、运行、原版规则与表现及回放测试入口；正式接战、队伍成长、背包装备和存读档已接入游戏流程。魔剑养成、合成冶炼、当铺、鉴宝、打苍蝇、宿营、滑雪、行船及问情篇捉鬼也已接入，提供键鼠、手柄和触屏操作。两作的完整流程和正式构建仍在持续验收。
+两作已接入主线剧情、大部分迷宫机关与剧情特效。剧情战斗、队伍成长、背包、装备和存读档均已接入正式流程。仙三的魔剑养成、当铺、鉴宝、打苍蝇、宿营、滑雪和行船，以及问情篇的合成、冶炼和捉鬼均可使用。两作从新游戏到结局的连续通关、分支和各平台发行构建仍在验收。
 
 状态、物品、装备、仙术、队列、系统及交易等菜单使用两作原版 UI 资源，按 800×600 逻辑画布等比适配安全区域。鼠标与触屏选择后用明确的操作按钮执行；手柄方向键／摇杆移动焦点，LB／RB 切换菜单，LT／RT 切换成员。选中可用道具或可穿戴装备后，按手柄下方键或 Enter 即可使用或穿戴。物品页提供合成制作入口，读档菜单支持导入当前作品的原版 `.arc` 和复刻版 `.save` 存档（支持分享的存档文件、批量选择及文件夹；导入写入空槽并跳过重复项，不覆盖现有存档）。两作均支持 99 个手动存档槽，按十组浏览，另有独立自动存档；点击分组可直接跳转，问情篇保留删除模式。交易数量可通过大按钮和滑条选择。
 
-Unity 菜单 `PAL3 / PAL3A → Mini Game Editor` 提供小游戏独立测试窗口，无需打开游戏场景或进入 Play Mode。可选择原版数据、调整参数、固定随机种子、暂停／单步和重开；使用独立沙盒显示奖励、金钱及角色变化。玩法按 `MiniGames/Runtime/<玩法>` 拆分，正式剧情接入位于 `MiniGames/Integration`。
+两作原版注册表中的 166／205 种剧情指令均已建模并接入执行路径。原版空处理保持无副作用，问情篇原版无法运行的遗留窗口入口会记录诊断并安全返回。
 
-两作原版注册表中的166／205种剧情指令均已建模并接入执行路径，控制台按作品提供对应入口。原版空处理保持无副作用；问情篇原版无法运行的遗留窗口入口会记录诊断并安全返回。完整主线、结局分支和发行构建仍需连续验收。
+### 开发与回归
+
+- 在游戏调试控制台输入 `Script.Trace true` 可查看脚本编号、指令偏移和 JSON 参数。用 `Script.Trace false` 关闭。追踪默认关闭，警告和异常仍会记录。
+- 在仓库根目录运行 `dotnet test Tests/Core.Tests` 检查脚本协议、模型颜色和 BMP 贴图，运行 `dotnet test Tests/MiniGames.Tests` 检查小游戏规则。两条命令默认测试仙三，追加 `-p:GameVariant=PAL3A` 可测试问情篇。无需 Unity 或原版数据，详见 [CI 说明](.github/CI.md)。
+- 小游戏按 `MiniGames/Runtime/<玩法>` 拆分，剧情接入位于 `MiniGames/Integration`。小游戏和菜单按已知路径读取资源，战斗保留场景索引。
 
 ## 如何贡献？
 修改自有 C# 代码后，使用 `global.json` 指定的 .NET SDK，在工程根目录执行：
@@ -117,7 +110,7 @@ dotnet run --project Tools/CodeStyle --
 dotnet run --project Tools/CodeStyle -- --check
 ```
 
-格式工具以纯 .NET 实现，无需 Python、Unity 或游戏数据。它使用 Roslyn、`.editorconfig` 和固定版本的 StyleCop 布局规则，检查空格、缩进、函数／成员间空行及多条语句分行。默认只应用改动行及删除边界上的格式修正，保留其他行的既有格式；显式路径或 `--all` 可检查整个文件。工具分别检查 PAL3／PAL3A 条件分支；StyleCop 仅用于开发工具，不进入 Unity 工程。PR 的 `Code style` 工作流先运行 `dotnet test Tools/CodeStyle.Tests`，再执行相同格式检查。更多命令见[工具说明](Tools/CodeStyle/README.md)。格式检查通过后仍需运行相关 Unity 测试；ShaderLab／HLSL 由人工整理并验证。
+格式工具以纯 .NET 实现，无需 Python、Unity 或游戏数据。它使用 Roslyn、`.editorconfig` 和固定版本的 StyleCop 布局规则，检查空格、缩进、函数／成员间空行及多条语句分行。默认只应用改动行及删除边界上的格式修正，保留其他行的既有格式；显式路径或 `--all` 可检查整个文件。工具分别检查 PAL3／PAL3A 条件分支；StyleCop 仅用于开发工具，不进入 Unity 工程。PR 的 `Code style` 工作流先运行 `dotnet test Tools/CodeStyle.Tests`，再执行相同格式检查。更多命令见[工具说明](.github/CodeStyle.md)。格式检查通过后仍需运行相关 Unity 测试；ShaderLab／HLSL 由人工整理并验证。
 
 暂时不接受大规模的 Pull Request，尤其是新增功能。如果您有想法、建议或发现了 Bug，欢迎提交 Issue 或加入交流群讨论。
 另外您还可以参考这个项目解析视频：https://www.bilibili.com/video/BV1Pr4y167sF

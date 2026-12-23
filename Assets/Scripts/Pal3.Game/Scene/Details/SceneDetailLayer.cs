@@ -75,33 +75,7 @@ namespace Pal3.Game.Scene.Details
             }
         }
 
-        private readonly struct DetailRoot
-        {
-            internal readonly Vector3 Position;
-            internal readonly float NearSquared;
-            internal readonly float FarSquared;
-
-            internal DetailRoot(Matrix4x4 pose, float height)
-            {
-                Position = pose.GetColumn(3);
-                float variation = Mathf.Repeat(Position.x * .73f + Position.z * .39f, 1);
-                float size = Mathf.Max(.35f, height) * ((Vector3)pose.GetColumn(0)).magnitude;
-                float radius = Mathf.Max(.55f, size) * (.9f + variation * .2f);
-                NearSquared = 121 * radius * radius;
-                FarSquared = 676 * radius * radius;
-            }
-
-            internal byte Select(float squared, byte previous)
-            {
-                // A narrow dead band around the two projected-height thresholds.
-                float near = NearSquared * (previous == 0 ? 1.10f : previous == 255 ? 1 : .90f);
-                float far = FarSquared * (previous == 2 ? .90f : previous == 255 ? 1 : 1.10f);
-                return squared < near ? (byte)0 : squared < far ? (byte)1 : (byte)2;
-            }
-        }
-
-        // Every prototype owns a fixed window in the shared visibility buffer.
-        // A shifting flower LOD cannot invalidate the indices of the grass or stones.
+        // Each prototype owns a fixed window in the shared visibility buffer.
         private sealed class Batch
         {
             private readonly Mesh _mesh;
@@ -110,13 +84,10 @@ namespace Pal3.Game.Scene.Details
             private readonly int _first;
             private readonly int _begin;
             private readonly int _end;
-            private readonly List<DetailRoot> _roots;
-            private readonly byte[] _levels;
-            private readonly int[] _counts;
-            private readonly int[] _triangles;
+            private int _count;
             private Bounds _bounds;
 
-            internal Batch(Mesh mesh, Material style, bool contact, int first, int begin, int end, List<DetailRoot> roots)
+            internal Batch(Mesh mesh, Material style, bool contact, int first, int begin, int end)
             {
                 _mesh = mesh;
                 _style = style;
@@ -124,21 +95,9 @@ namespace Pal3.Game.Scene.Details
                 _first = first;
                 _begin = begin;
                 _end = end;
-                _roots = roots;
-                _counts = new int[roots == null ? 1 : 3];
-                if (roots != null)
-                {
-                    _triangles = new int[_counts.Length];
-                    for (int i = 0; i < _triangles.Length; i++)
-                    {
-                        _triangles[i] = (int)mesh.GetIndexCount(i) / 3;
-                    }
-                    _levels = new byte[roots.Count];
-                    System.Array.Fill(_levels, byte.MaxValue);
-                }
             }
 
-            internal void Prepare(SceneDetailLayer layer, Vector3 eye, float scale, float ortho, bool reset, bool moving)
+            internal void Prepare(SceneDetailLayer layer, Vector3 eye, float scale)
             {
                 bool dirty = false;
                 float scaleSquared = scale * scale;
@@ -148,118 +107,56 @@ namespace Pal3.Game.Scene.Details
                     float limit = part.FadeEnd + .5f;
                     bool visible = (part.FadeEnd == 0 || part.Bounds.SqrDistance(eye) * scaleSquared < limit * limit) &&
                         GeometryUtility.TestPlanesAABB(layer._planes, part.Bounds);
-                    bool entered = visible && !part.Visible;
                     dirty |= visible != part.Visible;
                     part.Visible = visible;
-                    if (!visible || _roots == null || !(moving || entered))
-                    {
-                        continue;
-                    }
-                    int start = part.Start - _first;
-                    for (int j = start; j < start + part.Count; j++)
-                    {
-                        var root = _roots[j];
-                        float squared = ortho > 0 ? ortho * ortho : (root.Position - eye).sqrMagnitude * scaleSquared;
-                        byte next = root.Select(squared, reset || entered ? byte.MaxValue : _levels[j]);
-                        dirty |= next != _levels[j];
-                        _levels[j] = next;
-                    }
                 }
                 if (!dirty)
                 {
                     return;
                 }
 
-                bool hasBounds = false;
                 int cursor = _first;
-                for (int level = 0; level < _counts.Length; level++)
+                for (int i = _begin; i < _end; i++)
                 {
-                    int start = cursor;
-                    for (int i = _begin; i < _end; i++)
-                    {
-                        var part = layer._slices[i];
-                        if (!part.Visible)
-                        {
-                            continue;
-                        }
-                        if (level == 0)
-                        {
-                            if (!hasBounds)
-                            {
-                                _bounds = part.Bounds;
-                                hasBounds = true;
-                            }
-                            else
-                            {
-                                _bounds.Encapsulate(part.Bounds);
-                            }
-                        }
-                        for (int j = part.Start; j < part.Start + part.Count; j++)
-                        {
-                            if (_levels == null || _levels[j - _first] == level)
-                            {
-                                layer._indices[cursor++] = j;
-                            }
-                        }
-                    }
-                    _counts[level] = cursor - start;
-                }
-                if (cursor > _first)
-                {
-                    if (_triangles != null)
-                    {
-                        MergeSmallLevels();
-                    }
-                    layer.QueueUpload(_first, cursor);
-                }
-            }
-
-            // Adjacent ranges already share their material and vertex buffer. Keep
-            // the finer silhouettes when an extra draw would save very little.
-            private void MergeSmallLevels()
-            {
-                const int minimumSaving = 1536;
-                int finer = -1;
-                for (int level = 0; level < _counts.Length; level++)
-                {
-                    int count = _counts[level];
-                    if (count == 0)
+                    var part = layer._slices[i];
+                    if (!part.Visible)
                     {
                         continue;
                     }
-                    if (finer >= 0 && (long)count * (_triangles[finer] - _triangles[level]) < minimumSaving)
+                    if (cursor == _first)
                     {
-                        _counts[finer] += count;
-                        _counts[level] = 0;
+                        _bounds = part.Bounds;
                     }
                     else
                     {
-                        finer = level;
+                        _bounds.Encapsulate(part.Bounds);
                     }
+                    for (int j = part.Start; j < part.Start + part.Count; j++)
+                    {
+                        layer._indices[cursor++] = j;
+                    }
+                }
+                _count = cursor - _first;
+                if (_count > 0)
+                {
+                    layer.QueueUpload(_first, cursor);
                 }
             }
 
             internal void Draw(SceneDetailLayer layer, RenderParams settings)
             {
-                int cursor = _first;
+                if (_count == 0)
+                {
+                    return;
+                }
                 settings.worldBounds = _bounds;
                 settings.material = _style;
-                for (int level = 0; level < _counts.Length; level++)
+                layer._properties.SetInteger(InstanceOffset, _first);
+                Graphics.RenderMeshPrimitives(settings, _mesh, 0, _count);
+                if (_contact)
                 {
-                    int count = _counts[level];
-                    if (count == 0)
-                    {
-                        continue;
-                    }
-                    layer._properties.SetInteger(InstanceOffset, cursor);
-                    Graphics.RenderMeshPrimitives(settings, _mesh, level, count);
-                    cursor += count;
-                }
-                if (_contact && cursor > _first)
-                {
-                    layer._properties.SetInteger(InstanceOffset, _first);
                     settings.material = layer._contactMaterial;
-                    Graphics.RenderMeshPrimitives(settings, layer._contactQuad, 0, cursor - _first);
+                    Graphics.RenderMeshPrimitives(settings, layer._contactQuad, 0, _count);
                 }
             }
         }
@@ -271,11 +168,9 @@ namespace Pal3.Game.Scene.Details
         private UnityEngine.Camera _preparedCamera;
         private Matrix4x4 _viewProjection;
         private Vector3 _preparedEye;
-        private Vector3 _lodAnchor;
         private float _preparedScale;
-        private float _preparedOrtho;
         private GraphicsBuffer _instances;
-        // Compact only 4-byte indices, never the transforms. Each active level
+        // Compact only 4-byte indices, never the transforms. Each prototype
         // stays a single draw even when visible cells are disjoint.
         private GraphicsBuffer _visibleIndices;
         private int[] _indices;
@@ -341,33 +236,24 @@ namespace Pal3.Game.Scene.Details
             var viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
             var eye = camera.transform.position;
             float scale = LodScale(camera);
-            float ortho = camera.orthographic ? camera.orthographicSize / .435f : 0;
-            bool reset = _preparedCamera != camera;
-            bool lodChanged = reset || _preparedScale != scale || _preparedOrtho != ortho;
-            if (!lodChanged && _preparedEye.Equals(eye) && _viewProjection.Equals(viewProjection))
+            if (_preparedCamera == camera && _preparedScale == scale &&
+                _preparedEye.Equals(eye) && _viewProjection.Equals(viewProjection))
             {
                 return;
             }
 
-            // Accumulate even tiny camera movements from the last LOD selection.
-            bool moving = lodChanged || (_lodAnchor - eye).sqrMagnitude > .0064f;
             _preparedCamera = null;
             GeometryUtility.CalculateFrustumPlanes(viewProjection, _planes);
             _properties.SetVector(LodEye, new Vector4(eye.x, eye.y, eye.z, scale));
             foreach (var batch in _batches)
             {
-                batch.Prepare(this, eye, scale, ortho, reset, moving);
+                batch.Prepare(this, eye, scale);
             }
             FlushUpload();
-            if (moving)
-            {
-                _lodAnchor = eye;
-            }
             _preparedCamera = camera;
             _viewProjection = viewProjection;
             _preparedEye = eye;
             _preparedScale = scale;
-            _preparedOrtho = ortho;
         }
 
         private void DrawInstances(ScriptableRenderContext context, UnityEngine.Camera camera)
@@ -405,6 +291,7 @@ namespace Pal3.Game.Scene.Details
 
         private void OnDisable()
         {
+            ResetPlantTrails();
             _preparedCamera = null;
             RenderPipelineManager.beginCameraRendering -= DrawInstances;
         }
@@ -417,6 +304,9 @@ namespace Pal3.Game.Scene.Details
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ReleaseInstances;
 #endif
+            _hasBendablePlants = false;
+            _plantGrid?.Dispose();
+            _plantGrid = null;
             _visibleIndices?.Dispose();
             _visibleIndices = null;
             _indices = null;

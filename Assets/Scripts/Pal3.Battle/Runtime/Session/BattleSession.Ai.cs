@@ -735,11 +735,9 @@ namespace Pal3.Battle
                 var definitions = item ? _session.Definitions.Items : _session.Definitions.Skills;
                 if (!definitions.TryGetValue(command.AbilityId, out BattleAbilityDefinition ability))
                     return false;
-                if (_session.Definitions.Variant == "PAL3A")
-                    return item ? ability.ItemType == 2 : ability.Range > BattleTargetRange.OwnAll;
-                BattleAttributeEffect hp = ability.Attributes.FirstOrDefault(effect => effect.Attribute == 0);
-                return item ? ability.ItemType == 2 && hp.Mode is BattleValueMode.Absolute or BattleValueMode.Percentage && hp.Value < 0
-                    : command.Kind == 0x105 ? ability.SkillTypeId == 2 : hp.Value < 0;
+                // Both released games use range for skills and magic, and type for items.
+                // Steals and debuffs can target opponents without dealing HP damage.
+                return item ? ability.ItemType == 2 : ability.Range > BattleTargetRange.OwnAll;
             }
 
             public override int PickRepeatTarget(int source, bool enemy, bool filterBackRole)

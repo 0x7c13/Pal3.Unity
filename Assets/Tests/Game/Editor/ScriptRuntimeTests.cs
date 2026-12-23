@@ -41,6 +41,52 @@ namespace Pal3.Game.Tests
         [TearDown]
         public void TearDown() => _host?.Dispose();
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void CommandTraceRespectsSwitchWithoutChangingWaitOrResult(bool enabled)
+        {
+            bool previous = PalScriptRunner.TraceCommands;
+            var traces = new List<string>();
+
+            void Capture(string message, string stackTrace, UnityEngine.LogType type)
+            {
+                if (message.StartsWith("[PalScriptRunner] System Script ", StringComparison.Ordinal))
+                {
+                    traces.Add(message);
+                }
+            }
+
+            UnityEngine.Application.logMessageReceived += Capture;
+            try
+            {
+                PalScriptRunner.TraceCommands = enabled;
+                _host = new Host(Block(51, Bytes(w =>
+                {
+                    Wait(w, 1);
+                    Set(w, Marker, 42);
+                })));
+                _host.Manager.AddScript(51);
+                _host.Manager.Update(0);
+                _host.Manager.Update(0.5f);
+                Assert.That(_host.Variables.Get(Marker), Is.Zero);
+                _host.Manager.Update(0.5f);
+                Assert.That(_host.Variables.Get(Marker), Is.EqualTo(42));
+                Assert.That(_host.Completions, Is.EqualTo(1));
+                Assert.That(traces, Has.Count.EqualTo(enabled ? 2 : 0));
+                if (enabled)
+                {
+                    Assert.That(traces[0], Does.Contain("[51 Script runtime regression] [0]: ScriptRunnerWaitUntilTime [1]"));
+                    Assert.That(traces[0], Does.Contain("\"Time\":1"));
+                    Assert.That(traces[1], Does.Contain("[8]:").And.Contain("[13]").And.Contain("42"));
+                }
+            }
+            finally
+            {
+                UnityEngine.Application.logMessageReceived -= Capture;
+                PalScriptRunner.TraceCommands = previous;
+            }
+        }
+
         [TestCase(6, -1, 1)]
         [TestCase(7, 1, -1)]
         [TestCase(10, -1, 1)]
@@ -780,10 +826,24 @@ namespace Pal3.Game.Tests
         [Test]
         public void CommandExceptionRestoresVariableScopeAndExecutingFlag()
         {
-            _host = new Host(Block(51, Bytes(w => { Note(w); Set(w, Marker, 1); })));
-            _host.BeforeDispatch = c => { if (c is UIDisplayNoteCommand) throw new InvalidOperationException("Injected failure"); };
+            _host = new Host(Block(51, Bytes(w =>
+            {
+                Set(w, Marker, 0);
+                Note(w);
+                Set(w, Marker, 1);
+            })));
+            var failure = new InvalidOperationException("Injected failure");
+            _host.BeforeDispatch = command =>
+            {
+                if (command is UIDisplayNoteCommand)
+                {
+                    throw failure;
+                }
+            };
             _host.Manager.AddScript(51);
-            Assert.Throws<InvalidOperationException>(() => _host.Manager.Update(0));
+            LogAssert.Expect(UnityEngine.LogType.Warning,
+                "[PalScriptRunner] System script [51 Script runtime regression] failed at offset 10.");
+            Assert.That(Assert.Throws<InvalidOperationException>(() => _host.Manager.Update(0)), Is.SameAs(failure));
             Assert.Throws<InvalidOperationException>(() => _host.Variables.Set(0, 99));
             _host.BeforeDispatch = null;
             // Outside execution this request must not attach a permanent waiter.
@@ -1060,6 +1120,31 @@ namespace Pal3.Game.Tests
             Assert.That(_host.Variables.Get(Marker), Is.EqualTo(1));
             Assert.That(_host.Completions, Is.EqualTo(2));
             Assert.That(_host.Manager.GetNumberOfRunningScripts(), Is.Zero);
+        }
+
+        [Test]
+        public void ActorScriptLookupFollowsTheCurrentSceneAndDoesNotStartScripts()
+        {
+            _host = new Host(Block(51, Array.Empty<byte>()), Block(1044, Array.Empty<byte>()));
+            var manager = _host.Manager;
+            Assert.That(manager.HasInteractionScript(0), Is.False);
+            Assert.That(manager.HasInteractionScript(51), Is.True);
+            Assert.That(manager.HasInteractionScript(1044), Is.False);
+
+            var scene = new SceFile(Array.Empty<SceIndex>(), new[]
+            {
+                Block(52, Array.Empty<byte>()),
+                Block(1044, Array.Empty<byte>())
+            }, 936);
+            manager.TryAddSceneScript(scene, "no initializer", out _);
+            Assert.That(manager.HasInteractionScript(52), Is.False);
+            Assert.That(manager.HasInteractionScript(1044), Is.True);
+            manager.TryAddSceneScript(new SceFile(Array.Empty<SceIndex>(), Array.Empty<SceScriptBlock>(), 936),
+                "no initializer", out _);
+            Assert.That(manager.HasInteractionScript(1044), Is.False);
+            Assert.That(manager.HasInteractionScript(51), Is.True);
+            Assert.That(manager.GetNumberOfRunningScripts(), Is.Zero);
+            Assert.That(_host.Failures, Is.Zero);
         }
 
         [Test]
@@ -1369,6 +1454,23 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
+        [TestCase(936)]
+        [TestCase(950)]
+        public void TangjiabaoSkipsOnlyThePlayerApproachOnEntry(int codepage)
+        {
+            var patcher = new PalScriptPatcher();
+            var walk = new ActorPathToCommand(-1, 28, 130, 0);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q05_q05",
+                1144, codepage, walk, out var patched, "Q05.sce"), Is.True);
+            Assert.That(((ScriptRunnerGotoCommand)patched).Offset, Is.EqualTo(1176));
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q06_q06",
+                1144, codepage, walk, out _, "q06.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1501, "_q05_q05",
+                1144, codepage, new ActorPathToCommand(1, 28, 130, 0), out _, "q05.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 1302, "毒龙胆",
+                76, codepage, new ActorPathToCommand(-1, 29, 132, 0), out _, "q05.sce"), Is.False);
+        }
+
         [TestCase(936)]
         [TestCase(950)]
         public void PenglaiOnlyStagesTheBoatInstantlyBeforeTheVisibleTrip(int codepage)

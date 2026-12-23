@@ -15,6 +15,11 @@ Shader "Pal3/ToonWaterReflection"
         [HideInInspector] _WaterBow ("Bow XZ and heading XZ", Vector) = (0, 0, 0, 0)
         [HideInInspector] _WakeFrame ("Boat center and heading XZ", Vector) = (0, 0, 0, 0)
         [HideInInspector] _WakeMotion ("Wake strength, travel and turn", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ImpactMap ("Waterfall contact", 2D) = "black" {}
+        [HideInInspector] _ImpactRect ("Contact bounds", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ImpactHeight ("Receiving levels", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ImpactScale ("Foam scale per level", Vector) = (0, 0, 0, 0)
+        [HideInInspector] _ImpactRadius ("Contact radius", Float) = 0
         _WaterSky ("Sky tint", Color) = (0.48, 0.76, 0.82, 1)
         _WaterWaves ("Frequency, speed, slope, swell", Vector) = (1, 1, 1, 1)
         _WaterEffects ("Foam, gleam, absorption, caustics", Vector) = (1, 1, 1, 1)
@@ -67,11 +72,18 @@ Shader "Pal3/ToonWaterReflection"
                 float4 _WaterBow; \
                 float4 _WakeFrame; \
                 float4 _WakeMotion; \
+                float4 _ImpactRect; \
+                float4 _ImpactHeight; \
+                float4 _ImpactScale; \
+                float _ImpactRadius; \
                 float _ReflectionWeight;
             #include "Assets/Rendering/Toon/Pal3ToonForward.hlsl"
+            #include "Assets/Rendering/Toon/Pal3WaterCommon.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 
+            TEXTURE2D(_ImpactMap);
+            SAMPLER(sampler_ImpactMap);
             TEXTURE2D(_Pal3WaterReflectionTex);
             SAMPLER(sampler_Pal3WaterReflectionTex);
 
@@ -88,24 +100,6 @@ Shader "Pal3/ToonWaterReflection"
                 float2 across = float2(-aft.y, aft.x);
                 output.uv = any(aft != 0.0) ? float2(dot(offset, across), dot(offset, aft)) : offset;
                 return output;
-            }
-
-            float WaterHash(float2 v)
-            {
-                float3 p = frac(v.xyx * float3(0.1031, 0.1030, 0.0973));
-                p += dot(p, p.yzx + 33.33);
-                return frac((p.x + p.y) * p.z);
-            }
-
-            float NoiseWater(float2 p)
-            {
-                float2 i = floor(p);
-                float2 f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-                return lerp(
-                    lerp(WaterHash(i), WaterHash(i + float2(1.0, 0.0)), f.x),
-                    lerp(WaterHash(i + float2(0.0, 1.0)), WaterHash(i + 1.0), f.x),
-                    f.y);
             }
 
             #if defined(PAL3_SHIP_WATER)
@@ -166,6 +160,39 @@ Shader "Pal3/ToonWaterReflection"
                 float mist = (1.0 - smoothstep(0.03, 0.31, abs(wing + 0.14))) * smoothstep(0.56, 0.77, breakup);
                 float froth = (spray + crest * 0.87 + churn * 0.46) * smoothstep(0.17, 0.82, breakup);
                 return saturate((froth + 0.48 * mist) * entry * fade * (1.33 * strength));
+            }
+
+            half WaterfallFoam(float3 pos, float time, float chop, float noise)
+            {
+                float2 uv = (pos.xz - _ImpactRect.xy) * _ImpactRect.zw;
+                UNITY_BRANCH
+                if (any(uv < 0.0) || any(uv > 1.0))
+                    return 0.0;
+
+                // Q02 has a small basin only 0.4 m above the lower pool.
+                float4 tier = step(abs(_ImpactHeight - pos.y), 0.18) * step(0.01, _ImpactScale);
+                float scale = dot(tier, _ImpactScale);
+                UNITY_BRANCH
+                if (scale == 0.0)
+                    return 0.0;
+
+                float contact = dot(tier, SAMPLE_TEXTURE2D_LOD(_ImpactMap, sampler_ImpactMap, uv, 0));
+                float d = (1.0 - contact) * _ImpactRadius / scale;
+                UNITY_BRANCH
+                if (d > 3.8)
+                    return 0.0;
+
+                float2 p = pos.xz / scale;
+                float bubbles = NoiseWater(p * 5.3 + float2(0.8, -1.6) * time + 0.8 * chop);
+                float churn = NoiseWater(p * 2.7 + float2(-0.6, 0.83) * time + bubbles);
+                float front = d + 0.38 * (churn - 0.5) + 0.15 * chop;
+                half froth = (1.0 - smoothstep(0.15, 1.38, front)) *
+                    (0.32 + 0.64 * smoothstep(0.19, 0.78, bubbles * 0.6 + churn * 0.4));
+                // Broken crests travel away from the line of impact.
+                float phase = 6.9 * front - 5.6 * time + 1.3 * noise;
+                half crest = smoothstep(0.58, 0.98, sin(phase)) * smoothstep(0.16, 0.68, churn);
+                half fade = 1.0 - smoothstep(0.42, 3.8, d);
+                return saturate(froth + 0.55 * crest * fade);
             }
 
             half4 RippleSurface(ToonVaryings i) : SV_Target
@@ -229,8 +256,6 @@ Shader "Pal3/ToonWaterReflection"
                 half3 lighting = ShadeToon(half3(1.0, 1.0, 1.0), baked, i.positionCS, pos, half3(0.0, 1.0, 0.0));
 
                 half3 baseTone = _WavePalette.rgb * _TintColor.rgb;
-                half3 shallows = baseTone * half3(0.86, 1.1, 0.99) + half3(0.072, 0.095, 0.048);
-                half3 depths = baseTone * half3(0.43, 0.69, 0.84) + half3(0.014, 0.018, 0.049);
                 half3 sky = _WaterSky.rgb;
 
                 float eyeZ = max(0.001, -TransformWorldToView(pos).z);
@@ -244,10 +269,11 @@ Shader "Pal3/ToonWaterReflection"
                 #else
                 float under = LinearEyeDepth(SampleSceneDepth(screenUV), _ZBufferParams);
                 float waterDepth = max(0.0, under - eyeZ) * max(0.2, eye.y);
-                half depth = 1.0 - exp2(-waterDepth * _WaterEffects.z);
+                // Let the bed show through farther from shore while deep water still saturates.
+                half depth = 1.0 - exp2(-waterDepth * _WaterEffects.z * 0.64);
                 #endif
 
-                half3 color = lerp(shallows, depths, saturate(depth + 0.075 * h + 0.07 * (m - 0.5)));
+                half3 color = WaterBodyColor(baseTone, depth + 0.075 * h + 0.07 * (m - 0.5));
                 color += (0.04 * (k - 0.5) + 0.026 * (m - 0.5)) * _WaterWaves.z;
                 half sheen = smoothstep(0.29, 0.34, fresnel + 0.22 * k + 0.05 * h);
                 color = lerp(color, sky, saturate(0.048 + 0.39 * fresnel + 0.062 * sheen));
@@ -310,12 +336,21 @@ Shader "Pal3/ToonWaterReflection"
                 shine += 0.48 * foam * smoothstep(0.27, 0.7, n * 0.75 + 0.28 * k) + 0.91 * wake;
                 foam += wake;
                 #endif
+                #if !defined(PAL3_SHIP_WATER) && !defined(PAL3_SAILING_WATER)
+                UNITY_BRANCH
+                if (_ImpactRect.z > 0.0)
+                {
+                    half impact = WaterfallFoam(pos, _Pal3WaterTime, h, k);
+                    shine += impact;
+                    foam += impact;
+                }
+                #endif
                 color = lerp(color, lerp(sky, half3(0.93, 0.98, 0.94), 0.68), saturate(shine));
                 color *= lighting;
 
                 #if !defined(PAL3_SOLID_WATER) && !defined(PAL3_SHIP_WATER)
-                half alpha = lerp(0.39, 0.955, depth) * lerp(0.83, 1.03, _Alpha);
-                alpha = saturate(alpha + saturate(swell) * 0.11 + 0.29 * fresnel + 0.46 * shine + 0.46 * foam);
+                half alpha = lerp(0.265, 0.955, depth) * lerp(0.83, 1.03, _Alpha);
+                alpha = saturate(alpha + saturate(swell) * 0.07 + 0.29 * fresnel + 0.46 * shine + 0.46 * foam);
                 alpha *= saturate(_Alpha * 20.0);
 
                 float2 refractUV = saturate(screenUV + viewShift * (min(0.075, 0.95 / eyeZ) * smoothstep(0.02, 0.64, waterDepth)));

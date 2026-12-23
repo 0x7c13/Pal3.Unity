@@ -129,8 +129,10 @@ namespace Pal3.Game.Tests
 
         [TestCase(9, 50, 30)]
         [TestCase(10, 48, 32)]
-        [TestCase(11, 30, 30)]
-        [TestCase(14, 25, 25)]
+        // Doors 11 and 14 are tilted before they turn. Their OBBs also cover
+        // fixed NAV obstacles, which stay blocked when the doors open.
+        [TestCase(11, 33, 18)]
+        [TestCase(14, 40, 28)]
         public void DependentDoorRestoredCangoFlowsThroughProductionCaptureWithoutRepainting(
             int id, int expectedOwnerCells, int expectedOpenCells)
         {

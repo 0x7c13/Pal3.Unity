@@ -28,9 +28,11 @@ namespace Pal3.Game.Rendering.Water
         private readonly float _motion;
         private readonly bool _night;
         private readonly Vector4 _bow;
+        private readonly (Color Water, Color Sky)? _localColors;
         internal readonly bool IsSailingCourse;
 
-        private WaterSceneStyle(Body body, int rgb, float motion, Color sun, bool night, Vector4 bow = default, bool sailing = false)
+        private WaterSceneStyle(Body body, int rgb, float motion, Color sun, bool night, Vector4 bow = default, bool sailing = false,
+            (Color Water, Color Sky)? localColors = null)
         {
             _body = body;
             _pigment = Rgb(rgb);
@@ -38,6 +40,7 @@ namespace Pal3.Game.Rendering.Water
             _motion = motion;
             _night = night;
             _bow = bow;
+            _localColors = localColors;
             IsSailingCourse = sailing;
         }
 
@@ -133,7 +136,31 @@ namespace Pal3.Game.Rendering.Water
 #elif PAL3A
             bool sailing = false;
 #endif
-            return new WaterSceneStyle(kind, tint, motion, sun, night, sailing: sailing);
+            // Unaddressed previews supply their own palette. Keep the dedicated ship,
+            // sailing and underground colors independent of the outdoor lighting.
+            (Color Water, Color Sky)? localColors = null;
+            if (!string.IsNullOrEmpty(city) && !sailing && kind != Body.UndergroundCanal)
+            {
+                Color pigment = Rgb(tint);
+                localColors = (city, room) switch
+                {
+#if PAL3
+                    ("q01", "b") when !night => (Rgb(0x547D67), Rgb(0xBECBB2)),
+                    ("q01", "ba") => (Rgb(0x2A5053), Rgb(0x758F9F)),
+                    ("m01", "1") => (Rgb(0x459D7B), Rgb(0xBFDCD2)),
+                    ("m03", "1") => (Rgb(0x897F50), Rgb(0xD7D0AC)),
+                    ("m10", "3") => (Rgb(0x438462), Rgb(0xC8DDBE)),
+                    ("m18", "1") => (Rgb(0x848043), Rgb(0xCEC6A7)),
+#elif PAL3A
+                    ("m03", "1") => (Rgb(0x52975D), Rgb(0xC8DEB8)),
+                    ("m08", "1") => (Rgb(0x3D967D), Rgb(0xC4DED1)),
+#endif
+                    _ when night => (Color.Lerp(pigment, Rgb(0x102A42), 0.6f), Rgb(0x758F9F)),
+                    _ when kind == Body.Cavern => (pigment, Color.Lerp(pigment, Rgb(0x6996C3), 0.42f)),
+                    _ => (pigment, Color.Lerp(pigment, Rgb(0xE7E9DE), 0.75f)),
+                };
+            }
+            return new WaterSceneStyle(kind, tint, motion, sun, night, sailing: sailing, localColors: localColors);
         }
 
         internal WaterLook ForSurface(Color original, float area, bool opaque = false)
@@ -216,6 +243,12 @@ namespace Pal3.Game.Rendering.Water
                 waves.z *= 0.80f;
                 effects.y *= 0.65f;
                 effects.w *= 0.32f;
+            }
+            if (!opaque && _localColors is { } colors)
+            {
+                const float localWeight = 0.65f;
+                water = Color.Lerp(water, colors.Water, localWeight);
+                sky = Color.Lerp(sky, colors.Sky, localWeight);
             }
             return new WaterLook(kind, water, sky, waves, effects, _bow, opaque || IsSailingCourse, IsSailingCourse);
         }

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Command/**/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Contract/Constants/ActorConstants.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Contract/Constants/ScriptConstants.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Contract/Enums/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Contract/Pal3ACombatScriptState.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/DataReader/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/DataReader/Bmp/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/DataReader/Pol/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/DataReader/Sce/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Extensions/DictionaryExtensions.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Primitives/*.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Utilities/CoreUtility.cs" />
+    <Compile Include="../../Assets/Scripts/Pal3.Core/Utilities/Requires.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/Core/Abstraction/ITextureDataSource.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/Core/Abstraction/ITextureLoader.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/Core/Abstraction/ITexturePixelReader.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/Core/Implementation/Rgba32TextureDataSource.cs" />
+    <Compile Include="../../Assets/Scripts/Engine/DataLoader/BmpTextureLoader.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="*.cs" />
+    <Compile Include="../../Assets/Tests/Editor/ProtocolTestData.cs" />
+    <Compile Include="../../Assets/Tests/Editor/SceCommandTests.cs" />
+    <Compile Include="../../Assets/Tests/Editor/SceFileReaderTests.cs" />
+    <Compile Include="../../Assets/Tests/Editor/Pal3ACommandRegressionTests.cs" />
+    <Compile Include="../../Assets/Tests/Editor/GameBoxColorTests.cs" />
+    <None Include="../../Assets/Tests/Editor/Baselines/SceCommands.$(GameSymbol).txt"
+          Link="Assets/Tests/Editor/Baselines/%(Filename)%(Extension)" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="NUnit" Version="3.13.3" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+</Project>

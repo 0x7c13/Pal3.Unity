@@ -875,6 +875,56 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Submit(new BattleCommand("A", BattleAction.Item, "A", 6201)), Is.False);
         }
 
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TechniqueCancelledBeforeWorkLeavesUsesAndCostUntouched(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            Learn(scenario.Participants[0], 4101, 1, 7);
+            var technique = new BattleAbilityData
+            {
+                Id = 4101,
+                SkillTypeId = 0,
+                Range = BattleTargetRange.OpponentSingle,
+                Costs = new[] { new BattleCost(1, BattleValueMode.Absolute, 2) }
+            };
+            BattleSession session = Session(scenario, new[] { technique });
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 4101)), Is.True);
+            Steps(session, 1);
+            Assert.That(session.CancelAction("A"), Is.True);
+            Steps(session, 10);
+            var actor = Actor(session, "A");
+            Assert.That((actor.Sp, actor.Skills.Single().Uses), Is.EqualTo((100, 7)));
+        }
+
+        [TestCase("PAL3", 4102, 7, 8)]
+        [TestCase("PAL3", 4102, 254, 255)]
+        [TestCase("PAL3", 4102, 255, 255)]
+        [TestCase("PAL3A", 4103, 255, 256)]
+        [TestCase("PAL3A", 4103, 65535, 65535)]
+        public void TechniqueCountsOnceAtWorkAcrossAllTargetsWithoutChangingRank(string variant, int id, int initial, int expected)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants.Add(Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            Learn(scenario.Participants[0], id, 1, initial);
+            var technique = new BattleAbilityData
+            {
+                Id = id,
+                SkillTypeId = 0,
+                Range = BattleTargetRange.OpponentAll,
+                Costs = new[] { new BattleCost(1, BattleValueMode.Absolute, 4) }
+            };
+            BattleSession session = Session(scenario, new[] { technique });
+            var before = Actor(session, "A").Skills.Single();
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, abilityId: id)), Is.True);
+            Steps(session, 1);
+            Assert.That(Actor(session, "A").Skills.Single().Uses, Is.EqualTo(initial));
+            Steps(session, 5);
+            var after = Actor(session, "A").Skills.Single();
+            Assert.That((Actor(session, "A").Sp, after.Level, after.Uses), Is.EqualTo((96, 1, expected)));
+            Assert.That(before.Uses, Is.EqualTo(initial));
+        }
+
         [TestCase("PAL3", 255, 255)]
         [TestCase("PAL3A", 255, 256)]
         [TestCase("PAL3A", 65535, 65535)]

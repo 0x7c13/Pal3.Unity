@@ -13,6 +13,10 @@ namespace Pal3.Game.GameSystems.Special
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+#if PAL3A
+    using Core.Contract.Constants;
+    using Script;
+#endif
     using Core.DataReader.Gdb;
     using Data;
     using Dev;
@@ -43,12 +47,17 @@ namespace Pal3.Game.GameSystems.Special
         private SpecialGameplayState _state = new();
 #if PAL3A
         private readonly Dictionary<(int Actor, string Key), string> _craftingLines = new();
+        private readonly IUserVariableStore<ushort, int> _variables;
         private readonly int[] _donateFavor = new int[5];
         private readonly int[] _composeFavor = new int[5];
 #endif
 
         internal CraftingManager(GameResourceProvider resources, InventoryManager inventory, PlayerProgressManager actors,
-            TeamManager team, FavorManager favor, Func<MainMenu> menu)
+            TeamManager team, FavorManager favor,
+#if PAL3A
+            IUserVariableStore<ushort, int> variables,
+#endif
+            Func<MainMenu> menu)
         {
             _resources = resources;
             _items = resources.GetGameItemInfos();
@@ -59,6 +68,7 @@ namespace Pal3.Game.GameSystems.Special
             _favor = favor;
             _menu = menu;
 #if PAL3A
+            _variables = variables;
             int actor = 0;
             foreach (string raw in resources.ReadBaseDataText(@"datascript\CompDonate.txt").Split('\n'))
             {
@@ -82,8 +92,15 @@ namespace Pal3.Game.GameSystems.Special
         }
 
         internal CraftingManager(IDictionary<int, GameItemInfo> items, InventoryManager inventory, PlayerProgressManager actors,
-            TeamManager team, FavorManager favor, Func<MainMenu> menu = null)
+            TeamManager team, FavorManager favor,
+#if PAL3A
+            IUserVariableStore<ushort, int> variables,
+#endif
+            Func<MainMenu> menu = null)
         {
+#if PAL3A
+            _variables = variables;
+#endif
             _items = items;
             _skills = new Dictionary<int, SkillInfo>();
             _inventory = inventory;
@@ -103,6 +120,14 @@ namespace Pal3.Game.GameSystems.Special
         }
 
 #if PAL3A
+        // Q05/2004 announces donation and crafting just before advancing the story.
+        internal const int CraftingUnlockStage = 60100;
+
+        internal static bool IsCraftingUnlocked(IUserVariableStore<ushort, int> variables) =>
+            variables.Get(ScriptConstants.MainStoryVariableId) >= CraftingUnlockStage;
+
+        private bool CraftingUnlocked => IsCraftingUnlocked(_variables);
+
         // Native seed entries are filled in gift order, regardless of seed id.
         internal int ReceivedFlowerSeedCount => _state.KnownBlueprints.Count(id => id is >= 6311 and <= 6320);
 #endif
@@ -303,7 +328,9 @@ namespace Pal3.Game.GameSystems.Special
             if (_state.SwordSkillEnabled)
                 rows.Add(("御剑飞行", () => _menu().OpenSwordTravel()));
 #elif PAL3A
-            var rows = new List<(string, Action)> { ("合成与制作", () => ShowCrafting(0, () => ShowHome(back))) };
+            var rows = new List<(string, Action)>();
+            if (CraftingUnlocked)
+                rows.Add(("合成与制作", () => ShowCrafting(0, () => ShowHome(back))));
             rows.Add(("任务", () => ShowTasks(() => ShowHome(back))));
 #endif
             if (_state.JusticeBookEnabled)
@@ -332,7 +359,7 @@ namespace Pal3.Game.GameSystems.Special
                         manager.SelectTask(tasks[next].Id);
                     ShowTaskPage(back, currentScene);
                 },
-                () => ShowCrafting(0, () => ShowTasks(back)),
+                CraftingUnlocked ? () => ShowCrafting(0, () => ShowTasks(back)) : null,
                 _state.JusticeBookEnabled ? () => ShowCatalogue(0, () => ShowTasks(back)) : null,
                 back, manager.IsCompleted, picture ?? currentScene, picture == null);
         }
@@ -378,7 +405,7 @@ namespace Pal3.Game.GameSystems.Special
             ShowCatalogueRace(initialRace, Math.Max(0, page), back);
         }
 
-        private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back)
+        private void ShowCatalogueRace(int raceIndex, int entryIndex, Action back, int pageDirection = 0)
         {
             var allRecorded = GetCatalogueEntries();
 
@@ -413,16 +440,40 @@ namespace Pal3.Game.GameSystems.Special
                 })
                 .ToArray();
 
-            _menu().NativeRenderCatalogueView(new MainMenu.NativeCatalogueViewModel
+            ShowEntry(Math.Clamp(entryIndex, 0, Math.Max(0, entries.Length - 1)), pageDirection);
+
+            void TurnPage(int index, int direction)
             {
-                SelectedRaceIndex = raceIndex,
-                SelectedEntryIndex = entryIndex,
-                RaceCounts = raceCounts,
-                Entries = entries,
-                SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
-                SelectEntry = nextEntry => ShowCatalogueRace(raceIndex, nextEntry, back),
-                Back = back,
-            });
+                int next = index + direction;
+                if (next >= 0 && next < entries.Length)
+                {
+                    ShowEntry(next, direction);
+                    return;
+                }
+
+                // Empty bookmarks have a page of their own in the original book.
+                int race = raceIndex + direction;
+                if (race < 0 || race >= raceCounts.Length)
+                    return;
+
+                int page = direction < 0 ? Math.Max(0, raceCounts[race] - 1) : 0;
+                ShowCatalogueRace(race, page, back, direction);
+            }
+
+            void ShowEntry(int index, int direction)
+            {
+                _menu().NativeRenderCatalogueView(new MainMenu.NativeCatalogueViewModel
+                {
+                    SelectedRaceIndex = raceIndex,
+                    SelectedEntryIndex = index,
+                    PageDirection = direction,
+                    RaceCounts = raceCounts,
+                    Entries = entries,
+                    SelectRace = nextRace => ShowCatalogueRace(nextRace, 0, back),
+                    TurnPage = step => TurnPage(index, step),
+                    Back = back,
+                });
+            }
         }
 
         private string FormatMonsterLoot(CombatActorInfo actor)
@@ -505,7 +556,7 @@ namespace Pal3.Game.GameSystems.Special
                 _state.Compose.TryGetValue(recipe.Actor, out Dictionary<int, int> learned) &&
                 learned.ContainsKey(recipe.Product);
 #elif PAL3A
-            return !isSmeltingEntry && recipe.Blueprint != 0 && recipe.Actor is >= 1 and <= 4;
+            return CraftingUnlocked && !isSmeltingEntry && recipe.Blueprint != 0 && recipe.Actor is >= 1 and <= 4;
 #endif
         }
 
@@ -572,6 +623,12 @@ namespace Pal3.Game.GameSystems.Special
 #if PAL3
             if (isSmeltingEntry && _menu != null && !_smeltingServiceActive)
                 return;
+#elif PAL3A
+            if (!CraftingUnlocked)
+            {
+                back?.Invoke();
+                return;
+            }
 #endif
             CraftingRecipe[] allRecipes = GetRecipesForEntry(isSmeltingEntry);
 
@@ -627,7 +684,7 @@ namespace Pal3.Game.GameSystems.Special
                     learnAction = () =>
                     {
                         string nextFeedback = null;
-                        if (!_state.KnownBlueprints.Contains(recipe.Blueprint) &&
+                        if (CraftingUnlocked && !_state.KnownBlueprints.Contains(recipe.Blueprint) &&
                             _team.IsActorInTeam((PlayerActorId)recipe.Actor) &&
                             _inventory.HaveItem(recipe.Blueprint))
                         {
