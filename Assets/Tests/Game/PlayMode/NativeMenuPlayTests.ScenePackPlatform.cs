@@ -592,6 +592,7 @@ namespace Pal3.Game.Tests
             Directory.CreateDirectory(root);
             var size = new UnityEngine.Vector2Int(1280, 720);
             var restoreSize = SetRenderSize(size);
+            var resumeRead = new TaskCompletionSource<bool>();
             try
             {
                 yield return WaitForRenderSize(size);
@@ -601,7 +602,12 @@ namespace Pal3.Game.Tests
                 menu.ShowMenu();
                 Call(menu, "ShowNativeSettings");
                 Assert.IsFalse(View().Selectables.Any(control => control.name == "插件管理"));
-                var store = new ScenePackStore(root, TestCatalog, ProbeBundle(root, ProbePackage("probe-0")));
+                var handler = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) =>
+                {
+                    if (pack.Target.Id == "import")
+                        resumeRead.Task.Wait(TimeSpan.FromSeconds(10));
+                });
+                var store = new ScenePackStore(root, new SceneCatalog(new[] { handler }), ProbeBundle(root, ProbePackage("probe-0")));
                 ScenePackStore.Current = store;
                 const string wrapped = "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。";
                 string full = string.Concat(Enumerable.Repeat(wrapped, 5));
@@ -674,25 +680,34 @@ namespace Pal3.Game.Tests
                 Assert.AreEqual(5, Rows());
                 string path = Path.Combine(root, "import.pal3pack");
                 File.WriteAllBytes(path, ProbePackage("import"));
-                var cancelled = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                ButtonFor("返回").onClick.Invoke();
-                yield return new UnityEngine.WaitUntil(() => cancelled.IsCompleted);
-                cancelled.GetAwaiter().GetResult();
+                var pending = (Task)Call(menu, "ConfirmScenePackAsync", path);
+                Assert.IsNull(View().Back);
+                Assert.IsEmpty(View().Selectables);
+                yield return NaturalOpeningKey(Key.Escape);
+                Assert.AreEqual("导入插件", NativeLabel("Dialog title"));
+                resumeRead.SetResult(true);
+                yield return Wait(() => pending.IsCompleted, "plugin confirmation");
+                pending.GetAwaiter().GetResult();
+                yield return Activate(ButtonFor("取消"), "pad");
                 Assert.AreEqual(5, Rows());
                 Assert.AreEqual(6, store.Installed().Count);
-                var pending = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                yield return new UnityEngine.WaitUntil(() => pending.IsCompleted);
-                pending.GetAwaiter().GetResult();
-                Assert.AreEqual(6, store.Installed().Count);
-                ButtonFor("安装").onClick.Invoke();
-                ButtonFor("返回").onClick.Invoke();
-                Assert.AreEqual(6, store.Installed().Count);
+
                 var retry = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                yield return new UnityEngine.WaitUntil(() => retry.IsCompleted);
+                yield return Wait(() => retry.IsCompleted, "plugin retry");
                 retry.GetAwaiter().GetResult();
                 yield return Activate(ButtonFor("安装"), "pad");
-                yield return new UnityEngine.WaitUntil(() => store.Installed().Count == 7);
-                Assert.AreEqual("import", store.Installed().Last().Target.Id);
+                yield return Wait(() => store.Installed().Count == 7, "plugin installation");
+                var imported = store.Installed().Last().Target;
+                Assert.AreEqual("import", imported.Id);
+
+                File.WriteAllBytes(path, ProbePackage("import", 2));
+                var replace = (Task)Call(menu, "ConfirmScenePackAsync", path);
+                yield return Wait(() => replace.IsCompleted, "plugin replacement confirmation");
+                replace.GetAwaiter().GetResult();
+                Assert.AreEqual(new Version(1, 0, 1), store.Inspect(imported).Version);
+                yield return Activate(ButtonFor("替换"), "mouse");
+                yield return Wait(() => store.Inspect(imported).Version == new Version(1, 0, 2), "plugin replacement");
+                Assert.AreEqual(7, store.Installed().Count);
 
                 // A full middle page puts the bottom row next to two active page buttons.
                 for (int i = 7; i <= 10; i++)
@@ -726,6 +741,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                resumeRead.TrySetResult(true);
                 ScenePackStore.Current = original;
                 settings.ToonSceneDetails = wasEnabled;
                 menu.HideMenu();

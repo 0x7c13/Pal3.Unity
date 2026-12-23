@@ -207,36 +207,22 @@ namespace Pal3.Game.Dev
 
         private async Task RunPackImportAsync(string path, Func<ScenePackStore.StagedImport> stage)
         {
-            var store = ScenePackStore.Current;
-            Action<bool> release = null;
-            bool OwnsMenu() => ReferenceEquals(_releaseOriginalSaveReadMenu, release) && IsOpen;
-            release = back =>
-            {
-                if (!ReferenceEquals(_releaseOriginalSaveReadMenu, release))
-                {
-                    return;
-                }
-                _releaseOriginalSaveReadMenu = null;
-                _cancelOriginalDocuments = null;
-                if (back && IsOpen)
-                {
-                    ShowNativeSettingsPage();
-                }
-            };
             string status = stage == null ? "正在读取并检查插件……" : "正在写入并校验插件……";
-            ShowOriginalImportLoadingDialog("导入插件", status, () => release(true));
-            _releaseOriginalSaveReadMenu = release;
-            _cancelOriginalDocuments = () => release(false);
+            NativeBegin(NativeMenuPage.Dialog, "导入插件", null, navigation: false);
+            var owner = _nativeView.Content;
+            NativePanel(new Rect(165, 168, 470, 264));
+            _nativeView.Text("Dialog title", "导入插件", new Rect(195, 205, 410, 36), 24, NativeLight);
+            _nativeView.LoadingIndicator("PackImport", new Rect(195, 280, 410, 40), status);
+            NativeComplete();
+            _mainMenuCanvasGroup.interactable = false;
+
+            bool OwnsPage() => owner != null && owner == _nativeView?.Content && IsOpen;
             try
             {
                 if (stage != null)
                 {
-#if UNITY_WEBGL && !UNITY_EDITOR
-                    using var staged = stage();
-#else
-                    using var staged = await Task.Run(stage);
-#endif
-                    if (OwnsMenu())
+                    using var staged = await RunPackWorkerAsync(stage);
+                    if (OwnsPage())
                     {
                         staged.Apply();
                         ShowNativeSettingsPage();
@@ -244,24 +230,16 @@ namespace Pal3.Game.Dev
                     return;
                 }
 
-                string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
-#if UNITY_ANDROID && !UNITY_EDITOR
-                // Android's document provider uses Unity's Java bridge on the main thread.
-                if (FileBrowserHelpers.GetFilesize(path) is <= 0 or > ScenePack.MaximumBytes)
+                var store = ScenePackStore.Current;
+                var read = PackReader(path);
+                var pack = await RunPackWorkerAsync(() =>
                 {
-                    throw new InvalidDataException("请选择不超过 64 MiB 的插件");
-                }
-                var bytes = FileBrowserHelpers.ReadBytesFromFile(path);
-                var pack = await Task.Run(() => store.PrepareImport(bytes, extension));
-#elif UNITY_WEBGL && !UNITY_EDITOR
-                var pack = store.PrepareImport(ScenePack.ReadFile(path), extension);
-#else
-                var pack = await Task.Run(() => store.PrepareImport(ScenePack.ReadFile(path), extension));
-#endif
-                if (!OwnsMenu())
-                {
+                    var source = read();
+                    return store.PrepareImport(source.Bytes, source.Extension);
+                });
+                if (!OwnsPage())
                     return;
-                }
+
                 bool replace = store.Exists(pack.Target);
                 string action = replace ? "替换" : "安装";
                 string note = replace ? "原包将被覆盖，不保留旧版。" : "";
@@ -270,15 +248,71 @@ namespace Pal3.Game.Dev
             }
             catch (Exception error)
             {
-                if (OwnsMenu())
-                {
+                if (OwnsPage())
                     NativeMessage("无法导入插件", error.GetBaseException().Message, ShowNativeSettingsPage);
-                }
             }
-            finally
+        }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // The single-threaded WebGL player has no worker to race against a timer.
+        private static Task<T> RunPackWorkerAsync<T>(Func<T> work) => Task.FromResult(work());
+#else
+        private static async Task<T> RunPackWorkerAsync<T>(Func<T> work)
+        {
+            using var timer = new System.Threading.CancellationTokenSource();
+            var worker = Task.Run(work);
+            if (await Task.WhenAny(worker, Task.Delay(TimeSpan.FromSeconds(30), timer.Token)) == worker)
             {
-                release(false);
+                timer.Cancel();
+                return await worker;
             }
+
+            // A blocked provider may finish later. Only the waiting page can publish a staged file.
+            _ = worker.ContinueWith(late =>
+            {
+                if (late.IsFaulted)
+                    _ = late.Exception;
+                else if (late.Status == TaskStatus.RanToCompletion && late.Result is ScenePackStore.StagedImport staged)
+                    staged.Dispose();
+            }, TaskScheduler.Default);
+            throw new TimeoutException("导入插件超时，未安装插件。请检查文件后重试。");
+        }
+#endif
+
+        private static Func<(byte[] Bytes, string Extension)> PackReader(string path)
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (FileBrowserHelpers.ShouldUseSAFForPath(path))
+            {
+                // Resolve the Java bridge on Unity's thread. ReadBytesFromFile shares a single
+                // temporary path, which a timed-out provider could overwrite during a retry.
+                _ = FileBrowserHelpers.Context;
+                string temp = Path.Combine(Application.temporaryCachePath, Path.GetRandomFileName());
+                return () =>
+                {
+                    if (AndroidJNI.AttachCurrentThread() != 0)
+                        throw new IOException("无法连接 Android 文件服务");
+                    try
+                    {
+                        string extension = Path.GetExtension(FileBrowserHelpers.GetFilename(path));
+                        long size = FileBrowserHelpers.GetFilesize(path);
+                        if (size is <= 0 or > ScenePack.MaximumBytes)
+                            throw new InvalidDataException("请选择不超过 64 MiB 的插件");
+
+                        FileBrowserHelpers.CopyFile(path, temp);
+                        if (new FileInfo(temp).Length != size)
+                            throw new InvalidDataException("插件读取不完整");
+                        return (ScenePack.ReadFile(temp), extension);
+                    }
+                    finally
+                    {
+                        AndroidJNI.DetachCurrentThread();
+                        File.Delete(temp);
+                    }
+                };
+            }
+#endif
+            return () => (ScenePack.ReadFile(path), Path.GetExtension(path));
         }
 
         private void PickScenePack()
