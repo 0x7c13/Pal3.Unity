@@ -15,27 +15,75 @@ namespace Pal3.BattleEditor
     {
         private readonly BattleTrailState _state = new();
         private readonly RenderTexture[] _history = new RenderTexture[BattleTrailState.Capacity];
+        private readonly RenderTexture[] _samples = new RenderTexture[BattleTrailState.Capacity];
+        private uint _lastDraw;
+        private int _sampleCount;
+        private bool _enabled;
+        private bool _suspended;
         private RenderTexture _output;
         private Material _material;
         private bool _disposed;
 
         public bool Enabled
         {
-            get; set;
+            get => _enabled;
+            set
+            {
+                if (_enabled && !value)
+                    ResetHistory();
+                _enabled = value;
+            }
         }
 
         public bool Suspended
         {
-            get; set;
+            get => _suspended;
+            set
+            {
+                if (!_suspended && value)
+                    ResetHistory();
+                _suspended = value;
+            }
         }
 
         internal bool Applies => Enabled && !Suspended;
+
+        public bool UsesFixedResolution => Applies;
 
         public Rect Viewport => Applies ? new Rect(0, 0, 1, .75f) : new Rect(0, 0, 1, 1);
 
         public Vector2Int TargetSize(int requestedWidth, int requestedHeight) => Applies ? new Vector2Int(256, 256) : new Vector2Int(requestedWidth, requestedHeight);
 
+        internal void ResetHistory() => _sampleCount = 0;
+
         public void Advance(double scaledSeconds, double absoluteSeconds) => _state.Advance(scaledSeconds);
+
+        private void Record(RenderTexture scene)
+        {
+            int current = _state.CurrentTexture;
+            if (_history[current] == null || !_history[current].IsCreated())
+            {
+                Release(_history[current]);
+                _history[current] = Create(256, 256);
+            }
+            Graphics.Blit(scene, _history[current]);
+
+            // Simulation advances at 50 Hz. At lower display rates, give skipped
+            // slots the next available image so a steady scene keeps its brightness.
+            // These aliases expire before their backing texture can be overwritten.
+            uint elapsed = unchecked(_state.Frame - _lastDraw);
+            _lastDraw = _state.Frame;
+            if (_sampleCount == 0 || elapsed >= BattleTrailState.Capacity)
+            {
+                _sampleCount = 1;
+                _samples[current] = _history[current];
+                return;
+            }
+            _sampleCount = Math.Min(_samples.Length, _sampleCount + (int)elapsed);
+            _samples[current] = _history[current];
+            for (int i = 1; i < elapsed; i++)
+                _samples[(current - i + _samples.Length) % _samples.Length] = _history[current];
+        }
 
         public RenderTexture Composite(RenderTexture scene, int requestedWidth, int requestedHeight)
         {
@@ -47,14 +95,17 @@ namespace Pal3.BattleEditor
             try
             {
                 EnsureResources(requestedWidth, requestedHeight);
-                Graphics.Blit(scene, _history[_state.CurrentTexture]);
+                Record(scene);
                 RenderTexture.active = _output;
                 GL.Clear(false, true, Color.black);
-                for (int order = 0; order < BattleTrailState.Capacity; order++)
+                for (int order = BattleTrailState.Capacity - _sampleCount; order < BattleTrailState.Capacity; order++)
                 {
+                    RenderTexture sample = _samples[_state.TextureAt(order)];
+                    if (sample == null || !sample.IsCreated())
+                        sample = _history[_state.CurrentTexture];
                     int alpha = BattleTrailState.AlphaAt(order);
                     _material.SetVector("_Diffuse", new Vector4((alpha / 2) / 255f, (alpha / 2) / 255f, (alpha / 2) / 255f, alpha / 255f));
-                    Graphics.Blit(_history[_state.TextureAt(order)], _output, _material);
+                    Graphics.Blit(sample, _output, _material);
                 }
             }
             finally
@@ -73,16 +124,7 @@ namespace Pal3.BattleEditor
                     throw new InvalidOperationException("The original battle trail shader is unavailable.");
                 _material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             }
-            for (int index = 0; index < _history.Length; index++)
-                if (_history[index] == null)
-                {
-                    _history[index] = Create(256, 256);
-                    RenderTexture previous = RenderTexture.active;
-                    RenderTexture.active = _history[index];
-                    GL.Clear(false, true, Color.black);
-                    RenderTexture.active = previous;
-                }
-            if (_output != null && _output.width == width && _output.height == height)
+            if (_output != null && _output.width == width && _output.height == height && _output.IsCreated())
                 return;
             Release(_output);
             _output = Create(width, height);
@@ -119,6 +161,7 @@ namespace Pal3.BattleEditor
             {
                 Release(_history[index]);
                 _history[index] = null;
+                _samples[index] = null;
             }
             if (_material != null)
                 Object.DestroyImmediate(_material);

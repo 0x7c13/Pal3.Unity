@@ -27,6 +27,8 @@ namespace Pal3.Game.GameSystems.Battle
         // Both games store the lettering in the bottom 600 rows of a padded 256 x 1024 texture.
         private static readonly Rect GameOverUv = new(0, 0, 1, 600f / 1024);
 
+        private static readonly float AutomaticToggleY = new BattleHudLayout(BattleData.Variant).AttackSequenceY - 4;
+
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
         private bool _applicationPaused;
@@ -34,6 +36,7 @@ namespace Pal3.Game.GameSystems.Battle
         private BattleData _data;
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
+        private Settings.MotionVectorRequest _displayMotion;
         private GameObject _debugPresentationRoot;
         private Canvas _debugPresentationCanvas;
         private Image _debugPresentationBackdrop;
@@ -170,6 +173,11 @@ namespace Pal3.Game.GameSystems.Battle
             _displayCamera.clearFlags = CameraClearFlags.SolidColor;
             _displayCamera.backgroundColor = Color.black;
             _displayCamera.cullingMask = 0;
+            // This camera only clears the display behind the overlay. Keep it
+            // LDR and omit URP camera data to avoid a second temporal history.
+            _displayCamera.allowHDR = false;
+            _displayCamera.allowMSAA = false;
+            SyncMotionVectors();
             // Layout follows touch capability for the whole battle. Input ownership can still
             // move freely between touch, mouse, keyboard and gamepad.
             _touchLayout = Application.isMobilePlatform || InputManager.HasEnabledTouchscreen ||
@@ -484,21 +492,34 @@ namespace Pal3.Game.GameSystems.Battle
                 _automaticToggleFinger = null;
             if (!CanToggleAutomatic)
                 ReleaseAutomaticToggleHotControl();
-            if (_touchEvents)
-            {
-                if (Touch.activeFingers.Count != 0)
-                    return;
+            if (_touchEvents && Touch.activeFingers.Count == 0)
                 CancelHudTouches();
-            }
+        }
 
-            // IMGUI MouseMove is only delivered to editor windows.
-            if (_blocksHud || Application.isMobilePlatform || !Application.isFocused ||
-                Time.frameCount <= _suppressGuiPointerThroughFrame || Mouse.current is not { } mouse ||
-                mouse.leftButton.isPressed || mouse.leftButton.wasReleasedThisFrame || mouse.delta.ReadValue() == Vector2.zero)
-                return;
+        private (Vector2 Point, bool Moved, BattleHudViewport Viewport)? ReadMouseHover(Rect viewport)
+        {
+            // IMGUI MouseMove is only delivered to editor windows. In a player
+            // the pose and camera can also move under a stationary mouse.
+            if (_blocksHud || Application.isMobilePlatform || !Application.isFocused || !CanAcceptBattleInput() ||
+                _touchEvents && Touch.activeFingers.Count != 0 || Time.frameCount <= _suppressGuiPointerThroughFrame ||
+                Mouse.current is not { } mouse || mouse.leftButton.isPressed || mouse.leftButton.wasReleasedThisFrame)
+                return null;
 
             Vector2 screen = mouse.position.ReadValue();
-            _hud.SendMouseHover(new Vector2(screen.x, Screen.height - screen.y));
+            Vector2 point = new(screen.x, Screen.height - screen.y);
+            var layout = new BattleHudViewport(viewport, SafeInsets(viewport));
+            // The button owns this point. Report a viewport exit to an active
+            // hover without taking focus from keyboard or gamepad navigation.
+            if (CanToggleAutomatic && ToggleBounds(layout).Contains(point))
+                return (viewport.max, false, layout);
+            return (point, mouse.delta.ReadValue() != Vector2.zero, layout);
+        }
+
+        private void SyncMotionVectors()
+        {
+            // Unity advances motion history only when an enabled camera requests it.
+            // The battle camera is disabled between explicit URP render requests.
+            _displayMotion.Apply(_displayCamera, _view.View.RequiresMotionVectors);
         }
 
         private void LateUpdate()
@@ -510,12 +531,14 @@ namespace Pal3.Game.GameSystems.Battle
                 return;
             }
 
+            SyncMotionVectors();
             Rect viewport = CurrentViewport();
             _view.View.SetViewportContext(viewport);
             if (_manager.CanAcceptInput)
             {
+                // Use the camera and the interpolated bodies about to be drawn.
                 _frozenPointerSeconds = null;
-                _hud.PreparePointers(_manager.Session, _data, _view);
+                _hud.PreparePointers(_manager.Session, _data, _view, mouse: ReadMouseHover(viewport));
             }
             else
             {
@@ -708,7 +731,10 @@ namespace Pal3.Game.GameSystems.Battle
             ReleaseAutomaticToggleHotControl();
             DestroyDebugPresentation();
             if (_displayCamera != null)
+            {
+                _displayMotion.Apply(_displayCamera, false);
                 _displayCamera.enabled = false;
+            }
             if (_touchEvents)
             {
                 _touchEvents = false;
@@ -777,18 +803,25 @@ namespace Pal3.Game.GameSystems.Battle
         private bool CanToggleAutomatic => _manager?.Session is { Status: global::Pal3.Battle.BattleSessionStatus.Running } battle &&
             battle.HasAutomaticAlly && !battle.IsModalPresentation && !battle.IsCoAttackPresentationBlockingInput;
 
-        private static Rect AutomaticToggleRect()
+        private static Vector4 SafeInsets(Rect viewport)
         {
-            Rect viewport = CurrentViewport();
             Rect safe = Screen.safeArea;
-            Vector4 insets = new(Math.Max(0, safe.xMin - viewport.xMin),
+            return new Vector4(Math.Max(0, safe.xMin - viewport.xMin),
                 Math.Max(0, Screen.height - safe.yMax - viewport.yMin),
                 Math.Max(0, viewport.xMax - safe.xMax),
                 Math.Max(0, viewport.yMax - (Screen.height - safe.yMin)));
-            var layout = new BattleHudViewport(viewport, insets);
-            float sequenceY = new BattleHudLayout(BattleData.Variant).AttackSequenceY;
+        }
+
+        private static Rect AutomaticToggleRect()
+        {
+            Rect viewport = CurrentViewport();
+            return ToggleBounds(new BattleHudViewport(viewport, SafeInsets(viewport)));
+        }
+
+        private static Rect ToggleBounds(BattleHudViewport layout)
+        {
             return new Rect(layout.SafeRect.xMin + 8 * layout.Scale,
-                layout.SafeRect.yMin + (sequenceY - 4) * layout.Scale, 148 * layout.Scale, 40 * layout.Scale);
+                layout.SafeRect.yMin + AutomaticToggleY * layout.Scale, 148 * layout.Scale, 40 * layout.Scale);
         }
 
         private void OnGUI()
@@ -847,11 +880,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 Rect screen = new(0, 0, Screen.width, Screen.height);
                 Rect rect = FitViewport(screen);
-                Rect safe = Screen.safeArea;
-                Vector4 insets = new(Math.Max(0, safe.xMin - rect.xMin),
-                    Math.Max(0, Screen.height - safe.yMax - rect.yMin),
-                    Math.Max(0, rect.xMax - safe.xMax),
-                    Math.Max(0, rect.yMax - (Screen.height - safe.yMin)));
+                Vector4 insets = SafeInsets(rect);
                 _view.View.SetViewportContext(rect);
                 BattleGui.Fill(screen, Color.black);
                 // An existing HUD or native scrollbar drag still needs its mouse events
@@ -967,7 +996,7 @@ namespace Pal3.Game.GameSystems.Battle
 
                 if (!repaint)
                     DrawHud();
-                _hud.PreparePointers(battle, _data, _view);
+                // LateUpdate already rendered the 3D pointers into this texture.
                 _hud.CompleteGuiInput(input, rect);
                 _view.View.DrawPrepared(rect);
                 if (battle.IsPreparingPresentation)

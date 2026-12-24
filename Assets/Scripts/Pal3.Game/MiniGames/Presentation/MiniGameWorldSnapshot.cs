@@ -9,7 +9,7 @@ namespace Pal3.Game.MiniGames
     using System;
     using UnityEngine;
     using UnityEngine.Rendering;
-    using UnityEngine.Rendering.Universal;
+    using Rendering;
     using Camera = UnityEngine.Camera;
 
     internal static class MiniGameWorldSnapshot
@@ -22,7 +22,6 @@ namespace Pal3.Game.MiniGames
                 throw new ArgumentNullException(nameof(camera));
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 throw new NotSupportedException("A native fly scene snapshot requires a graphics device.");
-            RenderTexture previousTarget = camera.targetTexture;
             RenderTexture previousActive = RenderTexture.active;
             RenderTexture target = null;
             Texture2D image = null;
@@ -31,13 +30,7 @@ namespace Pal3.Game.MiniGames
                 try
                 {
                     target = RenderTexture.GetTemporary(800, 600, 24, RenderTextureFormat.ARGB32);
-                    if (GraphicsSettings.currentRenderPipeline != null)
-                        RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = target });
-                    else
-                    {
-                        camera.targetTexture = target;
-                        camera.Render();
-                    }
+                    WorldSnapshotRenderer.Capture(camera, target);
                     RenderTexture.active = target;
                     // Snapshot alpha is supplied by the UI's62/255 tint, not
                     // by unspecified alpha in a world-camera render target.
@@ -53,23 +46,9 @@ namespace Pal3.Game.MiniGames
                 }
                 finally
                 {
-                    try
-                    {
-                        if (camera != null)
-                            camera.targetTexture = previousTarget;
-                    }
-                    finally
-                    {
-                        try
-                        {
-                            RenderTexture.active = previousActive;
-                        }
-                        finally
-                        {
-                            if (target != null)
-                                RenderTexture.ReleaseTemporary(target);
-                        }
-                    }
+                    RenderTexture.active = previousActive;
+                    if (target != null)
+                        RenderTexture.ReleaseTemporary(target);
                 }
                 // Ownership transfers only after every restore/release succeeded.
                 return image;

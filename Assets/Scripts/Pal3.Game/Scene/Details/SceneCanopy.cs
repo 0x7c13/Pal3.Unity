@@ -393,7 +393,7 @@ namespace Pal3.Game.Scene.Details
 
         private void DrawTrees(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
-            if (camera.cameraType is not (CameraType.Game or CameraType.SceneView) ||
+            if (Rendering.WorldSnapshotRenderer.SceneCamera(camera).cameraType is not (CameraType.Game or CameraType.SceneView) ||
                 (camera.cullingMask & (1 << gameObject.layer)) == 0)
             {
                 return;

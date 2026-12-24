@@ -52,6 +52,7 @@ namespace Pal3.ResourceBrowser
 
         private readonly Scene _scene;
         private readonly Camera _camera;
+        private readonly Game.Rendering.OffscreenCameraRenderer _renderer = new();
         private readonly Scene _cameraHome;
         private readonly GameMaterialManager _materials;
         private readonly Light _toonKey;
@@ -124,6 +125,15 @@ namespace Pal3.ResourceBrowser
         public IResourcePreviewFrameEffect FrameEffect
         {
             get; set;
+        }
+
+        // Menu and mini-game targets already specify their pixel size. These
+        // cameras have no reconstruction pass to undo the world's render scale.
+        internal static ResourceModelPreview CreateUnscaledPreview(ResourceCatalog catalog)
+        {
+            var preview = new ResourceModelPreview(catalog, toon: false);
+            preview._camera.cameraType = CameraType.Preview;
+            return preview;
         }
 
         public ResourceModelPreview(ResourceCatalog catalog, bool toon, GameBoxNativeLighting nativeLighting = null)
@@ -851,25 +861,33 @@ namespace Pal3.ResourceBrowser
             DrawPrepared(rect);
         }
 
+        // An editor input repaint can precede the next paced frame. Do not
+        // present the previous selection underneath the updated HUD.
+        internal void InvalidatePresentedFrame() => _presentedSize = default;
+
         // Player OnGUI runs inside the display camera's render submission. Submit
         // offscreen work from LateUpdate, before URP enters that camera context.
         public RenderTexture PrepareFrame(int width, int height)
         {
             if (width < 2 || height < 2)
                 return _presented;
-            double time = Time.realtimeSinceStartupAsDouble;
-#if UNITY_EDITOR
-            if (!Application.isPlaying)
-                time = UnityEditor.EditorApplication.timeSinceStartup;
-#endif
             var size = new Vector2Int(width, height);
-            bool due = _drawPacer.TryAdvance(time, DisplayFrameRate.RefreshRate);
-            if (!LimitToDisplayRefreshRate || due || _presented == null || _presentedSize != size)
+            if (!LimitToDisplayRefreshRate || IsPreviewFrameDue() || _presented == null || !_presented.IsCreated() || _presentedSize != size)
             {
                 _presented = Application.isPlaying ? RenderIsolated(size.x, size.y) : Render(size.x, size.y);
                 _presentedSize = size;
             }
             return _presented;
+        }
+
+        private bool IsPreviewFrameDue()
+        {
+            double time = Time.realtimeSinceStartupAsDouble;
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+                time = UnityEditor.EditorApplication.timeSinceStartup;
+#endif
+            return _drawPacer.TryAdvance(time, DisplayFrameRate.RefreshRate);
         }
 
         public void DrawPrepared(Rect rect)
@@ -949,6 +967,35 @@ namespace Pal3.ResourceBrowser
             }
         }
 
+        private void ApplyIsolation(Dictionary<Transform, int> previousLayers, bool afterCallback)
+        {
+            using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
+            using var transformsLease = Pool.ListPool<Transform>.Get(out var transforms);
+            using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
+            GetPreviewRoots(roots);
+            foreach (GameObject root in roots)
+            {
+                root.GetComponentsInChildren(true, transforms);
+                foreach (Transform child in transforms)
+                {
+                    var owner = child.gameObject;
+                    int layer = owner.layer;
+                    // A new child can inherit the temporary layer from a parent.
+                    // RestoreLateLayer will resolve its real layer after the draw.
+                    if (afterCallback && layer == PreviewLayer)
+                        continue;
+                    previousLayers.TryAdd(child, layer);
+                    if (layer != PreviewLayer)
+                        owner.layer = PreviewLayer;
+                }
+
+                root.GetComponentsInChildren(true, renderers);
+                foreach (Renderer renderer in renderers)
+                    if (renderer.forceRenderingOff)
+                        renderer.forceRenderingOff = false;
+            }
+        }
+
         internal RenderTexture RenderIsolated(int width, int height, Color? background = null)
         {
             // Runtime additive scenes share camera visibility. Keep these models hidden
@@ -961,34 +1008,6 @@ namespace Pal3.ResourceBrowser
             int previousToonKeyMask = _toonKey != null ? _toonKey.cullingMask : 0;
             // Each nested render must own its buffers until the final layer restoration.
             using var layersLease = Pool.DictionaryPool<Transform, int>.Get(out var previousLayers);
-            using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
-            using var transformsLease = Pool.ListPool<Transform>.Get(out var transforms);
-            using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
-
-            void SyncLateIsolation()
-            {
-                GetPreviewRoots(roots);
-                foreach (GameObject root in roots)
-                {
-                    root.GetComponentsInChildren(true, transforms);
-                    foreach (Transform child in transforms)
-                    {
-                        if (!previousLayers.ContainsKey(child) && child.gameObject.layer != PreviewLayer)
-                        {
-                            previousLayers[child] = child.gameObject.layer;
-                        }
-
-                        child.gameObject.layer = PreviewLayer;
-                    }
-
-                    root.GetComponentsInChildren(true, renderers);
-                    foreach (Renderer renderer in renderers)
-                    {
-                        renderer.forceRenderingOff = false;
-                    }
-                }
-            }
-
             try
             {
                 _renderingIsolated = true;
@@ -997,22 +1016,7 @@ namespace Pal3.ResourceBrowser
                     _camera.backgroundColor = background.Value;
                 }
 
-                GetPreviewRoots(roots);
-                foreach (GameObject root in roots)
-                {
-                    root.GetComponentsInChildren(true, transforms);
-                    foreach (Transform child in transforms)
-                    {
-                        previousLayers[child] = child.gameObject.layer;
-                        child.gameObject.layer = PreviewLayer;
-                    }
-
-                    root.GetComponentsInChildren(true, renderers);
-                    foreach (Renderer renderer in renderers)
-                    {
-                        renderer.forceRenderingOff = false;
-                    }
-                }
+                ApplyIsolation(previousLayers, afterCallback: false);
 
                 if (_toonKey != null)
                 {
@@ -1021,7 +1025,7 @@ namespace Pal3.ResourceBrowser
                 }
 
                 _camera.cullingMask = 1 << PreviewLayer;
-                return RenderCore(width, height, SyncLateIsolation);
+                return RenderCore(width, height, previousLayers);
             }
             finally
             {
@@ -1034,8 +1038,11 @@ namespace Pal3.ResourceBrowser
                     _toonKey.enabled = previousToonKeyEnabled && (nested || !Application.isPlaying);
                 }
 
-                // Rendering can create lights and then throw before SyncLateIsolation.
+                // Rendering can create lights and then throw before isolation is reapplied.
                 // Collect from the live scene and leave an enclosing draw in control.
+                using var rootsLease = Pool.ListPool<GameObject>.Get(out var roots);
+                using var transformsLease = Pool.ListPool<Transform>.Get(out var transforms);
+                using var renderersLease = Pool.ListPool<Renderer>.Get(out var renderers);
                 GetPreviewRoots(roots);
                 if (!nested)
                     DisablePointLights(roots);
@@ -1071,34 +1078,50 @@ namespace Pal3.ResourceBrowser
             }
         }
 
-        public RenderTexture Render(int width, int height) => RenderCore(width, height, beforeSubmit: null);
+        internal bool RequiresMotionVectors => _runtimeUpscaling?.IsTemporal == true && FrameEffect?.UsesFixedResolution != true;
 
-        private RenderTexture RenderCore(int width, int height, Action beforeSubmit)
+        internal void ResetCameraHistory() => _runtimeUpscaling?.ResetCameraHistory(_camera);
+
+        public RenderTexture Render(int width, int height) => RenderCore(width, height, previousLayers: null);
+
+        private RenderTexture RenderCore(int width, int height, Dictionary<Transform, int> previousLayers)
         {
             Vector2Int size = FrameEffect?.TargetSize(width, height) ?? new Vector2Int(width, height);
             EnsureTarget(size.x, size.y);
             // Projection belongs to the presented image; the history viewport
             // only packs that image into its fixed native render texture.
             ConfigureCamera(width, height, FrameEffect?.Viewport ?? new Rect(0, 0, 1, 1));
-            _runtimeUpscaling?.PrepareRuntimeCamera(_camera);
+            bool fixedResolution = FrameEffect?.UsesFixedResolution == true;
+            if (fixedResolution)
+                _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
+            else
+                _runtimeUpscaling?.PrepareRuntimeCamera(_camera);
             bool worldFog = RenderSettings.fog;
             try
             {
                 RenderSettings.fog = false;
-                Rendering?.Invoke(_camera);
-                beforeSubmit?.Invoke();
+                if (Rendering != null)
+                {
+                    Rendering.Invoke(_camera);
+                    if (previousLayers != null)
+                        ApplyIsolation(previousLayers, afterCallback: true);
+                }
                 NativeLighting?.Apply(_camera);
+                var cameraType = _camera.cameraType;
                 try
                 {
                     _water?.Prepare(_camera, _toonLightingProfile, UsesToonRendering &&
                         _runtimeSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true });
-                    RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest
-                    {
-                        destination = _target,
-                    });
+                    // URP applies the global render scale and forces temporal AA on
+                    // Game cameras even when the target is already a small trail buffer.
+                    if (fixedResolution)
+                        _camera.cameraType = CameraType.Preview;
+                    _renderer.Render(_camera, _target, isolateVolumes: _runtimeUpscaling != null);
                 }
                 finally
                 {
+                    if (fixedResolution)
+                        _camera.cameraType = cameraType;
                     _water?.RestoreCamera();
                 }
                 RenderTexture output = FrameEffect?.Composite(_target, width, height) ?? _target;
@@ -1142,17 +1165,15 @@ namespace Pal3.ResourceBrowser
 
         private void EnsureTarget(int width, int height)
         {
-            int samples = 1;
-            var descriptor = new RenderTextureDescriptor(width, height, RenderTextureFormat.Default, 24) { msaaSamples = samples };
-            samples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor);
-            if (_target != null && _target.width == width && _target.height == height && _target.antiAliasing == samples)
+            if (_target != null && _target.width == width && _target.height == height && _target.IsCreated())
                 return;
+            ResetCameraHistory();
             if (_target != null)
             {
                 _target.Release();
                 Object.DestroyImmediate(_target);
             }
-            _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave, antiAliasing = samples };
+            _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave, antiAliasing = 1 };
             _target.Create();
         }
 
@@ -1167,6 +1188,7 @@ namespace Pal3.ResourceBrowser
             _water?.Dispose();
             ReleaseField(keep: true);
             _water = null;
+            _renderer.Dispose();
             _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
             if (Root != null)
             {
@@ -1211,6 +1233,10 @@ namespace Pal3.ResourceBrowser
                     if (_camera.TryGetComponent(out Game.Rendering.Toon.ToonCameraLighting lighting))
                         lighting.Detach();
                     _camera.gameObject.SetActive(false);
+                    // A parked camera no longer renders, so URP cannot age out its
+                    // history textures. The upscaler context is cached separately.
+                    if (_camera.TryGetComponent(out UniversalAdditionalCameraData data) && data.history is UniversalCameraHistory history)
+                        history.Dispose();
                     _camera.scene = _cameraHome;
                     SceneManager.MoveGameObjectToScene(_camera.gameObject, _cameraHome);
                 }

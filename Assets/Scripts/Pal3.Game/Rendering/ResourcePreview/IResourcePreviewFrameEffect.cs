@@ -11,6 +11,12 @@ namespace Pal3.ResourceBrowser
     // Rendering the scene and presenting its output remain separate operations.
     public interface IResourcePreviewFrameEffect
     {
+        // Fixed-size effects own their sampling grid and must bypass global scaling.
+        bool UsesFixedResolution
+        {
+            get;
+        }
+
         Vector2Int TargetSize(int requestedWidth, int requestedHeight);
 
         Rect Viewport

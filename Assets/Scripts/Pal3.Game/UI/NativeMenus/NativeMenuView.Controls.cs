@@ -529,7 +529,8 @@ namespace Pal3.Game.UI.NativeMenus
             float minimum = 0f,
             float maximum = 1f,
             bool wholeNumbers = false,
-            Action<float> preview = null)
+            Action<float> preview = null,
+            Func<float, float> snap = null)
         {
             float width = bounds.width > 0f ? bounds.width : 180f;
             float height = bounds.height > 0f ? bounds.height : 28f;
@@ -637,14 +638,18 @@ namespace Pal3.Game.UI.NativeMenus
                     return;
                 }
 
+                // A drag can return to a saved value between steps. Preserve it
+                // exactly, including when the press is subsequently canceled.
+                if (snap != null && next != slider.AcceptedValue)
+                    next = Mathf.Clamp(snap(next), minimum, maximum);
                 if (slider.IsPreviewing)
                 {
                     preview(next);
                     return;
                 }
 
-                slider.CommitAcceptedValue();
-                changed?.Invoke(next);
+                slider.SetValueWithoutNotify(next);
+                changed?.Invoke(slider.AcceptedValue);
             });
 
             AttachControl(slider, label);
@@ -1251,6 +1256,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void LateUpdate()
         {
+            View?.CheckThumbnailTargets();
             View?.Highlights?.Presses.FlushInputs();
             View?.CancelBlockedPress();
             View?.Highlights?.Presses.CheckForMissedPress();
@@ -1464,11 +1470,6 @@ namespace Pal3.Game.UI.NativeMenus
                 return;
             Highlights.Presses.CancelDispatchedPresses();
             base.OnMove(eventData);
-        }
-
-        internal void CommitAcceptedValue()
-        {
-            AcceptedValue = value;
         }
 
         internal void RollbackToAcceptedValue()

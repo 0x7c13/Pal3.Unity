@@ -104,7 +104,7 @@ namespace Pal3.BattleEditor
             float radius = .86f;
             if (_actors.TryGetValue(contact.Hit.Target, out var actor) && actor.Visible && actor.Model?.Meshes.Length > 0)
             {
-                Bounds bounds = BodyBounds(actor) ?? ActorSelectionBounds(actor);
+                Bounds bounds = BodyBounds(actor) ?? actor.ActionBounds;
                 var body = actor.Object.transform;
                 centre = body.TransformPoint(bounds.center);
                 Vector3 extents = Vector3.Scale(bounds.extents, body.lossyScale);

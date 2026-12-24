@@ -97,8 +97,9 @@ namespace Pal3.Game.Effect.Runtime
 
         public override void Render(Camera camera)
         {
-            Vector3 right = camera == null ? Vector3.right : Root.transform.InverseTransformVector(camera.transform.right);
-            Vector3 up = camera == null ? Vector3.up : Root.transform.InverseTransformVector(camera.transform.up);
+            Matrix4x4 view = ViewToLocal(camera);
+            Vector3 right = view.GetColumn(0);
+            Vector3 up = view.GetColumn(1);
             Quaternion rotation = RawRotation(Rotation);
             for (int i = 0; i < _emitters.Length; i++)
             {

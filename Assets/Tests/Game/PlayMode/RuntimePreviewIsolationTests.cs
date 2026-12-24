@@ -23,6 +23,78 @@ namespace Pal3.Game.Tests
         private const int PreviewSize = 96;
         private const int PreviewIsolationLayer = 31;
 
+        [UnityTest]
+        public IEnumerator OffscreenRenderPreservesCallerAndCameraTargets()
+        {
+            yield return null;
+            using var renderer = new Rendering.OffscreenCameraRenderer();
+            var host = new GameObject("Offscreen target owner");
+            var camera = host.AddComponent<Camera>();
+            camera.enabled = false;
+            camera.cameraType = CameraType.Preview;
+            camera.cullingMask = 0;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            var active = RenderTexture.active;
+            var caller = RenderTexture.GetTemporary(32, 32);
+            var original = RenderTexture.GetTemporary(48, 48, 24);
+            var destination = RenderTexture.GetTemporary(64, 64, 24);
+            try
+            {
+                foreach (bool isolate in new[] { false, true })
+                {
+                    camera.targetTexture = isolate ? null : original;
+                    RenderTexture.active = caller;
+                    renderer.Render(camera, destination, isolate);
+                    Assert.That(camera.targetTexture, Is.SameAs(isolate ? null : original));
+                    Assert.That(RenderTexture.active, Is.SameAs(caller));
+                }
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(destination);
+                RenderTexture.ReleaseTemporary(original);
+                RenderTexture.ReleaseTemporary(caller);
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator MenuModelsRenderAtTargetSizeWithWorldScaling()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            var asset = UniversalRenderPipeline.asset;
+            float originalScale = asset.renderScale;
+            var green = CreateSolidTexture(Color.green);
+            var material = new Material(Shader.Find("Pal3/Opaque")) { mainTexture = green };
+            CreatePreviewCube(preview, "Item", material);
+            preview.SetCamera(new Vector3(0, 0, -5), Vector3.zero, 40f);
+            Vector2Int input = default;
+            void Observe(Camera camera, int width, int height, int outputWidth, int outputHeight, bool post)
+            {
+                if (camera.gameObject.scene == preview.Root.scene)
+                    input = new Vector2Int(width, height);
+            }
+
+            Rendering.UpscalingMetricsFeature.FrameObserved += Observe;
+            try
+            {
+                asset.renderScale = .5f;
+                var image = Read(preview.RenderIsolated(PreviewSize, PreviewSize, Color.clear));
+                Assert.That(input, Is.EqualTo(new Vector2Int(PreviewSize, PreviewSize)));
+                Assert.That(CenterPixel(image).g, Is.GreaterThan(128));
+                Assert.That(image[0].a, Is.EqualTo(0));
+            }
+            finally
+            {
+                Rendering.UpscalingMetricsFeature.FrameObserved -= Observe;
+                asset.renderScale = originalScale;
+                Object.DestroyImmediate(green);
+            }
+        }
+
         [Test]
         public void SpellLightIsConfinedToThePreviewEvenIfRenderingFails()
         {

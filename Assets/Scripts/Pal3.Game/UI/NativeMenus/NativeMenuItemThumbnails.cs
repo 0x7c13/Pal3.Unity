@@ -40,10 +40,15 @@ namespace Pal3.Game.UI.NativeMenus
         internal Texture Get(string modelPath, string textureOverride)
         {
             string key = modelPath.Replace('/', '\\') + "|" + textureOverride?.Replace('/', '\\');
-            if (!_entries.TryGetValue(key, out Entry entry))
+            if (!_entries.TryGetValue(key, out Entry entry) || entry.Texture != null && !entry.Texture.IsCreated())
             {
-                Trim(CacheCapacity - 1);
-                entry = new Entry { Texture = Render(modelPath, textureOverride) };
+                if (entry == null)
+                    Trim(CacheCapacity - 1);
+                else
+                    _entries.Remove(key); // Render takes ownership, including on failure.
+                entry = Render(modelPath, textureOverride, entry?.Texture);
+                if (entry == null)
+                    return null;
                 _entries.Add(key, entry);
             }
 
@@ -82,25 +87,27 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
-        private RenderTexture Render(string modelPath, string textureOverride)
+        // An empty entry caches a missing model. A null result is not cacheable.
+        private Entry Render(string modelPath, string textureOverride, RenderTexture thumbnail)
         {
+            bool completed = false;
             try
             {
                 ResourceEntry entry = _catalog.Find(modelPath);
                 if (entry == null)
-                    return null;
+                    return new Entry();
                 object model = ResourceFormats.Read(entry, _catalog.Read(entry), _codepage);
-                using var preview = new ResourceModelPreview(_catalog, false);
+                using var preview = ResourceModelPreview.CreateUnscaledPreview(_catalog);
                 preview.Load(entry, model, NativeMenuModelPreview.ResolveTextureOverride(_catalog, entry.Path, textureOverride));
                 preview.FramePerspective(NativeMenuModelPreview.DefaultPreviewYaw,
                     NativeMenuModelPreview.DefaultPreviewPitch, 1f, padding: 1.08f);
                 preview.HideFromRuntimeCameras();
                 RenderTexture previous = RenderTexture.active;
-                RenderTexture thumbnail = null;
                 try
                 {
                     RenderTexture rendered = preview.RenderIsolated(ThumbnailSize, ThumbnailSize, Color.clear);
-                    thumbnail = new RenderTexture(ThumbnailSize, ThumbnailSize, 0, RenderTextureFormat.ARGB32)
+                    // Recreate in place so all RawImages sharing this icon recover.
+                    thumbnail ??= new RenderTexture(ThumbnailSize, ThumbnailSize, 0, RenderTextureFormat.ARGB32)
                     {
                         name = "Item thumbnail " + modelPath + " " + textureOverride,
                         hideFlags = HideFlags.HideAndDontSave,
@@ -109,15 +116,18 @@ namespace Pal3.Game.UI.NativeMenus
                         useMipMap = true,
                         autoGenerateMips = false,
                     };
-                    thumbnail.Create();
+                    if (!thumbnail.Create())
+                        return null;
                     Graphics.Blit(rendered, thumbnail);
                     thumbnail.GenerateMips();
-                    return thumbnail;
+                    completed = true;
+                    return new Entry { Texture = thumbnail };
                 }
-                catch
+                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
                 {
-                    Release(thumbnail);
-                    throw;
+                    // Keep the remaining icons and input responsive during device recovery.
+                    Debug.LogWarning($"Unable to draw item thumbnail '{modelPath}': {error.Message}");
+                    return null;
                 }
                 finally
                 {
@@ -128,7 +138,12 @@ namespace Pal3.Game.UI.NativeMenus
             {
                 // Cache the absence too; never display the model's unwrapped texture as an icon.
                 Debug.LogWarning($"Unable to render item thumbnail '{modelPath}': {exception.Message}");
-                return null;
+                return new Entry();
+            }
+            finally
+            {
+                if (!completed)
+                    Release(thumbnail);
             }
         }
 

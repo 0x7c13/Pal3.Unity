@@ -13,6 +13,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
+    using Engine.Display;
     using Engine.Services;
     using GameSystems.Battle;
     using GameSystems.Dialogue;
@@ -20,6 +21,7 @@ namespace Pal3.Game.Tests
     using Settings;
     using State;
     using TMPro;
+    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
@@ -30,10 +32,503 @@ namespace Pal3.Game.Tests
         [TestCase(false, 1, 0, "由系统管理")]
         [TestCase(true, 0, 0, "关闭")]
         [TestCase(true, 1, 2, "开启")]
-        [TestCase(true, 1, 0, "开启（软件限帧）")]
+        [TestCase(true, 1, 0, "仅软件限帧")]
         public void VSyncValueReflectsActualPacing(bool configurable, int preference, int applied, string expected)
         {
             Assert.That(MainMenu.VSyncValue(configurable, preference, applied), Is.EqualTo(expected));
+        }
+
+        [TestCase(DisplayPlatformKind.Desktop, 240, 60, 60, "STP · 适配目标 60 帧")]
+        [TestCase(DisplayPlatformKind.Desktop, 60, 59.94, 59.94, "STP")]
+        [TestCase(DisplayPlatformKind.Desktop, -1, 144, 144, "STP")]
+        [TestCase(DisplayPlatformKind.Android, 60, 90, 45, "STP · 适配目标 45 帧")]
+        [TestCase(DisplayPlatformKind.IOS, 90, 120, 60, "STP")]
+        [TestCase(DisplayPlatformKind.IOS, 90, 60, 60, "STP · 适配目标 60 帧")]
+        public void DisplayStatusDistinguishesAdaptationFromTheSavedCap(DisplayPlatformKind platform,
+            int requested, double refresh, double adapted, string expected)
+        {
+            var capabilities = new DisplayCapabilities(platform, refresh, null);
+            Assert.That(MainMenu.DisplayStatus("STP", requested, adapted, capabilities), Is.EqualTo(expected));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PlayerPlacementInvalidatesOnlyTheNextWorldFrame()
+        {
+            yield return BootAndEnter();
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var upscaling = Get<RenderingSettingsManager>().Upscaling;
+            var camera = UnityEngine.Camera.main;
+            var follow = (Vector3)Field(manager, "_lastLookAtPoint");
+            Call(manager, "SnapToPlayer", follow);
+            void BeginFrame() => Call(upscaling, "OnBeginCamera", default(UnityEngine.Rendering.ScriptableRenderContext), camera);
+            BeginFrame();
+
+            var state = ((IDictionary)Field(upscaling, "_cameras"))[camera];
+            bool WouldReset()
+            {
+                // Probe a copy so only the real render callback consumes the invalidation.
+                var history = (UpscalingController.CameraHistory)Field(state, "History");
+                return history.BeginRender(camera.transform.position, camera.transform.rotation, Time.frameCount);
+            }
+
+            var rendering = Get<RenderingSettingsManager>();
+            rendering.SetPaused(true);
+            rendering.SetPaused(false);
+            Assert.That(WouldReset(), Is.True, "A resume can lose textures without skipping a Unity frame.");
+            BeginFrame();
+            rendering.SetPaused(false);
+            Assert.That(WouldReset(), Is.False);
+
+            manager.OnPlayerPlaced(follow);
+            Assert.That(WouldReset(), Is.False, "Placing a stationary player must not discard history.");
+            var start = camera.transform.position;
+            var rotation = camera.transform.rotation;
+            manager.OnPlayerPlaced(follow + Vector3.right * 7.5f);
+            Assert.That(Vector3.Distance(start, camera.transform.position), Is.EqualTo(7.5f).Within(.01f));
+            Assert.That(Quaternion.Angle(rotation, camera.transform.rotation), Is.LessThan(.1f));
+            Assert.That(WouldReset(), Is.True);
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+#if PAL3A
+            // With a fixed camera position a teleport can change only the view direction.
+            manager.Execute(new CameraLockLegacyPositionCommand(1f, 2f, 3f));
+            Call(manager, "SnapToPlayer", follow);
+            BeginFrame();
+            start = camera.transform.position;
+            rotation = camera.transform.rotation;
+            manager.OnPlayerPlaced(follow + camera.transform.right * (Vector3.Distance(follow, start) * .25f));
+            Assert.That(camera.transform.position, Is.EqualTo(start));
+            Assert.That(Quaternion.Angle(rotation, camera.transform.rotation), Is.InRange(1f, 44f));
+            Assert.That(WouldReset(), Is.True);
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+
+            // A pending lock defers placement until the next follow update.
+            manager.Execute(new CameraLockLegacyPositionCommand(1f, 2f, 3f));
+            manager.OnPlayerPlaced(follow);
+            manager.LateUpdate(1f / 60f);
+            Assert.That(camera.transform.position, Is.EqualTo(start));
+            Assert.That(WouldReset(), Is.True);
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+
+            // A three-phase bridge can leave the spring tracking while the script
+            // changes the lock. Isolate the cut from the spring's own movement.
+            manager.BindNativeThreePhasePoint(follow + camera.transform.right * 5f);
+            manager.LateUpdate(1f / 60f);
+            Assert.That(WouldReset(), Is.False, "A smooth spring pan must keep history.");
+            BeginFrame();
+            start = camera.transform.position;
+            rotation = camera.transform.rotation;
+            manager.Execute(new CameraSetHorizontalDirectionCommand(0f, 0f, 100f, 0f));
+            manager.LateUpdate(0f);
+            Assert.That(manager.IsNativeSpringActive, Is.True);
+            Assert.That(Vector3.Distance(start, camera.transform.position), Is.InRange(.01f, .11f));
+            Assert.That(Quaternion.Angle(rotation, camera.transform.rotation), Is.LessThan(45f));
+            Assert.That(WouldReset(), Is.True, "The new lock moved the spring camera.");
+            BeginFrame();
+            manager.Execute(new CameraSetHorizontalDirectionCommand(0f, 0f, 100f, 0f));
+            manager.LateUpdate(1f / 60f);
+            Assert.That(WouldReset(), Is.False, "Repeating the same lock during a pan is not a cut.");
+            manager.Execute(new CameraResetHorizontalDirectionCommand());
+#endif
+            manager.Execute(new CameraSetTransformCommand(0, 0, 200, 0, 0, 0));
+            BeginFrame();
+            var cut = new CameraSetTransformCommand(0, 0, 200, 20, 0, 0);
+            manager.Execute(cut);
+            Assert.That(WouldReset(), Is.True);
+            BeginFrame();
+            manager.Execute(cut);
+            Assert.That(WouldReset(), Is.False);
+            rotation = camera.transform.rotation;
+            camera.transform.rotation = new Quaternion(-rotation.x, -rotation.y, -rotation.z, -rotation.w);
+            manager.Execute(cut);
+            Assert.That(WouldReset(), Is.False, "An equivalent rotation must preserve history.");
+
+            manager.Execute(new CameraPushStateCommand());
+            manager.Execute(new CameraInterpolateTransformCommand(0, 0, 200, 40, 0, 0, 0));
+            Assert.That(WouldReset(), Is.True, "Instant script move");
+            BeginFrame();
+            manager.Execute(new CameraPopStateCommand());
+            Assert.That(WouldReset(), Is.True, "Restored script view");
+            BeginFrame();
+            manager.Execute(new CameraSetYawCommand(.05f));
+            Assert.That(WouldReset(), Is.True, "Small yaw cut");
+            BeginFrame();
+            var fov = new CameraSetFieldOfViewCommand(camera.fieldOfView + 2f);
+            manager.Execute(fov);
+            Assert.That(WouldReset(), Is.True, "FOV only");
+            BeginFrame();
+            manager.Execute(fov);
+            Assert.That(WouldReset(), Is.False);
+            manager.Execute(new CameraInterpolateTransformCommand(5, 0, 200, 50, 0, 0, 1));
+            Assert.That(WouldReset(), Is.False, "Continuous motion must keep the first frame's history.");
+
+            manager.Execute(new CameraSetDefaultTransformCommand(0));
+            BeginFrame();
+            start = camera.transform.position;
+            camera.transform.position += Vector3.right;
+            manager.Execute(new CameraSetDefaultTransformCommand(0));
+            Assert.That(camera.transform.position, Is.EqualTo(start));
+            Assert.That(WouldReset(), Is.True);
+
+#if PAL3A
+            manager.Execute(new CameraUnlockLegacyPositionCommand());
+#endif
+            manager.Execute(new CameraSetDefaultTransformCommand(1));
+            BeginFrame();
+            start = camera.transform.position;
+            var restore = manager.SetTeamTransitionDistance(30);
+            Assert.That(Vector3.Distance(start, camera.transform.position), Is.InRange(.01f, 7.99f));
+            Assert.That(WouldReset(), Is.True, "Team entry");
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+            restore();
+            Assert.That(WouldReset(), Is.True, "Team exit");
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+            var focus = manager.CaptureCheckpointFocus();
+            camera.transform.position += Vector3.right;
+            BeginFrame();
+            manager.RestoreCheckpointFocus(focus);
+            Assert.That(WouldReset(), Is.True, "Restored checkpoint focus");
+            BeginFrame();
+            Assert.That(WouldReset(), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldRotationUsesTheRenderedEyeAndRestoresTheScriptPose()
+        {
+            yield return BootAndEnter();
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var source = UnityEngine.Camera.main;
+            var settings = Get<GameSettings>();
+            var upscaling = Get<RenderingSettingsManager>().Upscaling;
+            var originalMethod = settings.Upscaling;
+            var originalTarget = source.targetTexture;
+            var target = RenderTexture.GetTemporary(320, 240, 24);
+            var data = source.GetUniversalAdditionalCameraData();
+            Vector3 Eye(string property)
+            {
+                // STP reads the eye history separately from the GPU view matrices.
+                var motion = typeof(UniversalAdditionalCameraData).GetProperty("motionVectorsPersistentData", Members).GetValue(data);
+                return (Vector3)motion.GetType().GetProperty(property, Members).GetValue(motion);
+            }
+
+            Vector3 renderEye = default;
+            bool reset = false;
+            void Observe(UnityEngine.Rendering.ScriptableRenderContext context, UnityEngine.Camera camera)
+            {
+                if (camera == source)
+                {
+                    renderEye = camera.transform.position;
+                    reset = data.resetHistory;
+                }
+            }
+
+            manager.Execute(new CameraPushStateCommand());
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += Observe;
+            try
+            {
+                if (!string.IsNullOrEmpty(upscaling.UnavailableReason(UpscalingMethod.STP)))
+                    Assert.Ignore("STP unavailable on this device");
+                settings.Upscaling = UpscalingMethod.STP;
+                upscaling.Update();
+                source.targetTexture = target;
+                manager.Execute(new CameraFollowPlayerCommand(0));
+                var position = new Vector3(12f, 5f, -4f);
+                var rotation = Quaternion.Euler(10f, 20f, 0f);
+                source.transform.SetPositionAndRotation(position, rotation);
+                Call(manager, "SetSceneRotation", new Vector3(0, 30, 0), true);
+                yield return null;
+                yield return null;
+                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.STP));
+                Vector3 first = source.cameraToWorldMatrix.GetColumn(3);
+                Assert.That(Vector3.Distance(first, position), Is.GreaterThan(1f));
+                Assert.That(Vector3.Distance(renderEye, first), Is.LessThan(.001f), "Scene culling must use the rendered eye.");
+                Assert.That(Vector3.Distance(Eye("worldSpaceCameraPos"), first), Is.LessThan(.001f));
+
+                Call(manager, "SetSceneRotation", new Vector3(1, 31, 2), false);
+                yield return null;
+                Vector3 second = source.cameraToWorldMatrix.GetColumn(3);
+                Assert.That(Vector3.Distance(second, first), Is.GreaterThan(.01f));
+                Ray center = manager.GetScreenPointRay(source.pixelRect.center);
+                Assert.That(Vector3.Distance(center.origin, second), Is.LessThan(.001f));
+                Assert.That(Vector3.Angle(center.direction, -source.cameraToWorldMatrix.GetColumn(2)), Is.LessThan(.05f));
+                Assert.That(Vector3.Distance(Eye("previousWorldSpaceCameraPos"), first), Is.LessThan(.001f));
+                Assert.That(Vector3.Distance(Eye("worldSpaceCameraPos"), second), Is.LessThan(.001f));
+                var state = ((IDictionary)Field(upscaling, "_cameras"))[source];
+                var history = Field(state, "History");
+                Assert.That(Vector3.Distance((Vector3)Field(history, "_position"), second), Is.LessThan(.001f));
+                Assert.That(Vector3.Angle((Quaternion)Field(history, "_rotation") * Vector3.forward, center.direction), Is.LessThan(.05f));
+                Assert.That(reset, Is.False, "Small view rotations must retain temporal history.");
+                Assert.That(source.transform.position, Is.EqualTo(position));
+                Assert.That(Quaternion.Angle(source.transform.rotation, rotation), Is.LessThan(.01f));
+
+                var snapshots = Get<RenderingSettingsManager>().Snapshots;
+                snapshots.Render(source, target);
+                var snapshot = (UnityEngine.Camera)Field(snapshots, "_camera");
+                Assert.That(Vector3.Distance(snapshot.transform.position, second), Is.LessThan(.001f));
+                Assert.That(Vector3.Angle(snapshot.transform.forward, -source.cameraToWorldMatrix.GetColumn(2)), Is.LessThan(.05f));
+                Assert.That(snapshot.depthTextureMode & DepthTextureMode.MotionVectors, Is.EqualTo(DepthTextureMode.None));
+
+                Call(manager, "SetSceneRotation", new Vector3(0, 120, 0), false);
+                yield return null;
+                Assert.That(reset, Is.True, "A large rendered rotation can leave the script transform unchanged.");
+                yield return null;
+                Assert.That(reset, Is.False, "A cut must reset only one frame.");
+
+                // Simulate a failed begin-camera callback without aborting URP.
+                var context = default(UnityEngine.Rendering.ScriptableRenderContext);
+                Call(manager, "BeginRotatedView", context, source);
+                Call(manager, "EndRotatedContext", context, new System.Collections.Generic.List<UnityEngine.Camera> { source });
+                Assert.That(source.transform.position, Is.EqualTo(position));
+            }
+            finally
+            {
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= Observe;
+                Call(manager, "ResetSceneRotation");
+                manager.Execute(new CameraPopStateCommand());
+                source.targetTexture = originalTarget;
+                RenderTexture.ReleaseTemporary(target);
+                settings.Upscaling = originalMethod;
+                upscaling.Update();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TemporalCameraReleasesOnlyItsOwnDepthFlags()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var upscaling = Get<RenderingSettingsManager>().Upscaling;
+            if (!string.IsNullOrEmpty(upscaling.UnavailableReason(UpscalingMethod.STP)))
+                Assert.Ignore("STP unavailable on this device");
+            var original = settings.Upscaling;
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            var target = RenderTexture.GetTemporary(320, 240, 24);
+            settings.Upscaling = UpscalingMethod.Basic;
+            upscaling.Update();
+            var flags = camera.depthTextureMode;
+            try
+            {
+                camera.targetTexture = target;
+                camera.depthTextureMode = DepthTextureMode.DepthNormals;
+                settings.Upscaling = UpscalingMethod.STP;
+                upscaling.Update();
+                yield return null;
+                yield return null;
+                Assert.That(camera.depthTextureMode.HasFlag(DepthTextureMode.MotionVectors), Is.True);
+                settings.Upscaling = UpscalingMethod.Basic;
+                upscaling.Update();
+                Assert.That(camera.depthTextureMode, Is.EqualTo(DepthTextureMode.DepthNormals));
+                camera.depthTextureMode = DepthTextureMode.Depth;
+                settings.Upscaling = UpscalingMethod.STP;
+                upscaling.Update();
+                yield return null;
+                camera.depthTextureMode |= DepthTextureMode.DepthNormals;
+                settings.Upscaling = UpscalingMethod.Native;
+                upscaling.Update();
+                Assert.That(camera.depthTextureMode, Is.EqualTo(DepthTextureMode.Depth | DepthTextureMode.DepthNormals));
+                camera.depthTextureMode = DepthTextureMode.MotionVectors;
+                var existing = camera.depthTextureMode;
+                settings.Upscaling = UpscalingMethod.STP;
+                upscaling.Update();
+                settings.Upscaling = UpscalingMethod.Basic;
+                upscaling.Update();
+                Assert.That(camera.depthTextureMode, Is.EqualTo(existing));
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                RenderTexture.ReleaseTemporary(target);
+                settings.Upscaling = UpscalingMethod.Basic;
+                upscaling.Update();
+                camera.depthTextureMode = flags;
+                settings.Upscaling = original;
+                upscaling.Update();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RestartedWorldRotationClearsTheMatrixOnTheCutFrame()
+        {
+            yield return BootAndEnter();
+            var manager = Get<global::Pal3.Game.Camera.CameraManager>();
+            var camera = UnityEngine.Camera.main;
+            manager.Execute(new CameraFollowPlayerCommand(0));
+            var unrotated = camera.worldToCameraMatrix;
+            try
+            {
+                Call(manager, "StartSceneRotation", Vector3.zero, new Vector3(0, 30, 0), 0f);
+                manager.LateUpdate(0f);
+                Assert.That(camera.worldToCameraMatrix, Is.Not.EqualTo(unrotated));
+
+                // The next inverse rotation starts at zero. The first frame
+                // consumes the cut, so it must already use the unrotated view.
+                manager.Execute(new SceneRotateWorldInverseCommand(0, 60, 0));
+                manager.LateUpdate(0f);
+                Assert.That(camera.worldToCameraMatrix, Is.EqualTo(unrotated));
+            }
+            finally
+            {
+                Call(manager, "ResetSceneRotation");
+                manager.Execute(new CameraFollowPlayerCommand(1));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldSnapshotsFollowSceneSkyboxChanges()
+        {
+            yield return BootAndEnter();
+            var host = new GameObject("Snapshot sky test");
+            var sky = new Material(Shader.Find("Skybox/6 Sided"));
+            var target = RenderTexture.GetTemporary(64, 64, 24);
+            var sample = new Texture2D(1, 1);
+            var previous = RenderTexture.active;
+            var globalSky = RenderSettings.skybox;
+            try
+            {
+                var source = host.AddComponent<UnityEngine.Camera>();
+                source.enabled = false;
+                source.clearFlags = CameraClearFlags.Skybox;
+                source.backgroundColor = Color.blue;
+                source.cullingMask = 0;
+                RenderSettings.skybox = null;
+                var local = host.AddComponent<Skybox>();
+                foreach (string side in new[] { "_FrontTex", "_BackTex", "_LeftTex", "_RightTex", "_UpTex", "_DownTex" })
+                    sky.SetTexture(side, Texture2D.whiteTexture);
+                sky.SetColor("_Tint", Color.red);
+                local.material = sky;
+                Color Capture()
+                {
+                    Rendering.WorldSnapshotRenderer.Capture(source, target);
+                    RenderTexture.active = target;
+                    sample.ReadPixels(new Rect(32, 32, 1, 1), 0, 0);
+                    return sample.GetPixel(0, 0);
+                }
+
+                var withSky = Capture();
+                Assert.That(withSky.r, Is.GreaterThan(withSky.b + .25f), withSky.ToString());
+                local.material = null;
+                var withoutSky = Capture();
+                Assert.That(withoutSky.b, Is.GreaterThan(withoutSky.r + .25f), withoutSky.ToString());
+            }
+            finally
+            {
+                RenderSettings.skybox = globalSky;
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(target);
+                UnityEngine.Object.Destroy(sample);
+                UnityEngine.Object.Destroy(sky);
+                UnityEngine.Object.Destroy(host);
+            }
+        }
+
+        [Test]
+        public void AutoSaveReadbackPreservesVerticalOrientation()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback)
+                Assert.Ignore("GPU readback is unavailable.");
+            const int size = SaveScreenshot.Size;
+            var image = new Texture2D(1, 2, TextureFormat.RGB24, false) { filterMode = FilterMode.Point };
+            var target = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
+            var previous = RenderTexture.active;
+            try
+            {
+                image.SetPixel(0, 0, Color.blue);
+                image.SetPixel(0, 1, Color.red);
+                image.Apply();
+                Graphics.Blit(image, target);
+                RenderTexture.active = previous;
+                var preview = new SaveScreenshot.AutoSavePreview(null);
+                if (!preview.TryBegin(target))
+                    Assert.Ignore("Readback of this target format is unavailable.");
+                target = null; // Ownership passed to the completion callback.
+                var save = new GameSaveSnapshot();
+                Assert.That(preview.Finish(save, wait: true), Is.True);
+                Assert.That(image.LoadImage(save.Screenshot), Is.True);
+                Assert.That(image.GetPixel(size / 2, size / 4).b, Is.GreaterThan(.8f));
+                Assert.That(image.GetPixel(size / 2, 3 * size / 4).r, Is.GreaterThan(.8f));
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                if (target != null)
+                    RenderTexture.ReleaseTemporary(target);
+                UnityEngine.Object.Destroy(image);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WorldSnapshotsKeepTheWorldCameraAndItsHistoryIsolated()
+        {
+            yield return BootAndEnter();
+            var source = UnityEngine.Camera.main;
+            var originalTarget = source.targetTexture;
+            var originalActive = RenderTexture.active;
+            var cameraData = source.GetUniversalAdditionalCameraData();
+            bool reset = cameraData.resetHistory;
+            var depth = cameraData.requiresDepthOption;
+            var color = cameraData.requiresColorOption;
+            UnityEngine.Camera snapshot = null;
+            int renders = 0;
+            bool reused = true;
+            bool usesSource = true;
+            void Observe(UnityEngine.Rendering.ScriptableRenderContext context, UnityEngine.Camera camera)
+            {
+                if (renders == 0)
+                    snapshot = camera;
+                reused &= camera == snapshot;
+                usesSource &= Rendering.WorldSnapshotRenderer.SceneCamera(camera) == source;
+                renders++;
+            }
+
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += Observe;
+            try
+            {
+                cameraData.requiresDepthOption = CameraOverrideOption.On;
+                cameraData.requiresColorOption = CameraOverrideOption.On;
+                byte[] manual = SaveScreenshot.CaptureScene(source);
+                Assert.That(manual, Is.Not.Null);
+                Assert.That(SaveScreenshot.IsValid(manual), Is.True);
+                var snapshotData = snapshot.GetUniversalAdditionalCameraData();
+                Assert.That(snapshotData.requiresDepthOption, Is.EqualTo(CameraOverrideOption.On));
+                Assert.That(snapshotData.requiresColorOption, Is.EqualTo(CameraOverrideOption.On));
+                Assert.That(snapshotData.antialiasing, Is.EqualTo(AntialiasingMode.None));
+                cameraData.requiresDepthOption = CameraOverrideOption.UsePipelineSettings;
+                cameraData.requiresColorOption = CameraOverrideOption.Off;
+                var preview = new SaveScreenshot.AutoSavePreview(source);
+                Assert.That(snapshotData.requiresDepthOption, Is.EqualTo(CameraOverrideOption.UsePipelineSettings));
+                Assert.That(snapshotData.requiresColorOption, Is.EqualTo(CameraOverrideOption.Off));
+                var save = new GameSaveSnapshot();
+                Assert.That(preview.Finish(save, wait: true), Is.True);
+                Assert.That(save.Screenshot, Is.Not.Null);
+                Assert.That(SaveScreenshot.IsValid(save.Screenshot), Is.True);
+#if PAL3A
+                byte[] picture = SaveScreenshot.CaptureTaskPicture(source);
+                Assert.That(picture, Is.Not.Null);
+                Assert.That(SaveScreenshot.IsValid(picture), Is.True);
+#endif
+                Assert.That(renders, Is.GreaterThanOrEqualTo(2));
+                Assert.That(reused, Is.True);
+                Assert.That(usesSource, Is.True);
+                Assert.That(Rendering.WorldSnapshotRenderer.SceneCamera(snapshot), Is.SameAs(snapshot));
+                Assert.That(snapshot, Is.Not.SameAs(source));
+                Assert.That(snapshot.cameraType, Is.EqualTo(CameraType.Preview));
+                Assert.That(snapshot.enabled, Is.False);
+                Assert.That(snapshot.targetTexture, Is.Null);
+                Assert.That(source.targetTexture, Is.SameAs(originalTarget));
+                Assert.That(RenderTexture.active, Is.SameAs(originalActive));
+                Assert.That(cameraData.resetHistory, Is.EqualTo(reset));
+            }
+            finally
+            {
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= Observe;
+                cameraData.requiresDepthOption = depth;
+                cameraData.requiresColorOption = color;
+            }
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -85,6 +580,7 @@ namespace Pal3.Game.Tests
             var rendering = Get<RenderingSettingsManager>();
             var effects = Get<Effect.PostProcessing.PostProcessManager>();
             var previousMethod = settings.Upscaling;
+            var previousQuality = settings.UpscalingQuality;
             int previousEffect = effects.GetCurrentAppliedEffectMode();
             var camera = UnityEngine.Camera.main;
             var previousTarget = camera.targetTexture;
@@ -92,8 +588,9 @@ namespace Pal3.Game.Tests
             camera.targetTexture = target;
             try
             {
-                foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.Basic, UpscalingMethod.FSR1,
-                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
+                // Spatial MetalFX bypasses the pass at a saved custom scale of 100%.
+                settings.UpscalingQuality = UpscalingQuality.Quality;
+                foreach (var method in UpscalingPolicy.Methods)
                 {
                     if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                         continue;
@@ -104,7 +601,8 @@ namespace Pal3.Game.Tests
                         yield return null;
                         yield return null;
                         Assert.That(camera.allowHDR, Is.False, method + " main camera HDR");
-                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || filter == 1;
+                        Assert.That(rendering.Upscaling.EffectiveMethod, Is.EqualTo(method));
+                        bool expected = UpscalingPolicy.RequiresPostProcessing(method) || filter == 1;
                         Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.EqualTo(expected), method + " live camera flag");
                         Assert.That((bool)Field(rendering.Upscaling, "_postProcessingObserved"), Is.EqualTo(expected), method + " submitted camera data");
                         Assert.That(rendering.Upscaling.Status(), Does.Contain("→"), method.ToString());
@@ -116,8 +614,187 @@ namespace Pal3.Game.Tests
             {
                 camera.targetTexture = previousTarget;
                 UnityEngine.Object.Destroy(target);
+                settings.UpscalingQuality = previousQuality;
                 settings.Upscaling = previousMethod;
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(previousEffect));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator StaticMenuModelsAndSharedIconsRecoverAfterTargetLoss()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                var view = View();
+                var resources = Get<Data.GameResourceProvider>();
+                var item = resources.GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                var host = view.Rect("Frozen preview", new Rect(0, 0, 144, 144), view.Content);
+                Assert.That(NativeMenuModelPreview.TryCreate(resources, view.Art, model, host, rotationSpeed: 0,
+                    freezeAtEnd: true, textureOverride: skin), Is.True);
+                var image = host.GetComponent<RawImage>();
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
+                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: true);
+                var icons = host.GetComponentsInChildren<RawImage>().Where(raw => raw != image).ToArray();
+                Assert.That(icons.Length, Is.EqualTo(2));
+                yield return Wait(() => icons.All(raw => raw.texture != null), "shared item thumbnails");
+
+                // Allow the initial viewport fit and its LateUpdate redraw to finish.
+                yield return null;
+                yield return null;
+                var frozen = (RenderTexture)image.texture;
+                var shared = (RenderTexture)icons[0].texture;
+                Assert.That(icons[1].texture, Is.SameAs(shared));
+                static int Visible(RenderTexture target) => ScreenEffectsPlayTests.Read(target).Count(pixel => pixel.a > 16);
+                int modelPixels = Visible(frozen);
+                int iconPixels = Visible(shared);
+                Assert.That(modelPixels, Is.GreaterThan(0));
+                Assert.That(iconPixels, Is.GreaterThan(0));
+                var size = new Vector2Int(frozen.width, frozen.height);
+                frozen.Release();
+                shared.Release();
+                yield return null;
+                yield return null;
+                var restored = (RenderTexture)image.texture;
+                Assert.That(new Vector2Int(restored.width, restored.height), Is.EqualTo(size));
+                Assert.That(restored.IsCreated(), Is.True, "Static preview lost its render texture.");
+                Assert.That(Visible(restored), Is.EqualTo(modelPixels));
+                Assert.That(shared.IsCreated(), Is.True, "An already displayed icon must recover without changing pages.");
+                yield return Wait(() => icons.All(raw => raw.enabled), "rebuilt item thumbnails");
+                Assert.That(icons.All(raw => raw.texture == shared), Is.True);
+                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
+
+                shared.Release();
+                Assert.That(view.Art.GetItemThumbnail(model, skin), Is.SameAs(shared));
+                Assert.That(shared.IsCreated(), Is.True, "Cache hits must repair released icons before returning them.");
+                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
+
+                shared.Release();
+                view.CheckThumbnailTargets();
+                Assert.That(icons.All(raw => !raw.enabled), Is.True);
+                view.BeginOverlay("Result", null);
+                yield return Wait(() => icons.All(raw => raw.enabled), "retained background icons under dialog");
+                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator UpscalingStatusRequiresTheCurrentRenderContext()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var upscaling = Get<RenderingSettingsManager>().Upscaling;
+            Assert.That(upscaling.IsReady, Is.True);
+            string unavailable = upscaling.UnavailableReason(UpscalingMethod.STP);
+            if (!string.IsNullOrEmpty(unavailable))
+                Assert.Ignore(unavailable);
+            var previous = settings.Upscaling;
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            var target = new RenderTexture(480, 360, 24);
+            try
+            {
+                camera.targetTexture = target;
+                settings.Upscaling = UpscalingMethod.STP;
+                yield return null;
+                yield return null;
+                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.STP));
+                Assert.That(upscaling.Status(), Does.Contain("→"));
+                // Same camera and flags, but the upscaler did not acquire a context this time.
+                Call(upscaling, "ReportFrame", camera, 320, 240, 480, 360, true);
+                Assert.That(upscaling.Status(), Is.EqualTo("当前相机未执行时域重建"));
+                yield return null;
+                Assert.That(upscaling.Status(), Does.Contain("→"));
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                UnityEngine.Object.Destroy(target);
+                settings.Upscaling = previous;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RenderingSettingsReleaseOnlyOwnedFrameLimits()
+        {
+            yield return BootAndEnter();
+            int sync = QualitySettings.vSyncCount;
+            int rate = Application.targetFrameRate;
+            try
+            {
+                QualitySettings.vSyncCount = 3;
+                Application.targetFrameRate = 13;
+                var settings = Get<GameSettings>();
+                using (var owner = new RenderingSettingsManager(settings))
+                {
+                    Assert.That(Application.targetFrameRate, Is.EqualTo(owner.DisplaySettings.Plan.FrameRate));
+                }
+                Assert.That(QualitySettings.vSyncCount, Is.EqualTo(3));
+                Assert.That(Application.targetFrameRate, Is.EqualTo(13));
+                int replacementSync;
+                using (var owner = new RenderingSettingsManager(settings))
+                {
+                    Application.targetFrameRate = 23;
+                    replacementSync = owner.DisplaySettings.Plan.VSyncCount == 2 ? 1 : 2;
+                    QualitySettings.vSyncCount = replacementSync;
+                }
+                Assert.That(QualitySettings.vSyncCount, Is.EqualTo(replacementSync));
+                Assert.That(Application.targetFrameRate, Is.EqualTo(23));
+            }
+            finally
+            {
+                QualitySettings.vSyncCount = sync;
+                Application.targetFrameRate = rate;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FrameRateChoicesFollowDisplayChanges()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var display = Get<RenderingSettingsManager>().DisplaySettings;
+            var rates = display.GetType().GetProperty("AvailableRates");
+            var original = display.AvailableRates;
+            int preference = Get<GameSettings>().TargetFrameRate;
+            int[] fast = { -1, 30, 60, 75, 90, 120, 144, 165, 240 };
+            menu.ShowMenu();
+            try
+            {
+                rates.SetValue(display, fast);
+                Call(menu, "ShowNativeDisplaySettings");
+                View().Selectables.OfType<Button>().Single(b => b.name.StartsWith("帧率上限：")).onClick.Invoke();
+                ButtonFor("下一页").onClick.Invoke();
+                var high = ButtonFor("240 帧");
+                rates.SetValue(display, fast.ToArray());
+                Call(menu, "RefreshNativeDisplaySettings");
+                Assert.That(ButtonFor("240 帧"), Is.SameAs(high));
+                rates.SetValue(display, new[] { -1, 30, 60 });
+                Call(menu, "RefreshNativeDisplaySettings");
+                Assert.That(View().Selectables.Any(b => b.name == "240 帧" || b.name == "下一页"), Is.False);
+                Assert.That(ButtonFor("60 帧"), Is.Not.Null);
+                rates.SetValue(display, fast);
+                Call(menu, "RefreshNativeDisplaySettings");
+                ButtonFor("下一页").onClick.Invoke();
+                Assert.That(ButtonFor("240 帧"), Is.Not.Null);
+                Assert.That(Get<GameSettings>().TargetFrameRate, Is.EqualTo(preference));
+                View().Back();
+                rates.SetValue(display, original);
+                Call(menu, "RefreshNativeDisplaySettings");
+                Assert.That(View().Title, Is.EqualTo("游戏设置"));
+            }
+            finally
+            {
+                rates.SetValue(display, original);
+                menu.HideMenu();
             }
         }
 
@@ -128,6 +805,7 @@ namespace Pal3.Game.Tests
             var menu = Get<MainMenu>();
             var settings = Get<GameSettings>();
             int sync = settings.VSyncCount;
+            int rate = settings.TargetFrameRate;
             bool returnedToOrigin = false;
             var group = typeof(MainMenu).GetField("_nativeSaveGroup", Members);
             object previousGroup = group.GetValue(menu);
@@ -141,13 +819,29 @@ namespace Pal3.Game.Tests
                 if (vsync != null && vsync.interactable)
                 {
                     var label = vsync.GetComponentInChildren<TextMeshProUGUI>();
-                    string previousLabel = label.text;
-                    label.text = MainMenu.VSyncValue(true, 1, 0);
+                    var frameRate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("帧率上限："));
+                    settings.VSyncCount = 1;
+                    settings.TargetFrameRate = 17;
+                    Assert.That(frameRate.name, Is.EqualTo("帧率上限：17 帧"));
+                    Assert.That(frameRate.GetComponent<NativeMenuControl>().Label, Is.EqualTo(frameRate.name));
+                    Assert.That(frameRate.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("17 帧"));
+                    var display = Get<RenderingSettingsManager>().DisplaySettings;
+                    string expected = MainMenu.VSyncValue(true, 1, display.Plan.VSyncCount);
+                    Assert.That(vsync.name, Is.EqualTo("垂直同步：" + expected));
+                    Assert.That(vsync.GetComponent<NativeMenuControl>().Label, Is.EqualTo(vsync.name));
+                    Assert.That(label.text, Is.EqualTo(expected));
                     label.ForceMeshUpdate();
                     Assert.That(label.isTextTruncated, Is.False);
-                    label.text = previousLabel;
+                    settings.TargetFrameRate = 1200;
+                    var status = (TextMeshProUGUI)Field(menu, "_settingsRuntimeLabel");
+                    Assert.That(status.text, Does.Contain("适配目标"));
+                    status.ForceMeshUpdate();
+                    Assert.That(status.isTextTruncated, Is.False);
+                    Assert.That(frameRate.name, Is.EqualTo("帧率上限：1200 帧"));
+                    settings.TargetFrameRate = rate;
                     yield return Activate(vsync, "pad");
-                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject.name, Does.StartWith("垂直同步："));
+                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.SameAs(vsync.gameObject));
+                    Assert.That(vsync.name, Is.EqualTo("垂直同步：关闭"));
                 }
                 yield return Activate(ButtonFor("数据与存档"), "pad");
                 for (int i = 0; i < 2; i++)
@@ -173,6 +867,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                settings.TargetFrameRate = rate;
                 settings.VSyncCount = sync;
                 group.SetValue(menu, previousGroup);
                 menu.HideMenu();
@@ -243,6 +938,39 @@ namespace Pal3.Game.Tests
             }
         }
 
+        private static void CheckBattleVolumeIsolation(BattlePreview preview, UnityEngine.Camera camera)
+        {
+            var volumes = UnityEngine.Rendering.VolumeManager.instance;
+            var previous = volumes.stack;
+            var scene = volumes.CreateStack();
+            volumes.Update(scene, null, 0);
+            var color = scene.GetComponent<ColorAdjustments>();
+            float baseline = color.postExposure.value;
+            color.postExposure.Override(baseline + 4f);
+            float? exposure = null;
+            void Observe(UnityEngine.Rendering.ScriptableRenderContext context, UnityEngine.Camera current)
+            {
+                if (current == camera)
+                    exposure = volumes.stack.GetComponent<ColorAdjustments>().postExposure.value;
+            }
+
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += Observe;
+            try
+            {
+                volumes.stack = scene;
+                preview.View.Render(800, 600);
+                Assert.That(exposure, Is.EqualTo(baseline));
+                Assert.That(volumes.stack, Is.SameAs(scene));
+                Assert.That(color.postExposure.value, Is.EqualTo(baseline + 4f));
+            }
+            finally
+            {
+                UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= Observe;
+                volumes.stack = previous;
+                volumes.DestroyStack(scene);
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator BattleUpscalingRendersOffscreenWithAndWithoutOriginalTrail()
         {
@@ -278,20 +1006,107 @@ namespace Pal3.Game.Tests
                 manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Enemy, false);
                 var preview = (BattlePreview)Field(manager, "_view");
                 var camera = (UnityEngine.Camera)Field(preview.View, "_camera");
-                foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.FSR1, UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
+                var overlay = Field(manager, "_overlay");
+                var display = (UnityEngine.Camera)Field(overlay, "_displayCamera");
+                preview.View.Render(800, 600);
+                var controller = preview.Camera.Controller;
+                var state = ((IDictionary)Field(rendering.Upscaling, "_cameras"))[camera];
+                bool WouldReset()
+                {
+                    var history = (UpscalingController.CameraHistory)Field(state, "History");
+                    return history.BeginRender(camera.transform.position, camera.transform.rotation, Time.frameCount);
+                }
+
+                Assert.That(WouldReset(), Is.False);
+                controller.SetPose(controller.Pose, controller.FieldOfView + 2f);
+                Call(preview, "CaptureCamera", manager.Session.Tick);
+                Assert.That(WouldReset(), Is.True, "A FOV-only battle cut must invalidate history.");
+                preview.View.Render(800, 600);
+                Call(preview, "CaptureCamera", manager.Session.Tick);
+                Assert.That(WouldReset(), Is.False, "The same shot must keep accumulating history.");
+#if PAL3
+                // The second Chong Lou phase replaces the arena without requiring a cut.
+                var phaseScene = manager.Session.GetType().GetField("_activeEncounterScene", Members);
+                var animations = (BattleAnimationCatalog)Field(manager, "_animations");
+                var previousScene = phaseScene.GetValue(manager.Session);
+                try
+                {
+                    phaseScene.SetValue(manager.Session, "z39");
+                    preview.ApplyBattle(manager.Session, animations);
+                    Assert.That(WouldReset(), Is.True, "Changing the arena must discard the previous image.");
+                    preview.View.Render(800, 600);
+                    preview.ApplyBattle(manager.Session, animations);
+                    Assert.That(WouldReset(), Is.False);
+                }
+                finally
+                {
+                    phaseScene.SetValue(manager.Session, previousScene);
+                    preview.ApplyBattle(manager.Session, animations);
+                }
+#endif
+
+                foreach (var method in UpscalingPolicy.Methods)
                 {
                     if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                         continue;
                     settings.Upscaling = method;
                     yield return null;
-                    foreach (bool trail in new[] { false, true })
+                    Assert.That(rendering.Upscaling.EffectiveMethod, Is.EqualTo(method));
+                    // Let the overlay apply the effective method in LateUpdate.
+                    yield return null;
+                    Assert.That(display.isActiveAndEnabled, Is.True);
+                    Assert.That(display.cullingMask, Is.Zero);
+                    Assert.That(display.allowHDR, Is.False);
+                    Assert.That(display.allowMSAA, Is.False);
+                    Assert.That(display.TryGetComponent<UniversalAdditionalCameraData>(out _), Is.False);
+                    var expected = rendering.Upscaling.IsTemporal
+                        ? DepthTextureMode.Depth | DepthTextureMode.MotionVectors
+                        : DepthTextureMode.None;
+                    Assert.That(display.depthTextureMode, Is.EqualTo(expected), method.ToString());
+                    if (rendering.Upscaling.IsTemporal)
+                        CheckBattleVolumeIsolation(preview, camera);
+                    UnityEngine.Rendering.IUpscalerContext normalContext = null;
+                    foreach (var (enabled, suspended) in new[] { (false, false), (true, false), (true, true) })
                     {
-                        preview.Trail.Enabled = trail;
-                        preview.Trail.Suspended = false;
-                        RenderTexture output = preview.View.Render(800, 600);
+                        preview.Trail.Enabled = enabled;
+                        preview.Trail.Suspended = suspended;
+                        bool trail = enabled && !suspended;
+                        Call(overlay, "SyncMotionVectors");
+                        Assert.That(display.depthTextureMode, Is.EqualTo(trail ? DepthTextureMode.None : expected), method.ToString());
+                        Vector2Int input = default;
+                        bool post = false;
+                        void ObserveFrame(UnityEngine.Camera source, int width, int height, int outputWidth, int outputHeight, bool processing)
+                        {
+                            if (source != camera)
+                                return;
+                            input = new Vector2Int(width, height);
+                            post = processing;
+                        }
+                        Rendering.UpscalingMetricsFeature.FrameObserved += ObserveFrame;
+                        RenderTexture output;
+                        try
+                        {
+                            output = preview.View.Render(800, 600);
+                        }
+                        finally
+                        {
+                            Rendering.UpscalingMetricsFeature.FrameObserved -= ObserveFrame;
+                        }
                         var target = (RenderTexture)Field(preview.View, "_target");
                         Assert.That(new Vector2Int(output.width, output.height), Is.EqualTo(new Vector2Int(800, 600)));
                         Assert.That(target.antiAliasing, Is.EqualTo(1));
+                        Assert.That(camera.cameraType, Is.EqualTo(CameraType.Game));
+                        if (trail)
+                        {
+                            Assert.That(input, Is.EqualTo(new Vector2Int(256, 192)), method.ToString());
+                            Assert.That(post, Is.False);
+                            Assert.That(Field(rendering.Upscaling, "_reportedContext"), Is.Null);
+                            continue;
+                        }
+                        var current = (UnityEngine.Rendering.IUpscalerContext)Field(rendering.Upscaling, "_reportedContext");
+                        if (suspended && normalContext != null)
+                            Assert.That(current, Is.SameAs(normalContext), method.ToString());
+                        normalContext = current;
                         Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing,
                             Is.EqualTo(UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod)));
                         Assert.That(camera.GetUniversalAdditionalCameraData().antialiasing,
@@ -350,6 +1165,12 @@ namespace Pal3.Game.Tests
                         bool nativePreset = UpscalingPolicy.HasNativePresets(method) && quality != UpscalingQuality.Custom;
                         if (options != null)
                             Assert.That(options.resolutionMode == UnityEngine.Rendering.UpscalerResolutionMode.QualityMode, Is.EqualTo(nativePreset));
+                        if (method == UpscalingMethod.FSR2)
+                        {
+                            Assert.That(options, Is.Not.Null);
+                            Assert.That(options.enableReactiveMaskPass, Is.True);
+                            Assert.That(asset.supportsCameraOpaqueTexture, Is.True);
+                        }
                         if (method is UpscalingMethod.DLSS or UpscalingMethod.FSR4 or UpscalingMethod.FSR1 or UpscalingMethod.Basic)
                             Assert.That(asset.supportsCameraOpaqueTexture, Is.False);
                         int width = (int)Field(upscaling, "_inputWidth");
@@ -373,6 +1194,21 @@ namespace Pal3.Game.Tests
                             Assert.That(width, Is.EqualTo(1280 * scale).Within(2), method + " " + quality);
                             Assert.That(height, Is.EqualTo(720 * scale).Within(2), method + " " + quality);
                         }
+                    }
+                }
+
+                if (string.IsNullOrEmpty(upscaling.UnavailableReason(UpscalingMethod.MetalFXSpatial)))
+                {
+                    settings.Upscaling = UpscalingMethod.MetalFXSpatial;
+                    settings.UpscalingQuality = UpscalingQuality.Custom;
+                    foreach (float scale in new[] { .95f, .96f, 1f, .95f })
+                    {
+                        settings.ResolutionScale = scale;
+                        yield return null;
+                        yield return null;
+                        bool native = scale > .95f;
+                        Assert.That(upscaling.Status(), Does.Contain(native ? "无需空间放大" : "MetalFX"));
+                        Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.EqualTo(!native));
                     }
                 }
 
@@ -436,8 +1272,7 @@ namespace Pal3.Game.Tests
                     target.Create();
                     camera.targetTexture = target;
                     Color32[] nativePixels = null;
-                    foreach (var method in new[] { UpscalingMethod.Native, UpscalingMethod.Basic, UpscalingMethod.FSR1,
-                    UpscalingMethod.MetalFXSpatial, UpscalingMethod.STP, UpscalingMethod.MetalFXTemporal })
+                    foreach (var method in UpscalingPolicy.Methods)
                     {
                         if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                             continue;
@@ -472,6 +1307,7 @@ namespace Pal3.Game.Tests
                                 Assert.That((float)missing / lit, Is.LessThan(.1f), method + ": scene must not be replaced by black tiles.");
                             }
                         }
+                        Assert.That(rendering.Upscaling.EffectiveMethod, Is.EqualTo(method));
                         Assert.That(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.msaaSampleCount, Is.EqualTo(1));
                         Assert.That(settings.AntiAliasing, Is.EqualTo(samples), "Temporal rendering must not overwrite the spatial preference.");
                         Assert.That(UnityEngine.Rendering.Universal.UniversalRenderPipeline.asset.renderScale,

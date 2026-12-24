@@ -164,6 +164,12 @@ namespace Pal3.Game.Tests
                 Assert.That(GhostEmoteImage(slot).enabled, Is.False);
                 yield return TitleGhostFrame(round);
                 Assert.That(GhostEmoteImage(slot).enabled, Is.True);
+                var root = GhostScreen(round).Root;
+                var marker = (RectTransform)Field(round, "_bossMarker");
+                Assert.That(marker.gameObject.activeSelf, Is.True);
+                var labelBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(root, marker);
+                var dizzyBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(root, GhostEmoteImage(slot).rectTransform);
+                Assert.That(labelBounds.Intersects(dizzyBounds), Is.False, "The boss label and pointer must leave the dizzy animation visible.");
                 byte[] tga = GhostScreen(round).Resources.Catalog.FileSystem.ReadAllBytes(@"basedata.cpk\ui\EMOTE\EM_11.tga");
                 Assert.That(tga[2], Is.EqualTo(2));
                 Assert.That(tga[16], Is.EqualTo(32));

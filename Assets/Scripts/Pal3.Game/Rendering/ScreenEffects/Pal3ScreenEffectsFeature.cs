@@ -61,7 +61,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
             var cameraData = renderingData.cameraData;
-            if (!cameraData.camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
+            if (!WorldSnapshotRenderer.SceneCamera(cameraData.camera).TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                 return;
             if (effects.DepthOfField != null && depthOfFieldShader != null && !cameraData.camera.orthographic)
             {
@@ -110,7 +110,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
-                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                Camera camera = WorldSnapshotRenderer.SceneCamera(frameData.Get<UniversalCameraData>().camera);
                 var (mesh, material) = camera.GetComponent<Pal3ScreenEffects>().BattleHitFlash;
                 UniversalResourceData resources = frameData.Get<UniversalResourceData>();
                 TextureHandle color = resources.activeColorTexture;
@@ -142,7 +142,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
-                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                Camera camera = WorldSnapshotRenderer.SceneCamera(frameData.Get<UniversalCameraData>().camera);
                 if (!camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                     return;
                 SnowRenderer snow = effects.ParticleSnow;
@@ -186,7 +186,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
-                Camera camera = frameData.Get<UniversalCameraData>().camera;
+                Camera camera = WorldSnapshotRenderer.SceneCamera(frameData.Get<UniversalCameraData>().camera);
                 if (!camera.TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                     return;
                 UnderwaterEffect underwater = effects.NativeUnderwater;
@@ -233,10 +233,11 @@ namespace Pal3.Game.Rendering.ScreenEffects
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 UniversalResourceData resources = frameData.Get<UniversalResourceData>();
-                if (resources.isActiveTargetBackBuffer) return;
+                if (resources.isActiveTargetBackBuffer)
+                    return;
 
                 var cameraData = frameData.Get<UniversalCameraData>();
-                Pal3ScreenEffects effects = cameraData.camera.GetComponent<Pal3ScreenEffects>();
+                Pal3ScreenEffects effects = WorldSnapshotRenderer.SceneCamera(cameraData.camera).GetComponent<Pal3ScreenEffects>();
                 GameTimeProvider clock = GameTimeProvider.Instance;
                 float time = clock.PauseRequested == null ? Time.time : (float)clock.TimeSinceStartup;
                 if (effects.Distortion

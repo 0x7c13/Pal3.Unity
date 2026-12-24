@@ -21,6 +21,8 @@ namespace Pal3.Game.Tests
     using Scene;
     using UnityEngine;
     using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem;
+    using TouchPhase = UnityEngine.InputSystem.TouchPhase;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
@@ -403,6 +405,155 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator GhostTouchSeparatesWalkingAimingAndTrackingTheBoss()
+        {
+            yield return BootAndEnter();
+            using var scope = new TitleGhostScope();
+            var round = OpenTitleGhost(0);
+            yield return ReadyTitleGhost(round);
+            round.ApplyTouchLayout(new Vector2(1024, 768));
+            var screen = GhostScreen(round);
+            var marker = (RectTransform)Field(round, "_bossMarker");
+            var arrow = (RectTransform)Field(round, "_bossArrow");
+            var aim = (Button)Field(round, "_turn");
+            Assert.That(((Button)Field(round, "_previous")).GetComponentInChildren<TMPro.TextMeshProUGUI>().text, Is.EqualTo("上一种"));
+            Assert.That(((Button)Field(round, "_next")).GetComponentInChildren<TMPro.TextMeshProUGUI>().text, Is.EqualTo("下一种"));
+            Assert.That(marker.gameObject.activeSelf, Is.False);
+            yield return GhostPropsStart(round);
+            Assert.That(aim.gameObject.activeSelf, Is.False);
+            Assert.That(marker.gameObject.activeSelf, Is.True);
+            Assert.That(marker.GetComponentsInChildren<Graphic>().All(g => !g.raycastTarget), Is.True);
+            Canvas.ForceUpdateCanvases();
+            var pointer = arrow.GetComponentInChildren<Graphic>();
+            Assert.That(pointer.canvasRenderer.GetMesh().vertexCount, Is.Positive);
+
+            var boss = GhostMechanicsList(round, "_ghosts")[0];
+            var origin = (Vector3)Field(round, "_position");
+            foreach (var side in new[] { -1, 1 })
+            {
+                GhostMechanicsPose(boss, origin + Vector3.right * (side * 120));
+                Call(round, "Render", 0f);
+                Assert.That(arrow.right.x * side, Is.GreaterThan(.9f));
+                Assert.That(marker.anchoredPosition.x * side, Is.InRange(60f, 368f));
+            }
+            GhostMechanicsPose(boss, origin + Vector3.back * 4);
+            Call(round, "Render", 0f);
+            Assert.That(marker.anchoredPosition.y, Is.LessThan(-30f), "The label should not cover the player.");
+            GhostMechanicsPose(boss, origin + Vector3.forward * 3);
+            Call(round, "Render", 0f);
+            Assert.That(arrow.right.y, Is.LessThan(-.9f));
+
+            foreach (string name in new[] { "_directionArea", "_selectorArea" })
+            {
+                var area = (Rect)Field(round, name);
+                screen.Point(area.center - screen.Board.anchoredPosition);
+                Assert.That(Field(round, "_destination"), Is.Null);
+            }
+            yield return GhostPropsSelect(round, 1);
+            Assert.That(aim.gameObject.activeSelf, Is.True);
+            GhostMechanicsSet(round, "_destination", (Vector3?)origin);
+            aim.onClick.Invoke();
+            Assert.That(Field(round, "_destination"), Is.Null);
+            // Aim through the gold chevron where the right edge clamps the label.
+            // The arrow extends past the caption's clearance even when the text is clear.
+            GhostMechanicsPose(boss, origin + Vector3.right * 16f);
+            Call(round, "Render", 0f);
+            Vector2 arrowPoint = screen.Root.InverseTransformPoint(arrow.TransformPoint(Vector3.right * 3f));
+            screen.Point(arrowPoint - screen.Board.anchoredPosition);
+            Call(round, "Render", 0f);
+            var cursor = ((TMPro.TextMeshProUGUI)Field(round, "_propCursor")).rectTransform;
+            Assert.That(Vector2.Distance(cursor.anchoredPosition + screen.Board.anchoredPosition, arrowPoint), Is.LessThan(.01f));
+            var cursorBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(screen.Root, cursor);
+            var arrowBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(screen.Root, arrow);
+            Assert.That(arrowBounds.Intersects(cursorBounds), Is.False, "The pointer must leave the selected throw point visible.");
+
+            // The top HUD forces the label below the boss, directly over the
+            // player. Leave room for both the player and a tap through the tag.
+            GhostMechanicsPose(boss, origin + Vector3.forward * 8);
+            Call(round, "Render", 0f);
+            Vector2 tag = marker.anchoredPosition;
+            Assert.That(Mathf.Abs(tag.x), Is.GreaterThan(50f));
+            screen.Point(tag - screen.Board.anchoredPosition);
+            Call(round, "Render", 0f);
+            Assert.That(Mathf.Abs(marker.anchoredPosition.x - tag.x), Is.GreaterThan(44f));
+            Assert.That(Mathf.Abs(marker.anchoredPosition.x), Is.GreaterThan(50f));
+
+            // At the left edge the first sideways move would cover the player.
+            GhostMechanicsPose(boss, origin + Vector3.forward * 8 + Vector3.left * 10);
+            Call(round, "Render", 0f);
+            tag = marker.anchoredPosition;
+            screen.Point(tag - screen.Board.anchoredPosition);
+            Call(round, "Render", 0f);
+            Assert.That(Mathf.Abs(marker.anchoredPosition.x - tag.x), Is.GreaterThanOrEqualTo(44f));
+            Assert.That(Mathf.Abs(marker.anchoredPosition.x), Is.GreaterThanOrEqualTo(52f));
+
+            Vector2 previous = (Vector2)Field(round, "_virtualPropNdc");
+            foreach (var caption in new[] { screen.Status, (TMPro.TextMeshProUGUI)Field(round, "_hint") })
+            {
+                var panel = (RectTransform)caption.transform.parent;
+                screen.Point(panel.anchoredPosition - screen.Board.anchoredPosition);
+                Assert.That((Vector2)Field(round, "_virtualPropNdc"), Is.EqualTo(previous));
+            }
+            foreach (string name in new[] { "_directionArea", "_selectorArea" })
+            {
+                var area = (Rect)Field(round, name);
+                screen.Point(area.center - screen.Board.anchoredPosition);
+                Assert.That((Vector2)Field(round, "_virtualPropNdc"), Is.EqualTo(previous));
+            }
+            var use = (Button)Field(round, "_use");
+            Vector2 gap = (((RectTransform)aim.transform).anchoredPosition + ((RectTransform)use.transform).anchoredPosition) * .5f;
+            screen.Point(gap - screen.Board.anchoredPosition);
+            Assert.That((Vector2)Field(round, "_virtualPropNdc"), Is.EqualTo(previous));
+
+            var hint = (TMPro.TextMeshProUGUI)Field(round, "_hint");
+            Assert.That(hint.text, Does.Contain("方向"));
+            var touch = CreateTestDevice<Touchscreen>();
+            yield return null;
+            // Began and Moved can both arrive before the EventSystem sends Down.
+            var next = (RectTransform)((Button)Field(round, "_next")).transform;
+            Vector2 FromRoot(Vector2 point) => RectTransformUtility.WorldToScreenPoint(null, screen.Root.TransformPoint(point));
+            Vector2 edge = next.anchoredPosition + Vector2.up * next.rect.yMax;
+            Vector2 outside = FromRoot(edge + Vector2.up * 10f);
+            SendContact(touch, 1, FromRoot(edge - Vector2.up * 2f), TouchPhase.Began);
+            SendContact(touch, 1, outside, TouchPhase.Moved);
+            yield return null;
+            SendContact(touch, 1, outside, TouchPhase.Ended);
+            yield return null;
+            Assert.That((Vector2)Field(round, "_virtualPropNdc"), Is.EqualTo(previous));
+
+            // Keep one finger on the D-pad while another chooses a throw direction.
+            SendContact(touch, 2, GhostPropsButtonPointer((Button)Field(round, "_left")), TouchPhase.Began);
+            yield return null;
+            Assert.That(screen.Direction, Is.EqualTo(Vector2.left));
+            var target = new Vector2(.1f, -.1f);
+            Vector2 point = GhostPropsPointer(round, target);
+            SendContact(touch, 3, point, TouchPhase.Began);
+            yield return null;
+            Assert.That(Vector2.Distance((Vector2)Field(round, "_virtualPropNdc"), target), Is.LessThan(.001f));
+            Assert.That(screen.Direction, Is.EqualTo(Vector2.left));
+            SendContact(touch, 3, point, TouchPhase.Ended);
+            SendContact(touch, 2, GhostPropsButtonPointer((Button)Field(round, "_left")), TouchPhase.Ended);
+            yield return null;
+            Assert.That(screen.Direction, Is.EqualTo(Vector2.zero));
+            Assert.That(Field(round, "_destination"), Is.Null);
+            GhostPropsSetStock(1, 1);
+            ((Button)Field(round, "_use")).onClick.Invoke();
+            Assert.That(GhostPropsStock(1), Is.Zero);
+            Assert.That((bool)Field(round, "_aimOnly"), Is.False);
+            aim.onClick.Invoke();
+            yield return GhostPropsSelect(round, 2);
+            Assert.That(hint.text, Does.Contain("落点"));
+            yield return GhostPropsSelect(round, 3);
+            Assert.That(aim.gameObject.activeSelf, Is.False);
+            Assert.That((bool)Field(round, "_aimOnly"), Is.False);
+            Assert.That((bool)Call(round, "IsControlArea", gap), Is.False, "A hidden aim button must not leave a dead zone.");
+            FinishTitleGhostFixture(round, true);
+            Call(round, "Render", 0f);
+            Assert.That(marker.gameObject.activeSelf, Is.False);
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator GhostPropsTouchLayoutUsesTheSafeWidthAndPreservesPicking()
         {
             yield return BootAndEnter();
@@ -475,10 +626,13 @@ namespace Pal3.Game.Tests
             Assert.That(screen.Root.GetComponentsInChildren<Button>().Count(button =>
                 button.GetComponentInChildren<TMPro.TextMeshProUGUI>().text.StartsWith("购买")), Is.Zero);
             Assert.That(use.gameObject.activeSelf, Is.False, "Blood curse costs HP and cannot be bought.");
+            var hint = (TMPro.TextMeshProUGUI)Field(round, "_hint");
+            Assert.That(hint.text, Does.Contain("下一种"));
             Tap((Button)Field(round, "_next"));
             yield return TitleGhostFrame(round);
             Assert.That(use.gameObject.activeSelf, Is.True);
             Assert.That(label.text, Is.EqualTo("购买"));
+            Assert.That(hint.text, Does.Contain("上一种").And.Contain("下一种"));
             Assert.That(screen.Root.GetComponentsInChildren<Button>().Count(button =>
                 button.GetComponentInChildren<TMPro.TextMeshProUGUI>().text.StartsWith("购买")), Is.EqualTo(1));
             GhostPropsSetStock(1, 0);

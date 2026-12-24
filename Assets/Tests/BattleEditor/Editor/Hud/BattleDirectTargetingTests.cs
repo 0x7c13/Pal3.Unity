@@ -244,6 +244,39 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void HoverTracksViewportExitAndRespectsNavigationUntilTheMouseMoves()
+        {
+            _canvas.Paint();
+            var hud = _canvas.Hud;
+            Vector2 target = TargetPoint();
+            string other = _editor.CapturedScenario.Participants[2].InstanceId;
+            var viewport = new BattleHudViewport(_canvas.Area, new Vector4(16, 4, 12, 0));
+            void Hover(Vector2 point, bool moved) =>
+                hud.PreparePointers(_editor.Battle, _editor.Data, _editor.Preview, mouse: (point, moved, viewport));
+
+            Hover(target, true);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
+            Hover(_canvas.Area.max, false);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.Empty);
+            Hover(target, false);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Does.Contain(_enemy));
+            Hover(new Vector2(_canvas.Area.xMax + 1, target.y), true);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.Empty);
+            Hover(target, true);
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Does.Contain(_enemy));
+
+            hud.TakeNavigationInput(_editor.Battle);
+            Assert.That(hud.Presenter.SetFocus("target:" + other), Is.True);
+            Hover(_canvas.Area.max, false);
+            Hover(target, false);
+            Hover(target, false);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            Hover(target + Vector2.right, true);
+            Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
+            Assert.That(Commands, Is.Zero);
+        }
+
+        [Test]
         public void TouchTapConfirmsAndIdleMouseCannotOverrideNavigation()
         {
             _canvas.Touch = true;

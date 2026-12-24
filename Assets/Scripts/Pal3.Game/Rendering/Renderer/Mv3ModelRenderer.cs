@@ -525,10 +525,10 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 return new Bounds(Vector3.zero, Vector3.one);
             }
-            Bounds bounds = _renderMeshComponents[0].MeshRenderer.GetMeshBounds();
+            Bounds bounds = _renderMeshComponents[0].Mesh.bounds;
             for (int i = 1; i < _renderMeshComponents.Length; i++)
             {
-                bounds.Encapsulate(_renderMeshComponents[i].MeshRenderer.GetMeshBounds());
+                bounds.Encapsulate(_renderMeshComponents[i].Mesh.bounds);
             }
             return bounds;
         }
@@ -768,7 +768,7 @@ namespace Pal3.Game.Rendering.Renderer
                     }
                 }
 
-                meshComponent.Mesh.SetVertices(vertices);
+                meshComponent.MeshRenderer.SetDynamicVertices(vertices);
                 if (_materialManager.UsesToonRendering)
                 {
                     meshComponent.MeshDataBuffer.RebuildNormalsBySourceVertex(_meshes[i].NormalIndices, _sourceNormals[i]);
@@ -848,7 +848,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             _hasResources = false;
             DisposeWeaponPresentation();
-            _selectionBlocks.Clear();
+            _selectionBlocks?.Clear();
             IsInitialized = false;
 #if PAL3
             _walkingOffset = 0f;

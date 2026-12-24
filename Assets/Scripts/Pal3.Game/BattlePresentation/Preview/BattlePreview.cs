@@ -39,6 +39,7 @@ namespace Pal3.BattleEditor
             public GameObject Object;
             public Mv3ModelRenderer Renderer;
             public Mv3File Model;
+            public Bounds ActionBounds;
             public string Action;
             public Vector3 Home;
             public Quaternion Rotation;
@@ -355,6 +356,7 @@ namespace Pal3.BattleEditor
             actor.Renderer.GetComponentsInChildren(true, actor.Renderers);
             actor.Renderer.UseRenderBladeClock = BattleData.Variant == "PAL3";
             actor.Model = model;
+            actor.ActionBounds = actor.Renderer.NativeBounds;
             actor.Action = action;
             actor.Duration = (float)model.TotalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond;
         }
@@ -370,6 +372,18 @@ namespace Pal3.BattleEditor
             _abilityDiagnostics = null;
         }
 
+        private static string MovementPresentation(ActorView actor, string clip)
+        {
+#if PAL3A
+            // Ganyue's Z3 is a two-piece, closed shell. Glide with the full Z1 body
+            // while retaining Z3's movement, collision bounds and timing in the session.
+            if (actor.Actor.ActorId == 712 && string.Equals(actor.SequenceModel, "B12", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(clip, "z3", StringComparison.OrdinalIgnoreCase))
+                return "z1";
+#endif
+            return clip;
+        }
+
         public void PlayAttack(string attacker, string target)
         {
             if (!_actors.TryGetValue(attacker, out ActorView source) || !_actors.TryGetValue(target, out ActorView destination) || source.Actor.Side == destination.Actor.Side)
@@ -379,6 +393,7 @@ namespace Pal3.BattleEditor
                 throw new InvalidOperationException("Attack preview needs distinct source and target positions.");
             string moveAction = ActorConstants.ActionToNameMap[_data.Database.CombatActorInfos[source.Actor.ActorId].Type == CombatActorType.MainActor ? ActorActionType.AttackMove : ActorActionType.NpcRun];
             string attackAction = _data.AttackAction(source.Actor);
+            moveAction = MovementPresentation(source, moveAction);
             ReadActorModel(_data.ActionPath(source.Actor, moveAction));
             ReadActorModel(_data.ActionPath(source.Actor, attackAction));
 
@@ -497,6 +512,8 @@ namespace Pal3.BattleEditor
             {
                 ResetFrames();
                 LoadEnvironment(combat.ActiveScene);
+                // A new arena can retain the same shot and camera pose.
+                ResetCameraHistory();
                 if (_runtimeMediaTime.HasValue)
                     View.SampleEnvironment(_runtimeMediaTime.Value);
             }
@@ -519,6 +536,8 @@ namespace Pal3.BattleEditor
                 // The body binding owns the actual animation, including poses
                 // such as GuardHurt which have no generic catalog fallback.
                 string clip = state.NativeAnimationClip ?? effectActor.Clip ?? catalog.Clip(state, combat.Definitions);
+                if (state.CurrentAction == BattleAction.Attack && state.Pose is BattlePose.Moving or BattlePose.Returning)
+                    clip = MovementPresentation(actor, clip);
                 if (state.Side == BattleSide.Enemy && !state.ModelAliveFlag)
                     clip = null;
                 actor.Visible = clip != null && !state.Escaped && combat.CoAttackActorVisible(state.Id);

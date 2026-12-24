@@ -251,6 +251,7 @@ namespace Pal3.BattleEditor
                 }
             }
             Vector2 point = _viewport.ToCanvas(viewportPoint);
+            _trackingTargetMouse = false;
             bool slotsOnly = FormationDragActive && _presenter.CapturedPointerId == pointerId && phase != BattleHudIntentKind.PointerDown;
             if (slotsOnly)
                 _formationDragPosition = point - _formationGrabOffset;
@@ -264,40 +265,16 @@ namespace Pal3.BattleEditor
             else if (WorldSelectionOpen)
             {
                 var actors = WorldSelectionActors();
-                bool viewportClick = !isTouch && MouseCanConfirmInViewport;
-                actor = _preview.PickActor(viewportPoint, _viewport.Viewport,
-                    viewportClick ? actors.Select(target => target.Actor) : _battle.Actors.Select(value => value.Id));
-                if (actor == null && isTouch && _viewport.Viewport.Contains(viewportPoint))
-                {
-                    float nearest = 28f * 28f;
-                    foreach (var target in actors)
-                    {
-                        if (!_preview.TryActorSelectionPoint(target.Actor, _viewport.Viewport, out Vector2 center))
-                            continue;
-                        float distance = (center - viewportPoint).sqrMagnitude;
-                        if (distance < nearest || actor == null && distance == nearest)
-                        {
-                            nearest = distance;
-                            actor = target.Actor;
-                        }
-                    }
-                }
-                // Non-target actors and empty ground both keep the highlighted mouse selection.
-                if (actor == null && viewportClick && _viewport.Viewport.Contains(viewportPoint))
-                    actor = _presenter.Target;
-                // Reserve the opposite half for the touch-only Back gesture.
-                if (actor == null && isTouch && _viewport.SafeRect.Contains(viewportPoint) &&
-                    (viewportPoint.x < _viewport.SafeRect.center.x ? TouchCanConfirmFocusedOpponent : TouchCanConfirmAllies))
-                {
-                    actor = _presenter.Target;
-                }
-                id = actor == null ? null : actors.FirstOrDefault(target => target.Actor == actor).Control;
-                if (id != null && SelectingAll && _presenter.CapturedPointerId == pointerId)
+                actor = PickWorldActor(viewportPoint, actors, isTouch);
+                _trackingTargetMouse = !isTouch && _presenter.Page == BattleHudPage.Targets &&
+                    phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp;
+                if (actor != null && SelectingAll && _presenter.CapturedPointerId == pointerId)
                 {
                     // Crossing a model edge does not change the group. Keep the original
                     // press only while its actor is still eligible. The presenter checks replacement.
-                    (id, actor) = actors.FirstOrDefault(target => target.Control == _presenter.PressedControlId);
+                    actor = FindActor(actors, _presenter.PressedTargetId)?.Id;
                 }
+                id = WorldActorControl(actor);
                 // The original AI flag panel still owns its native controls.
                 if (_presenter.Page == BattleHudPage.Ai)
                     id = HitControl(point, isTouch) ?? (CommandPanelViewport(AiPanelBounds).Contains(viewportPoint) ? null : id);
@@ -714,6 +691,8 @@ namespace Pal3.BattleEditor
                 return true;
             }
             bool accepted = _presenter.Handle(intent);
+            if (page != _presenter.Page)
+                _trackingTargetMouse = false;
             if (page != _presenter.Page || accepted && intent.Kind is BattleHudIntentKind.Navigate or
                 BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious)
                 _paintedProtectionFocus = default;
@@ -777,6 +756,7 @@ namespace Pal3.BattleEditor
 
         private void CancelGestures(bool keepPressedPreview)
         {
+            _trackingTargetMouse = false;
             // A press on panel padding can belong to IMGUI alone.
             if (_guiCapturedControl != 0 || _nativeScrollbarControl != 0)
                 _retiredPointers.Add(0);

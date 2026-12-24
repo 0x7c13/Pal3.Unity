@@ -205,6 +205,8 @@ namespace Pal3.Game.Tests
                     Color32[] snow = Read(target, "snow-" + (int)clock.TimeSinceStartup);
                     AssertSnowCoverage(plain, snow, target.width, clock.TimeSinceStartup);
                     AssertSnowEdgesAreSmooth(snow, target.width);
+                    Rendering.WorldSnapshotRenderer.Capture(camera, target);
+                    AssertSnowCoverage(plain, Read(target), target.width, clock.TimeSinceStartup);
                     yield return null;
                     Assert.That(Read(target), Is.EqualTo(snow), "Pause freezes snowfall.");
                     var origin = camera.transform.position;
@@ -288,9 +290,22 @@ namespace Pal3.Game.Tests
                     manager.Execute(new EffectSetScreenEffectCommand(-1));
                     yield return null;
                     Color32[] neutral = Read(target);
+                    Color32[] Snapshot()
+                    {
+                        var stack = VolumeManager.instance.stack;
+                        Rendering.WorldSnapshotRenderer.Capture(camera, target);
+                        Assert.That(VolumeManager.instance.stack, Is.SameAs(stack));
+                        return Read(target);
+                    }
+                    Color32[] neutralSnapshot = Snapshot();
                     foreach (int mode in new[] { 0, 1 })
                     {
                         manager.Execute(new EffectSetScreenEffectCommand(mode));
+                        // A save can run in the command frame before the main camera renders.
+                        Color32[] snapshot = Snapshot();
+                        Assert.That(snapshot.Where((pixel, i) => pixel.r != neutralSnapshot[i].r ||
+                            pixel.g != neutralSnapshot[i].g || pixel.b != neutralSnapshot[i].b).Count(),
+                            Is.GreaterThan(100), $"World snapshot lost screen effect {mode}.");
                         yield return null;
                         Color32[] applied = Read(target, "screen-effect-" + mode);
                         Assert.That(applied.Where((pixel, i) => pixel.r != neutral[i].r || pixel.g != neutral[i].g || pixel.b != neutral[i].b).Count(),
@@ -300,6 +315,7 @@ namespace Pal3.Game.Tests
                     manager.Execute(new EffectSetScreenEffectCommand(-1));
                     yield return null;
                     Assert.That(Read(target), Is.EqualTo(neutral), "Clearing screen effects restores the neutral render");
+                    Assert.That(Snapshot(), Is.EqualTo(neutralSnapshot));
                     Assert.That(camera.allowHDR, Is.False);
                     Assert.That(manager.RequiresPostProcessing, Is.False);
                 }

@@ -87,14 +87,25 @@ namespace Pal3.BattleEditor
                 continuous: actor.Visible, animationTick: animationTick, teleport: teleport);
         }
 
+        private void ResetCameraHistory()
+        {
+            Trail.ResetHistory();
+            View.ResetCameraHistory();
+        }
+
         private void CaptureCamera(long tick)
         {
-            if (!_interpolate || Camera == null || _scenario.Camera.Override && !Camera.HasStartedList)
+            if (Camera == null || _scenario.Camera.Override && !Camera.HasStartedList)
                 return;
             BattleCameraController controller = Camera.Controller;
             if (_shot != controller.ShotVersion)
+            {
+                _shot = controller.ShotVersion;
                 _cameraFrames = default;
-            _shot = controller.ShotVersion;
+                ResetCameraHistory();
+            }
+            if (!_interpolate)
+                return;
             BattleCameraPose pose = controller.Pose;
             static Vector3 Direction(BattleMovementPoint point) => new(-point.X, point.Y, point.Z);
             _cameraFrames.Push(tick, BattleAnimationCatalog.UnityPosition(pose.Position),

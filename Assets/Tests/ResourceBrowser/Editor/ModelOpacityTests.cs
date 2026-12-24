@@ -645,6 +645,10 @@ namespace Pal3.ResourceBrowser.Tests
                 model.SetSelectionLuminance(.8f);
                 Assert.That(renderer.HasPropertyBlock(), Is.True);
                 model.SetOpacity(.44f);
+                model.SetSelectionLuminance(.35f);
+                var pulse = new MaterialPropertyBlock();
+                renderer.GetPropertyBlock(pulse);
+                Assert.That(pulse.GetFloat("_BattleSelection"), Is.EqualTo(.35f));
                 model.SetSelectionLuminance(-1);
                 Assert.That(renderer.HasPropertyBlock(), Is.EqualTo(existing));
                 var restored = new MaterialPropertyBlock();

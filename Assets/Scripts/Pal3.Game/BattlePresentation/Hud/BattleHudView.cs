@@ -104,7 +104,11 @@ namespace Pal3.BattleEditor
 
         private static GUIStyle Small => BattleHudCanvas.LabelStyle(11, Color.white);
 
-        public void BindBattle(BattleSession combat, BattleData data, BattlePreview preview, Action changed, Action<string> select, Action repaint = null)
+        public void BindBattle(BattleSession combat, BattleData data, BattlePreview preview, Action changed, Action<string> select, Action repaint = null) =>
+            BindAndSynchronize(combat, data, preview, changed, select, repaint);
+
+        private IReadOnlyList<BattleActorSnapshot> BindAndSynchronize(BattleSession combat, BattleData data, BattlePreview preview,
+            Action changed, Action<string> select, Action repaint)
         {
             if (_battle != combat || _data != data || _preview != preview)
             {
@@ -127,7 +131,7 @@ namespace Pal3.BattleEditor
             _changed = changed;
             _selectActor = select;
             _repaint = repaint ?? changed;
-            Synchronize(combat);
+            return Synchronize(combat);
         }
 
         public void Draw(BattleSession combat, BattleData data, BattlePreview preview, Rect content, Action changed, Action<string> select, Vector4 safeInsets = default, Action repaint = null, BattleHudInteractionProfile interaction = default)
@@ -155,7 +159,7 @@ namespace Pal3.BattleEditor
                 }
                 _interaction = interaction;
                 _presenter.AllowRepeatControl = true;
-                BindBattle(combat, data, preview, changed, select, repaint);
+                var targets = BindAndSynchronize(combat, data, preview, changed, select, repaint);
                 bool inputEnabled = combat.Status == BattleSessionStatus.Running && !combat.IsModalPresentation && GUI.enabled && _hasInputFocus;
                 if (_inputEnabled && !inputEnabled)
                     CancelInput();
@@ -213,15 +217,19 @@ namespace Pal3.BattleEditor
                     DrawSceneField();
                     actors = _actorBuffer.Capture(combat);
                     DrawStateCards(actors);
-                    DrawSequence(actors);
-                    DrawSelectedHealth(actors);
+                    // Selection only changes the painted portraits and health labels.
+                    var selected = Event.current.type == EventType.Repaint
+                        ? VisiblePointerActors(combat, targets)
+                        : Array.Empty<string>();
+                    DrawSequence(actors, selected);
+                    DrawSelectedHealth(actors, selected);
                 }
                 if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
                     DrawCommandPage(menu.Abilities, actors);
                 using (new BattleHudCanvas(_viewport))
                 {
                     if (Event.current.type == EventType.Repaint)
-                        PublishFocusLayout();
+                        PublishFocusLayout(targets);
                     if (_presenter.Message != null)
                     {
                         Rect layout = _viewport.BottomControls;
@@ -283,7 +291,7 @@ namespace Pal3.BattleEditor
         private BattleSession _selectionOwner;
         private (BattleSession Battle, string Controller, BattleHudPage Page)? _gamepadPointingContext;
 
-        private void Synchronize(BattleSession combat)
+        private IReadOnlyList<BattleActorSnapshot> Synchronize(BattleSession combat)
         {
             string previousController = _presenter.Controller;
             BattleHudPage previousPage = _presenter.Page;
@@ -291,7 +299,7 @@ namespace Pal3.BattleEditor
             int? previousPointer = _presenter.CapturedPointerId;
             int previousRevision = _presenter.MenuViewRevision;
             string previousDraft = _presenter.ProtectionSelection;
-            _presenter.Synchronize(combat);
+            _presenter.Synchronize(combat, out var targets);
             bool controllerChanged = _selectionOwner != combat || previousController != _presenter.Controller;
             if (controllerChanged)
             {
@@ -315,8 +323,12 @@ namespace Pal3.BattleEditor
                     _focusBeforeTouch = null;
                 if (previousPointer is int pointer)
                     _retiredPointers.Add(pointer);
+                // Retiring a mouse press cancels its command. The same target
+                // page can resume hover once the discarded release arrives.
+                bool keepHover = !menuChanged && previousPage == BattleHudPage.Targets &&
+                    (previousPointer.HasValue ? previousPointer == 0 && !_touchPointer : _trackingTargetMouse);
                 CancelInput();
-                _pointerTarget = null;
+                _trackingTargetMouse = keepHover;
             }
             var pointingContext = (combat, _presenter.Controller, _presenter.Page);
             if (_gamepadPointingContext != pointingContext)
@@ -325,6 +337,7 @@ namespace Pal3.BattleEditor
                 _gamepadPointingContext = pointingContext;
                 ApplyGamepadPointing();
             }
+            return targets;
         }
 
         // The native UI uses width/textureWidth UVs, cropping padded textures.

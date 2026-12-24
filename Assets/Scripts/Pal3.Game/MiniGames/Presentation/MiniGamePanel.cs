@@ -21,6 +21,7 @@ namespace Pal3.Game.MiniGames
             Rudder,
             SelectedGear,
             Marker,
+            Pointer,
             Cursor,
             Jump,
             Boost,
@@ -76,6 +77,12 @@ namespace Pal3.Game.MiniGames
                     AddVertex(mesh, axis * 8 - side * 5, Color.white);
                     mesh.AddTriangle(start, start + 1, start + 2);
                 }
+                return;
+            }
+            if (_style == Style.Pointer)
+            {
+                Chevron(mesh, Vector2.left * 2, Vector2.right, ink);
+                Chevron(mesh, Vector2.zero, Vector2.right, gold);
                 return;
             }
             if (_style == Style.Marker)

@@ -683,9 +683,9 @@ namespace Pal3.Game.Rendering.Water
                 Matrix4x4 reflection = BuildReflectionMatrix(planeY);
                 Matrix4x4 view = mainCamera.worldToCameraMatrix * reflection;
                 float fov = Mathf.Clamp(mainCamera.fieldOfView + ProxyFovMargin, 10f, 120f);
-                Transform cameraTransform = mainCamera.transform;
-                Vector3 eye = cameraTransform.position;
-                float focusDepth = Mathf.Abs(eye.y - planeY) / Mathf.Max(0.24f, Mathf.Abs(cameraTransform.forward.y));
+                Pose pose = mainCamera.GetViewPose();
+                Vector3 eye = pose.position;
+                float focusDepth = Mathf.Abs(eye.y - planeY) / Mathf.Max(0.24f, Mathf.Abs(pose.forward.y));
                 float reach = Mathf.Clamp(focusDepth + 22f, MinReflectionReach, MaxReflectionReach);
                 Matrix4x4 projection = Matrix4x4.Perspective(fov, Mathf.Max(0.1f, mainCamera.aspect), ProxyNearClip, reach);
                 Matrix4x4 cullViewProjection = projection * view;

@@ -12,6 +12,91 @@ namespace Pal3.Game.Tests
 
     public sealed class UpscalingPreferenceTests
     {
+        [TestCase(UpscalingMethod.Basic, UpscalingMethod.Basic)]
+        [TestCase(UpscalingMethod.DLSS, UpscalingMethod.DLSS)]
+        [TestCase(UpscalingMethod.Native, UpscalingMethod.Basic)]
+        public void ExplicitScaleActivatesCustomEvenWhenTheValueIsUnchanged(UpscalingMethod method, UpscalingMethod expected)
+        {
+            using var settings = new GameSettings(new InMemoryKeyValueStore(), "", "", RuntimePlatform.WindowsPlayer);
+            settings.InitOrLoadSettings();
+            settings.Upscaling = method;
+            settings.ResolutionScale = .5f;
+            Assert.That(settings.UpscalingQuality, Is.EqualTo(UpscalingQuality.Quality));
+            settings.SetCustomResolutionScale(.5f);
+            Assert.That(settings.Upscaling, Is.EqualTo(expected));
+            Assert.That(settings.UpscalingQuality, Is.EqualTo(UpscalingQuality.Custom));
+            Assert.That(UpscalingPolicy.Scale(settings.Upscaling, settings.UpscalingQuality, settings.ResolutionScale), Is.EqualTo(.5f));
+        }
+
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        [TestCase(.09f)]
+        [TestCase(1.1f)]
+        public void InvalidScaleCommandKeepsTheCurrentPreset(float value)
+        {
+            using var settings = new GameSettings(new InMemoryKeyValueStore(), "", "", RuntimePlatform.WindowsPlayer);
+            settings.InitOrLoadSettings();
+            settings.Upscaling = UpscalingMethod.Native;
+            settings.SetCustomResolutionScale(value);
+            Assert.That(settings.Upscaling, Is.EqualTo(UpscalingMethod.Native));
+            Assert.That(settings.UpscalingQuality, Is.EqualTo(UpscalingQuality.Quality));
+            Assert.That(settings.ResolutionScale, Is.EqualTo(.75f));
+        }
+
+        [Test]
+        public void CameraCutsResetOnlyTheNextRenderedFrame()
+        {
+            var history = new UpscalingController.CameraHistory();
+            Assert.That(history.BeginRender(Vector3.zero, Quaternion.identity, 1), Is.True);
+            Assert.That(history.BeginRender(Vector3.zero, Quaternion.identity, 1), Is.False);
+
+            // A follow-camera snap can be smaller than the generic cut threshold.
+            var snap = Vector3.forward * 7.5f;
+            history.Invalidate();
+            history.Invalidate();
+            Assert.That(history.BeginRender(snap, Quaternion.identity, 1), Is.True);
+            Assert.That(history.BeginRender(snap, Quaternion.identity, 1), Is.False);
+            var jump = snap + Vector3.right * 9f;
+            Assert.That(history.BeginRender(jump, Quaternion.identity, 1), Is.True);
+            Assert.That(history.BeginRender(jump, Quaternion.identity, 1), Is.False);
+
+            Quaternion rotation = Quaternion.Euler(0, 60, 0);
+            Assert.That(history.BeginRender(jump, rotation, 1), Is.True);
+            Assert.That(history.BeginRender(jump + Vector3.right, rotation, 1), Is.False);
+        }
+
+        [Test]
+        public void OnlyTheCameraThatMissedAFrameResetsOnResume()
+        {
+            var battle = new UpscalingController.CameraHistory();
+            var world = new UpscalingController.CameraHistory();
+            bool BeginBattle(int frame) => battle.BeginRender(Vector3.zero, Quaternion.identity, frame);
+            bool BeginWorld(int frame) => world.BeginRender(Vector3.zero, Quaternion.identity, frame);
+
+            Assert.That(BeginBattle(10), Is.True);
+            Assert.That(BeginWorld(10), Is.True);
+            Assert.That(BeginWorld(11), Is.False);
+            Assert.That(BeginBattle(12), Is.True);
+            Assert.That(BeginBattle(12), Is.False);
+            Assert.That(BeginWorld(12), Is.False);
+            Assert.That(BeginBattle(13), Is.False);
+            Assert.That(BeginBattle(16), Is.True);
+            Assert.That(BeginBattle(17), Is.False);
+        }
+
+        [Test]
+        public void WorldAndBattleResetRequestsSurviveIndependentIdlePeriods()
+        {
+            var world = new UpscalingController.CameraHistory();
+            var battle = new UpscalingController.CameraHistory();
+            world.BeginRender(Vector3.zero, Quaternion.identity, 1);
+            battle.BeginRender(Vector3.zero, Quaternion.identity, 1);
+            world.Invalidate();
+            Assert.That(battle.BeginRender(Vector3.zero, Quaternion.identity, 1), Is.False);
+            Assert.That(world.BeginRender(Vector3.zero, Quaternion.identity, 1), Is.True);
+            Assert.That(world.BeginRender(Vector3.zero, Quaternion.identity, 1), Is.False);
+        }
+
         [TestCase(.75f, 4)]
         [TestCase(.25f, 0)]
         public void LegacySettingsKeepTheirScaleAndAntialiasingAcrossReload(float scale, int samples)
@@ -180,11 +265,13 @@ namespace Pal3.Game.Tests
             Assert.That(restarted.ResolutionScale, Is.EqualTo(.75f));
         }
 
+        [TestCase(.05f, .1f)]
+        [TestCase(.1f, .1f)]
         [TestCase(.95f, .95f)]
         [TestCase(.96f, 1f)]
         [TestCase(.99f, 1f)]
         [TestCase(1f, 1f)]
-        public void CustomScaleMatchesUrpNearNativeResolution(float requested, float expected)
+        public void CustomScaleMatchesUrpLimits(float requested, float expected)
         {
             Assert.That(UpscalingPolicy.Scale(UpscalingMethod.DLSS, UpscalingQuality.Custom, requested), Is.EqualTo(expected));
             Assert.That(UpscalingPolicy.Scale(UpscalingMethod.FSR2, UpscalingQuality.Custom, requested), Is.EqualTo(expected));

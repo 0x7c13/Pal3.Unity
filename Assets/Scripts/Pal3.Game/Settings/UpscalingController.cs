@@ -8,11 +8,41 @@ namespace Pal3.Game.Settings
     using System;
     using System.Collections.Generic;
     using Engine.Display;
+    using Engine.Extensions;
     using Rendering;
     using UnityEngine;
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
     using Camera = UnityEngine.Camera;
+
+    // Unity enables depth along with motion vectors. Remember which flags this
+    // request contributed, including on the enabled battle display camera.
+    internal struct MotionVectorRequest
+    {
+        private DepthTextureMode _added;
+
+        internal void Apply(Camera camera, bool temporal)
+        {
+            if (!temporal)
+            {
+                if (_added != DepthTextureMode.None)
+                {
+                    camera.depthTextureMode &= ~_added;
+                    _added = DepthTextureMode.None;
+                }
+                return;
+            }
+
+            const DepthTextureMode required = DepthTextureMode.Depth | DepthTextureMode.MotionVectors;
+            var current = camera.depthTextureMode;
+            var missing = required & ~current;
+            if (missing != DepthTextureMode.None)
+            {
+                _added |= missing;
+                camera.depthTextureMode = current | missing;
+            }
+        }
+    }
 
     public sealed class UpscalingController : IDisposable
     {
@@ -36,6 +66,8 @@ namespace Pal3.Game.Settings
         private int _outputWidth;
         private int _outputHeight;
         private Camera _reportedCamera;
+        private IUpscalerContext _reportedContext;
+        private bool _requiresPostProcessing;
         private Camera _battleCamera;
         private IUpscalerContext _worldSpatial;
         private IUpscalerContext _battleSpatial;
@@ -46,17 +78,43 @@ namespace Pal3.Game.Settings
         private Camera _main;
         private readonly Camera _gameCamera;
         private readonly Func<bool> _mainPostProcessingRequired;
-        private Vector3 _lastPosition;
-        private Quaternion _lastRotation;
+
+        // Remember the last rendered pose. Update runs before the follow camera moves in LateUpdate.
+        internal struct CameraHistory
+        {
+            private bool _hasPose;
+            private int _lastFrame;
+            private Vector3 _position;
+            private Quaternion _rotation;
+            private bool _pending;
+
+            internal void Invalidate() => _pending = true;
+
+            internal bool BeginRender(Vector3 position, Quaternion rotation, int frame)
+            {
+                // STP alternates history buffers by Unity frame, not by camera render.
+                // After an idle frame neither buffer is a valid previous-frame sample.
+                bool skipped = unchecked((uint)(frame - _lastFrame)) > 1;
+                _lastFrame = frame;
+                bool reset = _pending || !_hasPose || skipped || (position - _position).sqrMagnitude > 64f ||
+                    Quaternion.Angle(_rotation, rotation) > 45f;
+                _pending = false;
+                _hasPose = true;
+                _position = position;
+                _rotation = rotation;
+                return reset;
+            }
+        }
 
         private sealed class CameraState
         {
+            internal UniversalAdditionalCameraData Data;
             internal bool Post;
             internal bool Dynamic;
             internal bool Msaa;
             internal AntialiasingMode Antialiasing;
-            internal Vector3 Position;
-            internal Quaternion Rotation;
+            internal CameraHistory History;
+            internal MotionVectorRequest MotionVectors;
         }
 
         public UpscalingMethod EffectiveMethod { get; private set; } = UpscalingMethod.Basic;
@@ -97,7 +155,7 @@ namespace Pal3.Game.Settings
         internal void OnDisplayResized()
         {
             TrimSpatialContexts();
-            _inputWidth = _inputHeight = 0;
+            ClearReportedFrame();
             ResetHistory();
         }
 
@@ -109,9 +167,19 @@ namespace Pal3.Game.Settings
 
         public void ResetHistory()
         {
-            foreach (var entry in _cameras)
-                if (entry.Key != null)
-                    entry.Key.GetUniversalAdditionalCameraData().resetHistory = true;
+            _adaptive.ResetSamples();
+            foreach (var state in _cameras.Values)
+                state.History.Invalidate();
+        }
+
+        private Camera CurrentMainCamera => _gameCamera != null ? _gameCamera : Camera.main;
+
+        internal void ResetMainHistory() => ResetCameraHistory(CurrentMainCamera);
+
+        internal void ResetCameraHistory(Camera camera)
+        {
+            if (camera != null && _cameras.TryGetValue(camera, out var state))
+                state.History.Invalidate();
         }
 
         // Only the frame loop samples load. Menu refreshes can call Update again in the same frame.
@@ -146,16 +214,17 @@ namespace Pal3.Game.Settings
                 bool presetChanged = _appliedQuality != quality && UpscalingPolicy.HasNativePresets(method);
                 if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
-                    _inputWidth = _inputHeight = 0;
+                    ClearReportedFrame();
                     // On iOS, expiring and recreating a spatial scaler repeatedly leaves
                     // native allocations behind. Reuse the two camera contexts while idle.
                     // URP validates dimensions and options on the next acquire.
-                    UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+                    UpscalingMetricsFeature.ContextObserved -= ObserveContext;
                     if (pipelineChanged || Application.platform != RuntimePlatform.IPhonePlayer)
                         TrimSpatialContexts();
-                    if (method == UpscalingMethod.MetalFXSpatial)
-                        UpscalingMetricsFeature.ContextObserved += ObserveSpatialContext;
                     EffectiveMethod = method;
+                    _requiresPostProcessing = UpscalingPolicy.RequiresPostProcessing(method, scale);
+                    if (_requiresPostProcessing && method != UpscalingMethod.FSR1)
+                        UpscalingMetricsFeature.ContextObserved += ObserveContext;
                     _appliedQuality = quality;
                     string id = UpscalingPolicy.Id(method);
                     var options = _asset.upscalerOptions.Find(option => option != null && option.upscalerId == id);
@@ -164,26 +233,23 @@ namespace Pal3.Game.Settings
                     // Only a reactive mask that actually runs needs the pre-transparency color copy.
                     _asset.supportsCameraOpaqueTexture = _reactiveMasks.Contains(method) && options != null && options.enableReactiveMaskPass;
                     _asset.msaaSampleCount = 1;
-                    foreach (var entry in _cameras)
-                        if (entry.Key != null)
-                            ApplyCamera(entry.Key, entry.Value, reset: true);
+                    ResetHistory();
                 }
 
                 _dirty = false;
             }
-            Camera main = _gameCamera != null ? _gameCamera : Camera.main;
-            if (main != null)
+            Camera main = CurrentMainCamera;
+            if (!ReferenceEquals(_main, main))
             {
-                TrackCamera(main);
-                bool cut = main != _main || Vector3.Distance(_lastPosition, main.transform.position) > 8f ||
-                    Quaternion.Angle(_lastRotation, main.transform.rotation) > 45f;
-                ApplyCamera(main, _cameras[main], cut);
-                if (_main != main)
-                    _worldSpatial = null;
+                if (!ReferenceEquals(_main, null))
+                    ReleaseRuntimeCamera(_main);
+                _worldSpatial = null;
                 _main = main;
-                _lastPosition = main.transform.position;
-                _lastRotation = main.transform.rotation;
+                if (main != null)
+                    TrackCamera(main).History.Invalidate();
             }
+            if (main != null)
+                ApplyCamera(main, TrackCamera(main));
             // World and battle alternate on screen. Keep both MetalFX contexts in use
             // while their cameras live, including during long encounters and exploration.
             // URP still owns invalidation on resolution/options changes and pipeline disposal.
@@ -203,8 +269,14 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private void ObserveSpatialContext(Camera camera, IUpscalerContext context)
+        private void ObserveContext(Camera camera, IUpscalerContext context)
         {
+            if (camera != _reportedCamera)
+                return;
+            _reportedContext = context;
+
+            if (EffectiveMethod != UpscalingMethod.MetalFXSpatial)
+                return;
             if (camera == _main)
                 _worldSpatial = context;
             else if (camera == _battleCamera)
@@ -231,6 +303,8 @@ namespace Pal3.Game.Settings
             if (_available.Remove(method))
             {
                 _unavailable[method] = "当前渲染管线无法启用此方案";
+                // Consecutive failures can produce identical fallback status text.
+                _lastStatus = null;
                 _pipeline.SetUpscaler(UpscalingPolicy.Id(UpscalingMethod.Basic));
             }
             return UpscalingMethod.Basic;
@@ -276,20 +350,21 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private void TrackCamera(Camera camera)
+        private CameraState TrackCamera(Camera camera)
         {
-            if (_cameras.ContainsKey(camera))
-                return;
+            if (_cameras.TryGetValue(camera, out var state))
+                return state;
             var data = camera.GetUniversalAdditionalCameraData();
-            _cameras.Add(camera, new CameraState
+            state = new CameraState
             {
+                Data = data,
                 Post = data.renderPostProcessing,
                 Antialiasing = data.antialiasing,
                 Dynamic = camera.allowDynamicResolution,
                 Msaa = camera.allowMSAA,
-                Position = camera.transform.position,
-                Rotation = camera.transform.rotation,
-            });
+            };
+            _cameras.Add(camera, state);
+            return state;
         }
 
         public void PrepareRuntimeCamera(Camera camera)
@@ -301,47 +376,54 @@ namespace Pal3.Game.Settings
                 _battleCamera = camera;
                 _battleSpatial = null;
             }
+            // SingleCameraRequest invokes OnBeginCamera before URP reads the
+            // camera settings. Register here and apply them once in that callback.
             TrackCamera(camera);
-            var state = _cameras[camera];
-            bool cut = Vector3.Distance(state.Position, camera.transform.position) > 8f ||
-                Quaternion.Angle(state.Rotation, camera.transform.rotation) > 45f;
-            ApplyCamera(camera, state, cut);
-            state.Position = camera.transform.position;
-            state.Rotation = camera.transform.rotation;
         }
 
         public void ReleaseRuntimeCamera(Camera camera)
         {
-            if (camera == null || camera == _gameCamera || !_cameras.TryGetValue(camera, out var state))
+            if (ReferenceEquals(camera, null) || ReferenceEquals(camera, _gameCamera) || !_cameras.Remove(camera, out var state))
                 return;
-            RestoreCamera(camera, state);
-            _cameras.Remove(camera);
-            if (_reportedCamera == camera)
-            {
-                _reportedCamera = null;
-                _inputWidth = _inputHeight = 0;
-            }
+            if (camera != null)
+                RestoreCamera(camera, state);
+            if (ReferenceEquals(_reportedCamera, camera))
+                ClearReportedFrame();
         }
 
-        private void ApplyCamera(Camera camera, CameraState original, bool reset)
+        private UniversalAdditionalCameraData ApplyCamera(Camera camera, CameraState original)
         {
-            var data = camera.GetUniversalAdditionalCameraData();
-            bool effectsRequired = camera == (_gameCamera != null ? _gameCamera : Camera.main) && _mainPostProcessingRequired != null
+            if (original.Data == null)
+                original.Data = camera.GetUniversalAdditionalCameraData();
+            var data = original.Data;
+            bool effectsRequired = camera == CurrentMainCamera && _mainPostProcessingRequired != null
                 ? _mainPostProcessingRequired() : original.Post;
-            data.renderPostProcessing = UpscalingPolicy.RequiresPostProcessing(EffectiveMethod) || effectsRequired;
+            data.renderPostProcessing = _requiresPostProcessing || effectsRequired;
             data.antialiasing = IsTemporal ? AntialiasingMode.TemporalAntiAliasing : original.Antialiasing;
-            camera.allowDynamicResolution = IsTemporal ? false : original.Dynamic;
+            original.MotionVectors.Apply(camera, IsTemporal);
+            camera.allowDynamicResolution = !IsTemporal && original.Dynamic;
             camera.allowMSAA = false;
-            if (reset)
-                data.resetHistory = true;
+            return data;
         }
 
         private void OnBeginCamera(ScriptableRenderContext context, Camera camera)
         {
-            if (_disposed || camera != (_gameCamera != null ? _gameCamera : Camera.main))
+            if (_disposed)
                 return;
-            TrackCamera(camera);
-            ApplyCamera(camera, _cameras[camera], reset: false);
+            if (!_cameras.TryGetValue(camera, out var state))
+            {
+                if (camera != CurrentMainCamera)
+                    return;
+                state = TrackCamera(camera);
+            }
+
+            var data = ApplyCamera(camera, state);
+            // The world rotation callback can run later than this one. The
+            // view matrix already describes the eye URP will actually render.
+            Pose pose = camera.GetViewPose();
+            // URP increments a counter for every true assignment, even before the next render.
+            if (state.History.BeginRender(pose.position, pose.rotation, Time.frameCount) && !data.resetHistory)
+                data.resetHistory = true;
         }
 
         private void ReportFrame(Camera camera, int width, int height, int outputWidth, int outputHeight, bool postProcessing)
@@ -349,6 +431,7 @@ namespace Pal3.Game.Settings
             if (camera == null || camera.cameraType != CameraType.Game || !_cameras.ContainsKey(camera))
                 return;
             _reportedCamera = camera;
+            _reportedContext = null;
             _inputWidth = width;
             _inputHeight = height;
             _outputWidth = outputWidth;
@@ -356,20 +439,51 @@ namespace Pal3.Game.Settings
             _postProcessingObserved = postProcessing;
         }
 
+        private void ClearReportedFrame()
+        {
+            _reportedCamera = null;
+            _reportedContext = null;
+            _inputWidth = _inputHeight = _outputWidth = _outputHeight = 0;
+            _postProcessingObserved = false;
+        }
+
+        // Plugin backends create the native context during graph execution, after
+        // ObserveContext. Read it here when reporting the completed frame.
+        private static bool HasContext(IUpscalerContext context) => context switch
+        {
+            null => false,
+#if ENABLE_NVIDIA && ENABLE_NVIDIA_MODULE
+            DLSSUpscalerContext dlss => dlss.hasNativeContext,
+#endif
+#if ENABLE_AMD && ENABLE_AMD_MODULE
+            FSR2UpscalerContext fsr2 => fsr2.hasNativeContext,
+            FSR3UpscalerContext fsr3 => fsr3.hasNativeContext,
+            FSR4UpscalerContext fsr4 => fsr4.hasNativeContext,
+#endif
+#if ENABLE_METALFX_MODULE && (UNITY_STANDALONE_OSX || UNITY_IOS || UNITY_TVOS || UNITY_VISIONOS)
+            UnityEngine.Rendering.MetalFX.MetalFXTemporalContext temporal => temporal.hasNativeContext,
+            UnityEngine.Rendering.MetalFX.MetalFXSpatialContext spatial => spatial.hasNativeContext,
+#endif
+            _ => true,
+        };
+
         public string Status()
         {
             if (!IsReady)
                 return "等待图形初始化";
-            if (_inputWidth <= 0)
+            if (_reportedCamera == null || _inputWidth <= 0)
                 return "正在应用画面设置";
-            Camera camera = _reportedCamera;
-            UniversalAdditionalCameraData data = camera != null ? camera.GetUniversalAdditionalCameraData() : null;
-            if (UpscalingPolicy.RequiresPostProcessing(EffectiveMethod) && (!_postProcessingObserved || data == null || !data.renderPostProcessing))
-                return "当前相机未执行超分辨率";
-            bool temporalRan = !IsTemporal || data != null && data.antialiasing == AntialiasingMode.TemporalAntiAliasing &&
-                data.renderType == CameraRenderType.Base && data.cameraStack.Count == 0 && !camera.allowDynamicResolution;
-            if (!temporalRan)
-                return "当前相机未执行时域重建";
+            if (_requiresPostProcessing)
+            {
+                if (!_postProcessingObserved)
+                    return "当前相机未执行超分辨率";
+                // FSR 1 uses URP's built-in pass without a per-camera context.
+                if (EffectiveMethod != UpscalingMethod.FSR1 && !HasContext(_reportedContext))
+                    return IsTemporal ? "当前相机未执行时域重建" : "当前相机未执行超分辨率";
+            }
+            else if (EffectiveMethod == UpscalingMethod.MetalFXSpatial)
+                return "原生分辨率（无需空间放大）";
+
             bool fallback = _settings.Upscaling != EffectiveMethod;
             var key = (EffectiveMethod, fallback, _inputWidth, _inputHeight, _outputWidth, _outputHeight);
             if (key != _statusKey)
@@ -388,7 +502,8 @@ namespace Pal3.Game.Settings
                 _scenes.SceneLoadFinished -= OnSceneReload;
             RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
             UpscalingMetricsFeature.FrameObserved -= ReportFrame;
-            UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+            UpscalingMetricsFeature.ContextObserved -= ObserveContext;
+            ClearReportedFrame();
             TrimSpatialContexts();
             foreach (var entry in _cameras)
                 if (entry.Key != null)
@@ -401,9 +516,11 @@ namespace Pal3.Game.Settings
             var data = camera.GetUniversalAdditionalCameraData();
             data.renderPostProcessing = state.Post;
             data.antialiasing = state.Antialiasing;
+            state.MotionVectors.Apply(camera, false);
             camera.allowDynamicResolution = state.Dynamic;
             camera.allowMSAA = state.Msaa;
-            data.resetHistory = true;
+            if (!data.resetHistory)
+                data.resetHistory = true;
         }
     }
 }

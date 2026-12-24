@@ -35,7 +35,7 @@ namespace Pal3.Game.MiniGames
 
         internal AppraisalModels(MiniGameScreen screen, IReadOnlyList<int> originals, IReadOnlyList<int> imitations)
         {
-            _preview = new ResourceModelPreview(screen.Resources.Catalog, false);
+            _preview = ResourceModelPreview.CreateUnscaledPreview(screen.Resources.Catalog);
             try
             {
                 var items = screen.Resources.GetGameItemInfos();

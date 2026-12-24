@@ -30,6 +30,19 @@ namespace Pal3.Game.MiniGames
         private int _headRequest;
         private bool _disposed;
 
+        internal bool IsShowing
+        {
+            get
+            {
+                foreach (Slot slot in _slots)
+                {
+                    if (slot.Visible && slot.Image.enabled)
+                        return true;
+                }
+                return false;
+            }
+        }
+
         internal GhostHuntBossEmoteOwner(MiniGameScreen screen, MiniGameModelStage stage)
         {
             _screen = screen;

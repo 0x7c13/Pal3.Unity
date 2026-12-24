@@ -117,6 +117,7 @@ namespace Pal3.Game.MiniGames
             }, CompleteAllClear);
             screen.IgnorePointerPress = () => HasChoice && !ChoiceAcceptsInput;
             screen.Board.SetAsFirstSibling();
+            screen.Board.GetComponent<MiniGamePointer>().UsePressOrigin = true;
             screen.Title.gameObject.SetActive(false);
             _stage = new MiniGameModelStage(screen, matchScreenResolution: true);
             try
@@ -177,8 +178,8 @@ namespace Pal3.Game.MiniGames
                 _start = screen.Button("开始 · X", new Vector2(-60, -210), Next, 135);
                 _startLabel = _start.GetComponentInChildren<TextMeshProUGUI>();
                 _delete = screen.Button("拆除退款", new Vector2(90, -210), Delete, 135);
-                _previous = screen.Button("上种 · LB", new Vector2(-290, -266), () => Select(-1), 125);
-                _next = screen.Button("下种 · RB", new Vector2(-150, -266), () => Select(1), 125);
+                _previous = screen.Button("上一种", new Vector2(-290, -266), () => Select(-1), 125);
+                _next = screen.Button("下一种", new Vector2(-150, -266), () => Select(1), 125);
                 _mode = screen.Button("机关 / 道具", new Vector2(0, -266), ToggleEditingMode, 150);
                 _leave = screen.Button("离开 · B", new Vector2(290, -266), Leave, 125);
                 _forfeit = screen.Button("放弃本次现金 · Y", new Vector2(160, -266), () => QueueResult(ResultRequest.DiscardCash), 155);
@@ -190,11 +191,12 @@ namespace Pal3.Game.MiniGames
                 _turn = screen.Button("转向 / 瞄准", new Vector2(285, -124), () =>
                 {
                     if (_editing)
+                    {
                         RotateAim();
-                    else
-                        _aimOnly = !_aimOnly;
-                    _turnLabel.text = _editing ? "转向" : _aimOnly ? "恢复行走" : "瞄准";
-                    _hint.text = _editing ? "按所示朝向布置机关。" : _aimOnly ? "点击地面选择投掷位置，再按使用。" : "点击地面行走。";
+                        _hint.text = "按所示朝向布置机关。";
+                    }
+                    else if (CanControlPlayer && IsThrowable)
+                        SetAiming(!_aimOnly);
                 }, 160);
                 screen.Point = point =>
                 {
@@ -206,7 +208,8 @@ namespace Pal3.Game.MiniGames
                             QueueResult(ResultRequest.Primary);
                         return;
                     }
-                    if (InShop || !_editing && !CanControlPlayer)
+                    if (InShop || !_editing && !CanControlPlayer || IsControlArea(point + _screen.Board.anchoredPosition) ||
+                        _touchControls && !_aimOnly && _screen.Direction.sqrMagnitude > .01f)
                         return;
                     if (!_editing && _aimOnly)
                     {
@@ -252,7 +255,22 @@ namespace Pal3.Game.MiniGames
 
         private string Caption(string touch, string desktop) => _touchControls ? touch : desktop;
 
-        private string PlayingHint => Caption("点地面行走，瞄准后点选落点。", "点地面行走 · 右键使用 · Q / E 切换道具");
+        private bool IsThrowable => _prop is 1 or 2;
+
+        private string ThrowTarget => _prop == 1 ? "方向" : "落点";
+
+        private string PlayingHint => Caption(IsThrowable ? $"点地面行走，按「瞄准」选择{ThrowTarget}。" : "方向键或点地面行走，按「使用」施放道具。",
+            "点地面行走 · 右键使用 · Q / E 切换道具");
+
+        private void SetAiming(bool aiming)
+        {
+            _aimOnly = aiming;
+            if (aiming)
+                ClearDestination();
+            _turn.gameObject.SetActive(IsThrowable);
+            _turnLabel.text = aiming ? "取消瞄准" : "瞄准";
+            _hint.text = aiming ? $"点选{ThrowTarget}，再按「使用」投掷。" : PlayingHint;
+        }
 
         private string EditingHint => Caption("点地面选位置，再按布置。", "点地面选位置 · 空格布置 · Q / E 切换机关");
 
@@ -323,6 +341,8 @@ namespace Pal3.Game.MiniGames
                 _prop = (_prop + direction + 5) % 5;
                 if (_editing)
                     RefreshEditingControls();
+                else
+                    SetAiming(false);
             }
         }
 
@@ -353,8 +373,8 @@ namespace Pal3.Game.MiniGames
             ShowDirections(!_propsMode);
             if (_placingTrap == null)
                 _hint.text = !_propsMode ? EditingHint : _prop == 0
-                    ? "血咒消耗精，无需购买。用左右箭头切换道具。"
-                    : "用左右箭头切换道具，购买后本局可用。";
+                    ? "血咒无需购买，按「下一种」查看道具。"
+                    : "按「上一种」「下一种」切换，购买后本局可用。";
         }
 
         private void ShowDirections(bool visible)
@@ -483,12 +503,10 @@ namespace Pal3.Game.MiniGames
             _delete.gameObject.SetActive(false);
             _mode.gameObject.SetActive(false);
             _use.gameObject.SetActive(true);
-            _turn.gameObject.SetActive(true);
-            _turnLabel.text = "瞄准";
+            SetAiming(false);
             _facing.gameObject.SetActive(false);
             ShowDirections(true);
             ClearDestination();
-            _hint.text = PlayingHint;
             MiniGameModelStage.SetVisible(_cursor, false);
         }
 
@@ -735,6 +753,7 @@ namespace Pal3.Game.MiniGames
             _stage.Render(cameraTarget + cameraOffset, cameraTarget, 52);
             CaptureNativeGhostVisibility();
             _bossEmote.CaptureAfterActorRender();
+            UpdateBossMarker();
             UpdatePlacementMarkers();
             if (!_finished && !_confirmEditingExit)
             {

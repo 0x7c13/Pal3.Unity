@@ -489,7 +489,7 @@ namespace Pal3.Game
             );
 #elif PAL3A
             ServiceLocator.Instance.Register(new FortuneTellingMiniGame(miniGames, _userVariableManager));
-            ServiceLocator.Instance.Register(_skyboxEffects = new SkyboxEffectManager(_gameResourceProvider, mainCamera.transform));
+            ServiceLocator.Instance.Register(_skyboxEffects = new SkyboxEffectManager(_gameResourceProvider, mainCamera));
             ServiceLocator.Instance.Register(_ghostHuntingMiniGame =
                 new GhostHuntingMiniGame(miniGames)
             );
@@ -509,7 +509,8 @@ namespace Pal3.Game
                     curtainImage,
                     _scriptManager,
                     _gameSettings,
-                    _inputManager)
+                    _inputManager,
+                    _renderingSettingsManager.Upscaling.ResetMainHistory)
             );
 
             ServiceLocator.Instance.Register(_playerGamePlayManager =

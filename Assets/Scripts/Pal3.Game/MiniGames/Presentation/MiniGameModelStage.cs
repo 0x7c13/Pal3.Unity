@@ -15,6 +15,7 @@ namespace Pal3.Game.MiniGames
     using Rendering.Renderer;
     using ResourceBrowser;
     using UnityEngine;
+    using UnityEngine.Pool;
     using UnityEngine.UI;
 
     internal sealed partial class MiniGameModelStage : IDisposable
@@ -34,7 +35,7 @@ namespace Pal3.Game.MiniGames
             _resolutionSource = matchScreenResolution ? screen : null;
             try
             {
-                _preview = new ResourceModelPreview(_catalog, false);
+                _preview = ResourceModelPreview.CreateUnscaledPreview(_catalog);
                 _image = MiniGameScreen.Rect("Game view", fullViewport ? screen.Root : screen.Board,
                     fullViewport ? new Vector2(800, 600) : screen.Board.sizeDelta, Vector2.zero).gameObject.AddComponent<RawImage>();
                 _image.raycastTarget = false;
@@ -103,20 +104,22 @@ namespace Pal3.Game.MiniGames
         internal static void SetVisible(GameObject model, bool visible)
         {
             // POL owns its meshes until disposal; disabling its GameObject releases those meshes.
-            foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>())
+            using var lease = ListPool<Renderer>.Get(out var renderers);
+            model.GetComponentsInChildren(false, renderers);
+            foreach (Renderer renderer in renderers)
                 renderer.enabled = visible;
         }
 
         internal static Bounds Bounds(GameObject model)
         {
-            var renderers = model.GetComponentsInChildren<Renderer>();
-            var bounds = new Bounds(model.transform.position, Vector3.zero);
-            if (renderers.Length > 0)
-            {
-                bounds = renderers[0].bounds;
-                foreach (Renderer renderer in renderers.Skip(1))
-                    bounds.Encapsulate(renderer.bounds);
-            }
+            using var lease = ListPool<Renderer>.Get(out var renderers);
+            model.GetComponentsInChildren(false, renderers);
+            if (renderers.Count == 0)
+                return new Bounds(model.transform.position, Vector3.zero);
+
+            Bounds bounds = renderers[0].bounds;
+            for (int i = 1; i < renderers.Count; i++)
+                bounds.Encapsulate(renderers[i].bounds);
             return bounds;
         }
 

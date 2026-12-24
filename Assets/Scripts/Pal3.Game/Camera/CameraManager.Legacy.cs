@@ -46,7 +46,7 @@ namespace Pal3.Game.Camera
                 ? Mathf.Atan2(-direction.x, -direction.z) * Mathf.Rad2Deg : angles.x;
             // The original overwrites its computed object hint with the current view direction.
             angles.x = Mathf.Repeat(yaw + 180, 360) - 180;
-            ApplyScriptAngles(angles, _cameraOffset.magnitude, orbit: true);
+            ApplyScriptAngles(angles, _cameraOffset.magnitude, orbit: true, instant: true);
         }
 
         private void ResetLegacyPositionLock()

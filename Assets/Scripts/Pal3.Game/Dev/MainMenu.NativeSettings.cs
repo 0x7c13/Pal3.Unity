@@ -216,6 +216,9 @@ namespace Pal3.Game.Dev
             return button;
         }
 
+        private static void UpdateSettingsValue(Button button, string title, string value) =>
+            UpdateNativeButtonLabel(button, title + "：" + value, value);
+
         private void SettingsToggle(string title, string hint, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
         {
             float y = SettingsRow(title, hint);
@@ -240,10 +243,7 @@ namespace Pal3.Game.Dev
                 }
                 else
                 {
-                    string label = value();
-                    button.name = title + "：" + label;
-                    button.GetComponentInChildren<TextMeshProUGUI>().text = label;
-                    button.GetComponent<NativeMenuControl>().Label = button.name;
+                    UpdateSettingsValue(button, title, value());
                 }
             }, enabled: enabled);
             button.GetComponentInChildren<TextMeshProUGUI>().text = value();
@@ -251,23 +251,23 @@ namespace Pal3.Game.Dev
         }
 
         private void SettingsSlider(string title, string hint, float value, float minimum, float maximum,
-            Action<float> changed, Func<float, string> format, string valueName = null, bool applyOnRelease = false)
+            Action<float> changed, Func<float, string> format, string valueName = null, Func<float, float> snapOnRelease = null)
         {
             float y = SettingsRow(title, hint);
             var label = SettingsText(valueName ?? title + " value", format(value), new Rect(574, y + 5, 174, 16), 12, SettingsValueText);
             label.alignment = TextAlignmentOptions.TopRight;
+            void ShowValue(float next) => label.text = format(next);
             _nativeView.Slider(title, new Rect(574, y + 23, 174, 24), value, next =>
             {
                 changed(next);
-                label.text = format(next);
-            }, minimum: minimum, maximum: maximum, preview: applyOnRelease ? next => label.text = format(next) : null);
+                ShowValue(next);
+            }, minimum: minimum, maximum: maximum, preview: snapOnRelease == null ? null : ShowValue, snap: snapOnRelease);
         }
 
-        private static string FormatResolutionScale(float value)
+        private static string FormatResolutionScale(float requested)
         {
-            float requested = Mathf.Round(value * 100) / 100f;
             float effective = UpscalingPolicy.CustomScale(requested);
-            return requested == effective ? requested.ToString("P0") : $"{requested:P0}（实际 {effective:P0}）";
+            return requested == effective ? requested.ToString("P0") : $"{requested:P0}（管线 {effective:P0}）";
         }
 
         private void DrawSettingsGraphics()
@@ -303,7 +303,7 @@ namespace Pal3.Game.Dev
                     SettingsValue("景深", depthAvailable ? "柔化近景和远景，突出镜头对焦的主体" : "重启进入增强版后生效，届时可调整",
                         DepthOfFieldLabel(_gameSettings.DepthOfField), () =>
                             ShowSettingsChoices("景深", Enum.GetValues(typeof(DepthOfFieldQuality)).Cast<DepthOfFieldQuality>().Select(mode =>
-                                (DepthOfFieldLabel(mode), (Action)(() => _gameSettings.DepthOfField = mode), string.Empty)).ToArray()),
+                                (DepthOfFieldLabel(mode), (Action)(() => _gameSettings.DepthOfField = mode))).ToArray()),
                         enabled: depthAvailable);
                 }
 
@@ -323,23 +323,18 @@ namespace Pal3.Game.Dev
                 SettingsValue("清晰度", adaptive ? "动态档按帧率调整场景比例" : "质量档控制场景比例", QualityLabel(quality), () =>
                     ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>()
                         .Where(value => adaptive || value != UpscalingQuality.Adaptive).Select(value =>
-                        (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value), string.Empty)).ToArray()));
+                        (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value))).ToArray()));
                 if (_gameSettings.UpscalingQuality == UpscalingQuality.Custom)
                     SettingsSlider("渲染比例", "拖动松开后应用，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
-                        value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, FormatResolutionScale, applyOnRelease: true);
+                        value => _gameSettings.ResolutionScale = value, FormatResolutionScale,
+                        snapOnRelease: value => Mathf.Round(value * 100) / 100f);
             }
-            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", NativeVSyncValue(), () =>
-                {
-                    _gameSettings.VSyncCount = _gameSettings.VSyncCount > 0 ? 0 : 1;
-                    _settingsFocus = "垂直同步";
-                    ShowNativeSettingsPage();
-                }, _displaySettings.Capabilities.CanConfigureVSync);
+            _nativeVSyncButton = SettingsValue("垂直同步", "优先遵守帧率上限，无法同步时使用软件限帧", NativeVSyncValue(), () =>
+                _gameSettings.VSyncCount = _gameSettings.VSyncCount > 0 ? 0 : 1, _displaySettings.Capabilities.CanConfigureVSync);
             string frameRateHint = _displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS
                 ? "设置帧率上限，实际帧率由系统调节" : "跟随屏幕或限制最高帧率";
-            _nativeFrameRateButton = SettingsValue("帧率上限", frameRateHint, _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
-                ShowSettingsChoices("帧率上限", _displaySettings.AvailableRates.Select(rate =>
-                    (rate < 0 ? "自动（跟随屏幕）" : rate + " 帧", (Action)(() => _gameSettings.TargetFrameRate = rate), string.Empty)).ToArray()));
-            _settingsRuntimeLabel = SettingsText("Upscaling runtime", upscaling.Status(), new Rect(236, 538, 512, 16), 11, SettingsValueText);
+            _nativeFrameRateButton = SettingsValue("帧率上限", frameRateHint, NativeFrameRateValue(), () => ShowFrameRateChoices(0));
+            _settingsRuntimeLabel = SettingsText("Upscaling runtime", NativeRuntimeStatus(), new Rect(236, 538, 512, 16), 11, SettingsValueText);
         }
 
         private static string DepthOfFieldLabel(DepthOfFieldQuality mode) => mode switch
@@ -362,7 +357,7 @@ namespace Pal3.Game.Dev
         {
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
                 .Where(method => string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
-                .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
+                .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method))).ToArray());
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.Android)
                 SettingsText("Scaling hint", "持续战斗建议使用普通缩放。动态清晰度可随帧率调整。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
@@ -375,16 +370,17 @@ namespace Pal3.Game.Dev
             UpscalingMethod method = string.IsNullOrEmpty(upscaling.UnavailableReason(_gameSettings.Upscaling))
                 ? _gameSettings.Upscaling : upscaling.EffectiveMethod;
             string label = upscaling.IsReady ? UpscalingPolicy.Label(method) : "正在检测设备";
-            _settingsUpscalingButton.name = "超分辨率：" + label;
-            _settingsUpscalingButton.GetComponent<NativeMenuControl>().Label = _settingsUpscalingButton.name;
-            _settingsUpscalingButton.GetComponentInChildren<TextMeshProUGUI>().text = label;
+            UpdateSettingsValue(_settingsUpscalingButton, "超分辨率", label);
         }
 
-        private void ShowSettingsChoices(string title, (string Label, Action Apply, string Reason)[] choices, int page = 0)
+        private const int SettingsChoicePageSize = 8;
+
+        private void ShowSettingsChoices(string title, (string Label, Action Apply)[] choices, int page = 0,
+            Action<int> changePage = null)
         {
             _settingsFocus = title;
             BeginSettingsFrame(ShowNativeSettings, sidebar: false, title: "游戏设置 - " + title);
-            const int pageSize = 8;
+            const int pageSize = SettingsChoicePageSize;
             Button firstChoice = null;
             for (int i = page * pageSize; i < Math.Min(choices.Length, (page + 1) * pageSize); i++)
             {
@@ -397,18 +393,16 @@ namespace Pal3.Game.Dev
                     SettingsUpscaling.Update();
                     _settingsFocus = title;
                     ShowNativeSettingsPage();
-                }, enabled: string.IsNullOrEmpty(choice.Reason));
-                if (button.interactable)
-                    firstChoice ??= button;
-                if (!string.IsNullOrEmpty(choice.Reason))
-                    SettingsText("Unavailable " + i, choice.Reason, new Rect(124, y + 39, 552, 16), 11, SettingsMuted);
+                });
+                firstChoice ??= button;
             }
             _pageBack = ShowNativeSettings;
             if (choices.Length > pageSize)
             {
-                SettingsButton("上一页", new Rect(112, 506, 130, 34), () => ShowSettingsChoices(title, choices, page - 1), enabled: page > 0);
+                changePage ??= next => ShowSettingsChoices(title, choices, next);
+                SettingsButton("上一页", new Rect(112, 506, 130, 34), () => changePage(page - 1), enabled: page > 0);
                 SettingsText("Choices page", $"{page + 1} / {(choices.Length + pageSize - 1) / pageSize}", new Rect(365, 514, 100, 20), 13);
-                SettingsButton("下一页", new Rect(558, 506, 130, 34), () => ShowSettingsChoices(title, choices, page + 1), enabled: (page + 1) * pageSize < choices.Length);
+                SettingsButton("下一页", new Rect(558, 506, 130, 34), () => changePage(page + 1), enabled: (page + 1) * pageSize < choices.Length);
             }
             NativeComplete(firstChoice);
         }
@@ -428,7 +422,7 @@ namespace Pal3.Game.Dev
                 value => _gameSettings.CameraRotationSpeed = value, value => $"{value:0.00}×", "Camera speed value");
             SettingsValue("按键提示", "只改变提示，不限制输入设备", PromptLabel(_gameSettings.InputPrompts), () =>
                 ShowSettingsChoices("按键提示", Enum.GetValues(typeof(InputPromptStyle)).Cast<InputPromptStyle>().Select(style =>
-                    (PromptLabel(style), (Action)(() => _gameSettings.InputPrompts = style), string.Empty)).ToArray()));
+                    (PromptLabel(style), (Action)(() => _gameSettings.InputPrompts = style))).ToArray()));
             SettingsToggle("手柄震动", "战斗命中、暴击与剧情震屏时震动", () => _gameSettings.GamepadVibration,
                 value => _gameSettings.GamepadVibration = value);
             InputPromptStyle active = _gameSettings.InputPrompts;
@@ -471,9 +465,9 @@ namespace Pal3.Game.Dev
                 _gameSettings.IsAutomaticCombatEnabled ? "开启" : status, () =>
                     ShowSettingsChoices("自动战斗", new[]
                     {
-                        ("全部手动（含离队角色）", (Action)(() => battles.SetAutomaticBattle(false)), string.Empty),
-                        ("按队列设置行动 · " + status, (Action)(() => _gameSettings.IsAutomaticCombatEnabled = false), string.Empty),
-                        ("开启全队自动", (Action)(() => _gameSettings.IsAutomaticCombatEnabled = true), string.Empty),
+                        ("全部手动（含离队角色）", (Action)(() => battles.SetAutomaticBattle(false))),
+                        ("按队列设置行动 · " + status, (Action)(() => _gameSettings.IsAutomaticCombatEnabled = false)),
+                        ("开启全队自动", (Action)(() => _gameSettings.IsAutomaticCombatEnabled = true)),
                     }), enabled: enabled);
         }
 
@@ -484,8 +478,8 @@ namespace Pal3.Game.Dev
             SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>
                 ShowSettingsChoices("原版数据文字版本", new[]
                 {
-                    ("简体中文", (Action)(() => _gameSettings.Language = Language.SimplifiedChinese), string.Empty),
-                    ("繁体中文", (Action)(() => _gameSettings.Language = Language.TraditionalChinese), string.Empty),
+                    ("简体中文", (Action)(() => _gameSettings.Language = Language.SimplifiedChinese)),
+                    ("繁体中文", (Action)(() => _gameSettings.Language = Language.TraditionalChinese)),
                 }));
             SettingsValue("运行信息显示", "在画面角落显示运行状态", !_gameSettings.IsDebugInfoEnabled ? "关闭" : _gameSettings.IsDebugInfoDetailed ? "详细" : "简洁", () =>
                 ShowSettingsChoices("运行信息显示", new[] { "关闭", "简洁", "详细" }.Select((label, index) =>
@@ -493,7 +487,7 @@ namespace Pal3.Game.Dev
                     {
                         _gameSettings.IsDebugInfoEnabled = index > 0;
                         _gameSettings.IsDebugInfoDetailed = index == 2;
-                    }), string.Empty)).ToArray()));
+                    }))).ToArray()));
             if (!_isInInitView)
                 SettingsValue("脱困", "仅在角色被困时移至附近可通行的位置", "检查并脱困", RecoverStuckPlayer);
         }

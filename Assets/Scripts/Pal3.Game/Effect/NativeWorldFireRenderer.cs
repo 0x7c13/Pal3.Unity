@@ -234,7 +234,7 @@ namespace Pal3.Game.Effect
 
             private static void BeginCamera(ScriptableRenderContext context, Camera camera)
             {
-                bool gameCamera = camera != null && camera.cameraType == CameraType.Game;
+                bool gameCamera = camera != null && Rendering.WorldSnapshotRenderer.SceneCamera(camera).cameraType == CameraType.Game;
                 if (gameCamera)
                     GeometryUtility.CalculateFrustumPlanes(camera, Planes);
                 for (int index = 0; index < Owners.Count; index++)

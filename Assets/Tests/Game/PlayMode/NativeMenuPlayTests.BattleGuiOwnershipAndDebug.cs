@@ -27,6 +27,7 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
+    using UnityEngine.Rendering.Universal;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
     using UnityEngine.UIElements;
@@ -445,7 +446,18 @@ namespace Pal3.Game.Tests
         public IEnumerator RuntimeBattleReusesMetalCameraWithoutKeepingThePreviewSceneActive()
         {
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal)
-                Assert.Ignore("Metal camera lifetime is specific to the Metal backend.");
+                Assert.Ignore("MetalFX requires the Metal backend.");
+            yield return CheckBattleCameraReuse(UpscalingMethod.MetalFXSpatial);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator RuntimeBattleReusesStpCameraAndResetsEachEncounter()
+        {
+            yield return CheckBattleCameraReuse(UpscalingMethod.STP);
+        }
+
+        private IEnumerator CheckBattleCameraReuse(UpscalingMethod method)
+        {
 
             yield return BootAndEnter();
             using var roomCache = new RoomCacheScope();
@@ -470,16 +482,16 @@ namespace Pal3.Game.Tests
                 uint enemy = PrepareRuntimeBattleField(states);
                 worldCamera.targetTexture = target;
                 settings.UpscalingQuality = UpscalingQuality.Quality;
-                settings.Upscaling = UpscalingMethod.MetalFXSpatial;
+                settings.Upscaling = method;
                 yield return null;
                 yield return null;
                 Assert.That(upscaling.IsReady, Is.True);
-                bool spatial = string.IsNullOrEmpty(upscaling.UnavailableReason(UpscalingMethod.MetalFXSpatial));
-                if (spatial)
-                {
-                    Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.MetalFXSpatial));
-                    worldCamera.Render();
-                }
+                if (!string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
+                    Assert.Ignore(upscaling.UnavailableReason(method));
+                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(method));
+                bool spatial = method == UpscalingMethod.MetalFXSpatial;
+                worldCamera.Render();
+                IUpscalerContext previousContext = null;
                 UnityEngine.Camera previous = null;
                 for (int encounter = 0; encounter < 2; encounter++)
                 {
@@ -493,10 +505,34 @@ namespace Pal3.Game.Tests
                     if (encounter > 0)
                         Assert.That(camera, Is.SameAs(previous));
                     previous = camera;
-                    yield return null;
-                    if (spatial)
+                    bool reset = false;
+                    void ObserveReset(ScriptableRenderContext context, UnityEngine.Camera source)
+                    {
+                        if (source == camera)
+                            reset = source.GetUniversalAdditionalCameraData().resetHistory;
+                    }
+                    RenderPipelineManager.beginCameraRendering += ObserveReset;
+                    try
                     {
                         preview.View.Render(800, 600);
+                    }
+                    finally
+                    {
+                        RenderPipelineManager.beginCameraRendering -= ObserveReset;
+                    }
+                    Assert.That(reset, Is.True, "Each encounter must discard the previous battle image.");
+                    if (!spatial)
+                    {
+                        var current = (IUpscalerContext)Field(upscaling, "_reportedContext");
+                        Assert.That(current, Is.Not.Null);
+                        Assert.That(camera.GetUniversalAdditionalCameraData().history.GetHistoryForRead<TaaHistory>(), Is.Not.Null);
+                        if (encounter > 0)
+                            Assert.That(current, Is.SameAs(previousContext));
+                        previousContext = current;
+                    }
+                    else
+                    {
+                        yield return null;
                         var world = (IUpscalerContext)Field(upscaling, "_worldSpatial");
                         Assert.That(world, Is.Not.Null);
                         int lastWorldFrame = world.lastUsedFrame;
@@ -512,6 +548,7 @@ namespace Pal3.Game.Tests
                     Assert.That(camera.targetTexture, Is.Null);
                     Assert.That(camera.gameObject.scene, Is.Not.EqualTo(scene));
                     Assert.That(camera.gameObject.scene.isLoaded, Is.True);
+                    Assert.That(camera.GetUniversalAdditionalCameraData().history.GetHistoryForRead<TaaHistory>(), Is.Null);
                     if (spatial)
                     {
                         var battle = (IUpscalerContext)Field(upscaling, "_battleSpatial");

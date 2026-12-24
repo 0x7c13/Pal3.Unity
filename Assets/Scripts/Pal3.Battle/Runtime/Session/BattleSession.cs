@@ -247,6 +247,14 @@ namespace Pal3.Battle
         {
             private BattleActorSnapshot[] _actors;
             private IReadOnlyList<BattleActorSnapshot> _view;
+            private List<BattleActorSnapshot> _targets;
+
+            public IReadOnlyList<BattleActorSnapshot> CaptureTargets(BattleSession session, BattleCommand command)
+            {
+                _targets ??= new List<BattleActorSnapshot>();
+                session.FillTargetCandidates(command, _targets);
+                return _targets;
+            }
 
             public IReadOnlyList<BattleActorSnapshot> Capture(BattleSession session)
             {

@@ -96,6 +96,10 @@ namespace Engine.Renderer
             return mesh;
         }
 
+        // Dynamic models must update positions here so motion history advances on
+        // the next eligible render, even when several simulation steps run first.
+        public void SetDynamicVertices(Vector3[] vertices) => _vertexHistory.SetVertices(vertices);
+
         private Mesh CreateMesh(int vertexCount, IMaterial[] materials)
         {
             Dispose();
@@ -150,13 +154,15 @@ namespace Engine.Renderer
                 native[i] = materials[i].NativeObject as Material;
             _meshRenderer.sharedMaterials = native;
             _materials = materials;
-            if (_shadowsDisabled) DisableShadows();
+            if (_shadowsDisabled)
+                DisableShadows();
         }
 
         public void DisableShadows()
         {
             _shadowsDisabled = true;
-            if (_meshRenderer == null) return;
+            if (_meshRenderer == null)
+                return;
 
             _meshRenderer.receiveShadows = false;
             _meshRenderer.shadowCastingMode = ShadowCastingMode.Off;

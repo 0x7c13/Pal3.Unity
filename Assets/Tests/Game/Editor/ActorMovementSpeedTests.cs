@@ -64,32 +64,20 @@ namespace Pal3.Game.Tests
             Assert.That(path.GetAllWayPoints(), Is.EqualTo(new[] { end, corner, start }));
         }
 
-        [Test]
-        public void MonsterWanderUsesLocalJitterHalfSpeedAndPredictiveReturn()
+        [TestCase(30)]
+        [TestCase(60)]
+        [TestCase(120)]
+        public void MonsterWanderAcceleratesToHalfSpeedAlongTheChosenLeg(int fps)
         {
-            var direction = Vector3.forward;
-            var velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.forward,
-                Vector3.zero, Vector3.zero, 40f, 50f, .1f);
-            Assert.That(Vector3.Distance(velocity, Vector3.forward * 12f), Is.LessThan(.0001f));
-            velocity = PlayerGamePlayManager.SteerWander(ref direction, new Vector3(3f, 4f, 0f), Vector3.forward,
-                velocity, Vector3.zero, 40f, 50f, .2f);
-            Assert.That(direction.x / direction.z, Is.EqualTo(.12f).Within(.0001f));
-            Assert.That(velocity.x, Is.Positive);
-            Assert.That(velocity.y, Is.Zero);
-            Assert.That(velocity.magnitude, Is.EqualTo(25f).Within(.001f));
-
-            // Still inside the range, but the projected position exceeds it by 25.
-            direction = Vector3.forward;
-            velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.right,
-                Vector3.right * 25f, Vector3.left * 30f, 40f, 100f, .1f);
-            Assert.That(Vector3.Distance(direction, Vector3.right), Is.LessThan(.0001f));
-            Assert.That(velocity.x, Is.EqualTo(33.5f).Within(.001f));
-
-            // Isolate the 400-unit force cap with no lateral steering.
-            direction = Vector3.forward;
-            velocity = PlayerGamePlayManager.SteerWander(ref direction, Vector3.up, Vector3.right,
-                Vector3.right * 25f, Vector3.left * 500f, 40f, 100f, .1f);
-            Assert.That(Vector3.Distance(velocity, Vector3.left * 15f), Is.LessThan(.001f));
+            var velocity = Vector3.zero;
+            for (int frame = 0; frame < fps; frame++)
+            {
+                velocity = PlayerGamePlayManager.WanderVelocity(Vector3.right, velocity, 50f, 1f / fps);
+                Assert.That(velocity.x, Is.EqualTo(Mathf.Min(25f, (frame + 1) * 120f / fps)).Within(.001f));
+                Assert.That(velocity.y, Is.Zero);
+                Assert.That(velocity.z, Is.Zero);
+            }
+            Assert.That(PlayerGamePlayManager.WanderVelocity(Vector3.zero, velocity, 50f, .1f), Is.EqualTo(Vector3.zero));
         }
 
         [Test]

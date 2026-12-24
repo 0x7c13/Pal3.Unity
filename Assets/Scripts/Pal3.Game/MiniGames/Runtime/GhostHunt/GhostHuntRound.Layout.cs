@@ -15,6 +15,9 @@ namespace Pal3.Game.MiniGames
     internal sealed partial class GhostHuntRound
     {
         private float _hudWidth;
+        private Rect _directionArea, _selectorArea;
+        private RectTransform _bossMarker, _bossArrow;
+        private bool _bossLabelBelow;
         private MiniGamePanel _reticle;
         private TextMeshProUGUI _modeLabel, _turnLabel, _leaveLabel;
         private readonly List<RectTransform> _markers = new();
@@ -28,8 +31,7 @@ namespace Pal3.Game.MiniGames
             foreach (var button in _buttons)
             {
                 var direction = button == _up ? Vector2.up : button == _down ? Vector2.down :
-                    button == _left || button == _previous ? Vector2.left :
-                    button == _right || button == _next ? Vector2.right : Vector2.zero;
+                    button == _left ? Vector2.left : button == _right ? Vector2.right : Vector2.zero;
                 var style = direction != Vector2.zero ? Style.Arrow :
                     button == _use || button == _start ? Style.Primary : Style.Button;
                 var image = button.GetComponent<Image>();
@@ -45,6 +47,15 @@ namespace Pal3.Game.MiniGames
                 if (style == Style.Arrow)
                     label.enabled = false;
             }
+
+            var boss = _screen.Label("红葵", _screen.Root, new Vector2(62, 30), Vector2.zero, 18);
+            boss.color = new Color32(255, 161, 152, 255);
+            Backdrop(boss);
+            _bossMarker = (RectTransform)boss.transform.parent;
+            _bossMarker.name = "Boss marker";
+            _bossArrow = MiniGameScreen.Rect("Direction", _bossMarker, new Vector2(24, 24), Vector2.zero);
+            MiniGamePanel.Add(_bossArrow, Style.Pointer);
+            _bossMarker.gameObject.SetActive(false);
 
             var reticle = MiniGameScreen.Rect("Placement", _screen.Board, new Vector2(34, 34), Vector2.zero);
             _reticle = MiniGamePanel.Add(reticle, Style.Cursor);
@@ -109,7 +120,7 @@ namespace Pal3.Game.MiniGames
                 RefreshEditingControls();
             }
             else
-                _hint.text = PlayingHint;
+                SetAiming(_aimOnly);
         }
 
         private void LayoutSafeArea(Vector2 safeSize)
@@ -142,10 +153,13 @@ namespace Pal3.Game.MiniGames
             PlaceCaption(_screen.Status, 249, Mathf.Min(760, _hudWidth - 36), 42, 21);
             PlaceCaption(_hint, 199, Mathf.Min(440, _hudWidth - 372), 44, 18);
             float description = Mathf.Min(370, _hudWidth - 240);
-            float selector = description * .5f + key * .5f + 8;
-            PlaceCaption(_selection, -252, description, key * .78f, 20);
-            Place(_previous, -selector, -252, key, key);
-            Place(_next, selector, -252, key, key);
+            float selectorWidth = _touchControls ? 118 : 104;
+            float selector = description * .5f + selectorWidth * .5f + 8;
+            PlaceCaption(_selection, -252, description, key * .78f, 18);
+            Place(_previous, -selector, -252, selectorWidth, key);
+            Place(_next, selector, -252, selectorWidth, key);
+            float bar = selector + selectorWidth * .5f;
+            _selectorArea = new Rect(-bar, -300, bar * 2, 48 + key * .5f);
             Place(_leave, -edge, 180, action, key);
             Place(_mode, -edge, 180 - key - 2, action, key);
             Place(_start, edge, 180, action, key);
@@ -154,7 +168,9 @@ namespace Pal3.Game.MiniGames
             Place(_use, edge, -146, action, key);
 
             float pad = -half + 1.5f * key + 20;
-            float row = -94;
+            float row = _touchControls ? -68 : -94;
+            float reach = 1.5f * key + 4;
+            _directionArea = new Rect(pad - reach, row - reach, reach * 2, reach * 2);
             Place(_left, pad - key - 4, row, key, key);
             Place(_right, pad + key + 4, row, key, key);
             Place(_up, pad, row + key + 4, key, key);
@@ -178,6 +194,101 @@ namespace Pal3.Game.MiniGames
             panel.anchoredPosition = new Vector2(0, y);
             label.rectTransform.sizeDelta = panel.sizeDelta = new Vector2(width, height);
             label.fontSizeMax = font;
+        }
+
+        private void UpdateBossMarker()
+        {
+            // The spawn bank is boss-first. Track the rendered pose, including jumps.
+            bool visible = !_editing && !_finished && _bossHp > 0 && _ghosts.Count > 0 &&
+                _ghosts[0].Type == 0 && _ghosts[0].Recovery.ActorEnabled;
+            if (_bossMarker.gameObject.activeSelf != visible)
+                _bossMarker.gameObject.SetActive(visible);
+            if (!visible)
+            {
+                _bossLabelBelow = false;
+                return;
+            }
+
+            Vector3 world = _ghosts[0].Actor.Root.transform.position;
+            Vector2 target;
+            if (_stage.ProjectInsideDepth(world, out var viewport))
+                target = viewport * _screen.Board.sizeDelta + _screen.Board.anchoredPosition;
+            else
+            {
+                // A target behind the camera would project onto the opposite edge.
+                Vector3 offset = world - (_fixedCamera ?? _position);
+                target = new Vector2(offset.x, offset.z).normalized * _hudWidth;
+            }
+
+            // Keep the tag clear of the top captions, selector and side controls.
+            // Near the top, put the label below the actor so clamping cannot
+            // cover her. A distant target still gets a pointer at the edge.
+            // The original dizzy animation occupies the space above her head.
+            const float gap = 64f;
+            const float top = 142f;
+            float above = _bossEmote.IsShowing ? 112f : gap;
+            // Keep a small hysteresis band so a bobbing actor cannot flip
+            // the label and arrow on successive frames at the top caption.
+            float margin = _bossLabelBelow ? 12f : 0f;
+            float left = _directionArea.xMax + 44;
+            float right = _hudWidth * .5f - 212;
+            float x = Mathf.Clamp(target.x, left, right);
+            Vector2 upper = new(x, target.y + above);
+            Vector2 lower = new(x, target.y - gap);
+            Vector2 player = _screen.Board.anchoredPosition;
+            if (_stage.ProjectInsideDepth(_player.Root.transform.position, out var playerView))
+                player += playerView * _screen.Board.sizeDelta;
+            // Keep the nameplate off the player's body and the selected throw point.
+            player.y += 14f;
+            bool showCursor = _propCursor.gameObject.activeSelf;
+            Vector2 cursor = _propCursor.rectTransform.anchoredPosition + _screen.Board.anchoredPosition;
+            float cursorHalf = showCursor ? _propCursor.rectTransform.rect.width * .5f : 0f;
+            float arrowHalf = showCursor ? _bossArrow.rect.width * .5f : 0f;
+            _bossLabelBelow = upper.y > top - margin ||
+                lower.y >= -176 && Obscures(upper, margin) && !Obscures(lower, 0f);
+            Vector2 label = _bossLabelBelow ? lower : upper;
+            label.y = Mathf.Clamp(label.y, -176, top);
+
+            // Try nearby positions first. At a screen edge both may be
+            // blocked, but the two edges and midpoint are far enough apart
+            // that the player and cursor can cover at most two of the three.
+            if (Obscures(label, 0f))
+            {
+                const float shift = 104f;
+                label.x = FreeX(Mathf.Min(x + shift, right)) ?? FreeX(Mathf.Max(x - shift, left)) ??
+                    FreeX((left + right) * .5f) ?? FreeX(left) ?? right;
+            }
+            _bossMarker.anchoredPosition = label;
+            var (direction, pointerOffset) = ArrowAt(label);
+            _bossArrow.anchoredPosition = pointerOffset;
+            _bossArrow.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg);
+
+            float? FreeX(float candidate) => Obscures(new Vector2(candidate, label.y), 0f) ? null : candidate;
+
+            (Vector2 Direction, Vector2 Offset) ArrowAt(Vector2 point)
+            {
+                Vector2 heading = (target - point).normalized;
+                if (heading == Vector2.zero)
+                    heading = Vector2.down;
+                return (heading, heading * (24 + 16 * Mathf.Abs(heading.x)));
+            }
+
+            bool Obscures(Vector2 point, float extra)
+            {
+                if (Mathf.Abs(point.x - player.x) < 52 + extra && Mathf.Abs(point.y - player.y) < 34 + extra)
+                    return true;
+                if (!showCursor)
+                    return false;
+                if (Mathf.Abs(point.x - cursor.x) < 44 + extra && Mathf.Abs(point.y - cursor.y) < 28 + extra)
+                    return true;
+
+                // A clamped label can point diagonally. Test the rotated square's
+                // bounds at this candidate without expanding the rest of the label.
+                var (heading, arrowOffset) = ArrowAt(point);
+                float clearance = cursorHalf + arrowHalf * (Mathf.Abs(heading.x) + Mathf.Abs(heading.y)) + extra;
+                Vector2 delta = cursor - point - arrowOffset;
+                return Mathf.Abs(delta.x) < clearance && Mathf.Abs(delta.y) < clearance;
+            }
         }
 
         private void UpdatePlacementMarkers()

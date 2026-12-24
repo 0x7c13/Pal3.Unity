@@ -22,7 +22,7 @@ namespace Pal3.Game.Settings
         {
             // A requested refresh mode may be pending or denied by the device.
             double target = display.AdaptedFrameRate;
-            if (target != _target || seconds <= 0 || seconds >= .15 || target <= 0)
+            if (target != _target || !(seconds > 0 && seconds < .15) || target <= 0)
             {
                 _target = target;
                 ClearWindow();
@@ -53,8 +53,15 @@ namespace Pal3.Game.Settings
 
         internal void Reset()
         {
-            ClearWindow();
+            ResetSamples();
             Quality = UpscalingQuality.Quality;
+        }
+
+        // Discard the first delta spanning a transition, without changing the preset.
+        internal void ResetSamples()
+        {
+            _target = 0;
+            ClearWindow();
         }
 
         private void ClearWindow()

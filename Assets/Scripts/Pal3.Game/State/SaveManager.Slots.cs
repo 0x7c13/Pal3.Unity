@@ -1036,16 +1036,13 @@ namespace Pal3.Game.State
                 if (id == result.Player || nativePose ||
                     (active && actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
                 {
-                    CapturePose(entity, state);
-                    if (active && actor.CanReturnFromPursuit && !state.MonsterReturnPortal.HasValue &&
-                        entity.GetComponent<ActorMovementController>() is { IsOnSpawnLayer: true, HasScriptedMovement: false } movement &&
-                        !movement.IsMovementInProgress())
-                        state.MonsterReturningHome = ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().HasPendingMonsterReturn(id);
+                    var movement = entity.GetComponent<ActorMovementController>();
+                    CapturePose(actor, movement, state);
                     // Unplaced actors may have a sentinel layer. Retain their position and heading.
                     if (id != result.Player && (state.Layer < 0 || state.Layer >= scene.GetTilemap().GetLayerCount()))
                         state.Layer = null;
                     if (id == PetActorId && id != result.Player)
-                        state.Layer = entity.GetComponent<ActorMovementController>().ArchivedPetLayer ?? state.Layer;
+                        state.Layer = movement.ArchivedPetLayer ?? state.Layer;
                 }
                 if (actor.IsScriptIdChanged())
                     state.Script = unchecked((int)actor.GetScriptId());
@@ -1083,26 +1080,32 @@ namespace Pal3.Game.State
             return result;
         }
 
-        private static void CapturePose(IGameEntity entity, SavedSceneActor state)
+        private static void CapturePose(GameActor actor, ActorMovementController movement, SavedSceneActor state)
         {
-            var movement = entity.GetComponent<ActorMovementController>();
             Vector3 position = movement.GetWorldPosition();
-            state.Layer = movement.GetCurrentLayerIndex();
+            int layer = movement.GetCurrentLayerIndex();
+            state.Layer = layer;
             state.MonsterReturnPortal = movement.MonsterReturnPortal;
             state.X = position.x;
             state.Y = position.y;
             state.Z = position.z;
-            state.Facing = entity.Transform.EulerAngles.y;
+            state.Facing = movement.Transform.EulerAngles.y;
 #if PAL3A
-            var controller = entity.GetComponent<ActorController>();
-            if (controller != null)
-            {
-                float? nativeYaw = GamePlay.NativeMainActorPoseState.Process.Read(controller.GetActor().Id).NativeYawDegrees;
-                if (nativeYaw.HasValue && Quaternion.Angle(entity.Transform.Rotation,
-                        Quaternion.Euler(0f, -nativeYaw.Value, 0f)) <= .001f)
-                    state.Facing = -nativeYaw.Value; // Same facing contract, preserves unwrapped raw degree.
-            }
+            float? nativeYaw = GamePlay.NativeMainActorPoseState.Process.Read(actor.Id).NativeYawDegrees;
+            if (nativeYaw.HasValue && Quaternion.Angle(movement.Transform.Rotation,
+                    Quaternion.Euler(0f, -nativeYaw.Value, 0f)) <= .001f)
+                state.Facing = -nativeYaw.Value; // Same facing contract, preserves unwrapped raw degree.
 #endif
+            if (state.Active != true || !actor.CanReturnFromPursuit || state.MonsterReturnPortal.HasValue ||
+                movement.HasScriptedMovement || movement.IsMovementInProgress())
+                return;
+
+            var gameplay = ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>();
+            state.MonsterReturningHome = movement.IsOnSpawnLayer && gameplay.ShouldSaveMonsterReturn(actor.Id);
+            if (!state.MonsterReturningHome && actor.CanWander &&
+                gameplay.GetWanderCenter(actor.Id, position, layer) is Vector3 center &&
+                (center.x != position.x || center.z != position.z))
+                state.GameBoxWanderCenter = center.ToGameBoxPosition();
         }
 
         private bool ValidateSnapshot(GameSaveSnapshot save) => ValidateSnapshotBatches(save).All(valid => valid);
@@ -1263,10 +1266,7 @@ namespace Pal3.Game.State
             var map = new Tilemap(navigation);
             if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
                 !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player) ||
-                item.Value.HasMonsterReturn && (!item.Value.Layer.HasValue || !item.Value.X.HasValue ||
-                    item.Value.MonsterReturnPortal is int portal && (!map.HasPortalPair(portal) || item.Value.MonsterReturningHome) ||
-                    item.Value.MonsterReturningHome && item.Value.Active != true ||
-                    !scene.NpcInfos.Any(npc => npc.Id == item.Key && npc.Type == ActorType.CombatNpc))))
+                !IsValidMonsterMovement(item.Key, item.Value, scene.NpcInfos, map)))
                 return false;
             if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
                 return false;
@@ -1502,6 +1502,35 @@ namespace Pal3.Game.State
             return true;
         }
 #endif
+
+        private bool IsValidMonsterMovement(int id, SavedSceneActor actor, ScnNpcInfo[] npcs, Tilemap map)
+        {
+            if (!actor.HasMonsterReturn && !actor.GameBoxWanderCenter.HasValue)
+                return true;
+            if (actor.Layer is not int layer || !actor.X.HasValue)
+                return false;
+            int index = Array.FindIndex(npcs, npc => npc.Id == id && npc.Type == ActorType.CombatNpc);
+            if (index < 0)
+                return false;
+            if (actor.MonsterReturnPortal is int portal)
+                return map.HasPortalPair(portal) && !actor.MonsterReturningHome && !actor.GameBoxWanderCenter.HasValue;
+            if (actor.Active != true)
+                return false;
+            if (actor.GameBoxWanderCenter is not { } center)
+                return true;
+
+            var npc = npcs[index];
+            if (actor.MonsterReturningHome || !Finite(center.X) || !Finite(center.Y) || !Finite(center.Z) ||
+                npc.MonsterIds == null || !_resources.GetCombatActorInfos().TryGetValue(
+                    (int)Array.Find(npc.MonsterIds, value => value != 0), out var monster))
+                return false;
+            var point = center.ToUnityPosition();
+            float radius = GamePlay.PlayerGamePlayManager.MonsterWanderRadius(monster.MoveRangeLevel);
+            // Only the horizontal patrol circle matters on a slope.
+            point.y = 0f;
+            return map.TryGetTile(point, layer, out _) &&
+                Vector3.Distance(point, new Vector3(actor.X.Value, 0f, actor.Z.Value)) <= radius + .001f;
+        }
 
         private static bool IsValidActor(int id, SavedSceneActor actor, int layerCount, int player) =>
 #if PAL3A
@@ -2118,6 +2147,12 @@ namespace Pal3.Game.State
                 animation.StopFieldMonsterWalk();
                 if (state.MonsterReturningHome)
                     ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().RestoreMonsterReturn(id);
+            }
+            else if (state.GameBoxWanderCenter is { } center && scene.GetActor(id).CanWander &&
+                patrol != null && patrol.GetCurrentLayerIndex() == state.Layer)
+            {
+                ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().RestoreWanderCenter(
+                    id, center.ToUnityPosition(), entity.Transform.Position, patrol.GetCurrentLayerIndex());
             }
             else
                 patrol?.RestorePatrolProgress();

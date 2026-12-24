@@ -145,7 +145,7 @@ namespace Pal3.Game.Scene
 
         private void BeforeCamera(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
-            if (camera != _camera || _scene == null)
+            if (Rendering.WorldSnapshotRenderer.SceneCamera(camera) != _camera || _scene == null)
                 return;
             var player = _scene.GetActorGameEntity(_players.GetPlayerActorId());
             Vector3 eye = camera.transform.position;

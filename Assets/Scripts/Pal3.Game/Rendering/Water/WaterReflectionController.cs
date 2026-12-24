@@ -281,16 +281,7 @@ namespace Pal3.Game.Rendering.Water
             }
 
             _isActive = true;
-            Matrix4x4 viewProjection = _camera.projectionMatrix * _camera.worldToCameraMatrix;
-            GeometryUtility.CalculateFrustumPlanes(viewProjection, _frustumPlanes);
-            Transform cameraTransform = _camera.transform;
-            var cameraSnapshot = new WaterCameraSnapshot(
-                cameraTransform.position,
-                cameraTransform.rotation,
-                viewProjection,
-                _frustumPlanes,
-                _camera.aspect,
-                _camera.fieldOfView);
+            var cameraSnapshot = WaterCameraSnapshot.Capture(_camera, _frustumPlanes);
 
             WaterPlaneSelection selection = _selector.Select(_snapshots, cameraSnapshot, deltaTime, forceImmediateSelection);
             LastSelection = selection;

@@ -159,7 +159,7 @@ namespace Pal3.Game.Dev
             });
         }
 
-        private static void UpdateNativeButtonLabel(Button button, string label)
+        private static void UpdateNativeButtonLabel(Button button, string label, string textValue = null)
         {
             if (button == null)
             {
@@ -170,7 +170,7 @@ namespace Pal3.Game.Dev
             TextMeshProUGUI text = button.GetComponentInChildren<TextMeshProUGUI>();
             if (text != null)
             {
-                text.text = label;
+                text.text = textValue ?? label;
             }
 
             if (button.TryGetComponent(out NativeMenuControl control))

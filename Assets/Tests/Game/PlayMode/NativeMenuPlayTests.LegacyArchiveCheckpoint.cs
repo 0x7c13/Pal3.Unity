@@ -390,8 +390,7 @@ namespace Pal3.Game.Tests
             var inventory = Get<InventoryManager>();
             int money = inventory.GetTotalMoney(), quantity = inventory.GetQuantity(6702);
             ((Button)Field(round, "_mode")).onClick.Invoke();
-            GhostScreen(round).Root.GetComponentsInChildren<Button>(true).Single(button =>
-                button.GetComponentInChildren<TextMeshProUGUI>()?.text.StartsWith("下种", StringComparison.Ordinal) == true).onClick.Invoke();
+            ((Button)Field(round, "_next")).onClick.Invoke();
             Assert.That((int)Field(round, "_prop"), Is.EqualTo(1));
             ((Button)Field(round, "_use")).onClick.Invoke();
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money - 200));

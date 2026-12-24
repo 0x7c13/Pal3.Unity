@@ -675,6 +675,7 @@ namespace Pal3.Game.MiniGames
     {
         internal Func<bool> IsInputBlocked;
         internal MenuHighlightGroup Directions;
+        internal bool UsePressOrigin;
         internal Action<Vector2> Pressed;
         internal Action Released;
 #if PAL3
@@ -699,7 +700,11 @@ namespace Pal3.Game.MiniGames
                 return;
             if (Directions != null && (!data.StartedOn(gameObject) || !Directions.Presses.BeginPress(this, data, Released)))
                 return;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform, data.position, data.pressEventCamera, out Vector2 point);
+            // A touch can cross from a button onto the board before uGUI sends Down.
+            if (UsePressOrigin && !data.StartedOn(gameObject, requireTouchDown: true))
+                return;
+            Vector2 position = UsePressOrigin ? data.PressOrigin() : data.position;
+            RectTransformUtility.ScreenPointToLocalPointInRectangle((RectTransform)transform, position, data.pressEventCamera, out Vector2 point);
             Pressed?.Invoke(point);
         }
 

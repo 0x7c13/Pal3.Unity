@@ -55,6 +55,7 @@ namespace Pal3.Game.Dev
                 _settingsSaveBrowser = false;
             }
             _nativeFrameRateButton = null;
+            _frameRateChoices = null;
             _nativeVSyncButton = null;
 #if PAL3A
             _nativePaperweightInventoryPage = null;

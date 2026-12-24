@@ -154,10 +154,9 @@ namespace Pal3.Game.Effect.Runtime
             Vector3 forward = Vector3.forward;
             if (_count > 0 && Definition.IsBillboard && camera != null)
             {
-                Transform root = Root.transform;
-                Transform view = camera.transform;
-                across = root.InverseTransformVector(view.right);
-                lift = root.InverseTransformVector(view.up);
+                Matrix4x4 view = ViewToLocal(camera);
+                across = view.GetColumn(0);
+                lift = view.GetColumn(1);
                 forward = Vector3.Cross(across, lift).normalized;
             }
             for (int i = 0; i < _count; i++)

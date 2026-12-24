@@ -1834,7 +1834,13 @@ namespace Pal3.Game.Tests
             {
                 settings.Upscaling = UpscalingMethod.Basic;
                 settings.UpscalingQuality = UpscalingQuality.Custom;
-                settings.ResolutionScale = 1;
+                float initial = interruption switch
+                {
+                    "cancel" => .951f,
+                    "blocked" => .254f,
+                    _ => 1f
+                };
+                settings.ResolutionScale = initial;
                 menu.ShowMenu();
                 Call(menu, "ShowNativeDisplaySettings");
                 yield return null;
@@ -1849,7 +1855,7 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(slider.value, Is.LessThan(1));
                 Assert.That(label.text, Is.Not.EqualTo(before));
-                Assert.That(settings.ResolutionScale, Is.EqualTo(1));
+                Assert.That(settings.ResolutionScale, Is.EqualTo(initial));
                 if (interruption == "completed")
                 {
                     float preview = slider.value;
@@ -1860,7 +1866,10 @@ namespace Pal3.Game.Tests
                     SendContact(touch, 13, other, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;
                     Assert.That(settings.ResolutionScale, Is.EqualTo(preview).Within(.01f));
-                    Assert.That(slider.value, Is.EqualTo(preview).Within(.01f));
+                    Assert.That(slider.value, Is.EqualTo(settings.ResolutionScale));
+                    slider.value = .954f;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(.95f));
+                    Assert.That(slider.value, Is.EqualTo(settings.ResolutionScale));
                     SendContact(touch, 13, other, UnityEngine.InputSystem.TouchPhase.Canceled);
                     yield return null;
                     yield break;
@@ -1919,9 +1928,15 @@ namespace Pal3.Game.Tests
                     if (blocked)
                         parent.interactable = true;
                 }
-                Assert.That(settings.ResolutionScale, Is.EqualTo(1));
-                Assert.That(slider.value, Is.EqualTo(1));
+                Assert.That(settings.ResolutionScale, Is.EqualTo(initial));
+                Assert.That(slider.value, Is.EqualTo(initial));
                 Assert.That(label.text, Is.EqualTo(before));
+                if (interruption == "blocked")
+                {
+                    slider.value = initial + .0001f;
+                    Assert.That(settings.ResolutionScale, Is.EqualTo(initial), "Rounding cannot cross the saved minimum.");
+                    Assert.That(slider.value, Is.EqualTo(initial));
+                }
                 yield return ActivatePointer(rect, "touch");
                 Assert.That(settings.ResolutionScale, Is.LessThan(1));
             }

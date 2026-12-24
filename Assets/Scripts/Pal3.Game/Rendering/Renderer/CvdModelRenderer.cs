@@ -633,7 +633,7 @@ namespace Pal3.Game.Rendering.Renderer
                     uvsChanged, updateNormals, positionsChanged);
                 if (positionsChanged)
                 {
-                    mesh.SetVertices(buffer.VertexBuffer);
+                    renderMesh.MeshRenderer.SetDynamicVertices(buffer.VertexBuffer);
                     node.ToonNormalsDirty[sectionIndex] = true;
                 }
                 if (_materialManager.NativeLighting != null && updateNormals)

@@ -477,6 +477,14 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        internal void SetFieldMonsterWalking(bool walking)
+        {
+            if (walking)
+                _actionController.StartFieldMonsterWalk();
+            else
+                _actionController.StopFieldMonsterWalk();
+        }
+
         // Horizontal velocity in native units, retained across field AI state changes.
         internal Vector3 FieldVelocity
         {
@@ -2519,9 +2527,22 @@ namespace Pal3.Game.Actor.Controllers
             return inside || !world.HasValue ? (layer, tile) : null;
         }
 
+        private void ForgetFieldMovementAfterPlacement()
+        {
+            if (_actor.FieldMonsterId == 0)
+                return;
+
+            // Direct script placement does not enter scripted locomotion.
+            // Retire the previous route before a pause can requeue it.
+            ServiceLocator.GetExisting<PlayerGamePlayManager>()?.ForgetFieldMonster(_actor.Id);
+            FieldVelocity = Vector3.zero;
+            // SetNavLayer invalidates the return stairs only when the floor changes.
+        }
+
         private void PlaceOnTile(int layer, Vector2Int tile, bool tileCommand)
         {
             CancelMovement();
+            ForgetFieldMovementAfterPlacement();
             if (layer != _currentLayerIndex)
                 SetNavLayer(layer);
             Transform.Position = _tilemap.GetWorldPosition(tile, layer);
@@ -2665,7 +2686,11 @@ namespace Pal3.Game.Actor.Controllers
             if (_actor.Id != command.ActorId || (uint)command.LayerIndex >= (uint)_tilemap.GetLayerCount())
                 return;
             if (_currentLayerIndex != command.LayerIndex)
+            {
                 CancelTeamMovement();
+                ForgetFieldMovementAfterPlacement();
+                _actionController.StopFieldMonsterWalk(preservePlayback: IsMovementInProgress());
+            }
             SetNavLayer(command.LayerIndex);
         }
 

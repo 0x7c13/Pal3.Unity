@@ -13,6 +13,8 @@ namespace Engine.Display
     // owns the display link, including temporary OS power/thermal restrictions.
     public sealed class UnityDisplayPlatform : IDisplayPlatform
     {
+        private DisplayCapabilities _capabilities;
+
         public DisplayCapabilities ReadCapabilities()
         {
             double refresh = Screen.currentResolution.refreshRateRatio.value;
@@ -31,7 +33,10 @@ namespace Engine.Display
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
             dividedVSync = SystemInfo.graphicsDeviceType is GraphicsDeviceType.Direct3D11 or GraphicsDeviceType.OpenGLCore;
 #endif
-            return new DisplayCapabilities(kind, refresh, new[] { new DisplayMode(0, refresh, hasNativeId: false) }, dividedVSync);
+            if (_capabilities == null || _capabilities.CurrentRefreshRate != refresh ||
+                _capabilities.SupportsDividedVSync != dividedVSync)
+                _capabilities = new DisplayCapabilities(kind, refresh, modes: null, supportsDividedVSync: dividedVSync);
+            return _capabilities;
         }
 
         public void Apply(FrameRatePlan plan)

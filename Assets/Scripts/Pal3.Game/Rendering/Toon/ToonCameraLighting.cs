@@ -80,7 +80,8 @@ namespace Pal3.Game.Rendering.Toon
 
         internal void ClearScene(Object scene)
         {
-            if (_scene == scene) _scene = null;
+            if (_scene == scene)
+                _scene = null;
         }
 
         public void Detach()
@@ -106,7 +107,8 @@ namespace Pal3.Game.Rendering.Toon
 
         private void ClearLightingSettings(ScriptableRenderContext context, Camera camera)
         {
-            if (camera != _camera) return;
+            if (WorldSnapshotRenderer.SceneCamera(camera) != _camera)
+                return;
             Shader.SetGlobalFloat(CharacterLightingId, 0f);
             Shader.SetGlobalFloat(NightFireBoostId, 0f);
             Shader.SetGlobalVector(SceneLightingId, Vector4.zero);
@@ -123,7 +125,7 @@ namespace Pal3.Game.Rendering.Toon
 
         private void ApplyLightingSettings(ScriptableRenderContext context, Camera camera)
         {
-            if (camera == _camera)
+            if (WorldSnapshotRenderer.SceneCamera(camera) == _camera)
             {
                 float character = _settings == null
                     ? _preview?.CharacterFill ?? 0f

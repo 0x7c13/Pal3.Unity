@@ -70,7 +70,7 @@ namespace Pal3.Game.UI.NativeMenus
                 object decoded = ResourceFormats.Read(entry, catalog.Read(entry), resources.Codepage);
                 string resolvedTextureOverride = ResolveTextureOverride(catalog, entry.Path, textureOverride);
 
-                component._preview = new ResourceModelPreview(catalog, false);
+                component._preview = ResourceModelPreview.CreateUnscaledPreview(catalog);
                 component._preview.Load(entry, decoded, resolvedTextureOverride);
                 // The crystal shares the sword projection but has no blade faces.
                 if (swordProjection.HasValue && purifiedFaces is int faces)
@@ -117,7 +117,6 @@ namespace Pal3.Game.UI.NativeMenus
                     component._preview.FramePerspective(component._baseYaw, component._pitch, aspect);
                 }
 
-                component._preview.Rendering += ClearPreviewCameraBackground;
                 component._preview.HideFromRuntimeCameras();
                 component.Render(targetSize);
                 return true;
@@ -205,12 +204,6 @@ namespace Pal3.Game.UI.NativeMenus
             return null;
         }
 
-        private static void ClearPreviewCameraBackground(Camera camera)
-        {
-            camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = Color.clear;
-        }
-
         private void LateUpdate()
         {
             if (_preview == null || _image == null)
@@ -223,7 +216,7 @@ namespace Pal3.Game.UI.NativeMenus
             bool hasRotation = !_book && Mathf.Abs(_rotationSpeed) > float.Epsilon;
             if (!hasAnimation && !hasRotation)
             {
-                if (_image.texture != null && _lastSize == targetSize)
+                if (_lastSize == targetSize && _image.texture is RenderTexture target && target != null && target.IsCreated())
                 {
                     return;
                 }
@@ -343,8 +336,8 @@ namespace Pal3.Game.UI.NativeMenus
         {
             if (_swordProjection is { } projection)
                 ConfigureSwordProjection(projection.Viewport, projection.HalfWidth, projection.OriginY);
+            _image.texture = _preview.RenderIsolated(size.x, size.y, Color.clear);
             _lastSize = size;
-            _image.texture = _preview.RenderIsolated(size.x, size.y);
         }
 
         // A page is deactivated immediately; release its isolated camera before deferred Destroy.

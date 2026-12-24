@@ -231,11 +231,16 @@ namespace Pal3.Game.Tests
                 string mask = new('?', Math.Clamp(bossSnapshot.MaxHp.ToString().Length, 3, 6));
                 Assert.That(BattleHudView.HealthText(bossSnapshot, boss: true, session.ConcealsHealth(bossEnemyId)), Is.EqualTo($"{mask}/{mask}"));
                 Assert.That(hud.Presenter.HoverTarget(bossEnemyId), Is.True);
+                // A GUI event after LateUpdate cannot change the rendered battlefield.
+                gui.Paint(screenSize);
+                Assert.That(hud.TryGetPreparedPointerWorldPosition(normalEnemyId, out _), Is.True);
+                Assert.That(hud.TryGetPreparedPointerWorldPosition(bossEnemyId, out _), Is.False);
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
                 gui.Paint(screenSize);
 
+                Assert.That(hud.TryGetPreparedPointerWorldPosition(bossEnemyId, out _), Is.True);
                 Assert.That(hud.VisiblePointerActors(session), Is.EqualTo(new[] { bossEnemyId }));
                 AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, bossEnemyId,
                     new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState },

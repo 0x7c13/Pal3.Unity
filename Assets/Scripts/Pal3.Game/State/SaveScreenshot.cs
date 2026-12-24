@@ -14,7 +14,7 @@ namespace Pal3.Game.State
     using UnityEngine;
     using UnityEngine.Experimental.Rendering;
     using UnityEngine.Rendering;
-    using UnityEngine.Rendering.Universal;
+    using Rendering;
     using Object = UnityEngine.Object;
     using Camera = UnityEngine.Camera;
 
@@ -23,6 +23,9 @@ namespace Pal3.Game.State
         internal const int Size = 192;
         internal const int MaximumBytes = 128 * 1024;
         private const int MaximumDimension = 512;
+
+        private static bool IsGraphicsError(Exception error) =>
+            error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException;
 
         internal static bool IsValid(byte[] data)
         {
@@ -90,7 +93,7 @@ namespace Pal3.Game.State
                     _request = AsyncGPUReadback.Request(thumbnail, 0, Complete);
                     return true;
                 }
-                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                catch (Exception error) when (IsGraphicsError(error))
                 {
                     _thumbnail = null;
                     return false;
@@ -136,7 +139,7 @@ namespace Pal3.Game.State
                     byte[] bytes = encode();
                     return IsValid(bytes) ? bytes : null;
                 }
-                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                catch (Exception error) when (IsGraphicsError(error))
                 {
                     EngineLogger.LogWarning($"Unable to encode automatic save screenshot: {error.Message}");
                     return null;
@@ -149,8 +152,17 @@ namespace Pal3.Game.State
                 {
                     if (!wait)
                         return false;
-                    _request.WaitForCompletion();
-                    Complete(_request);
+                    try
+                    {
+                        _request.WaitForCompletion();
+                        Complete(_request);
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        // A pending callback still owns the temporary target. Saving
+                        // progress must not depend on a successful GPU flush.
+                        EngineLogger.LogWarning($"Unable to finish automatic save screenshot: {error.Message}");
+                    }
                 }
 
                 snapshot.Screenshot = _bytes;
@@ -160,6 +172,9 @@ namespace Pal3.Game.State
 
         private static byte[] ReadThumbnail(RenderTexture thumbnail)
         {
+            // Binding a lost target would allocate a new, empty image.
+            if (!thumbnail.IsCreated())
+                return null;
             RenderTexture previous = RenderTexture.active;
             Texture2D image = null;
             try
@@ -174,7 +189,7 @@ namespace Pal3.Game.State
             {
                 RenderTexture.active = previous;
                 if (image != null)
-                    Object.Destroy(image);
+                    Destroy(image);
             }
         }
 
@@ -190,21 +205,7 @@ namespace Pal3.Game.State
                 int sceneWidth = Mathf.Clamp(Mathf.RoundToInt(height * camera.aspect), 16, height * 4);
                 scene = RenderTexture.GetTemporary(sceneWidth, height, 24, RenderTextureFormat.ARGB32);
                 thumbnail = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
-                if (GraphicsSettings.currentRenderPipeline != null)
-                    RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = scene });
-                else
-                {
-                    RenderTexture target = camera.targetTexture;
-                    try
-                    {
-                        camera.targetTexture = scene;
-                        camera.Render();
-                    }
-                    finally
-                    {
-                        camera.targetTexture = target;
-                    }
-                }
+                WorldSnapshotRenderer.Capture(camera, scene);
                 // Preserve the native square save preview. Task frames use an undistorted 4:3 crop.
                 if (centerCrop)
                 {
@@ -221,7 +222,7 @@ namespace Pal3.Game.State
                 }
                 return ReadThumbnail(thumbnail);
             }
-            catch (Exception exception) when (exception is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+            catch (Exception exception) when (IsGraphicsError(exception))
             {
                 // A missing graphics capability must never prevent saving game progress.
                 EngineLogger.LogWarning($"Unable to capture save screenshot: {exception.Message}");

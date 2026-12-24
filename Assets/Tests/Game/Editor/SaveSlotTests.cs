@@ -39,6 +39,26 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void LocalWanderCenterOptsIntoNewerSlotProtectionOnlyWhenNeeded()
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "m01", Scene = "1" };
+            save.Actors[1] = new SavedSceneActor();
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.CurrentVersion));
+            save.Actors[1].MonsterReturningHome = true;
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.MonsterReturnVersion));
+            var center = new Core.Primitives.GameBoxVector3(150f, 2f, 40f);
+            save.Actors[2] = new SavedSceneActor { GameBoxWanderCenter = center };
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.WanderCenterVersion));
+            store.Write(1, save, value => GameSaveSnapshot.SupportsVersion(value.Version));
+            var restored = store.Read(1, value => GameSaveSnapshot.SupportsVersion(value.Version)).Snapshot;
+            Assert.That(restored.Actors[2].GameBoxWanderCenter, Is.EqualTo(center));
+            Assert.That(store.Read(1, value => value.Version <= GameSaveSnapshot.MonsterReturnVersion).Snapshot, Is.Null);
+            save.Actors[2].GameBoxWanderCenter = null;
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.MonsterReturnVersion));
+        }
+
+        [Test]
         public void SharedSaveRoundTripsThroughSelectionAndBatchWithoutOverwritingExistingSlots()
         {
             var source = new SaveSlotStore(Path.Combine(_root, "source"));

@@ -575,12 +575,18 @@ namespace Pal3.Battle
 
         // This is a potential area preview. Protection, random hit routing, and
         // original AI repetition are resolved only when the command executes.
-        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command)
+        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command) =>
+            GetPotentialAffectedTargets(command, null);
+
+        // Only reuse candidates from the same command and synchronous HUD update.
+        // A hover can change the anchor without changing the set of legal targets.
+        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command,
+            IReadOnlyList<BattleActorSnapshot> candidates)
         {
             BattleTargetRange range = GetActionTargetRange(command);
             if (range == BattleTargetRange.None)
                 return Array.Empty<BattleActorSnapshot>();
-            IReadOnlyList<BattleActorSnapshot> candidates = GetTargetCandidates(command);
+            candidates ??= GetTargetCandidates(command);
             if (range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll)
                 return candidates;
             BattleActorSnapshot anchor = candidates.FirstOrDefault(actor => actor.Id == command.Target);

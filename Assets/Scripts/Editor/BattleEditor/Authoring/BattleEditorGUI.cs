@@ -453,7 +453,9 @@ namespace Pal3.BattleEditor
                     SelectHudActor(picked);
             }
             if (_session.Battle != null)
-                _hud.PreparePointers(_session.Battle, _session.Data, preview);
+                _hud.PreparePointers(_session.Battle, _session.Data, preview,
+                    mouse: Event.current.type == EventType.Repaint && GUIUtility.hotControl == 0 && !_touchHud && !DraftPending && !coAttackBlocksHud
+                        ? (Event.current.mousePosition, false, new BattleHudViewport(rect, _hudSafeInsets)) : null);
             if (_session.Battle != null && BattleHudView.CanReadBattleKey(Event.current) &&
                 Event.current.keyCode is KeyCode.F or KeyCode.R && rect.Contains(Event.current.mousePosition))
                 Event.current.Use();

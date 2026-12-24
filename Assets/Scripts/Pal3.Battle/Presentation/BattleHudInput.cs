@@ -99,7 +99,7 @@ namespace Pal3.Battle.Presentation
         private string _focusId;
         private int? _pointerId;
         private string _pressedControl;
-        private int? _pressedTargetGeneration;
+        private (string Id, int Generation)? _pressedTarget;
         private bool _allowToolAiEditing = true;
         private bool _allowRepeatControl = true;
 
@@ -119,8 +119,8 @@ namespace Pal3.Battle.Presentation
             }
         }
 
-        private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue && _session != null &&
-            _session.MonsterGeneration(_pressedControl[7..]) != _pressedTargetGeneration.Value;
+        private bool PressedTargetReplaced => _pressedTarget is { } target && _session != null &&
+            _session.MonsterGeneration(target.Id) != target.Generation;
 
         // Editor authoring permits selecting any combatant and writing debug AI
         // profiles; live gameplay restricts the AI panel to the acting controller.
@@ -192,6 +192,8 @@ namespace Pal3.Battle.Presentation
         public int? CapturedPointerId => _pointerId;
 
         public string PressedControlId => _pressedControl;
+
+        public string PressedTargetId => _pressedTarget?.Id;
 
         // The control actually activated by the latest input. A cancelled or
         // stray release never produces activation feedback.
@@ -436,7 +438,10 @@ namespace Pal3.Battle.Presentation
                 _pointerId = input.PointerId;
                 _pressedControl = input.ControlId;
                 if (Page == BattleHudPage.Targets)
-                    _pressedTargetGeneration = _session.MonsterGeneration(input.ControlId[7..]);
+                {
+                    string id = input.ControlId[7..];
+                    _pressedTarget = (id, _session.MonsterGeneration(id));
+                }
                 if (Page == BattleHudPage.Formation && input.ControlId.StartsWith("actor:", StringComparison.Ordinal))
                     FormationActor = input.ControlId[6..];
                 return true;
@@ -461,13 +466,13 @@ namespace Pal3.Battle.Presentation
 
             // Resolve navigation without the temporary actor selection made by a formation drag.
             // A rejected button must leave the pending release bound to its original target.
-            var gesture = (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId);
+            var gesture = (_pointerId, _pressedControl, _pressedTarget, FormationActor, _focusId);
             input = CaptureCategoryOrigin(input);
             CancelPointer();
             bool accepted = HandleNavigation(input);
             if (!accepted && ActivatedControl == null)
             {
-                (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId) = gesture;
+                (_pointerId, _pressedControl, _pressedTarget, FormationActor, _focusId) = gesture;
             }
             return accepted;
         }
@@ -799,7 +804,7 @@ namespace Pal3.Battle.Presentation
                 _focusId = CategoryControlIds[Category];
             _pointerId = null;
             _pressedControl = null;
-            _pressedTargetGeneration = null;
+            _pressedTarget = null;
         }
 
         private void ClearInput()

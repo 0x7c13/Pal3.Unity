@@ -91,10 +91,6 @@ namespace Pal3.Game.Settings
             if (registerDebugCommands)
             {
                 InitDefaultSettings();
-            }
-
-            if (registerDebugCommands)
-            {
                 RegisterDebugCommands();
             }
 
@@ -110,7 +106,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
                 "设置视角转动速度（0.5–2倍）", value => CameraRotationSpeed = value);
             DebugLogConsole.AddCommand<float>("Settings.ResolutionScale",
-                "设置分辨率缩放设定（0.1：10%分辨率，0.5：50%分辨率，1.0：100%分辨率）", _ => ResolutionScale = _);
+                "切换至自定义渲染比例（0.1–1）。原生分辨率下缩小时切换为普通缩放。", SetCustomResolutionScale);
             DebugLogConsole.AddCommand<float>("Settings.MusicVolume",
                 "设置音乐音量设定（0.0：静音，1.0：最大音量）", _ => MusicVolume = _);
             DebugLogConsole.AddCommand<float>("Settings.SfxVolume",
@@ -176,6 +172,22 @@ namespace Pal3.Game.Settings
                 "重置所有设置", ResetSettings);
             DebugLogConsole.AddCommand("Settings.Print",
                 "打印所有设置", PrintCurrentSettings);
+        }
+
+        internal void SetCustomResolutionScale(float scale)
+        {
+            if (scale is not (>= .1f and <= 1f))
+            {
+                EngineLogger.LogWarning("渲染比例必须在 0.1 至 1 之间。");
+                return;
+            }
+
+            // Loading a saved custom value must not override a named preset.
+            // Only an explicit console command selects Custom.
+            ResolutionScale = scale;
+            UpscalingQuality = UpscalingQuality.Custom;
+            if (Upscaling == UpscalingMethod.Native && UpscalingPolicy.CustomScale(scale) < 1f)
+                Upscaling = UpscalingMethod.Basic;
         }
 
         private void RegisterVisualOption(string name, string label, Action<bool> apply)
@@ -918,7 +930,7 @@ namespace Pal3.Game.Settings
 
         public override string ToString()
         {
-            StringBuilder sb = new ();
+            StringBuilder sb = new();
             foreach (PropertyInfo property in typeof(SettingsBase).GetProperties())
             {
                 sb.Append($", {property.Name}: {property.GetValue(this)}");

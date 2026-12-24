@@ -281,7 +281,21 @@ namespace Pal3.Game.Tests
             Assert.That(movement.MonsterReturnPortal, Is.Null);
             Tick();
             Assert.That(movement.IsMovementInProgress(), Is.False);
-            Assert.That(guard.GetComponent<ActorActionController>().IsCurrentActionIdleAction(), Is.True);
+            var animation = guard.GetComponent<ActorActionController>();
+            Assert.That(animation.IsCurrentActionIdleAction(), Is.True);
+
+            // A script may switch the guard to another floor mid-chase.
+            // With no ambient patrol, nothing else will stop the walk loop.
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 0));
+            guard.Transform.Position = entrance;
+            scene.GetActorGameEntity(0).Transform.Position = entrance + Vector3.right;
+            Tick();
+            Assert.That(gameplay.HasPendingMonsterReturn(37), Is.True);
+            Assert.That(animation.IsCurrentActionIdleAction(), Is.False);
+            movement.Execute(new ActorSetNavLayerCommand(37, 1));
+            Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(1));
+            Assert.That(gameplay.HasPendingMonsterReturn(37), Is.False);
+            Assert.That(animation.IsCurrentActionIdleAction(), Is.True);
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
@@ -411,6 +425,12 @@ namespace Pal3.Game.Tests
             Assert.That(movement.MonsterReturnPortal, Is.EqualTo(portal));
             Assert.That(movement.IsFollowingAuthoredPatrol, Is.False);
 
+            // Reapplying the tile cancels pursuit, but the patrol still needs the stairs.
+            var currentTile = movement.GetTilePosition();
+            movement.Execute(new ActorSetTilePositionCommand(id, currentTile.x, currentTile.y));
+            Assert.That(movement.MonsterReturnPortal, Is.EqualTo(portal));
+            Assert.That(pursuits.Contains(id), Is.False);
+
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, layer));
             player.Transform.Position = home;
             Assert.That(Get<State.SaveManager>().SaveGameStateToSlot(99), Is.True);
@@ -517,6 +537,357 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterWanderKeepsItsHeadingUntilTheNextTurn()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "3");
+            const int id = 11;
+#elif PAL3A
+            var scene = SceneStorageLoad("m06", "2");
+            const int id = 14;
+#endif
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var spawn = movement.SpawnPosition;
+            scene.GetActorGameEntity(0).Transform.Position = spawn + Vector3.right * 200f;
+            Camera.main.transform.position = spawn + new Vector3(0, 15, 15);
+            Camera.main.transform.LookAt(spawn);
+            enemy.Transform.Position = spawn;
+            enemy.Transform.Forward = Vector3.forward;
+
+            // Both starts face a wall. Walk into it, turn once, then make progress
+            // away from it instead of reversing every tick on the same tile.
+            int turns = 0;
+            float distance = 0f;
+            for (int frame = 0; frame < 240; frame++)
+            {
+                var before = enemy.Transform.Position;
+                var heading = enemy.Transform.Forward;
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60f);
+                if (Vector3.Dot(heading, enemy.Transform.Forward) < 0f)
+                    turns++;
+                distance += Vector3.Distance(before, enemy.Transform.Position);
+            }
+            Assert.That(turns, Is.EqualTo(1));
+            Assert.That(distance, Is.GreaterThan(2.8f));
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterWanderDoesNotOrbitInOpenGround()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "3");
+            const int id = 14;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var start = movement.SpawnPosition;
+            Assert.That(scene.GetTilemap().HasDirectMonsterRoute(movement.GetCurrentLayerIndex(), start, start + Vector3.forward * 2f), Is.True);
+            scene.GetActorGameEntity(0).Transform.Position = start + Vector3.right * 200f;
+            Camera.main.transform.position = start + new Vector3(0, 15, 15);
+            Camera.main.transform.LookAt(start);
+            enemy.Transform.Position = start;
+            enemy.Transform.Forward = Vector3.forward;
+
+            // Small, repeated turns can form a circle without a single sharp reversal.
+            // This slow monster cannot reach the end of its first leg in two seconds.
+            for (int tick = 0; tick < 120; tick++)
+            {
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60f);
+                Assert.That(Vector3.Dot(enemy.Transform.Forward, Vector3.forward), Is.GreaterThan(.999f));
+            }
+            Assert.That(enemy.Transform.Position.z - start.z, Is.GreaterThan(1.4f));
+
+            // At 1 ms the first step falls below Unity's Vector3 equality tolerance.
+            Call(gameplay, "ForgetFieldMonster", id);
+            enemy.Transform.Position = start;
+            enemy.Transform.Forward = Vector3.forward;
+            for (int tick = 0; tick < 120; tick++)
+                Call(gameplay, "UpdateFieldMonsters", .001f);
+            Assert.That(enemy.Transform.Position.z - start.z, Is.GreaterThan(.035f));
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterWanderKeepsLocalCenterAcrossRepeatedSlotRestores()
+        {
+            yield return BootAndEnter();
+            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
+#if PAL3
+            var scene = SceneStorageLoad("m01", "3");
+            const int id = 14;
+#elif PAL3A
+            var scene = SceneStorageLoad("m12", "1");
+            const int id = 25;
+#endif
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            int layer = movement.GetCurrentLayerIndex();
+            var nav = map.GetLayer(layer);
+            // A displaced legacy actor beyond its leash must patrol locally.
+            Vector3 FindLocalCenter()
+            {
+                for (int i = 0; i < nav.Tiles.Length; i += 3)
+                {
+                    var cell = new Vector2Int(i % nav.Width, i / nav.Width);
+                    if (!map.IsMonsterTileWalkable(cell, layer))
+                        continue;
+                    var point = map.GetWorldPosition(cell, layer);
+                    if (Vector3.Distance(point, movement.SpawnPosition) > 30f &&
+                        Vector3.Distance(point, scene.GetActorGameEntity(0).Transform.Position) > 30f &&
+                        map.HasDirectMonsterRoute(layer, point, point + Vector3.forward * 2f) &&
+                        map.HasDirectMonsterRoute(layer, point, point + Vector3.right * 2f))
+                        return point;
+                }
+                throw new AssertionException("Expected an open area outside the pursuit leash.");
+            }
+
+            Vector3 center = FindLocalCenter();
+            enemy.Transform.Position = center;
+            void Tick()
+            {
+                Camera.main.transform.position = center + new Vector3(0, 15, 15);
+                Camera.main.transform.LookAt(center);
+                Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+            }
+
+            Tick();
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float Distance() => Vector2.Distance(new Vector2(center.x, center.z),
+                    new Vector2(enemy.Transform.Position.x, enemy.Transform.Position.z));
+                for (int tick = 0; tick < 360 && Distance() < .8f; tick++)
+                    Tick();
+                Assert.That(Distance(), Is.InRange(.8f, 2.01f));
+                if (pass == 1)
+                    Call(gameplay, "StandDownFieldMonsters", true);
+                Assert.That(Get<State.SaveManager>().SaveGameStateToSlot(99), Is.True);
+                var snapshot = ObjectMovementRead99();
+                Assert.That(snapshot.Version, Is.EqualTo(State.GameSaveSnapshot.WanderCenterVersion));
+                var actor = snapshot.Actors[id];
+                Assert.That(actor.HasMonsterReturn, Is.False);
+                Assert.That(actor.GameBoxWanderCenter.HasValue, Is.True);
+                actor.MonsterReturningHome = true;
+                Assert.That((bool)Call(Get<State.SaveManager>(), "ValidateSnapshot", snapshot), Is.False);
+                actor.MonsterReturningHome = false;
+                actor.GameBoxWanderCenter = (center + Vector3.right * 20f).ToGameBoxPosition();
+                Assert.That((bool)Call(Get<State.SaveManager>(), "ValidateSnapshot", snapshot), Is.False);
+                yield return ObjectMovementRestore99();
+                scene = Get<SceneManager>().GetCurrentScene();
+                enemy = scene.GetActorGameEntity(id);
+                Tick();
+                var local = gameplay.GetWanderCenter(id, enemy.Transform.Position, layer);
+                Assert.That(local.HasValue, Is.True);
+                var restored = local.Value;
+                Assert.That(Vector2.Distance(new Vector2(center.x, center.z), new Vector2(restored.x, restored.z)),
+                    Is.LessThan(.001f), $"Local center drifted on restore {pass + 1}");
+                Assert.That(gameplay.HasPendingMonsterReturn(id), Is.False);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterWanderResumesInsideItsRadius()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "3");
+            const int id = 14;
+#elif PAL3A
+            var scene = SceneStorageLoad("m12", "1");
+            const int id = 25;
+#endif
+            const float radius = 2f;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var home = movement.SpawnPosition;
+            var map = scene.GetTilemap();
+            int layer = movement.GetCurrentLayerIndex();
+            var heading = Vector3.forward;
+            for (int i = 1; i < 16 && !map.HasDirectMonsterRoute(layer, home, home + heading * (radius + .3f)); i++)
+                heading = Quaternion.Euler(0, i * 22.5f, 0) * Vector3.forward;
+            Assert.That(map.HasDirectMonsterRoute(layer, home, home + heading * (radius + .3f)), Is.True);
+            scene.GetActorGameEntity(0).Transform.Position = home + Vector3.right * 200f;
+            Camera.main.transform.position = home + new Vector3(0, 15, 15);
+            Camera.main.transform.LookAt(home);
+            enemy.Transform.Position = home + heading * radius;
+            enemy.Transform.Forward = heading;
+            for (int i = 0; i < 4; i++)
+            {
+                movement.PauseMovement();
+                Call(gameplay, "UpdateFieldMonsters", .1f);
+                movement.ResumeMovement();
+                // A very short frame must not cache an outward probe for the next tick.
+                if (i == 0)
+                    Call(gameplay, "UpdateFieldMonsters", .0001f);
+                Call(gameplay, "UpdateFieldMonsters", .1f);
+                var offset = enemy.Transform.Position - home;
+                offset.y = 0;
+                Assert.That(offset.magnitude, Is.LessThanOrEqualTo(radius + .001f));
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterWanderRetriesTheShortBendWhenABarrierOpens()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m01", "1");
+            const int id = 14;
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            int layer = movement.GetCurrentLayerIndex();
+            var saved = map.GetWorldPosition(new Vector2Int(221, 154), layer);
+            enemy.Transform.Position = movement.RestoreMonsterPosition(saved);
+            scene.GetActorGameEntity(0).Transform.Position = saved + Vector3.right * 200f;
+            Camera.main.transform.position = saved + new Vector3(0, 15, 15);
+            Camera.main.transform.LookAt(saved);
+            var layers = (NavLayer[])Field(map, "_layers");
+            var original = (NavLayer[])layers.Clone();
+            try
+            {
+                // Toggle the floor under the spawn without opening a line of sight.
+                var tile = map.GetTilePosition(movement.SpawnPosition, layer);
+                layers[layer].Tiles = (NavTile[])original[layer].Tiles.Clone();
+                int index = tile.x + tile.y * layers[layer].Width;
+                layers[layer].Tiles[index].FloorType = FloorType.Soil;
+                layers[layer].Tiles[index].IsObstacle = true;
+                Assert.That(map.IsMonsterTileWalkable(tile, layer), Is.False);
+                Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+                Assert.That(gameplay.HasPendingMonsterReturn(id), Is.False);
+                Call(gameplay, "StandDownFieldMonsters", true);
+                map.MarkFloorTypeAsObstacle(FloorType.Soil, false);
+                Assert.That(map.IsMonsterTileWalkable(tile, layer), Is.True);
+                Assert.That(map.HasDirectMonsterRoute(layer, saved, movement.SpawnPosition), Is.False);
+                Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+                Assert.That(gameplay.HasPendingMonsterReturn(id), Is.True);
+                Assert.That(gameplay.ShouldSaveMonsterReturn(id), Is.False);
+            }
+            finally
+            {
+                original.CopyTo(layers, 0);
+            }
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator MonsterWanderRecoversAroundACornerWithoutTakingALongDetour()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("m01", "1");
+            const int id = 14;
+            var savedTile = new Vector2Int(221, 154);
+#elif PAL3A
+            var scene = SceneStorageLoad("m12", "1");
+            const int id = 25;
+            var savedTile = new Vector2Int(188, 224);
+#endif
+            var gameplay = Get<PlayerGamePlayManager>();
+            var enemy = scene.GetActorGameEntity(id);
+            var movement = enemy.GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            int layer = movement.GetCurrentLayerIndex();
+            var saved = map.GetWorldPosition(savedTile, layer);
+            Assert.That(movement.RestoreMonsterPosition(saved), Is.EqualTo(saved));
+            Assert.That(map.HasDirectMonsterRoute(layer, saved, movement.SpawnPosition), Is.False);
+#if PAL3A
+            var route = new Queue<Vector3>();
+            map.BuildMonsterRoute(layer, saved, movement.SpawnPosition, route, searchRange: 20f);
+            Assert.That(route, Is.Empty);
+            map.BuildMonsterRoute(layer, saved, movement.SpawnPosition, route);
+            Assert.That(route, Is.Not.Empty, "The long route must still be available to pursuit and patrol.");
+#endif
+            enemy.Transform.Position = saved;
+            enemy.Transform.Forward = Vector3.forward;
+            scene.GetActorGameEntity(0).Transform.Position = saved + Vector3.right * 200f;
+            var wander = (IDictionary)Field(gameplay, "_wanderTargets");
+#if PAL3A
+            // Open a short way home, then close it while the game is paused.
+            var layers = (NavLayer[])Field(map, "_layers");
+            var original = layers[layer];
+            var homeTile = map.GetTilePosition(movement.SpawnPosition, layer);
+            try
+            {
+                layers[layer].Tiles = (NavTile[])original.Tiles.Clone();
+                for (int x = Math.Min(savedTile.x, homeTile.x); x <= Math.Max(savedTile.x, homeTile.x); x++)
+                {
+                    for (int y = Math.Min(savedTile.y, homeTile.y); y <= Math.Max(savedTile.y, homeTile.y); y++)
+                        layers[layer].Tiles[x + y * original.Width] = original.Tiles[savedTile.x + savedTile.y * original.Width];
+                }
+                Assert.That(Call(gameplay, "TryStartWanderReturn", id, map, movement, saved, 20f), Is.True);
+                Assert.That(gameplay.ShouldSaveMonsterReturn(id), Is.False, "Reload must not promote a local route to a chase.");
+                Call(gameplay, "StandDownFieldMonsters", true);
+            }
+            finally
+            {
+                layers[layer] = original;
+            }
+#endif
+            bool routed = false;
+            float distance = 0f;
+            for (int tick = 0; tick < 600; tick++)
+            {
+                var position = enemy.Transform.Position;
+                Camera.main.transform.position = position + new Vector3(0, 15, 15);
+                Camera.main.transform.LookAt(position);
+                Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+                Assert.That(movement.GetCurrentLayerIndex(), Is.EqualTo(layer));
+                Assert.That(map.IsMonsterTileWalkable(movement.GetTilePosition(), layer), Is.True);
+                distance += Vector3.Distance(position, enemy.Transform.Position);
+#if PAL3A
+                // Interrupt immediately and again in mid-stride. Each resume must
+                // keep the original center, even if the actor is now at its edge.
+                if (tick % 31 == 0)
+                {
+                    Call(gameplay, "StandDownFieldMonsters", tick % 2 == 0);
+                    Assert.That(gameplay.HasPendingMonsterReturn(id), Is.False);
+                    movement.PauseMovement();
+                    Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+                    movement.ResumeMovement();
+                }
+                // The other side of this wall is about 190 units away by road.
+                Assert.That(Vector3.Distance(enemy.Transform.Position, saved), Is.LessThan(2.1f));
+#endif
+                if (gameplay.HasPendingMonsterReturn(id))
+                {
+                    routed = true;
+                    Assert.That(wander.Contains(id), Is.False);
+                }
+                else if (routed)
+                    break;
+            }
+            Assert.That(distance, Is.GreaterThan(2f));
+            Assert.That(wander.Contains(id), Is.True);
+#if PAL3
+            Assert.That(routed, Is.True);
+            Assert.That(Vector3.Distance(enemy.Transform.Position, movement.SpawnPosition), Is.LessThan(.1f));
+            Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+            Assert.That(movement.FieldVelocity.magnitude, Is.Positive);
+#elif PAL3A
+            Assert.That(routed, Is.False);
+            foreach (bool combat in new[] { true, false })
+            {
+                Call(gameplay, "StandDownFieldMonsters", combat);
+                Assert.That(gameplay.HasPendingMonsterReturn(id), Is.False, "A local patrol must not save a cross-map return.");
+                for (int tick = 0; tick < 60; tick++)
+                {
+                    Call(gameplay, "UpdateFieldMonsters", 1f / 30f);
+                    Assert.That(gameplay.HasPendingMonsterReturn(id), Is.False);
+                }
+                Assert.That(wander.Contains(id), Is.True);
+            }
+#endif
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator MonsterWanderStaysOnFloorAndYieldsToScriptAndPursuit()
         {
             yield return BootAndEnter();
@@ -530,7 +901,7 @@ namespace Pal3.Game.Tests
             const float cap = 50f;
 #endif
             var gameplay = Get<PlayerGamePlayManager>();
-            var wander = (IDictionary)Field(gameplay, "_wanderDirections");
+            var wander = (IDictionary)Field(gameplay, "_wanderTargets");
             var player = scene.GetActorGameEntity(0);
             var enemy = scene.GetActorGameEntity(id);
             var movement = enemy.GetComponent<ActorMovementController>();
@@ -548,6 +919,14 @@ namespace Pal3.Game.Tests
             Assert.That(wander.Contains(id), Is.True);
             Assert.That(enemy.Transform.Position, Is.Not.EqualTo(home));
             Assert.That(movement.FieldVelocity.magnitude, Is.InRange(.1f, 4.01f));
+            // Direct placement does not enter scripted locomotion. It must
+            // still retire the previous destination before a same-frame pause.
+            var tile = map.GetTilePosition(home, layer);
+            movement.Execute(new ActorSetTilePositionCommand(id, tile.x, tile.y));
+            Assert.That(wander.Contains(id), Is.False);
+            Assert.That(movement.FieldVelocity, Is.EqualTo(Vector3.zero));
+            Tick();
+            Assert.That(wander.Contains(id), Is.True);
             var paused = enemy.Transform.Position;
             Camera.main.transform.Rotate(0f, 180f, 0f);
             Tick();
@@ -584,6 +963,7 @@ namespace Pal3.Game.Tests
             Tick();
             Assert.That(wander.Contains(id), Is.False);
             Assert.That(((IDictionary)Field(gameplay, "_pursuingMonsters")).Contains(id), Is.True);
+            Assert.That(gameplay.ShouldSaveMonsterReturn(id), Is.True);
             player.Transform.Position = home + Vector3.right * 200f;
             Call(gameplay, "StandDownFieldMonsters", false);
             for (int frame = 0; frame < 180 && !wander.Contains(id); frame++)

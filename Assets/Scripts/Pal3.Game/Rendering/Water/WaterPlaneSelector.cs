@@ -7,6 +7,7 @@ namespace Pal3.Game.Rendering.Water
 {
     using System;
     using System.Collections.Generic;
+    using Engine.Extensions;
     using UnityEngine;
 
     internal readonly struct WaterCameraSnapshot
@@ -39,6 +40,15 @@ namespace Pal3.Game.Rendering.Water
         internal float FieldOfView
         {
             get;
+        }
+
+        internal static WaterCameraSnapshot Capture(UnityEngine.Camera camera, Plane[] planes)
+        {
+            // Water selection runs before beginCameraRendering synchronizes the transform.
+            Pose pose = camera.GetViewPose();
+            Matrix4x4 viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
+            GeometryUtility.CalculateFrustumPlanes(viewProjection, planes);
+            return new WaterCameraSnapshot(pose.position, pose.rotation, viewProjection, planes, camera.aspect, camera.fieldOfView);
         }
 
         internal WaterCameraSnapshot(

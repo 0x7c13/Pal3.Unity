@@ -149,7 +149,16 @@ namespace Pal3.Game.Effect.Runtime
             }
             else
             {
-                Vector3 cameraPosition = camera != null ? Root.transform.InverseTransformPoint(camera.transform.position) : new Vector3(0, 0, -10);
+                Matrix4x4 view = ViewToLocal(camera);
+                Vector3 cameraPosition = view.GetColumn(3);
+                Vector3 right = view.GetColumn(0);
+                Vector3 up = view.GetColumn(1);
+                if (Definition.RotationAngle > 0)
+                {
+                    var spin = Quaternion.AngleAxis(-Rotation.z, Vector3.Cross(right, up));
+                    right = spin * right * Scale.x / 20;
+                    up = spin * up * Scale.z / 20;
+                }
                 for (int chain = 0; chain < _trails.Length; chain++)
                 {
                     List<Vector3> nodes = _trails[chain];
@@ -179,11 +188,6 @@ namespace Pal3.Game.Effect.Runtime
                     if (Definition.RotationAngle > 0 && nodes.Count > 0)
                     {
                         Vector3 center = UnityPosition(nodes[0]);
-                        Vector3 right = camera != null ? Root.transform.InverseTransformVector(camera.transform.right) : Vector3.right;
-                        Vector3 up = camera != null ? Root.transform.InverseTransformVector(camera.transform.up) : Vector3.up;
-                        var spin = Quaternion.AngleAxis(-Rotation.z, Vector3.Cross(right, up));
-                        right = spin * right * Scale.x / 20;
-                        up = spin * up * Scale.z / 20;
                         var uv = Atlas(LocalTime);
                         _mesh.Quad(center - right - up, center + right - up, center + right + up, center - right + up, uv.min, uv.max, Tint);
                     }

@@ -383,6 +383,9 @@ namespace Pal3.Game.Tests
             var secondActual = second.Capture(new Vector2Int(320, 240), "second-flame");
             WorldFireAssertAlphaAndPlane(second.Camera, fixture.Renderer.transform.position, texture,
                 secondBackground, secondActual, new Vector2Int(320, 240));
+            var snapshot = second.Capture(new Vector2Int(320, 240), "world-snapshot", worldSnapshot: true);
+            WorldFireAssertAlphaAndPlane(second.Camera, fixture.Renderer.transform.position, texture,
+                secondBackground, snapshot, new Vector2Int(320, 240));
             Assert.That(WorldFireClock(fixture.Renderer).Frame, Is.Zero, "Repeated actual render requests cannot age the pool.");
             yield return null;
         }
@@ -692,7 +695,7 @@ namespace Pal3.Game.Tests
                 camera.transform.SetPositionAndRotation(_owner.transform.position + rotation * new Vector3(0, .5f, -6), rotation);
             }
 
-            internal Color32[] Capture(Vector2Int size, string label)
+            internal Color32[] Capture(Vector2Int size, string label, bool worldSnapshot = false)
             {
                 AssertQaAudioMuted();
                 var target = new RenderTexture(size.x, size.y, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
@@ -709,7 +712,10 @@ namespace Pal3.Game.Tests
                     target.Create();
                     Camera.targetTexture = target;
                     Camera.aspect = (float)size.x / size.y;
-                    RenderPipeline.SubmitRenderRequest(Camera, new UniversalRenderPipeline.SingleCameraRequest { destination = target });
+                    if (worldSnapshot)
+                        Rendering.WorldSnapshotRenderer.Capture(Camera, target);
+                    else
+                        RenderPipeline.SubmitRenderRequest(Camera, new UniversalRenderPipeline.SingleCameraRequest { destination = target });
                     RenderTexture.active = target;
                     reader.ReadPixels(new Rect(0, 0, size.x, size.y), 0, 0);
                     reader.Apply();

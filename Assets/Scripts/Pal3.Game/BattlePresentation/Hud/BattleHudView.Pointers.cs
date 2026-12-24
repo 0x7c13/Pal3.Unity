@@ -7,7 +7,6 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using Battle;
     using Battle.Presentation;
     using Core.DataReader.Cvd;
@@ -19,9 +18,11 @@ namespace Pal3.BattleEditor
     public sealed partial class BattleHudView
     {
         private ResourceModelPreview _pointerOwner;
-        private readonly Dictionary<string, (GameObject Object, CvdModelRenderer Renderer)> _pointers = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, SelectionPointer> _pointers = new(StringComparer.Ordinal);
         private readonly HashSet<string> _preparedPointerActors = new(StringComparer.Ordinal);
+        private readonly List<string> _pointerActorIds = new();
         private CvdFile _pointerModel;
+        private bool _highlightingActors;
         private BattleSession _preparedPointerBattle;
         private BattlePreview _preparedPointerPreview;
         private long _preparedPointerTick = -1;
@@ -32,13 +33,35 @@ namespace Pal3.BattleEditor
                 ? TouchCanConfirmFocusedOpponent || TouchCanConfirmAllies || _touchTargetArmed != null || _touchWorldPreview != null
                 : _pointerTarget != null || MouseCanConfirmInViewport && _lastPointer is Vector2 mouse && _viewport.Viewport.Contains(mouse)));
 
-        internal IReadOnlyList<string> VisiblePointerActors(BattleSession combat) =>
-            WorldSelectionOpen && !PreviewWorldSelection ? Array.Empty<string>() : PointerActors(combat, _presenter);
+        // Only valid until the next synchronous HUD query. The public helper
+        // below returns an independent snapshot for callers that retain IDs.
+        internal IReadOnlyList<string> VisiblePointerActors(BattleSession combat, IReadOnlyList<BattleActorSnapshot> targets = null)
+        {
+            _pointerActorIds.Clear();
+            if (!WorldSelectionOpen || PreviewWorldSelection)
+                CollectPointerActors(combat, _presenter, targets, _pointerActorIds);
+            return _pointerActorIds;
+        }
 
         public static IReadOnlyList<string> PointerActors(BattleSession combat, BattleHudPresenter presenter)
         {
+            var result = new List<string>();
+            CollectPointerActors(combat, presenter, null, result);
+            return result;
+        }
+
+        private static void CollectPointerActors(BattleSession combat, BattleHudPresenter presenter,
+            IReadOnlyList<BattleActorSnapshot> targets, List<string> result)
+        {
             if (combat == null || combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running || presenter.Controller == null)
-                return Array.Empty<string>();
+                return;
+            if (presenter.Page == BattleHudPage.Targets)
+            {
+                var affected = targets == null ? presenter.Affected : combat.GetPotentialAffectedTargets(presenter.Command, targets);
+                for (int i = 0; i < affected.Count; i++)
+                    result.Add(affected[i].Id);
+                return;
+            }
             bool usesFocus = presenter.Page == BattleHudPage.Protection ||
                 presenter.Page == BattleHudPage.Ai && presenter.AllowToolAiEditing;
             string focus = usesFocus ? presenter.FocusedId : null;
@@ -49,10 +72,8 @@ namespace Pal3.BattleEditor
                 : presenter.Page == BattleHudPage.Protection
                     ? (focus?.StartsWith("protect:", StringComparison.Ordinal) == true ? focus[8..] : presenter.ProtectionSelection)
                     : presenter.Controller;
-            if (presenter.Page == BattleHudPage.Targets)
-                return presenter.Affected.Select(actor => actor.Id).ToArray();
-            return presenter.Page != BattleHudPage.Formation && combat.TryGetHudActor(selectedActor, out var selected)
-                ? new[] { selected.Id } : Array.Empty<string>();
+            if (presenter.Page != BattleHudPage.Formation && combat.TryGetHudActor(selectedActor, out var selected))
+                result.Add(selected.Id);
         }
 
         private void ClearPreparedPointerClock()
@@ -105,49 +126,68 @@ namespace Pal3.BattleEditor
                     if (pointer.Object != null)
                         _pointerOwner.ReleaseCompositeObject(pointer.Object);
             _pointers.Clear();
+            _pointerActorIds.Clear();
+            _highlightingActors = false;
             _pointerOwner = null;
             _pointerModel = null;
         }
 
-        private static void SetPointerVisible(GameObject target, bool visible)
+        private sealed class SelectionPointer
         {
-            // CvdModelRenderer disposes on MonoBehaviour.OnDisable. Visibility
-            // must keep the model alive for selection changes and paused redraws.
-            foreach (Renderer renderer in target.GetComponentsInChildren<Renderer>(true))
-                renderer.enabled = visible;
+            internal readonly GameObject Object;
+            internal readonly CvdModelRenderer Model;
+            private readonly Renderer[] _parts;
+            private bool? _visible;
+
+            internal SelectionPointer(GameObject target, CvdModelRenderer model)
+            {
+                Object = target;
+                Model = model;
+                _parts = target.GetComponentsInChildren<Renderer>(true);
+            }
+
+            internal bool SetVisible(bool visible)
+            {
+                if (_visible == visible)
+                    return false;
+                // Disabling the object disposes the CVD. Its mesh hierarchy is
+                // stable, so only toggle the renderers when selection changes.
+                foreach (Renderer part in _parts)
+                    part.enabled = visible;
+                _visible = visible;
+                return true;
+            }
         }
 
-        public void PreparePointers(BattleSession combat, BattleData data, BattlePreview preview, double? presentationSeconds = null)
+        public void PreparePointers(BattleSession combat, BattleData data, BattlePreview preview, double? presentationSeconds = null,
+            (Vector2 Point, bool Moved, BattleHudViewport Viewport)? mouse = null)
         {
-            Synchronize(combat);
-            ClearPreparedPointerClock();
+            var targets = Synchronize(combat);
+            if (mouse is { } hover && _battle == combat && _preview == preview)
+                UpdateMouseHover(hover.Point, hover.Moved, hover.Viewport, targets);
             if (_pointerOwner != preview.View)
             {
-                if (_pointerOwner?.Root != null)
-                    foreach (var old in _pointers.Values)
-                        if (old.Object != null)
-                            _pointerOwner.ReleaseCompositeObject(old.Object);
-                _pointers.Clear();
+                ReleasePointers();
                 _pointerOwner = preview.View;
-                _pointerModel = null;
             }
+            else
+                ClearPreparedPointerClock();
             if (_pointerOwner.Root == null)
             {
                 _pointers.Clear();
                 return;
             }
             double seconds = presentationSeconds ?? BattleGui.TimeSeconds;
-            _preparedPointerBattle = combat;
-            _preparedPointerPreview = preview;
-            _preparedPointerTick = combat.SimulationTick;
-            _preparedPointerSeconds = seconds;
-            IReadOnlyList<string> selected = VisiblePointerActors(combat);
-            preview.SetSelection(PreviewWorldSelection ? selected : Array.Empty<string>(), seconds);
-            foreach (var pointer in _pointers.Values)
-                if (pointer.Object != null)
-                    SetPointerVisible(pointer.Object, false);
-            foreach (string id in selected)
+            IReadOnlyList<string> selected = VisiblePointerActors(combat, targets);
+            // Entering an AI or self-target page can highlight the body while
+            // keeping the pointer over exactly the same actor.
+            bool highlight = selected.Count != 0 && PreviewWorldSelection;
+            bool changed = highlight != _highlightingActors;
+            _highlightingActors = highlight;
+            preview.SetSelection(highlight ? selected : Array.Empty<string>(), seconds);
+            for (int i = 0; i < selected.Count; i++)
             {
+                string id = selected[i];
                 if (!preview.TryHudPointerPose(combat, id, out Vector3 position, out float scale, seconds))
                     continue;
                 if (!_pointers.TryGetValue(id, out var pointer))
@@ -157,7 +197,7 @@ namespace Pal3.BattleEditor
                     GameObject target = _pointerOwner.CreateObject("Battle selection pointer " + id);
                     try
                     {
-                        pointer = (target, _pointerOwner.SetHierarchicalModel(target, path, _pointerModel));
+                        pointer = new SelectionPointer(target, _pointerOwner.SetHierarchicalModel(target, path, _pointerModel));
                         _pointers.Add(id, pointer);
                     }
                     catch
@@ -169,13 +209,23 @@ namespace Pal3.BattleEditor
                         GameBoxBattleRenderPhase.Apply(target, GameBoxBattleRenderOrder.Actor(combat.Variant == "PAL3A",
                         actor.Side == BattleSide.Ally, actor.ActorId));
                 }
-                SetPointerVisible(pointer.Object, true);
                 pointer.Object.transform.SetPositionAndRotation(position, Quaternion.identity);
                 pointer.Object.transform.localScale = new Vector3(1, scale, 1);
                 float duration = _pointerModel.AnimationDuration;
-                pointer.Renderer.SetCurrentTime(duration > 0 ? (float)(seconds % duration) : 0);
+                pointer.Model.SetCurrentTime(duration > 0 ? (float)(seconds % duration) : 0);
                 _preparedPointerActors.Add(id);
             }
+
+            foreach (var (id, pointer) in _pointers)
+                if (pointer.Object != null)
+                    changed |= pointer.SetVisible(_preparedPointerActors.Contains(id));
+            if (changed && _pointerOwner.LimitToDisplayRefreshRate)
+                _pointerOwner.InvalidatePresentedFrame();
+
+            _preparedPointerBattle = combat;
+            _preparedPointerPreview = preview;
+            _preparedPointerTick = combat.SimulationTick;
+            _preparedPointerSeconds = seconds;
         }
     }
 }

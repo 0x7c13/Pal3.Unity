@@ -121,6 +121,32 @@ namespace Pal3.Display.Tests
         }
 
         [Test]
+        public void PersistentSurfaceFailureBacksOffUntilSuccessOrPreferenceChange()
+        {
+            var warnings = new System.Collections.Generic.List<string>();
+            using var platform = new AndroidDisplayPlatform(warnings.Add);
+            for (int second = 0; second <= 10; second++)
+            {
+                Time.realtimeSinceStartup = second;
+                BridgeStub.Complete(BridgeStub.Generation, true, false);
+                Tick(platform);
+            }
+            Assert.That(BridgeStub.Requests, Is.EqualTo(3), "Expected attempts at 0, 3 and 9 seconds.");
+            Assert.That(warnings.Count, Is.EqualTo(1));
+            BridgeStub.Complete(BridgeStub.Generation, true, true);
+            Tick(platform);
+            BridgeStub.Complete(BridgeStub.Generation, true, false);
+            Tick(platform);
+            Assert.That(BridgeStub.Requests, Is.EqualTo(4), "A recreated surface must recover immediately.");
+            Time.realtimeSinceStartup = 13;
+            Tick(platform);
+            Assert.That(BridgeStub.Requests, Is.EqualTo(5));
+            Tick(platform, 60);
+            Assert.That(BridgeStub.Requests, Is.EqualTo(6));
+            Assert.That(BridgeStub.Target, Is.EqualTo(60));
+        }
+
+        [Test]
         public void OldSuccessReceiptCannotSuppressANewPreference()
         {
             using var platform = new AndroidDisplayPlatform();

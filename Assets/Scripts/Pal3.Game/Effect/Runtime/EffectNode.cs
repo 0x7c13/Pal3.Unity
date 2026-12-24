@@ -192,6 +192,13 @@ namespace Pal3.Game.Effect.Runtime
             return Alive && (Visible || QuadCount > 0) && tint.a > .01f && this is not (BattleControlNode or ControlEffectNode);
         }
 
+        // Effects build their vertices before the render callbacks synchronize
+        // a scripted view with the camera transform. Columns 0, 1 and 3 give
+        // the eye's right, up and position in the effect's own coordinates.
+        protected Matrix4x4 ViewToLocal(Camera camera) => camera != null
+            ? Root.transform.worldToLocalMatrix * camera.cameraToWorldMatrix
+            : Matrix4x4.Translate(new Vector3(0, 0, -10));
+
         public abstract void Render(Camera camera);
 
         public virtual void Dispose()

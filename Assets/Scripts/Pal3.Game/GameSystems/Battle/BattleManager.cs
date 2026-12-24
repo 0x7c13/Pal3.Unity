@@ -147,9 +147,9 @@ namespace Pal3.Game.GameSystems.Battle
             BattleModel.BattleSetup setup = _data.Capture(scenario, forBattle: true);
             BattleModel.BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
             var animations = new BattleAnimationCatalog(_data, setup, definitions);
-            // MetalFX keys native upscalers by camera ID. Keep one ID across encounters,
-            // even when the user switches scaling modes in the middle of a session.
-            if (_battleCamera == null && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Metal)
+            // URP caches upscalers by camera ID and algorithm. Reuse the camera
+            // across encounters, but release its render state with each preview.
+            if (_battleCamera == null)
             {
                 var cameraObject = new GameObject("Battle camera");
                 cameraObject.SetActive(false);

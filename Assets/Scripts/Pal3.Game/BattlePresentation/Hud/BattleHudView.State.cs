@@ -245,11 +245,10 @@ namespace Pal3.BattleEditor
             BattleHudCanvas.DrawVitalNumber(track, number, name, scale, _vitalLabels[slot]);
         }
 
-        private void DrawSequence(IReadOnlyList<BattleActorSnapshot> actors)
+        private void DrawSequence(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> pointerActors)
         {
             float extraWidth = _viewport.CanvasSize.x - 800;
             Sprite("AttackSequen/Back", new Rect(_layout.AttackSequenceX + extraWidth, _layout.AttackSequenceY, 320, 32));
-            IReadOnlyList<string> pointerActors = VisiblePointerActors(_battle);
             string controllerId = _presenter.Controller;
             for (int tier = 0; tier < 3; tier++)
             {
@@ -380,13 +379,9 @@ namespace Pal3.BattleEditor
             return preview.View.Project(worldPosition, viewport, out screenPoint);
         }
 
-        private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors)
+        private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selectedIds)
         {
-            if (_preview == null || Event.current != null && Event.current.type != EventType.Repaint)
-                return;
-
-            IReadOnlyList<string> selectedIds = VisiblePointerActors(_battle);
-            if (selectedIds.Count == 0)
+            if (_preview == null || selectedIds.Count == 0 || Event.current.type != EventType.Repaint)
                 return;
 
             double fallbackSeconds = BattleGui.TimeSeconds;

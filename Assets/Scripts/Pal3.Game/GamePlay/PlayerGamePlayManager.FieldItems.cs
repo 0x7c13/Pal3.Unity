@@ -59,9 +59,55 @@ namespace Pal3.Game.GamePlay
             internal Queue<Vector3> Route;
         }
 
+        // Clearing waypoints on pause must preserve the limit for the next
+        // search. Pursuit and authored patrols use unrestricted queues.
+        private sealed class WanderReturnRoute : Queue<Vector3>
+        {
+            public void Plan(Tilemap map, ActorMovementController movement, Vector3 position, float leash)
+            {
+                Vector3 home = movement.SpawnPosition;
+                if (!movement.IsOnSpawnLayer || (position - home).sqrMagnitude > leash * leash)
+                {
+                    Clear();
+                    return;
+                }
+
+                map.BuildMonsterRoute(movement.GetCurrentLayerIndex(), position, home, this, searchRange: leash);
+                foreach (Vector3 waypoint in this)
+                {
+                    leash -= Vector3.Distance(position, waypoint);
+                    if (leash < 0f)
+                    {
+                        Clear();
+                        return;
+                    }
+                    position = waypoint;
+                }
+            }
+        }
+
+        private readonly struct WanderCenter
+        {
+            public readonly Vector3 Position;
+            public readonly long RouteVersion;
+
+            public WanderCenter(Vector3 position, long routeVersion)
+            {
+                Position = position;
+                RouteVersion = routeVersion;
+            }
+        }
+
         // Native range and speed tables from DataScript/scene.txt.
-        private static readonly float[] MonsterFreeRanges = { 40f, 40f, 60f, 100f };
-        private readonly Dictionary<int, Vector3> _wanderDirections = new();
+        internal static float MonsterWanderRadius(byte level) => (level switch
+        {
+            0 or 1 => 40f,
+            2 => 60f,
+            _ => 100f
+        }).ToUnityDistance();
+
+        private readonly Dictionary<int, (Vector3 Target, WanderCenter? LocalCenter, float RetryAt)> _wanderTargets = new();
+        private readonly Dictionary<int, (WanderCenter Center, Vector3 Position, int Layer)> _pausedWanderCenters = new();
         private readonly System.Random _wanderRandom = new();
         private static readonly float[] MonsterPursuitSpeeds = { 160f, 210f, 240f };
         private readonly Dictionary<int, MonsterPursuit> _pursuingMonsters = new();
@@ -71,6 +117,27 @@ namespace Pal3.Game.GamePlay
         internal bool HasPendingMonsterReturn(int id) =>
             _returningMonsters.ContainsKey(id) || _pursuingMonsters.ContainsKey(id);
 
+        // A local return can be rediscovered from the saved position. Saving
+        // it as a chase would bypass the distance limit on load.
+        internal bool ShouldSaveMonsterReturn(int id) =>
+            _pursuingMonsters.ContainsKey(id) || _returningMonsters.TryGetValue(id, out var route) && route is not WanderReturnRoute;
+
+        internal Vector3? GetWanderCenter(int id, Vector3 position, int layer)
+        {
+            if (_wanderTargets.TryGetValue(id, out var leg))
+                return leg.LocalCenter?.Position;
+            if (_pausedWanderCenters.TryGetValue(id, out var paused) && paused.Layer == layer && paused.Position == position)
+                return paused.Center.Position;
+            return null;
+        }
+
+        internal void RestoreWanderCenter(int id, Vector3 center, Vector3 position, int layer)
+        {
+            // Navigation revisions belong to the old scene. Recheck the route
+            // once against the restored gates before resuming local movement.
+            _pausedWanderCenters[id] = (new WanderCenter(center, -1), position, layer);
+        }
+
         // An empty route is rebuilt against live ground after restoration.
         internal void RestoreMonsterReturn(int id)
         {
@@ -79,7 +146,7 @@ namespace Pal3.Game.GamePlay
 
         private void StandDownFieldMonsters(bool overworldHidden)
         {
-            if (_pursuingMonsters.Count == 0 && _returningMonsters.Count == 0 && _wanderDirections.Count == 0)
+            if (_pursuingMonsters.Count == 0 && _returningMonsters.Count == 0 && _wanderTargets.Count == 0)
                 return;
 
             _monsterReturnReplanAt.Clear();
@@ -96,13 +163,14 @@ namespace Pal3.Game.GamePlay
             // Native monster state 3 returns home when character control
             // resumes. Opening a menu alone does not require a route.
             bool returnHome = overworldHidden || _gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.Cutscene;
-            foreach (int id in _wanderDirections.Keys)
+            foreach (var (id, leg) in _wanderTargets)
             {
-                StopWalk(id);
-                if (returnHome)
-                    _returningMonsters[id] = new Queue<Vector3>();
+                StopWalk(id, leg.LocalCenter);
+                // A local center means the route home was blocked or too long.
+                if (returnHome && !leg.LocalCenter.HasValue)
+                    _returningMonsters[id] = new WanderReturnRoute();
             }
-            _wanderDirections.Clear();
+            _wanderTargets.Clear();
             foreach (int id in _pursuingMonsters.Keys)
             {
                 StopWalk(id);
@@ -111,7 +179,7 @@ namespace Pal3.Game.GamePlay
             }
             _pursuingMonsters.Clear();
 
-            void StopWalk(int id)
+            void StopWalk(int id, WanderCenter? localCenter = null)
             {
                 IGameEntity entity = scene?.GetActorGameEntity(id);
                 if (entity.IsNullOrDisposed())
@@ -121,6 +189,9 @@ namespace Pal3.Game.GamePlay
                 var movement = entity.GetComponent<ActorMovementController>();
                 if (movement != null)
                     movement.FieldVelocity = Vector3.zero;
+                // Repeated pauses must not move the roaming center along with the actor.
+                if (localCenter.HasValue && movement != null)
+                    _pausedWanderCenters[id] = (localCenter.Value, entity.Transform.Position, movement.GetCurrentLayerIndex());
                 bool scriptedMovement = movement?.IsMovementInProgress() == true;
                 if (overworldHidden && !scriptedMovement)
                     animation?.PauseFieldMonsterWalk();
@@ -147,7 +218,9 @@ namespace Pal3.Game.GamePlay
             Vector3 player = _playerActorGameEntity.Transform.Position;
             foreach ((int id, GameActor actor) in scene.GetAllActors())
             {
-                if (!actor.IsActive || actor.FieldMonsterId == 0 ||
+                if (actor.FieldMonsterId == 0)
+                    continue;
+                if (!actor.IsActive ||
                     !monsterTypes.TryGetValue(actor.FieldMonsterId, out CombatActorInfo monster) ||
                     scene.GetActorGameEntity(id) is not { } entity || entity.IsNullOrDisposed() ||
                     entity.GetComponent<ActorMovementController>() is not { } movement)
@@ -157,18 +230,22 @@ namespace Pal3.Game.GamePlay
                 }
 
                 int layer = movement.GetCurrentLayerIndex();
-                var controller = entity.GetComponent<ActorController>();
+                var controller = actor.HasFixedPatrol ? entity.GetComponent<ActorController>() : null;
                 var animation = entity.GetComponent<ActorActionController>();
                 // Keep explicit SCN patrols, including their waits and reversals.
                 // Many field monsters have PathFollow set but no path at all.
-                bool patrol = actor.HasFixedPatrol && controller?.GetCurrentBehaviour() == ActorBehaviourType.PathFollow;
+                bool patrol = controller?.GetCurrentBehaviour() == ActorBehaviourType.PathFollow;
                 bool canWander = actor.CanWander;
                 bool temporaryPath = movement.IsMovementInProgress() && !(patrol && movement.IsFollowingAuthoredPatrol);
                 if (layer < 0 || layer >= layerCount || temporaryPath || movement.HasScriptedMovement ||
                     movement.IsMovementOnHold || !animation.CanFieldMonsterControlAction())
                 {
-                    if (_wanderDirections.Remove(id))
+                    // A brief animation or movement hold need not discard
+                    // the center. Resume only if the layer and position match.
+                    if (_wanderTargets.Remove(id, out var leg))
                     {
+                        if (leg.LocalCenter.HasValue)
+                            _pausedWanderCenters[id] = (leg.LocalCenter.Value, entity.Transform.Position, layer);
                         movement.FieldVelocity = Vector3.zero;
                         animation.StopFieldMonsterWalk(preservePlayback: movement.IsMovementInProgress());
                     }
@@ -179,7 +256,7 @@ namespace Pal3.Game.GamePlay
                 if (!IsInsideFieldView(camera, position))
                 {
                     if (!movement.IsMovementInProgress())
-                        SetFieldMonsterAction(entity, walking: false);
+                        movement.SetFieldMonsterWalking(walking: false);
                     continue;
                 }
 
@@ -190,8 +267,8 @@ namespace Pal3.Game.GamePlay
                     actor.Info.GameBoxZPosition).ToUnityPosition();
                 home.y = position.y;
                 Vector3 playerAtMonsterHeight = new(player.x, position.y, player.z);
-                float freeRange = MonsterFreeRanges[Math.Min((int)monster.MoveRangeLevel, 3)];
-                float range = (freeRange * 10f).ToUnityDistance();
+                float radius = MonsterWanderRadius(monster.MoveRangeLevel);
+                float range = radius * 10f;
                 float searchRadius = MonsterSearchRadius(monster.AttackRangeLevel).ToUnityDistance();
                 float freeSpeed = GameActor.MonsterFreeSpeed(monster.MoveSpeedLevel);
                 float distance = towardPlayer.magnitude;
@@ -203,7 +280,7 @@ namespace Pal3.Game.GamePlay
                 if (_returningMonsters.TryGetValue(id, out Queue<Vector3> queuedReturn) && queuedReturn.Count == 0 &&
                     !movement.MonsterReturnPortal.HasValue)
                 {
-                    BeginFieldMonsterReturn(id, tilemap, movement, position, freeSpeed);
+                    BeginFieldMonsterReturn(id, tilemap, movement, position, freeSpeed, range);
                 }
                 else if (pursuit == null && onPlayerLayer && canDetect && (evade || homeDistance <= range) &&
                     Vector3.Distance(playerAtMonsterHeight, home) <= range * 0.8f &&
@@ -216,7 +293,8 @@ namespace Pal3.Game.GamePlay
                             tilemap.HasClearSight(layer, movement.GetTilePosition(), tilemap.GetTilePosition(player, layer), monster: true))))
                 {
                     acquired = true;
-                    if (!_wanderDirections.Remove(id) && queuedReturn == null)
+                    _pausedWanderCenters.Remove(id);
+                    if (!_wanderTargets.Remove(id) && queuedReturn == null)
                         movement.FieldVelocity = patrol && movement.HasPatrolMomentum
                             ? entity.Transform.Forward * freeSpeed
                             : Vector3.zero;
@@ -253,7 +331,7 @@ namespace Pal3.Game.GamePlay
                         // motion through the acquisition tick, then accelerate toward the target.
                         if (acquired && movement.FieldVelocity == Vector3.zero)
                         {
-                            SetFieldMonsterAction(entity, walking: distance > 0f);
+                            movement.SetFieldMonsterWalking(walking: distance > 0f);
                             continue;
                         }
                         if (!evade)
@@ -269,7 +347,7 @@ namespace Pal3.Game.GamePlay
                             else
                             {
                                 movement.FieldVelocity = Vector3.zero;
-                                SetFieldMonsterAction(entity, walking: false);
+                                movement.SetFieldMonsterWalking(walking: false);
                             }
                         }
 
@@ -281,7 +359,7 @@ namespace Pal3.Game.GamePlay
                     {
                         BeginFieldMonsterReturn(id, tilemap, movement, position, freeSpeed);
                         if (!_returningMonsters.ContainsKey(id))
-                            SetFieldMonsterAction(entity, walking: false);
+                            movement.SetFieldMonsterWalking(walking: false);
                     }
                 }
 
@@ -295,7 +373,7 @@ namespace Pal3.Game.GamePlay
                 {
                     if (_monsterReturnReplanAt.TryGetValue(id, out float retryAt) && Time.time < retryAt)
                     {
-                        SetFieldMonsterAction(entity, walking: false);
+                        movement.SetFieldMonsterWalking(walking: false);
                     }
                     else
                     {
@@ -305,14 +383,14 @@ namespace Pal3.Game.GamePlay
                         {
                             ForgetFieldMonsterReturn(id);
                             if (canWander)
-                                _wanderDirections[id] = ToWanderAxes(entity.Transform.Forward);
+                                _wanderTargets[id] = (entity.Transform.Position, null, 0f);
                         }
                         else if (result == MovementResult.Blocked)
                         {
                             // Retry a transient blocker on the same path once. A lasting
                             // obstruction must not pin the monster to a stale waypoint.
                             if (_monsterReturnReplanAt.ContainsKey(id))
-                                BeginFieldMonsterReturn(id, tilemap, movement, position, freeSpeed);
+                                BeginFieldMonsterReturn(id, tilemap, movement, position, freeSpeed, range);
                             else
                                 _monsterReturnReplanAt[id] = Time.time + MonsterPursuitReplanInterval;
                         }
@@ -323,67 +401,163 @@ namespace Pal3.Game.GamePlay
                 if (patrol && !_returningMonsters.ContainsKey(id))
                     controller.ResumeAuthoredPatrol();
                 else if (canWander && queuedReturn == null && pursuit == null)
-                    WanderFieldMonster(id, entity, movement, tilemap, home, freeRange, freeSpeed, deltaTime);
+                    WanderFieldMonster(actor, entity, movement, tilemap, radius, range, freeSpeed, deltaTime);
             }
         }
 
-        private void WanderFieldMonster(int id, IGameEntity entity, ActorMovementController movement,
-            Tilemap tilemap, Vector3 home, float freeRange, float freeSpeed, float deltaTime)
+        private void WanderFieldMonster(GameActor actor, IGameEntity entity, ActorMovementController movement,
+            Tilemap tilemap, float radius, float leash, float freeSpeed, float deltaTime)
         {
             var transform = entity.Transform;
             Vector3 position = transform.Position;
-            // The first heading starts at zero. Only a completed return seeds
-            // the local wander direction with the actor's forward vector.
-            if (!_wanderDirections.TryGetValue(id, out var direction))
-                movement.FieldVelocity = Vector3.zero;
+            Vector3 home = movement.SpawnPosition;
+            home.y = position.y;
+            int layer = movement.GetCurrentLayerIndex();
+            bool CanReachHome() => movement.IsOnSpawnLayer && (position - home).sqrMagnitude <= leash * leash &&
+                (position == home || tilemap.HasDirectMonsterRoute(layer, position, home));
 
-            // gbUnitRandVec normalizes the cube sample BEFORE dropping its Y.
-            // Keep per-frame randomness separate from combat and loot rolls.
-            Vector3 jitter = new(Sample(), Sample(), Sample());
-            Vector3 velocity = SteerWander(ref direction, jitter, transform.Forward, movement.FieldVelocity,
-                (home - position) * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit, freeRange, freeSpeed, deltaTime);
-            _wanderDirections[id] = direction;
-            Vector3 step = Vector3.ClampMagnitude(velocity * deltaTime, 18f) / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
-            Vector3 target = position + step;
-            bool moved = tilemap.HasDirectMonsterRoute(movement.GetCurrentLayerIndex(), position, target) &&
-                movement.MoveTowardsOnCurrentLayer(target, MovementMode.Walk, step.magnitude, Mathf.PI) != MovementResult.Blocked &&
-                transform.Position != position;
-            if (!moved && step != Vector3.zero &&
-                tilemap.HasDirectMonsterRoute(movement.GetCurrentLayerIndex(), position, position - step))
+            WanderCenter? local = null;
+            Vector3 target;
+            bool checkReturn = false;
+            bool turnAtBoundary = false;
+            if (_wanderTargets.TryGetValue(actor.Id, out var leg))
             {
-                // Turn away from a blocked step without borrowing a patrol or changing floors.
-                transform.Forward = -step.normalized;
-                _wanderDirections[id] = ToWanderAxes(transform.Forward);
+                if (Time.time < leg.RetryAt)
+                    return;
+                target = leg.Target;
+                local = leg.LocalCenter;
             }
-            movement.FieldVelocity = moved ? velocity : Vector3.zero;
-            SetFieldMonsterAction(entity, moved);
+            else if (_pausedWanderCenters.Remove(actor.Id, out var paused) && paused.Layer == layer && paused.Position == position)
+            {
+                // Pick a fresh destination against live ground, unless a script relocated the actor.
+                local = paused.Center;
+                target = position;
+            }
+            else
+            {
+                movement.FieldVelocity = Vector3.zero;
+                // Resolve a displaced monster behind a wall immediately. Even a
+                // first-frame interruption must respect the local roaming center.
+                float distance = Vector3.Distance(position, home);
+                checkReturn = !CanReachHome();
+                // Keep the short forward probe for wall turns. Treat an outward
+                // probe at the boundary as blocked, even on open ground.
+                const float probe = .05f;
+                target = checkReturn ? position : position + transform.Forward * Mathf.Max(radius - distance, probe);
+                turnAtBoundary = !checkReturn && radius - distance < probe &&
+                    (target - home).sqrMagnitude > Mathf.Max(radius * radius, distance * distance);
+            }
 
-            float Sample() => (float)(_wanderRandom.NextDouble() * 2 - 1);
+            // Keep a world-space destination for the whole leg. Applying a persistent
+            // local steering offset to each new facing made slow actors orbit in place.
+            target.y = position.y;
+            Vector3 center = local?.Position ?? home;
+            center.y = position.y;
+            if (target == position && !checkReturn)
+            {
+                if (local.HasValue && CanReachHome())
+                {
+                    local = null;
+                    center = home;
+                }
+                // A gate can open around a bend. Retry once per map change
+                // at a leg boundary, keeping the old center on failure.
+                checkReturn = local.HasValue && local.Value.RouteVersion != tilemap.MonsterRouteVersion;
+                if (!checkReturn)
+                    target = ChooseWanderTarget(tilemap, layer, position, center, radius);
+            }
+
+            Vector3 velocity = WanderVelocity(target - position, movement.FieldVelocity, freeSpeed, deltaTime);
+            float step = Mathf.Min(velocity.magnitude * deltaTime, 18f).ToUnityDistance();
+            Vector3 next = Vector3.MoveTowards(position, target, step);
+            bool moved = !turnAtBoundary && next != position && tilemap.HasDirectMonsterRoute(layer, position, next) &&
+                movement.MoveTowardsOnCurrentLayer(target, MovementMode.Walk, step, actor.GetRotationSpeed() * deltaTime) != MovementResult.Blocked &&
+                transform.Position != position;
+            bool blocked = turnAtBoundary || !moved && next != position;
+            if (blocked)
+            {
+                // Only face a route we can actually take. A blocked turn must not
+                // become another local steering input on the following frame.
+                Vector3 retreat = position - (target - position).normalized * (radius * .5f);
+                target = (retreat - center).sqrMagnitude <= Mathf.Max(radius * radius, (position - center).sqrMagnitude) &&
+                    tilemap.HasDirectMonsterRoute(layer, position, retreat)
+                    ? retreat : ChooseWanderTarget(tilemap, layer, position, center, radius);
+                if (target != position)
+                    transform.Forward = (target - position).normalized;
+            }
+            // A tiny first step can compare equal to the current position.
+            // Preserve acceleration until a step is large enough to test against the map.
+            movement.FieldVelocity = blocked ? Vector3.zero : velocity;
+            movement.SetFieldMonsterWalking(moved);
+            if (checkReturn || target == position && !local.HasValue && position != home)
+            {
+                // A save can place a monster around a bend. A short way back
+                // is fine, but idle wandering must not send it across the maze.
+                if (TryStartWanderReturn(actor.Id, tilemap, movement, position, leash))
+                    return;
+
+                // Roam locally until the way home opens or another owner takes over.
+                if (!local.HasValue)
+                    center = position;
+                local = new WanderCenter(center, tilemap.MonsterRouteVersion);
+                target = ChooseWanderTarget(tilemap, layer, position, center, radius);
+            }
+            _wanderTargets[actor.Id] = (target, local, target == position ? Time.time + 1f : 0f);
         }
 
-        private static Vector3 ToWanderAxes(Vector3 world) => new(-world.x, 0f, world.z);
-
-        internal static Vector3 SteerWander(ref Vector3 direction, Vector3 jitter, Vector3 forward, Vector3 velocity,
-            Vector3 toHome, float range, float freeSpeed, float deltaTime)
+        private bool TryStartWanderReturn(int id, Tilemap map, ActorMovementController movement, Vector3 position, float leash)
         {
-            // Role::Wander, UpdateSteer(RB_WANDER) and Monster_Wander in GameBox units.
-            const float force = 800f * 0.5f;
-            const float strength = force * 0.2f;
-            jitter.Normalize();
-            jitter.y = 0f;
-            direction = (direction + jitter * 0.2f).normalized;
-            Vector3 side = new(forward.z, 0f, -forward.x);
-            Vector3 steer = (forward * (1.414f + direction.z) + side * direction.x) * strength;
-            steer = Vector3.ClampMagnitude(steer, force * 0.3f);
+            var route = new WanderReturnRoute();
+            route.Plan(map, movement, position, leash);
+            if (route.Count == 0)
+                return false;
 
-            float excess = (velocity * 1.4f - toHome).magnitude - range;
-            if (excess > 0f)
+            _wanderTargets.Remove(id);
+            _returningMonsters[id] = route;
+            return true;
+        }
+
+        private Vector3 ChooseWanderTarget(Tilemap map, int layer, Vector3 position, Vector3 home, float radius)
+        {
+            // Try different headings around the spawn, shortening the legs in narrow corridors.
+            // No path search and no draws from the battle or loot streams.
+            float angle = (float)_wanderRandom.NextDouble() * Mathf.PI * 2f;
+            for (int i = 0; i < 8; i++)
             {
-                Vector3 back = toHome.normalized;
-                direction = ToWanderAxes(back);
-                steer = Vector3.ClampMagnitude(steer + back * (excess * 1.4f), force);
+                Vector3 direction = new(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                Vector3 target = home + direction * (i < 4 ? radius : radius * .5f);
+                // A half-radius leg from the center meets the minimum by construction.
+                if ((position == home || (target - position).sqrMagnitude >= radius * radius * .25f) &&
+                    map.HasDirectMonsterRoute(layer, position, target))
+                    return target;
+                angle += Mathf.PI * .75f;
             }
-            return Vector3.ClampMagnitude(velocity + steer * deltaTime, freeSpeed * 0.5f);
+            if (position != home)
+                return map.HasDirectMonsterRoute(layer, position, home) ? home : position;
+
+            // A narrow passage may fall between the sampled headings. Check
+            // adjacent cells before treating the center as completely sealed.
+            Vector2Int cell = map.GetTilePosition(position, layer);
+            for (int i = 0; i < 4; i++)
+            {
+                var neighbor = cell + (i == 0 ? Vector2Int.right : i == 1 ? Vector2Int.left :
+                    i == 2 ? Vector2Int.up : Vector2Int.down);
+                if (!map.IsMonsterTileWalkable(neighbor, layer))
+                    continue;
+                Vector3 target = map.GetWorldPosition(neighbor, layer);
+                target.y = position.y;
+                if (map.HasDirectMonsterRoute(layer, position, target))
+                    return target;
+            }
+            return position;
+        }
+
+        internal static Vector3 WanderVelocity(Vector3 offset, Vector3 velocity, float freeSpeed, float deltaTime)
+        {
+            // Role::Wander halves walk speed and caps steering at 30% of half force.
+            const float acceleration = 800f * .5f * .3f;
+            float speed = Mathf.Min(freeSpeed * .5f, velocity.magnitude + acceleration * deltaTime);
+            return offset.normalized * speed;
         }
 
         // Role::PathToLayer is available to an existing chase only. Neither
@@ -454,7 +628,7 @@ namespace Pal3.Game.GamePlay
         }
 
         private void BeginFieldMonsterReturn(int id, Tilemap tilemap, ActorMovementController movement,
-            Vector3 position, float speed)
+            Vector3 position, float speed, float leash = float.PositiveInfinity)
         {
             // The authored home still defines the detection range. Return to
             // the actual spawn, and never plan a route for a stationary guard.
@@ -462,7 +636,16 @@ namespace Pal3.Game.GamePlay
             {
                 if (!_returningMonsters.TryGetValue(id, out var route))
                     route = new Queue<Vector3>();
-                tilemap.BuildMonsterRoute(movement.GetCurrentLayerIndex(), position, movement.SpawnPosition, route);
+                if (route is WanderReturnRoute wander)
+                {
+                    wander.Plan(tilemap, movement, position, leash);
+                    // The limited search already failed. Start a local leg next
+                    // tick without running the same search again on unchanged ground.
+                    if (wander.Count == 0)
+                        _wanderTargets[id] = (position, new WanderCenter(position, tilemap.MonsterRouteVersion), 0f);
+                }
+                else
+                    tilemap.BuildMonsterRoute(movement.GetCurrentLayerIndex(), position, movement.SpawnPosition, route);
                 if (route.Count > 0)
                 {
                     _returningMonsters[id] = route;
@@ -476,7 +659,8 @@ namespace Pal3.Game.GamePlay
 
         internal void ForgetFieldMonster(int id)
         {
-            _wanderDirections.Remove(id);
+            _wanderTargets.Remove(id);
+            _pausedWanderCenters.Remove(id);
             _pursuingMonsters.Remove(id);
             ForgetFieldMonsterReturn(id);
         }
@@ -523,7 +707,7 @@ namespace Pal3.Game.GamePlay
                 if (clearOnBlocked)
                     waypoints.Clear();
                 movement.FieldVelocity = Vector3.zero;
-                SetFieldMonsterAction(entity, walking: false);
+                movement.SetFieldMonsterWalking(walking: false);
                 return MovementResult.Blocked;
             }
 
@@ -577,17 +761,8 @@ namespace Pal3.Game.GamePlay
                 step, actor.GetRotationSpeed() * deltaTime);
             bool walking = result == MovementResult.InProgress || result == MovementResult.Completed && walkingAfterArrival;
             movement.FieldVelocity = walking ? velocity : Vector3.zero;
-            SetFieldMonsterAction(entity, walking);
+            movement.SetFieldMonsterWalking(walking);
             return result;
-        }
-
-        private static void SetFieldMonsterAction(IGameEntity entity, bool walking)
-        {
-            var animation = entity.GetComponent<ActorActionController>();
-            if (walking)
-                animation.StartFieldMonsterWalk();
-            else
-                animation.StopFieldMonsterWalk();
         }
 
         private static bool TryGetMonsterEvasionTarget(Tilemap tilemap, int layer, Vector3 position, Vector3 forward,
@@ -639,7 +814,8 @@ namespace Pal3.Game.GamePlay
 
         private void ResetFieldItemPresentation()
         {
-            _wanderDirections.Clear();
+            _wanderTargets.Clear();
+            _pausedWanderCenters.Clear();
             _pursuingMonsters.Clear();
             _returningMonsters.Clear();
             _monsterReturnReplanAt.Clear();

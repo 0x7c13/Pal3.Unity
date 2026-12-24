@@ -105,8 +105,14 @@ namespace Pal3.Game.Camera
 
         private void UpdateNativeSpring(float deltaTime, Vector3 target, Vector3 offset)
         {
+#if PAL3A
+            // Compare the new constraint at the old focus before the spring
+            // advances. Repeating the same lock during a pan keeps history.
+            if (_shouldResetVelocity && GetFollowPosition(_actualLookAtPoint, offset) != _cameraTransform.Position)
+                _onCameraCut?.Invoke();
+#endif
             _actualLookAtPoint = StepNativeSpring(_actualLookAtPoint, target, deltaTime);
-            _actualPosition = _actualLookAtPoint + offset;
+            _actualPosition = GetFollowPosition(_actualLookAtPoint, offset);
             bool canRotate = _freeToRotate && !_fixedLookAtPoint.HasValue && _lookAtGameEntity.IsNullOrDisposed();
             // At 10 m/s a running leader stays about 10 / 4.6 metres ahead of
             // the spring. Hand over above that lag, with room below the snap limit.
@@ -117,7 +123,6 @@ namespace Pal3.Game.Camera
             if (_legacyPositionLocked)
             {
                 // Position smoothing cannot carry a locked view's direction.
-                _actualPosition = _legacyConstraintPosition;
                 handoffDistance = 0f;
             }
 #endif

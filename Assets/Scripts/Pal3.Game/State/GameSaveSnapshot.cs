@@ -29,7 +29,8 @@ namespace Pal3.Game.State
         internal const int TaskPictureVersion = 3;
 #endif
         internal const int MonsterReturnVersion = 4;
-        internal const int LatestSupportedVersion = MonsterReturnVersion;
+        internal const int WanderCenterVersion = 5;
+        internal const int LatestSupportedVersion = WanderCenterVersion;
 
         internal static bool SupportsVersion(int version) =>
             version >= CurrentVersion && version <= LatestSupportedVersion;
@@ -43,9 +44,18 @@ namespace Pal3.Game.State
         {
             get
             {
-                if (_version >= CurrentVersion && _version < MonsterReturnVersion &&
-                    Actors?.Values.Any(actor => actor?.HasMonsterReturn == true) == true)
-                    return MonsterReturnVersion;
+                if (_version >= CurrentVersion && _version < WanderCenterVersion && Actors != null)
+                {
+                    bool returning = false;
+                    foreach (var actor in Actors.Values)
+                    {
+                        if (actor?.GameBoxWanderCenter != null)
+                            return WanderCenterVersion;
+                        returning |= actor?.HasMonsterReturn == true;
+                    }
+                    if (returning)
+                        return MonsterReturnVersion;
+                }
 #if PAL3
                 if (_version == CurrentVersion && RoomBoxPositions != null)
                     return RoomBoxVersion;
@@ -284,6 +294,7 @@ namespace Pal3.Game.State
         public int? Layer;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? MonsterReturnPortal;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool MonsterReturningHome;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Core.Primitives.GameBoxVector3? GameBoxWanderCenter;
 
         internal bool HasMonsterReturn => MonsterReturningHome || MonsterReturnPortal.HasValue;
 

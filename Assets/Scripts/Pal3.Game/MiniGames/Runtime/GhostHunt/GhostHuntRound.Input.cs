@@ -10,6 +10,7 @@ namespace Pal3.Game.MiniGames
     using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     internal sealed partial class GhostHuntRound
@@ -92,7 +93,33 @@ namespace Pal3.Game.MiniGames
                 if (button.isActiveAndEnabled &&
                     RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer, camera))
                     return true;
-            return false;
+            return RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Root, pointer, camera, out var point) &&
+                IsControlArea(point);
+        }
+
+        // Non-interactive captions and the gaps between buttons let clicks
+        // through to the board. Use the same safe-area coordinates for hover and press.
+        private bool IsControlArea(Vector2 point)
+        {
+            return _up.isActiveAndEnabled && _directionArea.Contains(point) || _selectorArea.Contains(point) ||
+                OnCaption(_screen.Status) || OnCaption(_hint) ||
+                Between(_turn, _use) || Between(_leave, _mode) || Between(_start, _delete);
+
+            bool OnCaption(TextMeshProUGUI caption)
+            {
+                var panel = (RectTransform)caption.transform.parent;
+                return caption.isActiveAndEnabled && panel.rect.Contains(point - panel.anchoredPosition);
+            }
+
+            bool Between(Button upper, Button lower)
+            {
+                if (!upper.isActiveAndEnabled || !lower.isActiveAndEnabled)
+                    return false;
+                var top = (RectTransform)upper.transform;
+                var bottom = (RectTransform)lower.transform;
+                return point.y <= top.anchoredPosition.y && point.y >= bottom.anchoredPosition.y &&
+                    Mathf.Abs(point.x - top.anchoredPosition.x) <= top.rect.width * .5f;
+            }
         }
 
         private void PrimaryFromButton()
@@ -141,7 +168,7 @@ namespace Pal3.Game.MiniGames
 
         private void RenderPropCursor()
         {
-            bool visible = !_editing && !_finished && _virtualPropPointer && _prop is 1 or 2;
+            bool visible = !_editing && !_finished && _virtualPropPointer && IsThrowable;
             _propCursor.gameObject.SetActive(visible);
             _propCursor.rectTransform.anchoredPosition = Vector2.Scale(_virtualPropNdc * .5f, _screen.Board.rect.size);
         }

@@ -294,7 +294,6 @@ namespace Pal3.Game.UI.NativeMenus
             _horizontalPairs.Clear();
             _selectables.Clear();
             _scrolls.Clear();
-            _pendingThumbnails.Clear();
         }
 
         internal void Clear()
@@ -310,6 +309,9 @@ namespace Pal3.Game.UI.NativeMenus
             }
             ReleasePreviousImages();
             (_pageImages, _previousImages) = (_previousImages, _pageImages);
+            _pendingThumbnails.Clear();
+            _displayedThumbnails.Clear();
+            _thumbnailVisibilityDirty = false;
             Art?.ReleasePageThumbnails();
         }
 
@@ -447,6 +449,8 @@ namespace Pal3.Game.UI.NativeMenus
 
         private readonly List<(RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin)> _pendingThumbnails = new();
 
+        private readonly List<(RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin)> _displayedThumbnails = new();
+
         private bool _thumbnailVisibilityDirty;
 
         internal void ItemThumbnail(int itemId, Rect bounds, Transform parent, string model, string skin, bool defer)
@@ -457,8 +461,7 @@ namespace Pal3.Game.UI.NativeMenus
             ScrollRect scroll = FindOwningScrollRect(host);
             if (scroll == null && !defer)
             {
-                image.texture = Art.GetItemThumbnail(model, skin);
-                image.enabled = image.texture != null;
+                BindThumbnail((image, null, default, model, skin));
                 return;
             }
 
@@ -467,6 +470,33 @@ namespace Pal3.Game.UI.NativeMenus
             // Paged grids have no scroll viewport. Their visible rows share the same frame budget.
             Rect area = scroll == null ? default : GetTopDownRectInAncestor(scroll.content, host);
             _pendingThumbnails.Add((image, scroll, area, model, skin));
+        }
+
+        private void BindThumbnail((RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin) entry)
+        {
+            entry.Image.texture = Art.GetItemThumbnail(entry.Model, entry.Skin);
+            entry.Image.enabled = entry.Image.texture != null;
+            if (entry.Image.enabled)
+                _displayedThumbnails.Add(entry);
+        }
+
+        internal void CheckThumbnailTargets()
+        {
+            // A canvas draw can silently recreate an empty render texture. Hide
+            // lost icons before that happens and reuse the normal drawing budget.
+            for (int i = _displayedThumbnails.Count - 1; i >= 0; i--)
+            {
+                var entry = _displayedThumbnails[i];
+                if (entry.Image != null)
+                {
+                    if (entry.Image.texture is RenderTexture target && target != null && target.IsCreated())
+                        continue;
+                    entry.Image.enabled = false;
+                    _pendingThumbnails.Add(entry);
+                    _thumbnailVisibilityDirty = true;
+                }
+                _displayedThumbnails.RemoveAt(i);
+            }
         }
 
         private void RenderVisibleThumbnails()
@@ -494,8 +524,7 @@ namespace Pal3.Game.UI.NativeMenus
                 }
 
                 _pendingThumbnails.RemoveAt(i--);
-                entry.Image.texture = Art.GetItemThumbnail(entry.Model, entry.Skin);
-                entry.Image.enabled = entry.Image.texture != null;
+                BindThumbnail(entry);
                 if (Time.realtimeSinceStartupAsDouble >= deadline)
                 {
                     _thumbnailVisibilityDirty = true;

@@ -272,8 +272,15 @@ namespace Pal3.Battle.Presentation
 
         public IReadOnlyList<BattleCostEstimate> Costs => _session?.GetCostEstimate(Command) ?? Array.Empty<BattleCostEstimate>();
 
-        public void Synchronize(BattleSession session)
+        public void Synchronize(BattleSession session) => Synchronize(session, out _);
+
+        private readonly BattleSession.ActorPresentationBuffer _targetBuffer = new();
+
+        // The HUD uses these targets synchronously until the next update.
+        // Targets still returns a snapshot for callers that retain it.
+        public void Synchronize(BattleSession session, out IReadOnlyList<BattleActorSnapshot> targets)
         {
+            targets = Array.Empty<BattleActorSnapshot>();
             string waiting = session?.Status == BattleSessionStatus.Running ? session.WaitingActor : null;
             if (ReferenceEquals(_session, session) && Controller != null &&
                 (Controller == session?.PendingInputActor || waiting == null && session?.IsInputPending(Controller) == true))
@@ -311,13 +318,11 @@ namespace Pal3.Battle.Presentation
             {
                 if (PressedTargetReplaced)
                     CancelPointer();
-                IReadOnlyList<BattleActorSnapshot> targets = Targets;
+                targets = _targetBuffer.CaptureTargets(session, Command);
                 if (targets.Count == 0)
                     Back();
-                else if (!targets.Any(actor => actor.Id == Target))
-                {
+                else if (!ContainsTarget(targets, Target))
                     FocusDefaultTarget();
-                }
             }
         }
 
@@ -727,9 +732,17 @@ namespace Pal3.Battle.Presentation
             _focusId = Target == null ? null : "target:" + Target;
         }
 
+        private static bool ContainsTarget(IReadOnlyList<BattleActorSnapshot> targets, string id)
+        {
+            for (int i = 0; i < targets.Count; i++)
+                if (targets[i].Id == id)
+                    return true;
+            return false;
+        }
+
         public bool HoverTarget(string target)
         {
-            if (Page != BattleHudPage.Targets || !Targets.Any(actor => actor.Id == target))
+            if (Page != BattleHudPage.Targets || !_session.IsTargetCandidate(Command, target))
                 return false;
             Target = target;
             _focusId = "target:" + target;

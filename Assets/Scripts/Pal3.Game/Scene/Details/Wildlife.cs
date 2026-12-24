@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.Details
     using System.Collections.Generic;
     using System.IO;
     using Effect.PostProcessing;
+    using Engine.Extensions;
     using Engine.Services;
     using Newtonsoft.Json.Linq;
     using State;
@@ -641,7 +642,7 @@ namespace Pal3.Game.Scene.Details
         // Repeated renders in the same frame must not advance the routes twice.
         private void BeforeCamera(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
-            if (camera != _camera || _routes == null)
+            if (Rendering.WorldSnapshotRenderer.SceneCamera(camera) != _camera || _routes == null)
             {
                 return;
             }
@@ -817,7 +818,7 @@ namespace Pal3.Game.Scene.Details
             bool animals = false;
             bool water = false;
             bool hasCamera = _camera != null;
-            Vector3 eye = hasCamera ? _camera.transform.position : default;
+            Vector3 eye = hasCamera ? _camera.GetViewPosition() : default;
             var view = _hasBirds && hasCamera ? new BirdView(_camera) : default;
             for (int i = 0; i < _routes.Length; i++)
             {
