@@ -158,6 +158,13 @@ namespace Pal3.ResourceBrowser
         internal static ResourceEntry FindTexture(ResourceCatalog catalog, string path) =>
             catalog.Find(Path.ChangeExtension(path, ".dds")) ?? catalog.Find(path);
 
+        internal static Rgba32TextureDataSource DecodeBaseMip(ITextureDataSource source)
+        {
+            var rgba = new byte[checked(source.Width * source.Height * 4)];
+            source.CopyMipToRgba32(0, rgba);
+            return Rgba32TextureDataSource.TakeOwnership(source.Width, source.Height, rgba, !source.IsFullyOpaque);
+        }
+
         internal static PreparedEnvironment Read(ResourceCatalog catalog, string[] geometryPaths, CancellationToken token)
         {
             var result = new PreparedEnvironment();
@@ -194,11 +201,7 @@ namespace Pal3.ResourceBrowser
                     if (size > PixelBudget - result.PixelBytes || result._textures.Count >= 512)
                         return result;
 
-                    var rgba = new byte[size];
-                    source.CopyMipToRgba32(0, rgba);
-                    // Match the readable base mip and opacity hint used by ModelTextures.
-                    var pixels = Rgba32TextureDataSource.TakeOwnership(source.Width, source.Height, rgba, !source.IsFullyOpaque);
-                    result._textures.Add(entry.Path, (pixels, alpha));
+                    result._textures.Add(entry.Path, (DecodeBaseMip(source), alpha));
                     result.PixelBytes += size;
                     if (size <= 1024 * 1024)
                         result._pending.Enqueue(entry.Path);

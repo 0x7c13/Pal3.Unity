@@ -89,7 +89,13 @@ namespace Pal3.Battle
         public IReadOnlyList<BattleCoAttackSnapshot> CoAttacks => Array.AsReadOnly(_coAttackStages.Values
             .OrderBy(stage => stage.Handle.Slot).Select(stage => stage.Capture()).ToArray());
 
-        public bool CoAttackActorVisible(string actor) => !_coAttackStages.Values.Any(stage => stage.HiddenActors.Contains(actor));
+        public bool CoAttackActorVisible(string actor)
+        {
+            foreach (var stage in _coAttackStages.Values)
+                if (stage.HiddenActors.Contains(actor))
+                    return false;
+            return true;
+        }
 
         public bool IsCoAttackPresentationBlockingInput => Status == BattleSessionStatus.Running &&
             (CoAttackScreenOpacity > 0 || _coAttackStages.Values.Any(stage => stage.SkippableSubtasks.Any()));

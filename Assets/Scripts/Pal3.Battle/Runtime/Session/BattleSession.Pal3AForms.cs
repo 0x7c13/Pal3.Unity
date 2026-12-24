@@ -327,8 +327,6 @@ namespace Pal3.Battle
 
         private readonly List<Pal3AFormStage> _pal3AFormStages = new();
 
-        private IEnumerable<int> ActivePal3AFormTasks => _pal3AFormStages.Where(stage => !stage.Finished).Select(_ => 31);
-
         private bool HasActivePal3AFormBody(Actor actor)
         {
             for (int i = 0; i < _pal3AFormStages.Count; i++)

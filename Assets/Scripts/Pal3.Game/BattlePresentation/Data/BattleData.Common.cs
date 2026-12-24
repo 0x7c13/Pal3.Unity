@@ -17,11 +17,69 @@ namespace Pal3.BattleEditor
     using Core.Contract.Enums;
     using Core.DataReader.Dat;
     using Core.DataReader.Mv3;
+    using Engine.Core.Implementation;
+    using Game.Data;
     using Game.Effect.Runtime;
     using ResourceBrowser;
 
     public sealed partial class BattleData
     {
+        // Both sides borrow the same two textures for the lifetime of the runtime battle data.
+        internal sealed class LineupTexture
+        {
+            private Rgba32TextureDataSource _pixels;
+
+            internal string Path
+            {
+                get;
+            }
+
+            internal UnityEngine.Texture2D Texture
+            {
+                get; private set;
+            }
+
+            internal LineupTexture(string name)
+            {
+                Path = FileConstants.CombatSceneFolderVirtualPath + name + ".tga";
+            }
+
+            internal void Prepare(ResourceCatalog catalog, CancellationToken cancellation)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                ResourceEntry entry = PreparedEnvironment.FindTexture(catalog, Path);
+                if (entry == null)
+                    return;
+                byte[] bytes = catalog.Read(entry, ResourceCatalog.PreviewByteLimit, streamCompressedInput: true, cancellation);
+                using var source = new TextureLoaderFactory().GetTextureLoader(entry.Extension)
+                    .Load(ResourceImageData.Prepare(entry.Extension, bytes), out _);
+                _pixels = PreparedEnvironment.DecodeBaseMip(source);
+            }
+
+            internal void Upload()
+            {
+                if (_pixels == null)
+                    return;
+                Texture = (UnityEngine.Texture2D)PreparedEnvironment.UploadTexture(_pixels).NativeObject;
+                Texture.name = Path;
+                Texture.hideFlags = UnityEngine.HideFlags.HideAndDontSave;
+                Texture.wrapMode = UnityEngine.TextureWrapMode.Repeat;
+                _pixels = null;
+            }
+
+            internal void Release()
+            {
+                _pixels = null;
+                if (Texture is not null)
+                    UnityEngine.Object.DestroyImmediate(Texture);
+                Texture = null;
+            }
+        }
+
+        internal LineupTexture Lineup { get; } = new("fivelineup");
+
+        internal LineupTexture LineupCenter { get; } = new("fivelineup_center");
+
         private CancellationTokenSource _environmentCancellation;
         private Task<PreparedEnvironment> _environment;
 
@@ -225,6 +283,7 @@ namespace Pal3.BattleEditor
             cancellation.ThrowIfCancellationRequested();
             try
             {
+                PrepareCameraLists(cancellation);
                 var roster = Database.CombatActorInfos;
                 int hero = roster.First(pair => pair.Value.Type == CombatActorType.MainActor &&
                     PlayerIdentity(pair.Key) == 0).Key;
@@ -263,6 +322,8 @@ namespace Pal3.BattleEditor
             _ = EffectLinkers;
             cancellation.ThrowIfCancellationRequested();
             _commonDefinitions ??= BattleDefinitionCompiler.BuildCommon(this);
+            Lineup.Prepare(Resources, cancellation);
+            LineupCenter.Prepare(Resources, cancellation);
             cancellation.ThrowIfCancellationRequested();
             // Area hits and victory can change every party model on one tick.
             // Decode these clips once on the startup worker during the existing metadata scan.

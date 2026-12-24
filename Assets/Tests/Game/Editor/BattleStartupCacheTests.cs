@@ -142,6 +142,28 @@ namespace Pal3.Game.Tests
         }
 
         [Test, Category("LocalGameData")]
+        public void LineupTexturesBelongToBattleDataAcrossEnvironmentChanges()
+        {
+            using var cache = new BattleStartupCache(DataRoot(), 936, CancellationToken.None);
+            Assert.That(cache.Completion.Wait(TimeSpan.FromSeconds(30)), Is.True);
+            using BattleData data = cache.TakeData();
+            Assert.That(data.Lineup.Texture, Is.Null);
+            Assert.That(data.LineupCenter.Texture, Is.Null);
+            data.Lineup.Upload();
+            data.LineupCenter.Upload();
+            var main = data.Lineup.Texture;
+            var center = data.LineupCenter.Texture;
+            Assert.That((main.width, main.height), Is.EqualTo((1024, 1024)));
+            Assert.That((center.width, center.height), Is.EqualTo((64, 64)));
+            Assert.That(main.isReadable || center.isReadable, Is.False);
+            data.ClearEnvironments();
+            Assert.That(data.Lineup.Texture, Is.SameAs(main));
+            Assert.That(data.LineupCenter.Texture, Is.SameAs(center));
+            data.Dispose();
+            Assert.That(main == null && center == null, Is.True);
+        }
+
+        [Test, Category("LocalGameData")]
         public void CancelledStartupStopsBeforeLoadingTheNextModelOrPublishingItsMetadata()
         {
             string root = DataRoot();
@@ -214,7 +236,12 @@ namespace Pal3.Game.Tests
         [Test]
         public void FloatingTextUsesOneSharedResourceAcrossPreviews()
         {
+            int scenes = UnityEditor.SceneManagement.EditorSceneManager.previewSceneCount;
+            BattlePreview.WarmUp();
+            Assert.That(UnityEditor.SceneManagement.EditorSceneManager.previewSceneCount, Is.EqualTo(scenes));
+            var loaded = UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Texture2D>();
             var atlas = UnityEngine.Resources.Load<UnityEngine.Texture2D>(BattleNumberAtlas.Path);
+            Assert.That(loaded, Does.Contain(atlas));
             Assert.That(atlas, Is.Not.Null);
             Assert.That(atlas.width, Is.EqualTo(BattleNumberAtlas.Width));
             Assert.That(atlas.height, Is.EqualTo(BattleNumberAtlas.Height));

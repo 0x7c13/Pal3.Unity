@@ -103,6 +103,8 @@ namespace Pal3.Game.GameSystems.Battle
             _gameState = gameState;
             _progress = progress;
             _data = startupCache?.TakeData();
+            _data?.Lineup.Upload();
+            _data?.LineupCenter.Upload();
             _settings.PropertyChanged += OnSettingsChanged;
             _gameState.DebugStateLeft += OnDebugStateLeft;
         }

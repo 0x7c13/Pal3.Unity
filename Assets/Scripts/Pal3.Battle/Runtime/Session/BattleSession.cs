@@ -161,6 +161,7 @@ namespace Pal3.Battle
         }
 
         private readonly List<Actor> _actors;
+        private readonly HashSet<int> _unfinishedTasks = new();
         private readonly Dictionary<string, Actor> _byId;
         private readonly IBattleCatalog _catalog;
         private readonly IBattleRules _rules;
@@ -843,9 +844,18 @@ namespace Pal3.Battle
 
         private IReadOnlyCollection<int> UnfinishedNativeTasks()
         {
-            var tasks = new HashSet<int>(ActivePal3AFormTasks);
-            if (_coAttackStages.Values.Any(stage => !stage.Finished && _stage.IsActive(stage.Handle)))
-                tasks.Add(Definitions.Variant == "PAL3A" ? 13 : 12);
+            var tasks = _unfinishedTasks;
+            tasks.Clear();
+            if (_pal3AFormStages.Exists(stage => !stage.Finished))
+                tasks.Add(31);
+            foreach (var stage in _coAttackStages.Values)
+            {
+                if (!stage.Finished && _stage.IsActive(stage.Handle))
+                {
+                    tasks.Add(Definitions.Variant == "PAL3A" ? 13 : 12);
+                    break;
+                }
+            }
             if (Definitions.Variant == "PAL3A")
                 foreach (Actor actor in _actors)
                 {

@@ -109,7 +109,23 @@ namespace Pal3.BattleEditor
         }
 
         internal BattlePreview(BattleData data, BattleSetup setup, string music, bool manualAudioUpdate, UnityEngine.Camera battleCamera)
+            : this(false, data, setup, music, manualAudioUpdate, battleCamera)
         {
+        }
+
+        // Run the same IL2CPP constructor on the main thread while battle data loads.
+        // Only the shared atlas survives. No scene, actors or playback state are created.
+        internal static void WarmUp()
+        {
+            _startupNumberAtlas = new BattlePreview(warmupOnly: true)._numberAtlas;
+        }
+
+        private BattlePreview(bool warmupOnly, BattleData data = null, BattleSetup setup = null,
+            string music = null, bool manualAudioUpdate = false, UnityEngine.Camera battleCamera = null)
+        {
+            if (warmupOnly)
+                return;
+
             _data = data;
             _scenario = setup.CreateInstance();
             try

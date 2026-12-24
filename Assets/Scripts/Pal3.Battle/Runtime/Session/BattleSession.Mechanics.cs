@@ -582,12 +582,24 @@ namespace Pal3.Battle
             return true;
         }
 
+        private int GaugePerStep(Actor actor)
+        {
+            if (Definitions == null || _rules is not BattleBasicRules)
+                return _rules.GaugePerStep(RuleParticipant(actor));
+
+            Span<int> attributes = stackalloc int[actor.Attributes.Length];
+            CopyEffectiveAttributes(actor, attributes);
+            return BattleBasicRules.GaugeIncrement(attributes[5]);
+        }
+
         private void AdvanceGauges()
         {
             if (IsCoAttackAtbPaused || _fleeAtbPaused || IsSpiritCaptureActRunning())
                 return;
-            foreach (Actor actor in _actors.Where(actor => actor.Alive && !actor.Escaped && !actor.EnemyFleeing))
+            foreach (Actor actor in _actors)
             {
+                if (!actor.Alive || actor.Escaped || actor.EnemyFleeing)
+                    continue;
                 if (actor.Run?.Casting == true)
                 {
                     actor.CastGauge = Math.Min(FullCastGauge, actor.CastGauge + actor.CastSpeed);
@@ -602,7 +614,7 @@ namespace Pal3.Battle
                 }
                 else if (!actor.Ready && (actor.Run == null || actor.Run.Kind == BattleAction.Defend || IsInterruptedFleeRun(actor.Run)))
                 {
-                    actor.Gauge = Math.Min(FullGauge, actor.Gauge + _rules.GaugePerStep(RuleParticipant(actor)));
+                    actor.Gauge = Math.Min(FullGauge, actor.Gauge + GaugePerStep(actor));
                     MakeReady(actor);
                 }
             }

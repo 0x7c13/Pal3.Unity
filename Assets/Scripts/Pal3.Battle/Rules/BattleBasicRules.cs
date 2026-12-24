@@ -106,18 +106,20 @@ namespace Pal3.Battle
             return Math.Min(BattleSession.FullGauge, 638 * actor.Attributes[5] + random.Next() % 638);
         }
 
-        public int GaugePerStep(BattleParticipant actor)
+        public int GaugePerStep(BattleParticipant actor) => GaugeIncrement(actor.Attributes[5]);
+
+        internal static int GaugeIncrement(int speed)
         {
             // Native storage is BYTE; int += float truncates at every update. Our reference update is 20ms.
-            return unchecked((byte)DefaultGaugeSpeed(actor));
+            return unchecked((byte)DefaultGaugeSpeed(speed));
         }
 
-        private static int DefaultGaugeSpeed(BattleParticipant actor) => 20 + 5 * actor.Attributes[5];
+        private static int DefaultGaugeSpeed(int speed) => 20 + 5 * speed;
 
         // Published MagicWait multiplies CallDefaultSpeed's full int result
         // before clamping and storing the second-slot byte.
         internal int MagicCastGaugePerStep(BattleParticipant actor, int proficiency) =>
-            Math.Min(byte.MaxValue, DefaultGaugeSpeed(actor) * proficiency * 2);
+            Math.Min(byte.MaxValue, DefaultGaugeSpeed(actor.Attributes[5]) * proficiency * 2);
 
         public int NormalDamage(BattleParticipant source, BattleParticipant target, BattleRandom random, int damageDivisor = 1)
         {

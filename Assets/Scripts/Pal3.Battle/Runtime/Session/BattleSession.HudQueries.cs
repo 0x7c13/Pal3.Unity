@@ -560,7 +560,7 @@ namespace Pal3.Battle
                 if (actor.Hp <= 0 || actor.Escaped || IsFleeing(actor))
                     continue;
                 bool casting = actor.Run?.SystemStarted == true && CanInterruptCast(actor);
-                int speed = casting ? actor.CastSpeed : _rules.GaugePerStep(RuleParticipant(actor));
+                int speed = casting ? actor.CastSpeed : GaugePerStep(actor);
                 int firstGauge = actor.Run is { SystemStarted: false } ? FullGauge : actor.Gauge;
                 double time = casting ? (FullCastGauge - actor.CastGauge) / (50.0 * speed) :
                     (FullGauge - firstGauge) / (50.0 * speed) + 10000.0;

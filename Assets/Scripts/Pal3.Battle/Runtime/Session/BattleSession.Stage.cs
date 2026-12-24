@@ -12,6 +12,7 @@ namespace Pal3.Battle
     public sealed partial class BattleSession
     {
         private readonly BattleStageScheduler _stage = new();
+        private readonly List<Actor> _stageActors = new();
 
         public IReadOnlyList<BattleStageTaskSnapshot> StageTasks => _stage.Snapshot();
 
@@ -57,10 +58,22 @@ namespace Pal3.Battle
         private int StageTaskCount(Actor actor) => _stage.CountOwner(actor.Initial.InstanceId) +
             (HasPendingStageAction(actor.Run) ? 1 : 0);
 
+        // Each pass can change other actors' runs. Snapshot membership before dispatch.
+        private List<Actor> StageActors(Func<BattleSession, ActionRun, bool> include, bool orderById = false)
+        {
+            _stageActors.Clear();
+            foreach (Actor actor in _actors)
+                if (actor.Run != null && include(this, actor.Run))
+                    _stageActors.Add(actor);
+            if (orderById && _stageActors.Count > 1)
+                _stageActors.Sort((a, b) => a.Run.Id.CompareTo(b.Run.Id));
+            return _stageActors;
+        }
+
         // System threads prepare a stage action before ATB/state/AI and stage traversal.
         private void PrepareStageActions()
         {
-            foreach (Actor actor in _actors.Where(actor => actor.Run?.AwaitingBodyIdle == true).ToArray())
+            foreach (Actor actor in StageActors(static (_, run) => run.AwaitingBodyIdle))
                 ResumeHurtSelectedCommand(actor);
             PrepareFleeThreads();
             if (Status != BattleSessionStatus.Running)
@@ -68,7 +81,7 @@ namespace Pal3.Battle
             PrepareAiActions();
             PreparePhysicalThreads();
             PrepareCoAttackThreads();
-            foreach (Actor actor in _actors.Where(actor => actor.Run is { SystemStarted: false, AwaitingBodyIdle: false }).OrderBy(actor => actor.Run.Id))
+            foreach (Actor actor in StageActors(static (_, run) => !run.SystemStarted && !run.AwaitingBodyIdle, orderById: true))
             {
                 actor.Run.SystemStarted = true;
                 if (actor.Run.Kind == BattleAction.Flee)
@@ -78,9 +91,11 @@ namespace Pal3.Battle
                 else if (!TryReplaceWithCoAttack(actor, actor.Run) && !TryStartPhysicalStage(actor, actor.Run))
                     StartMagicSwordAction(actor, actor.Run);
             }
-            foreach (Actor actor in _actors.Where(actor => actor.Run?.EndRequested == true && actor.Run.Ability == null && !IsFleeStageRun(actor.Run) && !IsCoAttackRun(actor.Run) && !IsPhysicalRun(actor.Run)).ToArray())
+            foreach (Actor actor in StageActors(static (session, run) => run.EndRequested && run.Ability == null &&
+                !session.IsFleeStageRun(run) && !session.IsCoAttackRun(run) && !session.IsPhysicalRun(run)))
                 Cancel(actor, "physical stage received an end request");
-            foreach (Actor actor in _actors.Where(actor => actor.Run?.Ability != null && !actor.Run.AwaitingBodyIdle && !IsCoAttackRun(actor.Run)).OrderBy(actor => actor.Run.Id).ToArray())
+            foreach (Actor actor in StageActors(static (session, run) => run.Ability != null &&
+                !run.AwaitingBodyIdle && !session.IsCoAttackRun(run), orderById: true))
             {
                 ActionRun run = actor.Run;
                 if (run == null)
