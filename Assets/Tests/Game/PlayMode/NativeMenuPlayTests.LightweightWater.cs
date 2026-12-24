@@ -57,6 +57,15 @@ namespace Pal3.Game.Tests
                 var scenes = Get<SceneManager>();
                 GameScene denseScene = scenes.GetCurrentScene();
                 scenes.SuspendOverworldForBattle(denseScene);
+                Assert.That(water.Renderer.HasReflectionTexture, Is.False);
+                Assert.That(water.Renderer.PreparedSectionCount, Is.EqualTo(1024));
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.EqualTo(denseBank));
+                scenes.ResumeOverworldAfterBattle(denseScene, restoreScene: true);
+                Assert.That(water.Renderer.PreparedSectionCount, Is.EqualTo(1024));
+                Assert.That(water.Renderer.CachedSceneMaterialCount, Is.EqualTo(denseBank));
+
+                scenes.SuspendOverworldForBattle(denseScene);
+                water.HandleLowMemory();
                 Assert.That(water.Renderer.PreparedSectionCount, Is.Zero);
                 Assert.That(water.Renderer.CachedSceneMaterialCount, Is.Zero);
                 scenes.ResumeOverworldAfterBattle(denseScene, restoreScene: true);

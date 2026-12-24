@@ -261,7 +261,7 @@ namespace Pal3.ResourceBrowser
             var renderer = geometry.AddComponent<Mv3ModelRenderer>();
             try
             {
-                _vertexBuffers?.Take(renderer, model.Meshes.Length, _materials.UsesToonRendering);
+                (_vertexBuffers ?? PreparedEnvironment?.TakeBuffers())?.Take(renderer, model.Meshes.Length, _materials.UsesToonRendering);
                 renderer.Init(model, _materials, new ModelTextures(this, DirectoryOf(resourcePath)),
                     tagNodePolFile: weapon, tagNodeTextureProvider: weaponPath == null ? null : new ModelTextures(this, DirectoryOf(weaponPath), weaponTexture),
                     textureFactory: new UnityTextureFactory(), animateTagWater: false);
@@ -593,10 +593,14 @@ namespace Pal3.ResourceBrowser
             private readonly ResourceModelPreview _owner;
             private readonly string _directory;
             private readonly string _replacement;
+            private readonly BattleField _field;
+            private readonly Dictionary<string, (ITexture2D texture, bool alpha)> _cache;
 
-            public ModelTextures(ResourceModelPreview owner, string directory, string replacement = null)
+            public ModelTextures(ResourceModelPreview owner, string directory, string replacement = null, BattleField field = null)
             {
                 _owner = owner;
+                _field = field;
+                _cache = field?.Textures ?? owner._textures;
                 _directory = directory;
                 _replacement = replacement;
             }
@@ -639,18 +643,26 @@ namespace Pal3.ResourceBrowser
             private ITexture2D LoadTexture(ResourceEntry entry, string path, out bool hasAlphaChannel, bool waterFrame = false)
             {
                 _owner.Dependencies[path] = entry != null;
+                // Missing entries have no texture to recover from the field's texture cache.
+                if (_field != null)
+                    _field.Dependencies[path] = entry != null;
                 if (entry == null)
                 {
                     hasAlphaChannel = false;
                     return new UnityTexture2D(Texture2D.whiteTexture);
                 }
-                if (!_owner._textures.TryGetValue(path, out var cached))
+                if (!_cache.TryGetValue(path, out var cached))
                 {
                     ITexture2D texture;
                     bool alpha;
-                    if (_owner.PreparedEnvironment?.TryGetTexture(path, out var prepared) == true)
+                    if (_owner.PreparedEnvironment?.TryTakeActorTexture(path, out var actor) == true)
                     {
-                        texture = PreparedEnvironment.UploadTexture(prepared.Pixels);
+                        texture = actor.Texture;
+                        alpha = actor.Alpha;
+                    }
+                    else if (_owner.PreparedEnvironment?.TryGetTexture(path, out var prepared) == true)
+                    {
+                        texture = _owner.PreparedEnvironment.TakeTexture(path) ?? PreparedEnvironment.UploadTexture(prepared.Pixels);
                         alpha = prepared.Alpha;
                     }
                     else if (entry.IsArchived && entry.Extension == ".tga")
@@ -684,7 +696,7 @@ namespace Pal3.ResourceBrowser
                     nativeTexture.name = path;
                     nativeTexture.hideFlags = HideFlags.HideAndDontSave;
                     nativeTexture.wrapMode = TextureWrapMode.Repeat;
-                    _owner._textures[path] = cached = (texture, alpha);
+                    _cache[path] = cached = (texture, alpha);
                 }
                 hasAlphaChannel = cached.alpha;
                 return cached.texture;
@@ -1153,6 +1165,7 @@ namespace Pal3.ResourceBrowser
 
             _disposed = true;
             _water?.Dispose();
+            ReleaseField(keep: true);
             _water = null;
             _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
             if (Root != null)
@@ -1165,10 +1178,14 @@ namespace Pal3.ResourceBrowser
             Material[] materials = Root != null ? Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct().ToArray() : Array.Empty<Material>();
             foreach (IDisposable renderer in _renderers)
             {
+                bool recycle = renderer is Mv3ModelRenderer { IsInitialized: true };
                 renderer.Dispose();
+                if (recycle)
+                    PreparedEnvironment?.ReturnBuffers((Mv3ModelRenderer)renderer);
             }
 
             _renderers.Clear();
+            var environment = PreparedEnvironment;
             ReleaseScenePreloads();
             _samplers.Clear();
             Rendering = null;
@@ -1220,9 +1237,12 @@ namespace Pal3.ResourceBrowser
                 }
             }
 
-            foreach (var texture in _textures.Values)
+            foreach (var pair in _textures)
             {
-                if (texture.texture.NativeObject is Texture2D nativeTexture && nativeTexture != Texture2D.whiteTexture)
+                var texture = pair.Value.texture;
+                if (texture.NativeObject is Texture2D nativeTexture && nativeTexture != Texture2D.whiteTexture &&
+                    environment?.ReturnTexture(pair.Key, texture) != true &&
+                    environment?.ReturnActorTexture(pair.Key, texture, pair.Value.alpha) != true)
                 {
                     Object.DestroyImmediate(nativeTexture);
                 }

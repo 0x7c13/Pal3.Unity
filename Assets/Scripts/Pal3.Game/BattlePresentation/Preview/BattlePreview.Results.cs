@@ -21,6 +21,12 @@ namespace Pal3.BattleEditor
         private double _resultStart;
         private readonly Dictionary<string, Texture2D> _resultTextures = new(StringComparer.Ordinal);
         private ResultCardData[] _resultCards;
+        private int _resultWarmIndex;
+
+        private static readonly string[] VictoryTextures =
+        {
+            "bigwin", "back", "face/SLOT", "face/HP-GP-MP", "face/HP", "face/GP", "face/MP"
+        };
 
         internal sealed class ResultCardData
         {
@@ -45,6 +51,7 @@ namespace Pal3.BattleEditor
             ResetFrames();
             _resultBattle = combat;
             _resultCards = null;
+            _resultWarmIndex = 0;
             _resultStart = combat.Tick * BattleSession.StepSeconds;
             _resultStep = -1;
             _musicStops = 0;
@@ -251,11 +258,47 @@ namespace Pal3.BattleEditor
             };
         }
 
-        private void DrawResultStatistics(BattleResultPresentation presentation)
+        private void PrepareResultCards(BattleResultPresentation presentation)
         {
             // The presentation roster is fixed until completion, including PAL3A escape overrides.
             _resultCards ??= presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
                 .OrderBy(actor => actor.NativeIndex).Select(CaptureResultCard).ToArray();
+        }
+
+        // Use the music fade and victory banner to load one image per game
+        // update. Skipping ahead still uses the normal draw-time fallback.
+        internal void WarmVictoryCard(BattleResultPresentation result)
+        {
+            if (_resultWarmIndex < 0 || _resultBattle.Result.Winner != BattleSide.Ally ||
+                result.Current?.Kind is not (BattleResultStepKind.MusicFadeOut or BattleResultStepKind.WinBanner))
+                return;
+
+            try
+            {
+                int index = _resultWarmIndex++;
+                if (index < VictoryTextures.Length)
+                {
+                    ResultTexture(VictoryTextures[index]);
+                    return;
+                }
+
+                PrepareResultCards(result);
+                int face = index - VictoryTextures.Length;
+                if (face < _resultCards.Length)
+                    ResultTexture(_resultCards[face].Face);
+                if (face + 1 >= _resultCards.Length)
+                    _resultWarmIndex = -1;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A missing optional image must not interrupt settlement.
+                _resultWarmIndex = -1;
+            }
+        }
+
+        private void DrawResultStatistics(BattleResultPresentation presentation)
+        {
+            PrepareResultCards(presentation);
             for (int index = 0; index < _resultCards.Length; index++)
             {
                 ResultCardData data = _resultCards[index];

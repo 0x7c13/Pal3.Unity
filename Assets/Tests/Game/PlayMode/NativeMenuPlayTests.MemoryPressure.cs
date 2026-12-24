@@ -7,6 +7,7 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
     using BattleEditor;
     using Command.Extensions;
@@ -20,6 +21,7 @@ namespace Pal3.Game.Tests
     using GameSystems.Battle;
     using NUnit.Framework;
     using Rendering.Renderer;
+    using ResourceBrowser;
     using Scene;
     using Settings;
     using State;
@@ -52,6 +54,71 @@ namespace Pal3.Game.Tests
             }
 
             private void Set(string name, bool value) => typeof(RoomTransitionCache).GetField(name, Members).SetValue(_cache, value);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ParallelSceneInputsMatchSequentialLoadsAfterCacheRetirement()
+        {
+            yield return BootAndEnter();
+            using var scope = new RoomCacheScope();
+            var resources = Get<GameResourceProvider>();
+            if (!resources.RoomCache.CanOverlapLoads)
+                Assert.Ignore("Parallel scene loading requires a supported Toon device.");
+#if PAL3
+            const string city = "m18";
+#elif PAL3A
+            const string city = "m08";
+#endif
+            var first = SceneStorageLoad(city, "1");
+            var info = first.GetSceneInfo();
+            string polPath = SceneBase.GetModelPrefix(info) + ".pol";
+            string navPath = FileConstants.GetNavFileVirtualPath(info.CityName, info.Model);
+            var model = resources.GetGameResourceFile<PolFile>(polPath);
+            var navigation = resources.GetGameResourceFile<NavFile>(navPath);
+            Assert.IsNull(resources.PrepareSceneFile<PolFile>(polPath));
+            Assert.IsNull(resources.PrepareSceneFile<NavFile>(navPath));
+
+            var view = (PolyModelRenderer)Field(first, "_sceneModel");
+            var meshes = Geometry(view);
+            var pixels = Pixels(view);
+            Assert.That(meshes.Length, Is.GreaterThan(32));
+            Assert.That(pixels.Length, Is.GreaterThan(32));
+            SceneStorageLoad("m02", "1");
+            yield return null;
+
+            // A failed or abandoned destination must not replace the live files.
+            using (var missing = resources.PrepareSceneFile<PolFile>(polPath + ".missing"))
+            {
+                Assert.IsNotNull(missing);
+                Assert.Throws<System.IO.FileNotFoundException>(() => missing.Publish(resources));
+            }
+            using (var abandoned = resources.PrepareSceneFile<PolFile>(polPath))
+                Assert.IsNotNull(abandoned);
+            using (var retry = resources.PrepareSceneFile<PolFile>(polPath))
+                Assert.IsNotNull(retry);
+
+            using var serial = new RoomCacheScope(materialsOnly: true);
+            Assert.IsNull(resources.PrepareSceneFile<PolFile>(polPath));
+            var second = SceneStorageLoad(city, "1");
+            var reloaded = (PolyModelRenderer)Field(second, "_sceneModel");
+            var otherModel = resources.GetGameResourceFile<PolFile>(polPath);
+            var otherNavigation = resources.GetGameResourceFile<NavFile>(navPath);
+            Assert.AreNotSame(model, otherModel);
+            Assert.AreNotSame(navigation, otherNavigation);
+            Assert.AreEqual(GameResourceProvider.SceneDigest(model), GameResourceProvider.SceneDigest(otherModel));
+            Assert.AreEqual(GameResourceProvider.SceneDigest(navigation), GameResourceProvider.SceneDigest(otherNavigation));
+            CollectionAssert.AreEqual(meshes, Geometry(reloaded));
+            CollectionAssert.AreEqual(pixels, Pixels(reloaded));
+
+            static Array Geometry(PolyModelRenderer renderer) =>
+                renderer.GetComponentsInChildren<UnityEngine.MeshFilter>(true)
+                    .Select(f => (f.name, f.sharedMesh.vertexCount, f.sharedMesh.GetIndexCount(0), f.sharedMesh.bounds))
+                    .ToArray();
+
+            static Array Pixels(PolyModelRenderer renderer) =>
+                renderer.SourceTextures.OrderBy(p => p.Key, StringComparer.Ordinal)
+                    .Select(p => (p.Key, p.Value?.Width, p.Value?.Height, p.Value?.IsFullyOpaque, p.Value?.GetPixel(0, 0)))
+                    .ToArray();
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -122,6 +189,8 @@ namespace Pal3.Game.Tests
 #endif
             using var scope = new RoomCacheScope();
             var first = SceneStorageLoad("q01", street);
+            var layer = first.DetailLayer;
+            bool expectDetails = layer != null && layer.Snow == null;
             var model = (PolyModelRenderer)Field(first, "_sceneModel");
             var filters = model.GetComponentsInChildren<UnityEngine.MeshFilter>();
             Assert.That(filters, Is.Not.Empty);
@@ -131,12 +200,22 @@ namespace Pal3.Game.Tests
             Assert.That(Field(model, "_waterAnimation"), Is.Null);
             yield return null;
             Assert.That(first == null, Is.True);
+            if (expectDetails)
+            {
+                Assert.That(layer != null, Is.True, "The suspended street must retain its detail layer.");
+                Assert.That(layer.gameObject.activeSelf, Is.False);
+            }
             // Detail packs can replace meshes for the lifetime of the active street.
             // Compare the retained originals at the same point in both room visits.
             var meshes = filters.Select(m => m.sharedMesh).ToArray();
             Assert.That(meshes.All(mesh => mesh != null), Is.True);
             var returned = SceneStorageLoad("q01", street);
             Assert.That(Field(returned, "_sceneModel"), Is.SameAs(model));
+            if (expectDetails)
+            {
+                Assert.That(returned.DetailLayer, Is.SameAs(layer));
+                Assert.That(layer.gameObject.activeInHierarchy, Is.True);
+            }
             Assert.That(model.gameObject.activeInHierarchy, Is.True);
             Assert.That(model.GetComponentsInChildren<UnityEngine.MeshFilter>(), Is.EqualTo(filters));
             Assert.That(Field(model, "_waterAnimation"), Is.Not.Null);
@@ -146,6 +225,7 @@ namespace Pal3.Game.Tests
             Call(Pal3.Instance, "OnLowMemory");
             yield return null;
             Assert.That(model == null, Is.True);
+            Assert.That(layer == null, Is.True);
             Assert.That(meshes.All(mesh => mesh == null), Is.True);
             var rebuilt = SceneStorageLoad("q01", street);
             var replacement = (PolyModelRenderer)Field(rebuilt, "_sceneModel");
@@ -153,6 +233,53 @@ namespace Pal3.Game.Tests
             SceneStorageLoad("q01", room);
             yield return null;
             Assert.That(replacement == null, Is.True, "Memory pressure must prevent immediate re-caching.");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RoomReturnReusesTheActiveStreetDetailLayer()
+        {
+            yield return BootAndEnter();
+            if (!Get<GameResourceProvider>().GetMaterialManager().UsesToonRendering ||
+                !Engine.Utilities.UnityEngineUtility.IsDesktopDevice())
+                Assert.Ignore("Static scene retention requires desktop Toon rendering.");
+#if PAL3
+            const string city = "q01";
+            const string room = "1n01";
+#elif PAL3A
+            const string city = "q09";
+            const string room = "bn01";
+#endif
+            using var scope = new RoomCacheScope();
+            var settings = Get<GameSettings>();
+            bool details = settings.ToonSceneDetails;
+            bool snow = settings.ToonSnow;
+            try
+            {
+                settings.ToonSceneDetails = true;
+                settings.ToonSnow = false;
+                var street = SceneStorageLoad(city, "b");
+                var layer = street.DetailLayer;
+                Assert.That(layer != null && layer.isActiveAndEnabled, Is.True);
+                Assert.That(layer.Snow, Is.Null);
+
+                SceneStorageLoad(city, room);
+                yield return null;
+                Assert.That(street == null, Is.True);
+                Assert.That(layer != null, Is.True);
+                Assert.That(layer.gameObject.activeSelf, Is.False);
+                Assert.That(SceneStorageLoad(city, "b").DetailLayer, Is.SameAs(layer));
+                Assert.That(layer.isActiveAndEnabled, Is.True);
+
+                SceneStorageLoad(city, room);
+                Call(Pal3.Instance, "OnLowMemory");
+                yield return null;
+                Assert.That(layer == null, Is.True);
+            }
+            finally
+            {
+                settings.ToonSceneDetails = details;
+                settings.ToonSnow = snow;
+            }
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -480,6 +607,68 @@ namespace Pal3.Game.Tests
             Assert.That(target.IsActivated, Is.True);
             Assert.That(target.NativeType17Playback, Is.SameAs(playback));
             Assert.That(target.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.EqualTo((float)playback.RootTime));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MemoryPressureReleasesOnlyIdleBattleFields()
+        {
+            yield return BootAndEnter();
+            var data = (BattleData)Field(Get<BattleManager>(), "_data");
+#if PAL3
+            const string scene = "Z23";
+#elif PAL3A
+            const string scene = "M01A";
+#endif
+            string path = BattleData.EnvironmentPath(scene);
+            var prepared = PreparedEnvironment.Read(data.Resources, new[] { path }, default);
+            var model = prepared.FindModel(path);
+            var entry = data.Resources.Find(path);
+            try
+            {
+                var appearance = BattleToonLightingCatalog.ResolveScene(BattleData.Variant, scene);
+                // This prepared model belongs only to the test. Simulate a missing map texture.
+                var group = model.Meshes.SelectMany(mesh => mesh.Textures).First(t => t.Material.TextureFileNames.Length > 0);
+                group.Material.TextureFileNames[0] = "missing_field_texture.tga";
+
+                // A profile reload can change the surface overrides without replacing the POL.
+                PolyModelRenderer previous;
+                using (var original = new ResourceModelPreview(data.Resources, toon: true) { PreparedEnvironment = prepared })
+                {
+                    original.ReplaceBattleEnvironment(entry, model, new BattleSceneAppearance(appearance.Lighting));
+                    previous = original.Root.GetComponentInChildren<PolyModelRenderer>();
+                }
+                Assert.That(previous != null, Is.True);
+
+                PolyModelRenderer retained;
+                Dictionary<string, bool> dependencies;
+                using (var first = new ResourceModelPreview(data.Resources, toon: true) { PreparedEnvironment = prepared })
+                {
+                    first.ReplaceBattleEnvironment(entry, model, appearance);
+                    Assert.That(previous == null, Is.True);
+                    dependencies = first.Dependencies;
+                    Assert.That(dependencies.Values, Does.Contain(true));
+                    Assert.That(dependencies.Any(pair => !pair.Value && pair.Key.EndsWith("missing_field_texture.tga")), Is.True);
+                    retained = first.Root.GetComponentInChildren<PolyModelRenderer>();
+                    Assert.That(retained != null, Is.True);
+                }
+                yield return null;
+                Assert.That(retained != null, Is.True);
+                Assert.That(retained.gameObject.activeInHierarchy, Is.False);
+                using (var second = new ResourceModelPreview(data.Resources, toon: true) { PreparedEnvironment = prepared })
+                {
+                    second.ReplaceBattleEnvironment(entry, model, BattleToonLightingCatalog.ResolveScene(BattleData.Variant, scene));
+                    Assert.That(second.Dependencies, Is.EquivalentTo(dependencies));
+                    Assert.That(second.Root.GetComponentInChildren<PolyModelRenderer>(), Is.SameAs(retained));
+                    prepared.ReleaseTextures();
+                    Assert.That(retained.gameObject.activeInHierarchy, Is.True);
+                    Assert.That(retained.GetComponentsInChildren<UnityEngine.MeshFilter>().All(m => m.sharedMesh != null), Is.True);
+                }
+                Assert.That(retained == null, Is.True);
+            }
+            finally
+            {
+                prepared.ReleaseTextures();
+            }
         }
 
         [UnityTest, Category("LocalGameData")]

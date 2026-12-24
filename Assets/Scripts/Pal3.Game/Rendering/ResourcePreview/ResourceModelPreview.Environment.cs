@@ -7,8 +7,12 @@ namespace Pal3.ResourceBrowser
 {
     using System;
     using System.Collections.Generic;
+    using BattleEditor;
     using Core.DataReader.Pol;
+    using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
+    using Game.Rendering.Material;
+    using UnityEngine.SceneManagement;
     using Game.Effect.Runtime;
     using Game.Rendering.Renderer;
     using UnityEngine;
@@ -18,6 +22,79 @@ namespace Pal3.ResourceBrowser
     {
         private GameObject _environment;
         private BattleWater _water;
+        private BattleField _field;
+
+        // One static Toon field per maze. Its own material pool and textures
+        // must survive the preview camera, actors and effects that use it.
+        internal sealed class BattleField : IDisposable
+        {
+            internal readonly PolFile Model;
+            internal readonly PolyModelRenderer Renderer;
+            internal readonly BattleSceneAppearance Appearance;
+            internal readonly Dictionary<string, bool> Dependencies = new(StringComparer.OrdinalIgnoreCase);
+            internal readonly GameMaterialManager Materials = new(new UnityMaterialFactory(), true, null);
+            internal readonly Dictionary<string, (ITexture2D texture, bool alpha)> Textures = new(StringComparer.OrdinalIgnoreCase);
+
+            internal BattleField(PolFile model, PolyModelRenderer renderer, BattleSceneAppearance appearance)
+            {
+                Appearance = appearance;
+                Model = model;
+                Renderer = renderer;
+            }
+
+            internal bool FitsBudget()
+            {
+                long remaining = 16 * 1024 * 1024;
+                foreach (var entry in Textures.Values)
+                {
+                    var texture = (Texture2D)entry.texture.NativeObject;
+                    remaining -= 4L * texture.width * texture.height;
+                    if (remaining < 0)
+                        return false;
+                }
+                return true;
+            }
+
+            public void Dispose() => Release(null);
+
+            internal void Release(PreparedEnvironment prepared)
+            {
+                if (Renderer != null)
+                {
+                    Renderer.Dispose();
+                    Object.DestroyImmediate(Renderer.gameObject);
+                }
+                Materials.Dispose();
+                foreach (var pair in Textures)
+                {
+                    var texture = pair.Value.texture;
+                    if (texture.NativeObject is Texture2D native && native != null && native != Texture2D.whiteTexture &&
+                        prepared?.ReturnTexture(pair.Key, texture) != true)
+                        Object.DestroyImmediate(native);
+                }
+                Textures.Clear();
+            }
+        }
+
+        private void ReleaseField(bool keep)
+        {
+            var field = _field;
+            if (field == null)
+                return;
+            _field = null;
+            _environment = null;
+            // Animated water and its camera bindings belong to the current battle.
+            if (keep && PreparedEnvironment != null && field.Renderer != null &&
+                field.Renderer.isActiveAndEnabled && field.FitsBudget())
+            {
+                field.Renderer.SuspendSceneModel();
+                SceneManager.MoveGameObjectToScene(field.Renderer.gameObject, SceneManager.GetActiveScene());
+                if (PreparedEnvironment.ReturnField(field))
+                    return;
+            }
+            // Oversized fields still return their prepared textures.
+            field.Release(PreparedEnvironment);
+        }
 
         internal void SampleEnvironment(double seconds) => _water?.Sample(seconds);
 
@@ -41,34 +118,74 @@ namespace Pal3.ResourceBrowser
             }
         }
 
-        public void ReplaceEnvironment(ResourceEntry geometry, PolFile model, Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null)
+        public void ReplaceEnvironment(ResourceEntry geometry, PolFile model, Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null) =>
+            ReplaceEnvironment(geometry, model, surfaceAppearance, null);
+
+        internal void ReplaceBattleEnvironment(ResourceEntry geometry, PolFile model, BattleSceneAppearance appearance) =>
+            ReplaceEnvironment(geometry, model, null, appearance);
+
+        private void ReplaceEnvironment(ResourceEntry geometry, PolFile model,
+            Func<int, int, PolSurfaceAppearance?> surfaceAppearance, BattleSceneAppearance appearance)
         {
             if (geometry == null || model == null)
                 throw new ArgumentException("A preview environment requires its original geometry and resource paths.");
+            bool cacheable = appearance != null && Application.isPlaying && UsesToonRendering && NativeLighting == null &&
+                _environment == null && ReferenceEquals(PreparedEnvironment?.FindModel(geometry.Path), model);
+            if (cacheable && PreparedEnvironment.TakeField(model) is { } saved)
+            {
+                // The editor replaces immutable profiles when the lighting asset changes.
+                if (saved.Renderer != null && ReferenceEquals(saved.Appearance, appearance))
+                {
+                    foreach (var dependency in saved.Dependencies)
+                        Dependencies[dependency.Key] = dependency.Value;
+                    _field = saved;
+                    _environment = saved.Renderer.gameObject;
+                    SceneManager.MoveGameObjectToScene(_environment, _scene);
+                    saved.Renderer.ResumeSceneModel(new GameEntity(Root));
+                    _water = BattleWater.Bind(saved.Renderer, model, new ModelTextures(this, DirectoryOf(geometry.Path)), _catalog, geometry.Name);
+                    return;
+                }
+                saved.Dispose();
+            }
+
+            surfaceAppearance ??= appearance?.ResolveSurfaces(model);
+            BattleField field = null;
             GameObject candidate = NewObject("Battle environment " + geometry.Name, Root.transform);
             BattleWater water;
             var renderers = new List<IDisposable>();
             try
             {
                 var poly = candidate.AddComponent<PolyModelRenderer>();
-                renderers.Add(poly);
-                var textures = new ModelTextures(this, DirectoryOf(geometry.Path));
-                poly.Render(model, textures, _materials,
+                if (cacheable)
+                    field = new BattleField(model, poly, appearance);
+                else
+                    renderers.Add(poly);
+                var textures = new ModelTextures(this, DirectoryOf(geometry.Path), field: field);
+                poly.Render(model, textures, field?.Materials ?? _materials,
                     isStaticObject: true, textureFactory: new UnityTextureFactory(), animateWater: false, surfaceAppearance: surfaceAppearance);
-                water = BattleWater.Bind(poly, model, textures, _catalog, geometry.Name);
+                // Keep animated frames, material overrides and reflection targets local to this battle.
+                var frames = field == null ? textures : new ModelTextures(this, DirectoryOf(geometry.Path));
+                water = BattleWater.Bind(poly, model, frames, _catalog, geometry.Name);
             }
             catch
             {
                 foreach (IDisposable renderer in renderers)
                     renderer.Dispose();
-                Object.DestroyImmediate(candidate);
+                if (field != null)
+                    field.Dispose();
+                else
+                    Object.DestroyImmediate(candidate);
                 throw;
             }
             if (_environment != null)
             {
                 _water?.Dispose();
-                ReleaseCompositeObject(_environment);
+                if (_field != null)
+                    ReleaseField(keep: false);
+                else
+                    ReleaseCompositeObject(_environment);
             }
+            _field = field;
             _environment = candidate;
             _water = water;
             _renderers.AddRange(renderers);

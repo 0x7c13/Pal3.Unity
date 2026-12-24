@@ -177,8 +177,7 @@ namespace Pal3.BattleEditor
             LgtFile lightData = _nativeLighting != null && _data.Resources.Find(lights) != null ? _data.Read(lights, new LgtFileReader()) : null;
             // Both published loaders create a CVD object but never attach
             // it during combat rendering. Render the verified scene geometry.
-            Func<int, int, Pal3.Game.Rendering.Renderer.PolSurfaceAppearance?> surfaces = appearance?.ResolveSurfaces(model);
-            View.ReplaceEnvironment(_data.Resources.Find(geometry), model, surfaces);
+            View.ReplaceBattleEnvironment(_data.Resources.Find(geometry), model, appearance);
             // Bindings select lights during Apply, after this transaction. A
             // failed geometry replacement must keep the previous scene's lights.
             _nativeLighting?.SetLights(lightData);

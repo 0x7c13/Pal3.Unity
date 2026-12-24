@@ -817,9 +817,19 @@ namespace Pal3.Game.Rendering.Water
             LastCharacterDrawCount = 0;
         }
 
+        internal bool CanResume(Transform sceneRoot) =>
+            !_proxySceneDirty && _proxySceneRoot != null && _proxySceneRoot == sceneRoot;
+
         internal void ReleaseAllResources()
         {
             ReleaseProxyCache();
+            ReleaseCameraResources();
+        }
+
+        internal void ReleaseCameraResources()
+        {
+            _cullHeight = float.NaN;
+            _battleMirrorValid = false;
             if (_globalsBound)
                 ResetBoundGlobals();
 

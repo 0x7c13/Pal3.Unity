@@ -111,7 +111,9 @@ namespace Pal3.Game.Rendering.Renderer
         {
             Dispose();
             _textureFactory = textureFactory ?? ServiceLocator.Instance.Get<ITextureFactory>();
-            _textureProvider = textureProvider;
+            // Static battle fields can outlive the preview that supplied the textures.
+            // Only animated POL water requests additional frames after Render.
+            _textureProvider = animateWater ? textureProvider : null;
             _materialManager = materialManager;
             _isStaticObject = isStaticObject;
             _tintColor = tintColor ?? Color.White;
@@ -372,7 +374,9 @@ namespace Pal3.Game.Rendering.Renderer
                             sourceMaterial: mesh.Textures[i].Material,
                             allowOpaqueAlphaOptimization: !vertexAlpha && _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
                                 _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
-                        materials.SetOpacity(_opacity);
+                        // Fresh opaque materials already have the requested tint.
+                        if (_opacity != 1f || blendFlag != GameBoxBlendFlag.Opaque)
+                            materials.SetOpacity(_opacity);
                         _meshMaterials.Add(key, materials);
                     }
                 }
@@ -402,7 +406,7 @@ namespace Pal3.Game.Rendering.Renderer
                         geometry = null;
                     }
                     if (geometry == null)
-                        batches.Add(key, geometry = new PolMeshBatch());
+                        batches.Add(key, geometry = new PolMeshBatch(map.SourceIndices.Length, map.Triangles.Length));
                 }
                 else
                 {
@@ -456,9 +460,7 @@ namespace Pal3.Game.Rendering.Renderer
             _meshRenderers.Add(renderer);
             _meshEntities.Add(entity);
             Mesh mesh = renderer.RenderStatic(geometry.Positions, geometry.Triangles, geometry.Normals,
-                geometry.MainUvs, geometry.LightmapUvs, materials.Materials);
-            if (geometry.Colors.Count > 0)
-                mesh.SetColors(geometry.Colors);
+                geometry.MainUvs, geometry.LightmapUvs, materials.Materials, geometry.Colors);
             if (sourceBounds.HasValue)
                 mesh.bounds = sourceBounds.Value;
             materials.Bind(renderer, apply: false, vertexColors: geometry.Colors.Count > 0, environment: _isStaticObject);

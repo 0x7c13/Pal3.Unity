@@ -5,7 +5,10 @@
 
 namespace Pal3.Game.Data
 {
+    using System.Collections.Generic;
     using Core.Contract.Enums;
+    using Core.DataReader.Nav;
+    using Scene.Details;
     using Core.DataReader.Pol;
     using Core.DataReader.Scn;
     using Engine.Core.Abstraction;
@@ -23,6 +26,29 @@ namespace Pal3.Game.Data
         private PolFile _source;
         private PolyModelRenderer _model;
         private bool _opaqueWater;
+        private StreetDetails _details;
+
+        internal sealed class StreetDetails
+        {
+            internal SceneDetailLayer Layer;
+            internal List<string> Revisions;
+            internal string SceneDigest;
+            internal NavFile Navigation;
+            internal UnityEngine.Camera Camera;
+            internal bool Night;
+        }
+
+        internal bool HasRetainedStreet => _model != null;
+
+        internal bool CanOverlapLoads => _retainModel && !_underMemoryPressure;
+
+        internal bool Retains(PolyModelRenderer model) => _model != null && _model == model;
+
+        internal void KeepDetails(StreetDetails details)
+        {
+            details.Layer.transform.SetParent(_model.transform, false);
+            _details = details;
+        }
 
         internal RoomTransitionCache(IMaterialManager materials, bool retainModel)
         {
@@ -65,8 +91,10 @@ namespace Pal3.Game.Data
 
         internal void EndUnload() => _materials?.EndOutdoorUnload();
 
-        internal PolyModelRenderer TakeModel(ScnSceneInfo scene, PolFile source, bool opaqueWater, IGameEntity parent)
+        internal PolyModelRenderer TakeModel(ScnSceneInfo scene, PolFile source, bool opaqueWater, IGameEntity parent,
+            out StreetDetails details)
         {
+            details = null;
             if (scene.SceneType != SceneType.OutDoor || _model == null)
                 return null;
 
@@ -78,6 +106,8 @@ namespace Pal3.Game.Data
             }
 
             _model.ResumeSceneModel(parent);
+            details = _details;
+            _details = null;
             PolyModelRenderer result = _model;
             _model = null;
             _source = null;
@@ -94,6 +124,7 @@ namespace Pal3.Game.Data
 
         internal void Clear()
         {
+            _details = null;
             _outdoor = default;
             _source = null;
             _materials?.ResetScenePools();

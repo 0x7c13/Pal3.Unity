@@ -13,7 +13,11 @@ namespace Pal3.Game.Tests
     using Battle.Presentation;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Cpk;
     using Core.DataReader.Mv3;
+    using Core.DataReader.Scn;
+    using Core.FileSystem;
+    using Game.Command.Extensions;
     using BattleEditor;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -30,6 +34,70 @@ namespace Pal3.Game.Tests
             if (!Directory.Exists(root))
                 Assert.Ignore("Original local data unavailable.");
             return root;
+        }
+
+        [Test, Category("LocalGameData")]
+        public void FailedCrossCityPreloadReleasesOldArchiveAndAllowsRetry()
+        {
+            string source = Directory.EnumerateFiles(Path.Combine(DataRoot(), "scene"))
+                .Single(path => string.Equals(Path.GetFileName(path), "m03.cpk", StringComparison.OrdinalIgnoreCase));
+            string root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var hash = new Crc32Hash();
+                hash.Init();
+                var files = new CpkFileSystem(root, hash, 936);
+                foreach (string name in new[] { "old.cpk", "new.cpk" })
+                {
+                    File.Copy(source, Path.Combine(root, name));
+                    files.Mount(name, 936);
+                }
+                using var cache = new FileSystemCacheManager(files);
+                var old = new ScnSceneInfo { CityName = "old", SceneName = "1" };
+                var next = new ScnSceneInfo { CityName = "new", SceneName = "1" };
+                cache.Execute(new ScenePreLoadingNotification(old));
+                File.Delete(Path.Combine(root, "new.cpk"));
+                bool left = false;
+                Assert.Throws<FileNotFoundException>(() => cache.PreloadWhileLeaving(next, () => left = true));
+                Assert.That(left, Is.True);
+
+                // If the old archive or its city marker survived, both loads would silently succeed.
+                string oldFile = Path.Combine(root, "old.cpk");
+                File.Delete(oldFile);
+                Assert.Throws<FileNotFoundException>(() => cache.Execute(new ScenePreLoadingNotification(old)));
+                File.Copy(source, oldFile);
+                cache.Execute(new ScenePreLoadingNotification(old));
+                Assert.Throws<InvalidOperationException>(() => cache.PreloadWhileLeaving(next,
+                    () => throw new InvalidOperationException("Preserve the teardown failure.")));
+            }
+            finally
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+
+        [Test, Category("LocalGameData")]
+        public void SessionWarmupUsesOnlyLocalCombatStateAndObservesCancellation()
+        {
+            using var data = BattleData.OpenRuntime(DataRoot(), 936);
+            var token = new CancellationToken(canceled: true);
+            Assert.Throws<OperationCanceledException>(() => data.TryPrepareSessionWarmup(token));
+            data.PrepareCommonData(default);
+            Assert.That(System.Threading.Tasks.Task.Run(() => data.TryPrepareSessionWarmup(default)).GetAwaiter().GetResult(), Is.True);
+            int count = data.PreparedAnimationCount;
+            var warmup = data.TakeSessionWarmup();
+            Assert.That(warmup, Is.Not.Null);
+            Assert.That(data.TakeSessionWarmup(), Is.Null);
+            Assert.That(System.Threading.Tasks.Task.Run(warmup).GetAwaiter().GetResult(), Is.Not.Null);
+            Assert.That(data.TryPrepareSessionWarmup(default), Is.True);
+            Assert.That(data.PreparedAnimationCount, Is.EqualTo(count));
+            Assert.That(data.EnvironmentData, Is.Null);
+
+            // A fast scene change may retire the owner while the job is queued.
+            var queued = data.TakeSessionWarmup();
+            data.Dispose();
+            Assert.That(System.Threading.Tasks.Task.Run(queued).GetAwaiter().GetResult(), Is.Not.Null);
         }
 
         [Test, Category("LocalGameData")]
@@ -181,6 +249,50 @@ namespace Pal3.Game.Tests
         }
 
         [Test, Category("LocalGameData")]
+        public void EncounterPosesAreScopedToOneMazeAndShareTheNativeAnimationTimings()
+        {
+#if PAL3
+            const int monster = 7375;
+            const string scene = "Z08";
+#elif PAL3A
+            const int monster = 7326;
+            const string scene = "M03A";
+#endif
+            using var data = BattleData.OpenRuntime(DataRoot(), 936);
+            var actor = new BattleParticipant { ActorId = monster };
+            string path = data.ActionPath(actor, data.IdleAction(actor));
+            var original = new BattleAnimationMetadata(data.ActorModel(path, true));
+            // Feed the optional metadata reader an existing non-MV3 file. The
+            // already decoded opening pose must still be published.
+            var actions = data.Actions(actor);
+            int optional = Array.FindIndex(actions, action => !string.Equals(action.ActionName,
+                data.IdleAction(actor), StringComparison.OrdinalIgnoreCase));
+            Assert.That(optional, Is.GreaterThanOrEqualTo(0));
+            actions[optional].ActionFileName = data.Model(actor) + ".ini";
+            string[] fields = { BattleData.EnvironmentPath(scene) };
+            data.PrepareEnvironments(fields, new[] { -1, monster });
+            Assert.That(SpinWait.SpinUntil(() => data.PreparedIdleCount > 0, TimeSpan.FromSeconds(10)), Is.True);
+            var prepared = data.ActorModel(path, false);
+            Assert.That(data.ActorModel(path.ToUpperInvariant().Replace('\\', '/'), true), Is.SameAs(prepared));
+            var metadata = data.GetAnimationMetadata(path);
+            Assert.That(metadata.TotalGameBoxTicks, Is.EqualTo(original.TotalGameBoxTicks));
+            Assert.That(metadata.MinimumZ, Is.EqualTo(original.MinimumZ));
+            Assert.That(metadata.MaximumZ, Is.EqualTo(original.MaximumZ));
+            Assert.That(metadata.AnimationEvents.Count, Is.EqualTo(original.AnimationEvents.Count));
+            data.PrepareEnvironments(fields, new[] { monster }, includeNativeNormals: false);
+            Assert.That(SpinWait.SpinUntil(() => data.PreparedIdleCount > 0, TimeSpan.FromSeconds(10)), Is.True);
+            var toon = data.ActorModel(path, false);
+            Assert.That(data.ActorModel(path, false), Is.SameAs(toon));
+            Assert.That(data.ActorModel(path, true), Is.Not.SameAs(toon));
+            data.PrepareEnvironments(fields);
+            Assert.That(data.PreparedIdleCount, Is.Zero);
+            Assert.That(data.ActorModel(path, true), Is.Not.SameAs(prepared));
+            data.PrepareEnvironments(fields, new[] { monster });
+            data.ClearEnvironments();
+            Assert.That(data.PreparedIdleCount, Is.Zero);
+        }
+
+        [Test, Category("LocalGameData")]
         public void MazePreparationPreservesTexturePixelsAndExpiresOnSceneChange()
         {
             using var data = BattleData.OpenRuntime(DataRoot(), 936);
@@ -198,6 +310,10 @@ namespace Pal3.Game.Tests
             var model = prepared.FindModel(path.ToLowerInvariant());
             Assert.That(model, Is.Not.Null);
             int checkedTextures = 0;
+            ITexture2D borrowed = null;
+            string borrowedPath = null;
+            for (int i = 0; i < 512; i++)
+                prepared.WarmTextures();
             var names = model.Meshes.SelectMany(mesh => mesh.Textures)
                 .SelectMany(texture => texture.Material.TextureFileNames).Where(name => !string.IsNullOrEmpty(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -215,11 +331,24 @@ namespace Pal3.Game.Tests
                 Assert.That(cached.Alpha, Is.EqualTo(alpha));
                 Assert.That(cached.Pixels.IsFullyOpaque, Is.EqualTo(source.IsFullyOpaque));
                 Assert.That(cached.Pixels.GetMipData(0).AsSpan().SequenceEqual(expected), Is.True, entry.Path);
+                if (borrowed == null && prepared.TakeTexture(entry.Path) is { } texture)
+                {
+                    borrowed = texture;
+                    borrowedPath = entry.Path;
+                    Assert.That(prepared.TakeTexture(entry.Path), Is.Null);
+                    Assert.That(prepared.ReturnTexture(entry.Path, texture), Is.True);
+                    Assert.That(prepared.TakeTexture(entry.Path), Is.SameAs(texture));
+                }
                 checkedTextures++;
             }
 
             Assert.That(checkedTextures, Is.GreaterThan(0));
+            Assert.That(borrowed, Is.Not.Null);
             data.PrepareEnvironments(new[] { path });
+            var native = (UnityEngine.Texture2D)borrowed.NativeObject;
+            Assert.That(native != null, Is.True);
+            Assert.That(prepared.ReturnTexture(borrowedPath, borrowed), Is.False);
+            UnityEngine.Object.DestroyImmediate(native);
             data.ClearEnvironments();
             Assert.That(data.EnvironmentData, Is.Null);
             data.PrepareEnvironments(new[] { "missing.pol" });

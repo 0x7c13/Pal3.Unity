@@ -6,6 +6,7 @@
 namespace Pal3.Core.DataReader.Dxt
 {
     using System;
+    using System.Buffers.Binary;
     using System.IO;
 
     /// <summary>A validated, two-dimensional DXT1/DXT3 DDS and its mip layout.</summary>
@@ -28,22 +29,31 @@ namespace Pal3.Core.DataReader.Dxt
         public DxtImage(byte[] data)
         {
             if (data == null || data.Length < 128) throw new InvalidDataException("Truncated DDS header");
-            using var reader = new BinaryReader(new MemoryStream(data));
-            if (reader.ReadUInt32() != 0x20534444) throw new InvalidDataException("Invalid DDS magic");
-            DxtHeader header = DxtHeader.ReadHeader(reader);
-            if (header.Size != 124 || header.DxtPixelFormat.Size != 32 ||
-                (header.DxtPixelFormat.Flags & 4) == 0 || header.Caps2 != 0 || header.Depth > 1 ||
-                header.Width <= 0 || header.Height <= 0)
+            // Read the fixed little-endian DDS fields in place. A scene can
+            // have thousands of small lightmaps, each with its own header.
+            int Field(int offset) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(offset, 4));
+
+            if (Field(0) != 0x20534444)
+                throw new InvalidDataException("Invalid DDS magic");
+            Height = Field(12);
+            Width = Field(16);
+            int depth = Field(24);
+            int mipCount = Field(28);
+            int pixelFlags = Field(80);
+            int caps2 = Field(112);
+            if (Field(4) != 124 || Field(76) != 32 || (pixelFlags & 4) == 0 ||
+                caps2 != 0 || depth > 1 || Width <= 0 || Height <= 0)
                 throw new InvalidDataException("Unsupported DDS header or dimensions");
-            if (header.DxtPixelFormat.Format is not ("DXT1" or "DXT3"))
-                throw new InvalidDataException($"Unsupported DDS format: {header.DxtPixelFormat.Format}");
-            Width = header.Width;
-            Height = header.Height;
-            HasAlphaChannel = header.DxtPixelFormat.Format == "DXT3";
-            MipCount = Math.Max(1, header.MipMapCount);
+            const int dxt1 = 0x31545844;
+            const int dxt3 = 0x33545844;
+            int format = Field(84);
+            if (format != dxt1 && format != dxt3)
+                throw new InvalidDataException("Unsupported DDS format. Expected DXT1 or DXT3.");
+            HasAlphaChannel = format == dxt3;
+            MipCount = Math.Max(1, mipCount);
             int maximumMips = 1;
             for (int size = Math.Max(Width, Height); size > 1; size >>= 1) maximumMips++;
-            if (MipCount > maximumMips || header.MipMapCount < 0)
+            if (MipCount > maximumMips || mipCount < 0)
                 throw new InvalidDataException("Invalid DDS mip count");
             // Also bound the decoded allocation before entering the unsafe block decoders.
             if ((long)Width * Height * 4 > int.MaxValue)

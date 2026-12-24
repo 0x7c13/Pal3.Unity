@@ -194,6 +194,16 @@ namespace Pal3.Game.Actor.Controllers
             UpdateActorCollision(partner);
         }
 
+        private void RestoreTeamCollisions()
+        {
+            // RestoreTeamCollision removes both ends. Snapshot just the occupied
+            // entries without allocating a list for every actor on scene exit.
+            var partners = new ActorActionController[_teamCollisionPartners.Count];
+            _teamCollisionPartners.CopyTo(partners);
+            foreach (var partner in partners)
+                RestoreTeamCollision(partner);
+        }
+
         private void UpdateActorCollision(ActorActionController partner)
         {
             CapsuleCollider own = GetCollider();
@@ -531,8 +541,8 @@ namespace Pal3.Game.Actor.Controllers
             }
 
             // A script can show this actor again before Unity processes deferred destruction.
-            foreach (ActorActionController partner in new List<ActorActionController>(_teamCollisionPartners))
-                RestoreTeamCollision(partner);
+            if (_teamCollisionPartners.Count > 0)
+                RestoreTeamCollisions();
 
             if (_collider != null)
                 _collider.enabled = false;
@@ -677,7 +687,9 @@ namespace Pal3.Game.Actor.Controllers
             _emojiRoutine = null;
             _emojiWaiter?.CancelWait();
             _emojiWaiter = null;
-            Canvas.preWillRenderCanvases -= PositionEmoji;
+            // Include a destroyed Unity image that still owns an event subscription.
+            if (!ReferenceEquals(_emoji, null))
+                Canvas.preWillRenderCanvases -= PositionEmoji;
             if (_emoji != null)
             {
                 _emoji.gameObject.SetActive(false);

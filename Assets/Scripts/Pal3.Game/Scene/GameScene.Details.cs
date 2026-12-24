@@ -49,6 +49,10 @@ namespace Pal3.Game.Scene
                     var info = ScnFile.SceneInfo;
                     _snowSurface = SnowCatalog.Find(info.CityName, info.SceneName);
                 }
+                // Packs and their order can change indoors. Re-evaluate the plan
+                // before showing a retained layer, including any change in snow.
+                if (DetailLayer != null)
+                    RefreshDetailsForSettings();
                 ShowDetails(_lightingSettings.ToonSceneDetails || ActiveSnow != null);
             }
         }

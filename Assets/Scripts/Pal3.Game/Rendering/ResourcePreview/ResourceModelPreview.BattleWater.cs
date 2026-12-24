@@ -31,7 +31,7 @@ namespace Pal3.ResourceBrowser
             private static readonly int MainTransform = Shader.PropertyToID("_MainTex_ST");
 
             private readonly MaterialPropertyBlock _properties = new();
-            private readonly List<MeshRenderer> _surfaces = new();
+            private readonly List<(MeshRenderer Surface, MaterialPropertyBlock Original)> _surfaces = new();
             private readonly List<ResourceEntry> _frames = new(FrameCount);
             private ModelTextures _textures;
             private int _first;
@@ -40,7 +40,7 @@ namespace Pal3.ResourceBrowser
 
             private static readonly int WaterTime = Shader.PropertyToID("_Pal3WaterTime");
             private static readonly int Weight = Shader.PropertyToID("_ReflectionWeight");
-            private readonly List<(MeshRenderer Surface, Material[] Original, MaterialPropertyBlock Properties, Material Pool, Waterfall Falls)> _enhanced = new();
+            private readonly List<(MeshRenderer Surface, Material[] Original, Material Pool, Waterfall Falls)> _enhanced = new();
             private readonly Plane[] _frustum = new Plane[6];
             private Transform _root;
             private bool _opaque;
@@ -83,7 +83,11 @@ namespace Pal3.ResourceBrowser
                     foreach (MeshRenderer renderer in model.GetComponentsInChildren<MeshRenderer>(true))
                     {
                         if (renderer.sharedMaterial.mainTexture == original)
-                            water._surfaces.Add(renderer);
+                        {
+                            var originalProperties = new MaterialPropertyBlock();
+                            renderer.GetPropertyBlock(originalProperties);
+                            water._surfaces.Add((renderer, originalProperties));
+                        }
                     }
 
                     if (water._surfaces.Count == 0)
@@ -141,7 +145,7 @@ namespace Pal3.ResourceBrowser
                     texture = _loaded[frame] ??= LoadFrame(_frames[frame]);
                 }
 
-                foreach (MeshRenderer surface in _surfaces)
+                foreach (var (surface, _) in _surfaces)
                 {
                     surface.GetPropertyBlock(_properties);
                     if (texture != null)
@@ -185,11 +189,9 @@ namespace Pal3.ResourceBrowser
                         return;
 
                     var style = WaterSceneStyle.Resolve(default, lighting.LightColor, lighting.Night, lighting.Indoors);
-                    foreach (MeshRenderer surface in _surfaces)
+                    foreach (var (surface, _) in _surfaces)
                     {
                         Material[] original = surface.sharedMaterials;
-                        var properties = new MaterialPropertyBlock();
-                        surface.GetPropertyBlock(properties);
                         Bounds bounds = surface.bounds;
                         WaterLook look = style.ForSurface(WaterMaterialStyle.DefaultPalette, bounds.size.x * bounds.size.z, _opaque);
                         var pool = _style.CreateReflectionMaterial(original[0], look);
@@ -201,7 +203,7 @@ namespace Pal3.ResourceBrowser
                         pool.SetVector(WaterMaterialStyle.WavesId, waves);
                         surface.sharedMaterials = new[] { pool };
                         Waterfall falls = bounds.size.y > .1f ? Waterfall.SplitCurtain(surface, pool) : null;
-                        _enhanced.Add((surface, original, properties, pool, falls));
+                        _enhanced.Add((surface, original, pool, falls));
                     }
                 }
 
@@ -211,7 +213,7 @@ namespace Pal3.ResourceBrowser
                 MeshRenderer primary = null;
                 bool visible = false;
                 float eyeY = camera.transform.position.y;
-                foreach (MeshRenderer surface in _surfaces)
+                foreach (var (surface, _) in _surfaces)
                 {
                     Bounds bounds = surface.bounds;
                     if (!GeometryUtility.TestPlanesAABB(_frustum, bounds))
@@ -237,7 +239,7 @@ namespace Pal3.ResourceBrowser
 
                 bool reflected = primary != null && (_mirror ??= new WaterReflectionRenderer())
                     .Render(camera, _root, null, _style, primary.bounds.center.y, null, staticBattle: true);
-                foreach (MeshRenderer surface in _surfaces)
+                foreach (var (surface, _) in _surfaces)
                 {
                     surface.GetPropertyBlock(_properties);
                     _properties.SetFloat(WaterTime, (float)_seconds);
@@ -261,18 +263,22 @@ namespace Pal3.ResourceBrowser
             public void Dispose()
             {
                 RestoreCamera();
-                foreach (var (surface, original, properties, pool, falls) in _enhanced)
+                foreach (var (surface, original, pool, falls) in _enhanced)
                 {
                     falls?.Dispose();
                     if (surface != null)
-                    {
                         surface.sharedMaterials = original;
-                        surface.SetPropertyBlock(properties);
-                    }
                     var material = pool;
                     WaterMaterialStyle.DestroyMaterial(ref material);
                 }
                 _enhanced.Clear();
+                // The ordinary animation can also override the main texture or UV
+                // transform. Never leave a retired frame on a reusable field.
+                foreach (var (surface, original) in _surfaces)
+                {
+                    if (surface != null)
+                        surface.SetPropertyBlock(original);
+                }
                 _mirror?.Dispose();
                 _mirror = null;
                 _style?.Dispose();

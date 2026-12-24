@@ -423,6 +423,8 @@ namespace Pal3.Game
             if (InitializationRetired)
                 yield break;
             _battleStartupCache = new BattleStartupCache(resourceProvider.DataRoot, codepage, _resourceImportCancellation.Token);
+            if (gameSettings.EnhancedGraphicsActive)
+                Rendering.Toon.ToonSceneLighting.WarmUp();
             while (!_battleStartupCache.IsCompleted)
                 yield return null;
             if (InitializationRetired)

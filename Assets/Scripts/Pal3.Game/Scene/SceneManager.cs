@@ -15,6 +15,8 @@ namespace Pal3.Game.Scene
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
+    using Core.DataReader.Nav;
+    using Core.DataReader.Pol;
     using Core.DataReader.Sce;
     using Core.DataReader.Scn;
     using Core.Utilities;
@@ -217,6 +219,9 @@ namespace Pal3.Game.Scene
 
             ScnFile scnFile = _resourceProvider.GetGameResourceFile<ScnFile>(
                 FileConstants.GetScnFileVirtualPath(sceneCityName, sceneName));
+            using var model = _resourceProvider.PrepareSceneFile<PolFile>(SceneBase.GetModelPrefix(scnFile.SceneInfo) + ".pol");
+            using var navigation = _resourceProvider.PrepareSceneFile<NavFile>(
+                FileConstants.GetNavFileVirtualPath(scnFile.SceneInfo.CityName, scnFile.SceneInfo.Model));
             SceFile sceFile = _resourceProvider.GetGameResourceFile<SceFile>(
                 FileConstants.GetSceneSceFileVirtualPath(sceneCityName));
 
@@ -237,7 +242,15 @@ namespace Pal3.Game.Scene
             }
             bool allowReuse = saveCurrentScene && !restoreCheckpointObjects && !IsOverworldSuspendedForBattle;
             var previous = saveCurrentScene ? _currentGameScene?.GetSceneInfo() : null;
-            DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
+            if (allowReuse && previous.HasValue && !previous.Value.IsCity(scnFile.SceneInfo.CityName) &&
+                _resourceProvider.RoomCache.CanOverlapLoads && ServiceLocator.GetExisting<FileSystemCacheManager>() is { } cache)
+            {
+                cache.PreloadWhileLeaving(scnFile.SceneInfo, () => DisposeCurrentScene(scnFile.SceneInfo));
+            }
+            else
+            {
+                DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
+            }
             Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo, previous));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
@@ -275,6 +288,8 @@ namespace Pal3.Game.Scene
                 // Apply to the restored overrides before creating objects and their map footprints.
                 _sceneStateManager.ApplyEarthOrbReset(scnFile.SceneInfo, scnFile.ObjectInfos);
 #endif
+                model?.Publish(_resourceProvider);
+                navigation?.Publish(_resourceProvider);
                 _currentGameScene.Load(scnFile, _currentSceneRoot, CurrentSceneAddress);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
 #if PAL3
@@ -408,13 +423,17 @@ namespace Pal3.Game.Scene
             _temporarilyDisabledRenderers.Clear();
             _temporarilyDisabledGameObjects.Clear();
 
-            foreach (ActorMovementController movementController in
-                     _currentSceneRoot.GetComponentsInChildren<ActorMovementController>())
+            using var movementLease = UnityEngine.Pool.ListPool<ActorMovementController>.Get(out var movements);
+            var root = (GameObject)_currentSceneRoot.NativeObject;
+            root.GetComponentsInChildren(false, movements);
+            foreach (ActorMovementController movementController in movements)
             {
                 movementController.PauseMovement();
             }
 
-            foreach (Renderer renderer in _currentSceneRoot.GetComponentsInChildren<Renderer>())
+            using var rendererLease = UnityEngine.Pool.ListPool<Renderer>.Get(out var renderers);
+            root.GetComponentsInChildren(false, renderers);
+            foreach (Renderer renderer in renderers)
             {
                 if (renderer.enabled)
                 {
@@ -423,7 +442,9 @@ namespace Pal3.Game.Scene
                 }
             }
 
-            foreach (ParticleSystem particleSystem in _currentSceneRoot.GetComponentsInChildren<ParticleSystem>())
+            using var particleLease = UnityEngine.Pool.ListPool<ParticleSystem>.Get(out var particles);
+            root.GetComponentsInChildren(false, particles);
+            foreach (ParticleSystem particleSystem in particles)
             {
                 GameObject particleGo = particleSystem.gameObject;
                 if (particleGo.activeInHierarchy)
@@ -451,8 +472,10 @@ namespace Pal3.Game.Scene
                     renderer.enabled = true;
             }
 
-            foreach (ActorMovementController movementController in
-                     _currentSceneRoot.GetComponentsInChildren<ActorMovementController>())
+            using var movementLease = UnityEngine.Pool.ListPool<ActorMovementController>.Get(out var movements);
+            var root = (GameObject)_currentSceneRoot.NativeObject;
+            root.GetComponentsInChildren(false, movements);
+            foreach (ActorMovementController movementController in movements)
             {
                 movementController.ResumeMovement();
                 movementController.GetComponent<ActorActionController>()?.RestoreFieldMonsterWalkAfterBattle(

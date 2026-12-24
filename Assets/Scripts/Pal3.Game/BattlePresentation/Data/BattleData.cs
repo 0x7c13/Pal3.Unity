@@ -376,6 +376,8 @@ namespace Pal3.BattleEditor
             _effectLinkers = null;
             _commonDefinitions = null;
             _partyModels.Clear();
+            _partyIdlePaths.Clear();
+            _sessionWarmup = null;
             _cameraLists = null;
             _effectDefinitions = null;
             Resources.Dispose();

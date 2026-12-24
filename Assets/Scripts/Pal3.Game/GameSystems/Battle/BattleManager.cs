@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.Battle
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Audio;
     using BattleEditor;
@@ -106,14 +107,17 @@ namespace Pal3.Game.GameSystems.Battle
             _gameState.DebugStateLeft += OnDebugStateLeft;
         }
 
-        internal void PrepareEnvironments(System.Collections.Generic.IEnumerable<string> scenes)
+        internal void PrepareEnvironments(IEnumerable<string> scenes, IEnumerable<int> monsters)
         {
+            bool toon = _resources.GetMaterialManager().UsesToonRendering;
             _data?.PrepareEnvironments(scenes.Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(BattleData.EnvironmentPath).ToArray());
+                .Select(BattleData.EnvironmentPath).ToArray(), monsters, includeNativeNormals: !toon);
             // Resource loading and lighting conversion require the Unity main thread.
-            if (_resources.GetMaterialManager().UsesToonRendering)
+            if (toon)
                 BattleToonLightingCatalog.PrepareForMaze();
         }
+
+        internal void WarmEnvironmentTextures() => _data?.EnvironmentData?.WarmTextures();
 
         internal void ClearEnvironments() => _data?.ClearEnvironments();
 
@@ -121,6 +125,7 @@ namespace Pal3.Game.GameSystems.Battle
         {
             // Hurt and victory models are prepared only at startup and reused across battles.
             _view?.ReleaseScenePreloads();
+            _data?.TakeSessionWarmup();
             ClearEnvironments();
         }
 
@@ -133,6 +138,8 @@ namespace Pal3.Game.GameSystems.Battle
             // battle entry. It does not call EXE CRT srand or seed CG rounds.
             NativeBattleRandom.SeedForBattle(unchecked((uint)Environment.TickCount));
             _data ??= BattleData.OpenRuntime(_resources.DataRoot, _resources.Codepage);
+            // A scripted battle can precede the first maze.
+            _data.TakeSessionWarmup();
             BattleModel.BattleScenario scenario = _progress.CreateScenario(_data, context,
                 _resources.GetMaterialManager().UsesToonRendering);
             BattleModel.BattleSetup setup = _data.Capture(scenario, forBattle: true);
@@ -475,6 +482,7 @@ namespace Pal3.Game.GameSystems.Battle
                 _view.Audio.SetSfxGain(_settings.SfxVolume);
                 if (_results != null)
                 {
+                    _view.WarmVictoryCard(_results);
                     _resultTime += Math.Min(deltaTime, 0.25);
                     while (_resultTime >= BattleModel.BattleSession.StepSeconds && !_results.Completed)
                     {

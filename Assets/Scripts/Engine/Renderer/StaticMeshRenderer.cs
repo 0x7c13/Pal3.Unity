@@ -100,10 +100,20 @@ namespace Engine.Renderer
         {
             Dispose();
 
-            _meshRenderer = GameEntity.AddComponent<MeshRenderer>();
-            SetMaterials(materials);
+            _meshRenderer = gameObject.AddComponent<MeshRenderer>();
+            // The newly added renderer has no extra slots to clear. Later fades
+            // can still switch between one and two passes via SetMaterials.
+            if (materials.Length == 1 && !_shadowsDisabled)
+            {
+                _meshRenderer.sharedMaterial = materials[0].NativeObject as Material;
+                _materials = materials;
+            }
+            else
+            {
+                SetMaterials(materials);
+            }
 
-            _meshFilter = GameEntity.AddComponent<MeshFilter>();
+            _meshFilter = gameObject.AddComponent<MeshFilter>();
 
             Mesh mesh = new();
             if (vertexCount > ushort.MaxValue)
@@ -115,15 +125,17 @@ namespace Engine.Renderer
         // Unity copies each list into native storage before returning. The caller can
         // immediately reuse the buffers for the next material group.
         public Mesh RenderStatic(List<Vector3> vertices, List<int> triangles, List<Vector3> normals,
-            List<Vector2> mainUvs, List<Vector2> lightmapUvs, IMaterial[] materials)
+            List<Vector2> mainUvs, List<Vector2> lightmapUvs, IMaterial[] materials, List<Color32> colors = null)
         {
             Mesh mesh = CreateMesh(vertices.Count, materials);
             mesh.SetVertices(vertices);
-            mesh.SetTriangles(triangles, 0);
             if (normals.Count > 0)
                 mesh.SetNormals(normals);
+            if (colors is { Count: > 0 })
+                mesh.SetColors(colors);
             mesh.SetUVs(0, mainUvs);
             mesh.SetUVs(1, lightmapUvs);
+            mesh.SetTriangles(triangles, 0);
             _meshFilter.sharedMesh = mesh;
             return mesh;
         }

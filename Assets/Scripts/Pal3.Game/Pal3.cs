@@ -829,6 +829,10 @@ namespace Pal3.Game
             {
                 _battleManager.Update(deltaTime, realDeltaTime);
             }
+            else if (currentState == GameState.Gameplay)
+            {
+                _battleManager.WarmEnvironmentTextures();
+            }
             _gamepadFeedback.ProcessBattle(_battleManager.Session);
 
 #if PAL3A

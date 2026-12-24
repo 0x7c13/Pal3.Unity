@@ -540,10 +540,26 @@ namespace Pal3.Game.Scene
 
         internal void PrepareRoomTransition(ScnSceneInfo next)
         {
-            // Release renderer overrides before the original model can be reused.
-            DetachScenePacks();
+            // Restore original meshes and materials before disabling the static model.
+            SuspendDetails(true);
             _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
                 _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
+            if (_resourceProvider.RoomCache.Retains(_sceneModel) && DetailLayer != null &&
+                _showDetails && _appliedRevisions != null && DetailLayer.Snow == null &&
+                GameResourceProvider.SceneDigest(ScnFile) is { } digest)
+            {
+                _resourceProvider.RoomCache.KeepDetails(new RoomTransitionCache.StreetDetails
+                {
+                    Layer = DetailLayer,
+                    Revisions = _appliedRevisions,
+                    SceneDigest = digest,
+                    Navigation = NavFile,
+                    Camera = _lightingCamera,
+                    Night = _isNight,
+                });
+                DetailLayer = null;
+            }
+            DetachScenePacks();
         }
 
         private void RenderMesh()
@@ -554,7 +570,24 @@ namespace Pal3.Game.Scene
             _mesh.IsStatic = true; // Scene mesh is static
 
             bool opaqueWater = _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo);
-            _sceneModel = _resourceProvider.RoomCache.TakeModel(ScnFile.SceneInfo, ScenePolyMesh.PolFile, opaqueWater, _mesh);
+            _sceneModel = _resourceProvider.RoomCache.TakeModel(ScnFile.SceneInfo, ScenePolyMesh.PolFile, opaqueWater,
+                _mesh, out var details);
+            if (details?.Layer != null)
+            {
+                // The destination SCN is read before the previous city's files are
+                // evicted. A room return can therefore parse the same bytes again.
+                if (_lightingSettings.ToonSceneDetails && details.SceneDigest == GameResourceProvider.SceneDigest(ScnFile) &&
+                    ReferenceEquals(details.Navigation, NavFile) && details.Camera == _lightingCamera && details.Night == _isNight)
+                {
+                    DetailLayer = details.Layer;
+                    DetailLayer.transform.SetParent(((GameObject)_mesh.NativeObject).transform, false);
+                    _appliedRevisions = details.Revisions;
+                }
+                else
+                {
+                    details.Layer.Retire();
+                }
+            }
             if (_sceneModel == null)
             {
                 IGameEntity pol = GameEntityFactory.Create("POL", _mesh, worldPositionStays: false);

@@ -431,7 +431,7 @@ namespace Pal3.Game.Rendering.Water
             _cameraOverridesApplied = false;
         }
 
-        private void DeactivateAndRelease(bool destroyReflectionMaterials)
+        private void DeactivateAndRelease(bool destroyReflectionMaterials, bool keepScene = false)
         {
             _isActive = false;
             _hasRenderedReflection = false;
@@ -441,7 +441,10 @@ namespace Pal3.Game.Rendering.Water
             _selector.Reset();
             _registry?.RestoreAll(destroyReflectionMaterials);
             RestoreCameraTextures();
-            _renderer.ReleaseAllResources();
+            if (keepScene)
+                _renderer.ReleaseCameraResources();
+            else
+                _renderer.ReleaseAllResources();
             if (destroyReflectionMaterials)
             {
                 _style.ClearPaletteCache();
@@ -513,14 +516,22 @@ namespace Pal3.Game.Rendering.Water
         {
             if (suspended)
             {
-                DeactivateAndRelease(destroyReflectionMaterials: false);
+                // The field is only hidden. Drop the camera targets, but keep the
+                // bank meshes and materials owned by this scene until it changes.
+                DeactivateAndRelease(destroyReflectionMaterials: false, keepScene: true);
+                return;
             }
-            else
+
+            GameScene scene = _sceneManager?.GetCurrentScene();
+            if (scene != null && _registry != null && IsFeatureEnabled &&
+                _observedRegisterVersion == _registry.RegisterVersion && _renderer.CanResume(scene.transform))
             {
-                // Battle releases the mirror and its banks. Restore them while
-                // the overworld is being shown, before the first visible frame.
-                OnSceneLoadFinished(completed: true);
+                return;
             }
+
+            // Low memory, changes to the water registry or a new detail layer
+            // can invalidate the cache while the overworld camera is off.
+            OnSceneLoadFinished(completed: true);
         }
 
         private void UnsubscribeEvents()
