@@ -77,8 +77,19 @@ namespace Pal3.Battle.Presentation
             get;
         }
 
+        internal string ActorId
+        {
+            get;
+        }
+
+        internal BattleHudFocus(string id, string label, string actorId) : this(id, label)
+        {
+            ActorId = actorId;
+        }
+
         public BattleHudFocus(string id, string label, bool enabled = true, int column = 0, int row = 0)
         {
+            ActorId = null;
             Id = id;
             Label = label;
             Enabled = enabled;
@@ -165,15 +176,29 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
-        public string FocusedId => ResolveFocusedId(FocusItems());
+        public string FocusedId => ResolveFocusedId(FocusItems(), out _);
 
-        private string ResolveFocusedId(IReadOnlyList<BattleHudFocus> items)
+        // World previews use the actor from the same enabled fallback as the control.
+        public string FocusedActorId
         {
+            get
+            {
+                ResolveFocusedId(FocusItems(), out string actorId);
+                return actorId;
+            }
+        }
+
+        private string ResolveFocusedId(IReadOnlyList<BattleHudFocus> items, out string actorId)
+        {
+            actorId = null;
             if (_focusId != null)
             {
                 for (int i = 0; i < items.Count; i++)
                     if (string.Equals(items[i].Id, _focusId, StringComparison.Ordinal))
+                    {
+                        actorId = items[i].ActorId;
                         return _focusId;
+                    }
             }
             string first = null;
             for (int i = 0; i < items.Count; i++)
@@ -181,6 +206,7 @@ namespace Pal3.Battle.Presentation
                 if (items[i].Enabled)
                 {
                     first = items[i].Id;
+                    actorId = items[i].ActorId;
                     break;
                 }
             }
@@ -212,7 +238,7 @@ namespace Pal3.Battle.Presentation
             IReadOnlyList<BattleHudAbility> abilities = Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items
                 ? GetAbilities(stamp)
                 : Array.Empty<BattleHudAbility>();
-            return (focus, ResolveFocusedId(focus), abilities);
+            return (focus, ResolveFocusedId(focus, out _), abilities);
         }
 
         public IReadOnlyList<BattleHudFocus> FocusItems()
@@ -337,7 +363,7 @@ namespace Pal3.Battle.Presentation
             }
             if (Page == BattleHudPage.Protection)
                 return Array.AsReadOnly(_session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
-                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id))
+                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id, value.Id))
                     .Append(new BattleHudFocus("end", "确认援护")).ToArray());
             if (Page == BattleHudPage.Ai)
             {
@@ -348,7 +374,7 @@ namespace Pal3.Battle.Presentation
                 if (!AllowToolAiEditing)
                     return Array.AsReadOnly(flags);
 
-                return Array.AsReadOnly(_session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）")))
+                return Array.AsReadOnly(_session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）"), value.Id))
                     .Concat(flags).ToArray());
             }
             return Array.Empty<BattleHudFocus>();
@@ -374,16 +400,16 @@ namespace Pal3.Battle.Presentation
             if (id == null)
                 return false;
             IReadOnlyList<BattleHudFocus> items = FocusItems();
-            bool found = false;
+            BattleHudFocus focus = default;
             for (int i = 0; i < items.Count; i++)
             {
                 if (items[i].Enabled && string.Equals(items[i].Id, id, StringComparison.Ordinal))
                 {
-                    found = true;
+                    focus = items[i];
                     break;
                 }
             }
-            if (!found)
+            if (focus.Id == null)
                 return false;
             // The portrait is a shortcut on release, never a latent repeat
             // command after a cancelled tap or a drag across the portrait.
@@ -392,8 +418,7 @@ namespace Pal3.Battle.Presentation
             // While captured, keep the original press even if a drag changes focus.
             if (Page == BattleHudPage.Protection && !_pointerId.HasValue)
             {
-                string actor = id.StartsWith("protect:", StringComparison.Ordinal) ? id[8..] : null;
-                _protectionPreview = (actor, _session.LastDeathTick(actor));
+                _protectionPreview = (focus.ActorId, _session.LastDeathTick(focus.ActorId));
             }
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
@@ -523,6 +548,16 @@ namespace Pal3.Battle.Presentation
         public void SetFocusLayout(IEnumerable<(string Id, float X, float Y)> positions)
         {
             _focusLayout.Clear();
+            // The HUD reuses a list every repaint. Avoid boxing its enumerator.
+            if (positions is IReadOnlyList<(string Id, float X, float Y)> list)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var position = list[i];
+                    _focusLayout[position.Id] = (position.X, position.Y);
+                }
+                return;
+            }
             foreach (var position in positions)
                 _focusLayout[position.Id] = (position.X, position.Y);
         }

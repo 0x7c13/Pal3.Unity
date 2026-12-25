@@ -126,9 +126,13 @@ namespace Pal3.BattleEditor
         private string HitControl(Vector2 point, bool isTouch, bool slotsOnly = false, bool inspectAbilityRows = false)
         {
             _interactiveControls.Clear();
-            foreach (BattleHudFocus item in _presenter.FocusItems())
+            var items = _presenter.FocusItems();
+            for (int i = 0; i < items.Count; i++)
+            {
+                BattleHudFocus item = items[i];
                 if (item.Enabled || inspectAbilityRows && item.Id.StartsWith("ability:", StringComparison.Ordinal))
                     _interactiveControls.Add(item.Id);
+            }
             // Inside an ability list, padding must not turn a disabled row or
             // scrollbar press into a neighbouring command.
             bool expanded = isTouch && !(AbilityMenuOpen && _touchPanel.Contains(_viewport.ToViewport(point)));
@@ -429,14 +433,19 @@ namespace Pal3.BattleEditor
             }
             if (accepted && phase == BattleHudIntentKind.PointerDown &&
                 _presenter.Page == BattleHudPage.Formation && _presenter.FormationActor != null &&
-                _presenter.CapturedPointerId == pointerId && _presenter.PressedControlId == "actor:" + _presenter.FormationActor)
+                _presenter.CapturedPointerId == pointerId && _presenter.PressedControlId == ActorControl("actor:", _presenter.FormationActor))
             {
-                var source = _hitControls.First(control => control.Id == "actor:" + _presenter.FormationActor);
-                _formationDragBattle = _battle;
-                _formationDragActor = _presenter.FormationActor;
-                _formationDragSize = source.Rect.size;
-                _formationGrabOffset = point - source.Rect.position;
-                _formationDragPosition = source.Rect.position;
+                foreach (var source in _hitControls)
+                {
+                    if (source.Id != _presenter.PressedControlId)
+                        continue;
+                    _formationDragBattle = _battle;
+                    _formationDragActor = _presenter.FormationActor;
+                    _formationDragSize = source.Rect.size;
+                    _formationGrabOffset = point - source.Rect.position;
+                    _formationDragPosition = source.Rect.position;
+                    break;
+                }
             }
             return accepted || captured;
         }
@@ -697,8 +706,9 @@ namespace Pal3.BattleEditor
                 return true;
             }
             bool accepted = _presenter.Handle(intent);
+            // A hover or a complete first tap can arrive before the new page is drawn.
             if (page != _presenter.Page)
-                _trackingTargetMouse = false;
+                ClearWorldSelection();
             if (page != _presenter.Page || accepted && intent.Kind is BattleHudIntentKind.Navigate or
                 BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious)
                 _paintedProtectionFocus = default;
@@ -760,23 +770,28 @@ namespace Pal3.BattleEditor
 
         public void CancelInput() => CancelGestures(keepPressedPreview: false);
 
-        private void CancelGestures(bool keepPressedPreview)
+        private void ClearWorldSelection()
         {
             _trackingTargetMouse = false;
+            _pointerTarget = null;
+            _touchTargetArmed = null;
+            _touchTargetConfirm = false;
+        }
+
+        private void CancelGestures(bool keepPressedPreview)
+        {
+            ClearWorldSelection();
             // A press on panel padding can belong to IMGUI alone.
             if (_guiCapturedControl != 0 || _nativeScrollbarControl != 0)
                 _retiredPointers.Add(0);
             ReleaseOwnedGuiHotControls();
             _deniedPress = default;
-            _pointerTarget = null;
             if (_touchCandidatePointer is int touch)
                 _retiredPointers.Add(touch);
             if (_presenter.CapturedPointerId is int captured)
                 _retiredPointers.Add(captured);
             ResetTouchGesture(keepPressedPreview);
             ResetOutsideGesture();
-            _touchTargetArmed = null;
-            _touchTargetConfirm = false;
             if (_presenter.CapturedPointerId is int pointer)
                 _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointer));
             // Synchronization can already have released capture during a hit.

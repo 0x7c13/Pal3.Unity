@@ -507,6 +507,48 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void ProtectionWorldPickingAcceptsCompanionsButNotTheGuardian(bool touch)
+        {
+            using var session = Create(false, out _);
+            var scenario = session.CapturedScenario;
+            scenario.Participants[0].Slot = BattleSlot.Center;
+            var companion = session.Data.CreateParticipant(BattleData.Variant == "PAL3A" ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
+            scenario.Participants.Add(companion);
+            session.StartBattle(scenario);
+            session.Preview.Audio.Muted = session.Preview.Effects.Muted = true;
+            var viewport = new Rect(0, 0, 800, 600);
+            session.Preview.View.SetViewportContext(viewport);
+            var hud = BoundHud(session, touch, viewport);
+            try
+            {
+                Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var actors = typeof(BattleHudView).GetMethod("WorldSelectionActors", flags).Invoke(hud, null);
+                var pick = typeof(BattleHudView).GetMethod("PickWorldActor", flags);
+                object Pick(string id)
+                {
+                    // Make the touch land within the 28 px snap radius but outside the model.
+                    if (touch)
+                        session.Preview.View.Root.transform.Find(id).localScale *= .05f;
+                    Assert.That(session.Preview.TryActorSelectionPoint(id, viewport, out var point), Is.True);
+                    if (touch)
+                        point += Vector2.right * 20;
+                    var hit = session.Preview.PickActor(point, viewport, session.Battle.Actors.Select(actor => actor.Id));
+                    Assert.That(hit, Is.EqualTo(touch ? null : id));
+                    return pick.Invoke(hud, new object[] { point, actors, touch });
+                }
+
+                Assert.That(Pick(hud.Presenter.Controller), Is.Null);
+                Assert.That(Pick(companion.InstanceId), Is.EqualTo(companion.InstanceId));
+            }
+            finally
+            {
+                hud.Release();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void ProtectionOutsideTapDiscardsTheDraftOnlyOnRelease(bool touch)
         {
             using var session = Create(false, out _);
@@ -814,11 +856,16 @@ namespace Pal3.BattleEditor.Tests
                 4105 => BattleHudPage.Skills,
                 _ => BattleHudPage.Magic
             };
+            var point = viewport.ToViewport(viewport.StateCard(1, 2).position + new Vector2(65, 55));
+            bool stationary = !touch && ability == 324;
             hud.Presenter.Open(page);
+            if (stationary)
+                hud.SendMouseHover(point);
             Assert.That(hud.Presenter.ChooseAbility(ability), Is.True, hud.Presenter.Message);
             Assert.That(hud.Presenter.HoverTarget(leader.InstanceId), Is.True);
-            var point = viewport.ToViewport(viewport.StateCard(1, 2).position + new Vector2(65, 55));
-            hud.PreparePointers(session.Battle, session.Data, preview, mouse: (point, !touch, viewport));
+            hud.PreparePointers(session.Battle, session.Data, preview, mouse: (point, !touch && !stationary, viewport));
+            if (stationary)
+                Assert.That(hud.VisiblePointerActors(session.Battle), Does.Contain(leader.InstanceId));
             if (!touch && ability != 324)
                 Assert.That(hud.Presenter.Target, Is.EqualTo(companion.InstanceId));
             int pointer = touch ? 9 : 0;

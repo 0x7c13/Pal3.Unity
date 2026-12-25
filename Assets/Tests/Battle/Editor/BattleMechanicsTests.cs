@@ -205,6 +205,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.HudAllyCount, Is.EqualTo(2));
             Assert.That(before.Select(actor => actor.NativeIndex), Is.Ordered);
             Assert.That(before.First().Id, Is.EqualTo("B"));
+            Assert.That(session.HudAllyId(0), Is.EqualTo("B"));
+            Assert.That(session.HudAllyId(1), Is.EqualTo("A"));
             Assert.That(before.Single(actor => actor.Id == "A").States, Is.Empty);
             Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
             Steps(session, 1);

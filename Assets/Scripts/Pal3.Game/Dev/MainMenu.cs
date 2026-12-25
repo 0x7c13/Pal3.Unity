@@ -568,6 +568,8 @@ namespace Pal3.Game.Dev
             ShowInitView();
         }
 
+        internal void ReleaseInactiveThumbnails() => _nativeView?.ReleaseInactiveThumbnails();
+
         private bool _itemPreviewWarmed;
 
         public void Execute(ScenePostLoadingNotification command)

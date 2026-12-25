@@ -61,6 +61,62 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest]
+        public IEnumerator FailedPreviewAllocationUpdatesProjectionWithoutRendering()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            preview.SetCamera(new Vector3(0, 0, -5), Vector3.zero, 40f);
+            var create = preview.CreateTarget;
+            int renders = 0;
+            preview.Rendering += _ => renders++;
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize), Is.Not.Null);
+            preview.CreateTarget = _ => false;
+            var center = Vector3.right * 20;
+            preview.SetCamera(center + new Vector3(0, 0, -5), center, 40f);
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(renders, Is.EqualTo(1));
+            Assert.That(preview.Project(center, out _), Is.True);
+            Assert.That(preview.Project(Vector3.zero, out _), Is.False);
+#if PAL3A
+            preview.CaptureNativeRenderFrustum();
+            Assert.That(preview.BoxInsideLastNativeRender(center, Vector3.one, Matrix4x4.identity), Is.True);
+            Assert.That(preview.BoxInsideLastNativeRender(Vector3.zero, Vector3.one, Matrix4x4.identity), Is.False);
+#endif
+            preview.CreateTarget = create;
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize).IsCreated(), Is.True);
+            Assert.That(renders, Is.EqualTo(2));
+        }
+
+        [UnityTest]
+        public IEnumerator RepeatedTargetFailuresBackOffButAllowResizingAndRecovery()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            int attempts = 0;
+            int renders = 0;
+            preview.Rendering += _ => renders++;
+            preview.CreateTarget = target =>
+            {
+                attempts++;
+                return attempts > 2 && target.Create();
+            };
+            for (int i = 0; i < 20; i++)
+                Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize), Is.Null);
+            Assert.That(attempts, Is.EqualTo(2));
+            Assert.That(renders, Is.Zero);
+            yield return new WaitForSecondsRealtime(.3f);
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize).IsCreated(), Is.True);
+            Assert.That(attempts, Is.EqualTo(3));
+            Assert.That(renders, Is.EqualTo(1));
+
+            attempts = 0;
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize).IsCreated(), Is.True);
+            Assert.That(renders, Is.EqualTo(2));
+        }
+
+        [UnityTest]
         public IEnumerator MenuModelsRenderAtTargetSizeWithWorldScaling()
         {
             yield return null;

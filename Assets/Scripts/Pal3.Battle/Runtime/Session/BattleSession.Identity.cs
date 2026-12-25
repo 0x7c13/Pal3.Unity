@@ -26,7 +26,7 @@ namespace Pal3.Battle
             });
         }
 
-        private void AssignNativeActorIndices()
+        private Actor[] AssignNativeActorIndices()
         {
             Actor[] allies = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally).ToArray();
             var reserved = new HashSet<int>();
@@ -46,6 +46,11 @@ namespace Pal3.Battle
             }
             foreach (Actor actor in _actors.Where(actor => actor.Initial.Side == BattleSide.Enemy))
                 actor.NativeIndex = 5 + (int)actor.Initial.Slot;
+
+            // The HUD draws the party in native order without gaps. Reinforcements
+            // only replace enemies, so the party roster is stable for the session.
+            Array.Sort(allies, static (a, b) => a.NativeIndex.CompareTo(b.NativeIndex));
+            return allies;
         }
     }
 }

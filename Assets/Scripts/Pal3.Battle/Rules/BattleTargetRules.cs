@@ -14,6 +14,8 @@ namespace Pal3.Battle
         private static readonly int[][] EnemyRows = { new[] { 8, 9 }, new[] { 5, 10, 7 }, new[] { 6 } };
         private static readonly int[][] EnemyColumns = { new[] { 5, 8 }, new[] { 6, 10 }, new[] { 7, 9 } };
 
+        private static readonly int[] AllyRows = { 0, 1, 2, 2, 1 };
+        private static readonly int[] AllyColumns = { 1, 0, 0, 2, 2 };
         private static readonly int[] AllyElementChain = { 1, 2, 4, 3, 5 };
 
         private static int AllyFormationStart(int sceneElement)
@@ -60,9 +62,16 @@ namespace Pal3.Battle
             if (first == second)
                 return true;
             if (side == BattleSide.Enemy)
-                return (row ? EnemyRows : EnemyColumns).Any(line => line.Contains(5 + (int)first) && line.Contains(5 + (int)second));
+            {
+                foreach (int[] line in row ? EnemyRows : EnemyColumns)
+                {
+                    if (Array.IndexOf(line, 5 + (int)first) >= 0)
+                        return Array.IndexOf(line, 5 + (int)second) >= 0;
+                }
+                return false;
+            }
             int start = AllyFormationStart(sceneElement);
-            int[] groupsByOffset = row ? new[] { 0, 1, 2, 2, 1 } : new[] { 1, 0, 0, 2, 2 };
+            int[] groupsByOffset = row ? AllyRows : AllyColumns;
             int Group(BattleSlot slot)
             {
                 if (slot == BattleSlot.Center)

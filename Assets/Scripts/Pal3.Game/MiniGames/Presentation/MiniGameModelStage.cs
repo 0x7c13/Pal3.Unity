@@ -125,12 +125,18 @@ namespace Pal3.Game.MiniGames
 
         internal Character AddCharacter(string name, string action, string weapon) => new(this, name, action, weapon);
 
+        private void RenderImage(Vector2Int size, Color? background = null)
+        {
+            _image.texture = _preview.RenderIsolated(size.x, size.y, background);
+            _image.enabled = _image.texture != null;
+        }
+
         internal void Render(Vector3 position, Vector3 target, float fov)
         {
             _preview.SetCamera(position, target, fov);
             Vector2Int size = _resolutionSource?.ViewportPixels ??
                 (_fullViewport ? new Vector2Int(800, 600) : new Vector2Int(960, 540));
-            _image.texture = _preview.RenderIsolated(size.x, size.y);
+            RenderImage(size);
 #if PAL3A
             _preview.CaptureNativeRenderFrustum();
 #endif
@@ -147,7 +153,7 @@ namespace Pal3.Game.MiniGames
             float framingAspect = Mathf.Min(4f / 3, size.x / (float)size.y);
             _preview.SetCamera(position, target, Camera.HorizontalToVerticalFieldOfView(26, framingAspect));
             _preview.SetClipPlanes(2.5f, 300);
-            _image.texture = _preview.RenderIsolated(size.x, size.y);
+            RenderImage(size);
         }
 #endif
 

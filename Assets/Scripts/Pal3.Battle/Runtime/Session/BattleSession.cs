@@ -241,13 +241,22 @@ namespace Pal3.Battle
             }
         }
 
-        // One buffer per view. The returned list and its elements are only valid until
-        // the next capture on this buffer. Use Actors for replay, settlement or storage.
+        // One buffer per view. Actors and legal targets have independent storage.
+        // Each list is valid until the next capture of its kind. Affected targets
+        // borrow their candidates and are also invalidated when those are refreshed.
         public sealed class ActorPresentationBuffer
         {
             private BattleActorSnapshot[] _actors;
             private IReadOnlyList<BattleActorSnapshot> _view;
             private List<BattleActorSnapshot> _targets;
+            private List<BattleActorSnapshot> _affected;
+
+            public IReadOnlyList<BattleActorSnapshot> CaptureAffectedTargets(BattleSession session, BattleCommand command,
+                IReadOnlyList<BattleActorSnapshot> candidates)
+            {
+                _affected ??= new List<BattleActorSnapshot>();
+                return session.GetPotentialAffectedTargets(command, candidates, _affected);
+            }
 
             public IReadOnlyList<BattleActorSnapshot> CaptureTargets(BattleSession session, BattleCommand command)
             {
@@ -422,7 +431,7 @@ namespace Pal3.Battle
             }
             if (definitions != null)
                 FixNativeState();
-            AssignNativeActorIndices();
+            _hudAllies = AssignNativeActorIndices();
             InitializePal3AForms();
             InitializeAi();
             InitializeStartupSpecials();

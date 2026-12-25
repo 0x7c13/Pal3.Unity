@@ -254,8 +254,7 @@ namespace Pal3.Game.Dev
             if (bounds.width >= 70 && bounds.height >= 70)
             {
                 var host = _nativeView.Rect("Item model " + itemId, bounds, parent);
-                if (!NativeMenuModelPreview.TryCreate(_partyResources, _nativeView.Art, model, host,
-                    textureOverride: textureOverride))
+                if (!NativeMenuModelPreview.TryCreateItem(_partyResources, _nativeView.Art, model, host, textureOverride))
                 {
                     host.gameObject.SetActive(false);
                     host.gameObject.Destroy();

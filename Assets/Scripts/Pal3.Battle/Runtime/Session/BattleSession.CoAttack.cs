@@ -135,8 +135,21 @@ namespace Pal3.Battle
                 run.Kind == BattleAction.Skill && (run.Ability == null || run.Ability.IsItem || run.Ability.SkillTypeId == 4))
                 return false;
             int trigger = run.Kind == BattleAction.Attack ? 0 : run.Ability.Id;
-            BattleComboDefinition combo = Definitions.Combos.FirstOrDefault(candidate =>
-                FormationRules().CanCoAttack(source.Definition.Identity, trigger, candidate.Requirement, FormationActors()).Allowed);
+            BattleComboDefinition combo = null;
+            IReadOnlyList<BattleFormationActor> participants = null;
+            var combos = Definitions.Combos;
+            for (int i = 0; i < combos.Count; i++)
+            {
+                var candidate = combos[i];
+                if (candidate.Requirement.TriggerSkillId != trigger)
+                    continue;
+                participants ??= FormationActors();
+                if (FormationRules().CanCoAttack(source.Definition.Identity, trigger, candidate.Requirement, participants).Allowed)
+                {
+                    combo = candidate;
+                    break;
+                }
+            }
             if (combo == null)
                 return false;
             if (_catalog is not IBattleCoAttackTimings timings || _effects == null)

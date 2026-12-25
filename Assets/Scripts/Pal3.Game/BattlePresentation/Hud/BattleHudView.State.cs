@@ -27,12 +27,13 @@ namespace Pal3.BattleEditor
         private static readonly GUIContent RepeatTooltip = new("", "重复上次行动 (R)");
         private readonly List<BattleHudCanvas.VitalLabel> _vitalLabels = new();
         private int _vitalIndex;
-        private readonly Dictionary<string, string> _inspectControls = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Prefix, string Actor), string> _actorControls = new();
 
-        private string InspectControl(string actor)
+        private string ActorControl(string prefix, string actor)
         {
-            if (!_inspectControls.TryGetValue(actor, out string control))
-                _inspectControls.Add(actor, control = "inspect:" + actor);
+            var key = (prefix, actor);
+            if (!_actorControls.TryGetValue(key, out string control))
+                _actorControls.Add(key, control = prefix + actor);
             return control;
         }
 
@@ -50,7 +51,7 @@ namespace Pal3.BattleEditor
                 Rect card = _viewport.StateCard(index, partyCount);
                 bool sword = !_layout.IsPal3A && index == 0;
                 float scale = card.height / BattleHudLayout.StateCardHeight;
-                bool targeted = _presenter.Page == BattleHudPage.Targets && selected.Contains(actor.Id);
+                bool targeted = _presenter.Page == BattleHudPage.Targets && ContainsActorId(selected, actor.Id);
                 if (scale < 1f)
                 {
                     Rect drawArea = card;
@@ -67,7 +68,7 @@ namespace Pal3.BattleEditor
                 GUI.Label(card, Event.current.type == EventType.Repaint && card.Contains(Event.current.mousePosition)
                     ? new GUIContent("", $"{ActorName(actor)} · {actor.Slot} · {actor.Pose}\n精 {actor.Hp}/{actor.MaxHp} · 气 {actor.Sp}/{actor.MaxSp} · 神 {actor.Mp}/{actor.MaxMp}\n状态：" + string.Join("、", actor.States.Select(state => state.State.ToString())))
                     : GUIContent.none);
-                RegisterControl(InspectControl(actor.Id), card);
+                RegisterControl(ActorControl("inspect:", actor.Id), card);
                 if (_presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id)
                 {
                     Rect portrait = _layout.StatePortrait(card.position, sword, scale);
@@ -297,7 +298,7 @@ namespace Pal3.BattleEditor
             GUI.Label(rect, Event.current.type == EventType.Repaint && rect.Contains(Event.current.mousePosition)
                 ? new GUIContent("", $"{ActorName(actor)} · 第一槽 {actor.Gauge}/{BattleSession.FullGauge} · 第二槽 {actor.CastGauge}/{BattleSession.FullCastGauge}")
                 : GUIContent.none);
-            RegisterControl(InspectControl(actor.Id), rect);
+            RegisterControl(ActorControl("inspect:", actor.Id), rect);
         }
 
         private static bool ContainsActorId(IReadOnlyList<string> actorIds, string actorId)
@@ -313,13 +314,23 @@ namespace Pal3.BattleEditor
             return false;
         }
 
+        private static readonly Dictionary<(int Current, int Maximum), string> VisibleHealthLabels = new();
         private static readonly GUIContent SelectedHealthContent = new();
         private static readonly Dictionary<(GUIStyle Style, string Text), Vector2> SelectedHealthMeasuredSizes = new();
 
         internal static string HealthText(BattleActorSnapshot actor, bool boss, bool mustFailBoss = false)
         {
             if (!mustFailBoss && (!boss || actor.Hp <= actor.MaxHp / 4))
-                return $"{actor.Hp}/{actor.MaxHp}";
+            {
+                var key = (actor.Hp, actor.MaxHp);
+                if (!VisibleHealthLabels.TryGetValue(key, out string text))
+                {
+                    if (VisibleHealthLabels.Count >= 64)
+                        VisibleHealthLabels.Clear();
+                    VisibleHealthLabels.Add(key, text = $"{actor.Hp}/{actor.MaxHp}");
+                }
+                return text;
+            }
 
             // The native HP sign uses the enemy's full health for both halves.
             // Taking damage must not reveal a digit boundary before the HP is visible.

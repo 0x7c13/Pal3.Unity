@@ -295,6 +295,21 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.BeginFormation("C"), Is.True);
         }
 
+#if NET5_0_OR_GREATER
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void RepeatedFormationAvailabilityDoesNotAllocateActorSnapshots(string variant)
+        {
+            BattleSession session = Session(Scenario(variant, true), out _, ready: new[] { "C" });
+            Assert.That(session.CanBeginFormation("C"), Is.Null);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 100; i++)
+                session.CanBeginFormation("C");
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(allocated, Is.Zero);
+        }
+#endif
+
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
         public void AFullHpRecoveryNumberKeepsFormationLockedUntilItsStageDeletion(string variant)

@@ -23,6 +23,8 @@ namespace Pal3.BattleEditor
             ("control/AI/ai", "自动", new Vector2(78, 98))
         };
 
+        private static readonly BattleSlot[] FormationSlots = (BattleSlot[])Enum.GetValues(typeof(BattleSlot));
+        private static readonly string[] FormationSlotIds = Array.ConvertAll(FormationSlots, slot => "slot:" + (int)slot);
         private static readonly Rect FormationPanelBounds = new(19, 192, 320, 290);
 
         private void DrawFormation(IReadOnlyList<BattleActorSnapshot> actors)
@@ -33,15 +35,15 @@ namespace Pal3.BattleEditor
                 _battle.HasFormationChanges
                     ? "阵法 · 拖动头像换位\n确认换位消耗本回合，复原后可取消"
                     : "阵法 · 拖动头像换位\n点击右侧空白取消，原阵型不耗条", Small);
-            foreach (BattleSlot slot in Enum.GetValues(typeof(BattleSlot)))
+            for (int i = 0; i < FormationSlots.Length; i++)
             {
-                Vector2 point = origin + BattleHudLayout.FormationPosition(slot);
+                Vector2 point = origin + BattleHudLayout.FormationPosition(FormationSlots[i]);
                 Rect drop = new(point.x, point.y, 40, 38);
-                RegisterControl("slot:" + (int)slot, drop);
+                RegisterControl(FormationSlotIds[i], drop);
             }
             if (FormationDragActive && FormationDropControl() is { } destination)
             {
-                BattleSlot slot = (BattleSlot)int.Parse(destination[5..]);
+                BattleSlot slot = (BattleSlot)int.Parse(destination.AsSpan(5));
                 BattleGui.Fill(new Rect(origin + BattleHudLayout.FormationPosition(slot), new Vector2(40, 38)), new Color(1, 1, 0, .2f));
             }
             for (int i = 0; i < actors.Count; i++)
@@ -51,7 +53,8 @@ namespace Pal3.BattleEditor
                     continue;
                 Vector2 point = origin + BattleHudLayout.FormationPosition(actor.Slot);
                 Rect rect = new(point.x, point.y, 40, 38);
-                RegisterControl("actor:" + actor.Id, rect);
+                string controlId = ActorControl("actor:", actor.Id);
+                RegisterControl(controlId, rect);
                 int identity = BattleData.PlayerIdentity(actor.ActorId);
                 bool enabled = _battle.CanSwapFormation(actor.Id, actor.Slot) == null;
                 if (FormationDragActive && actor.Id == _formationDragActor)
@@ -59,7 +62,7 @@ namespace Pal3.BattleEditor
                 if (identity is >= 0 and < 5)
                 {
                     Color saved = GUI.color;
-                    if (_navigationInput && _presenter.FocusedId == "actor:" + actor.Id)
+                    if (_navigationInput && _renderFocusedId == controlId)
                         GUI.color *= new Color(1, 1, 1, .65f + .35f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f));
                     Sprite(_layout.FormationFace(identity, !enabled), rect);
                     GUI.color = saved;
@@ -67,11 +70,11 @@ namespace Pal3.BattleEditor
                 else
                     GUI.Label(rect, ActorName(actor), Small);
             }
-            if (_navigationInput && _presenter.FormationActor != null && _presenter.FocusedId?.StartsWith("slot:", StringComparison.Ordinal) == true &&
+            if (_navigationInput && _presenter.FormationActor != null && _renderFocusedId?.StartsWith("slot:", StringComparison.Ordinal) == true &&
                 FindActor(actors, _presenter.FormationActor) is { } selected)
             {
                 int identity = BattleData.PlayerIdentity(selected.ActorId);
-                BattleSlot slot = (BattleSlot)int.Parse(_presenter.FocusedId[5..]);
+                BattleSlot slot = (BattleSlot)int.Parse(_renderFocusedId.AsSpan(5));
                 Color saved = GUI.color;
                 GUI.color *= new Color(1, 1, 1, .65f);
                 if (identity is >= 0 and < 5)
@@ -141,7 +144,7 @@ namespace Pal3.BattleEditor
                     Sprite(DisabledButtonSprite(face), portrait);
                 else
                 {
-                    string controlId = "protect:" + companion.Id;
+                    string controlId = ActorControl("protect:", companion.Id);
                     SpriteButton(face, portrait, selected: _presenter.ProtectionSelection == companion.Id, controlId: controlId);
                     if (Event.current.type == EventType.Repaint && controlId == _renderFocusedId)
                         _paintedProtectionFocus = (companion.Id, _battle.LastDeathTick(companion.Id));

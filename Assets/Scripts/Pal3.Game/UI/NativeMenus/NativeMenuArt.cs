@@ -81,13 +81,19 @@ namespace Pal3.Game.UI.NativeMenus
         internal bool ContainsAtlasEntry(string path) =>
             !string.IsNullOrEmpty(path) && _entries.ContainsKey(UiAtlasEntry.Normalize(path));
 
-        internal Texture GetItemThumbnail(string modelPath, string textureOverride)
-        {
-            _itemThumbnails ??= new NativeMenuItemThumbnails(Models, _codepage);
-            return _itemThumbnails.Get(modelPath, textureOverride);
-        }
+        internal NativeMenuItemThumbnails ItemThumbnails =>
+            _itemThumbnails ??= new NativeMenuItemThumbnails(() => Models, _codepage);
+
+        internal Texture GetItemThumbnail(string modelPath, string textureOverride) =>
+            ItemThumbnails.Get(modelPath, textureOverride).Texture;
+
+        internal void ResetThumbnailBindings() => _itemThumbnails?.ResetBindings();
 
         internal void ReleasePageThumbnails() => _itemThumbnails?.ReleasePage();
+
+        internal void ReleaseInactiveThumbnails(bool pageVisible) => _itemThumbnails?.ReleaseInactive(pageVisible);
+
+        internal bool ResumeSuspendedThumbnails() => _itemThumbnails?.ResumeSuspended() == true;
 
         internal Sprite Get(string path, int border = 0, Rect? crop = null)
         {

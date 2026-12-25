@@ -7,7 +7,6 @@ namespace Pal3.BattleEditor
 {
     using System;
     using System.Collections.Generic;
-    using System.Linq;
     using Battle;
     using Battle.Presentation;
     using UnityEngine;
@@ -54,29 +53,32 @@ namespace Pal3.BattleEditor
                 int card = StateCardAt(_viewport.ToCanvas(point), out bool portrait);
                 if (card >= 0)
                 {
-                    if (!portrait)
+                    // Cards always display the party. Own/Opponent ranges are
+                    // relative to the caster, who can be a manually controlled enemy.
+                    if (!portrait || targets.Count == 0 || targets[0].Side != BattleSide.Ally)
                         return null;
-                    string ally = _presenter.Range switch
-                    {
-                        // Use the full display roster, including fallen allies.
-                        BattleTargetRange.OwnSingle => _actorBuffer.Capture(_battle)[card].Id,
-                        // The portrait confirms the group even when that ally cannot benefit.
-                        BattleTargetRange.OwnAll => _presenter.Target,
-                        _ => null
-                    };
+                    // Any portrait confirms the party as a group, even a fallen member.
+                    string ally = SelectingAll ? _presenter.Target : _battle.HudAllyId(card);
                     return FindActor(targets, ally)?.Id;
                 }
             }
 
             bool viewportClick = !isTouch && MouseCanConfirmInViewport;
-            var candidates = viewportClick ? targets : _actorBuffer.Capture(_battle);
+            // Protection and AI already supply every actor. For targeted actions
+            // include non-recipients whenever they can occlude a legal target.
+            var candidates = !viewportClick && _presenter.Page == BattleHudPage.Targets ? _actorBuffer.Capture(_battle) : targets;
             _pickCandidates.Clear();
             for (int i = 0; i < candidates.Count; i++)
                 _pickCandidates.Add(candidates[i].Id);
 
             string hit = _preview.PickActor(point, _viewport.Viewport, _pickCandidates);
             if (hit != null)
-                return viewportClick ? hit : FindActor(targets, hit)?.Id;
+            {
+                if (viewportClick)
+                    return hit;
+                var actor = FindActor(targets, hit);
+                return actor != null && CanPickWorldActor(actor) ? hit : null;
+            }
 
             if (isTouch)
             {
@@ -84,7 +86,7 @@ namespace Pal3.BattleEditor
                 for (int i = 0; i < targets.Count; i++)
                 {
                     string id = targets[i].Id;
-                    if (!_preview.TryActorSelectionPoint(id, _viewport.Viewport, out Vector2 center))
+                    if (!CanPickWorldActor(targets[i]) || !_preview.TryActorSelectionPoint(id, _viewport.Viewport, out Vector2 center))
                         continue;
                     float distance = (center - point).sqrMagnitude;
                     if (distance < nearest || hit == null && distance == nearest)
@@ -97,18 +99,23 @@ namespace Pal3.BattleEditor
                     return hit;
             }
 
-            return viewportClick || CanConfirmOnEmptyGround(point, isTouch)
+            return viewportClick || CanConfirmOnEmptyGround(point, isTouch, targets)
                 ? FindActor(targets, _presenter.Target)?.Id
                 : null;
         }
 
-        private bool CanConfirmOnEmptyGround(Vector2 point, bool isTouch)
+        private bool CanPickWorldActor(BattleActorSnapshot actor) => _presenter.Page != BattleHudPage.Protection ||
+            actor.Side == BattleSide.Ally && _battle.CanSetProtection(_presenter.Controller, actor.Id) == null;
+
+        private bool CanConfirmOnEmptyGround(Vector2 point, bool isTouch, IReadOnlyList<BattleActorSnapshot> targets)
         {
-            if (!_viewport.SafeRect.Contains(point))
+            if (_presenter.Page != BattleHudPage.Targets || targets.Count == 0 || !_viewport.SafeRect.Contains(point))
                 return false;
-            if (point.x < _viewport.SafeRect.center.x)
-                return isTouch ? TouchCanConfirmFocusedOpponent : SelectingSingleEnemySpell;
-            return isTouch && TouchCanConfirmAllies;
+            // Manual enemy turns reverse the caster, not the sides of the field.
+            bool left = point.x < _viewport.SafeRect.center.x;
+            if (left != (targets[0].Side == BattleSide.Enemy))
+                return false;
+            return isTouch ? TouchCanConfirmFocusedOpponent || TouchCanConfirmAllies : SelectingSingleEnemySpell;
         }
 
         // The camera, pose and legal recipients can change under a stationary
@@ -119,8 +126,10 @@ namespace Pal3.BattleEditor
                 return;
             _viewport = viewport;
             // Closing the wheel or spell list can reveal an enemy under a stationary mouse.
-            if (_presenter.Page == BattleHudPage.Targets && (_trackingTargetMouse || !moved && PreviewMouseFocus) &&
-                !_navigationInput && !_touchPointer && !_presenter.CapturedPointerId.HasValue && !_retiredPointers.Contains(0))
+            if (_presenter.Page == BattleHudPage.Targets && !_navigationInput && !_touchPointer &&
+                !_presenter.CapturedPointerId.HasValue && !_retiredPointers.Contains(0) &&
+                (_trackingTargetMouse || !moved && _lastPointer.HasValue && viewport.Viewport.Contains(point) &&
+                    (MouseCanConfirmInViewport || SelectingSingleEnemySpell)))
             {
                 string hit = PickWorldActor(point, targets, isTouch: false);
                 _lastPointer = point;
@@ -139,8 +148,11 @@ namespace Pal3.BattleEditor
             {
                 // The first hover after choosing an action can already be on an overlay.
                 // Invalidate the default mouse preview without taking navigation focus.
+                bool clearPreview = _pointerTarget != null || PreviewMouseFocus;
                 _lastPointer = point;
                 _pointerTarget = null;
+                if (clearPreview)
+                    _repaint?.Invoke();
             }
         }
 
@@ -162,18 +174,17 @@ namespace Pal3.BattleEditor
 
         private IReadOnlyList<BattleActorSnapshot> WorldSelectionActors() => _presenter.Page switch
         {
-            BattleHudPage.Targets => _presenter.Targets,
-            BattleHudPage.Protection => _battle.Actors.Where(actor => actor.Side == BattleSide.Ally &&
-                _battle.CanSetProtection(_presenter.Controller, actor.Id) == null).ToArray(),
-            BattleHudPage.Ai when _presenter.AllowToolAiEditing => _battle.Actors,
+            BattleHudPage.Targets => _actorBuffer.CaptureTargets(_battle, _presenter.Command),
+            BattleHudPage.Protection => _actorBuffer.Capture(_battle),
+            BattleHudPage.Ai when _presenter.AllowToolAiEditing => _actorBuffer.Capture(_battle),
             _ => Array.Empty<BattleActorSnapshot>()
         };
 
         private string WorldActorControl(string actor) => actor == null ? null : _presenter.Page switch
         {
-            BattleHudPage.Targets => "target:" + actor,
-            BattleHudPage.Protection => "protect:" + actor,
-            BattleHudPage.Ai => "ai-actor:" + actor,
+            BattleHudPage.Targets => ActorControl("target:", actor),
+            BattleHudPage.Protection => ActorControl("protect:", actor),
+            BattleHudPage.Ai => ActorControl("ai-actor:", actor),
             _ => null
         };
 

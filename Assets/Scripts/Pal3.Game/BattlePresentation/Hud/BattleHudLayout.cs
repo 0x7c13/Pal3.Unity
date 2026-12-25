@@ -162,16 +162,31 @@ namespace Pal3.BattleEditor
             return AttackPortrait(actor.Gauge, actor.CastGauge, actor.CastSlotActive);
         }
 
-        public string StateFace(int identity) => IsPal3A ? "state/tx" + (identity + 1) : "state/" + Pal3Name(identity);
+        // State cards are drawn on every GUI pass. Resolve the variant-specific
+        // sprite names once, including the less frequently drawn command panels.
+        private static readonly string[] Pal3Names = { "jingtian", "xuejian", "longkui", "zixuan", "changqing" };
+        private static readonly string[] Pal3ANames = { "ngh", "wh", "px", "xx", "lyg" };
 
-        public string StateName(int identity) => IsPal3A ? "state/wz_" + new[] { "ngh", "wh", "px", "xx", "lyg" }[identity] :
-            "state/" + Pal3Name(identity) + "name";
+        private static readonly string[] Faces = Array.ConvertAll(Pal3Names, name => "state/" + name);
+        private static readonly string[] FacesA = { "state/tx1", "state/tx2", "state/tx3", "state/tx4", "state/tx5" };
+        private static readonly string[] Names = Array.ConvertAll(Faces, face => face + "name");
+        private static readonly string[] NamesA = Array.ConvertAll(Pal3ANames, name => "state/wz_" + name);
+        private static readonly string[] Lineup = Array.ConvertAll(Pal3Names, name => "control/Lineup/" + name);
+        private static readonly string[] DisabledLineup = Array.ConvertAll(Lineup, face => face + "_d");
+        private static readonly string[] LineupA = Array.ConvertAll(Pal3ANames, name => "control/Lineup/z" + name + "01");
+        private static readonly string[] DisabledLineupA = Array.ConvertAll(Pal3ANames, name => "control/Lineup/z" + name + "02");
+        private static readonly string[] AiNames = Array.ConvertAll(Pal3Names, name => "control/AI/" + name);
+        private static readonly string[] AiNamesA = { "control/AI/w2", "control/AI/w3", "control/AI/w4", "control/AI/w5", "control/AI/w6" };
 
-        public string FormationFace(int identity, bool disabled) => IsPal3A ? "control/Lineup/" +
-            new[] { "zngh", "zwh", "zpx", "zxx", "zlyg" }[identity] + (disabled ? "02" : "01") :
-            "control/Lineup/" + Pal3Name(identity) + (disabled ? "_d" : "");
+        public string StateFace(int identity) => (IsPal3A ? FacesA : Faces)[identity];
 
-        public string AiName(int identity) => "control/AI/" + (IsPal3A ? new[] { "w2", "w3", "w4", "w5", "w6" }[identity] : Pal3Name(identity));
+        public string StateName(int identity) => (IsPal3A ? NamesA : Names)[identity];
+
+        public string FormationFace(int identity, bool disabled) => IsPal3A
+            ? (disabled ? DisabledLineupA : LineupA)[identity]
+            : (disabled ? DisabledLineup : Lineup)[identity];
+
+        public string AiName(int identity) => (IsPal3A ? AiNamesA : AiNames)[identity];
 
         public string ProtectionFace(int identity) => IsPal3A ? identity switch
         {
@@ -338,7 +353,5 @@ namespace Pal3.BattleEditor
                 Poisoned(BattleState.PoisonEarth) ? 0xffd6ae5a : 0xffffffff;
             return new Color((value >> 16 & 255) / 255f, (value >> 8 & 255) / 255f, (value & 255) / 255f, 1);
         }
-
-        private static string Pal3Name(int identity) => new[] { "jingtian", "xuejian", "longkui", "zixuan", "changqing" }[identity];
     }
 }

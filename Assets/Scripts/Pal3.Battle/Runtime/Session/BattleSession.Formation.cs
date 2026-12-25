@@ -30,10 +30,15 @@ namespace Pal3.Battle
                 return "A formation panel is already open.";
             if (WaitingActor != controller || !_byId.TryGetValue(controller ?? "", out Actor actor) || actor.Initial.Side != BattleSide.Ally)
                 return "Choose the current ready allied controller.";
-            Actor[] allies = _actors.Where(value => value.Initial.Side == BattleSide.Ally).ToArray();
-            if (allies.Any(value => value.Definition.Identity is < 0 or > 4) || allies.GroupBy(value => value.Definition.Identity).Any(group => group.Count() > 1))
-                return "Original formations require distinct original player identities.";
-            return FormationRules().CanChangeLineup(FormationActors()).FailureReason;
+            // Native ally slots are unique and in [0, 4]. Custom or duplicate
+            // identities require at least one remapped slot.
+            foreach (Actor ally in _hudAllies)
+                if (ally.Definition.Identity != ally.NativeIndex)
+                    return "Original formations require distinct original player identities.";
+            foreach (Actor ally in _hudAllies)
+                if (StageTaskCount(ally) > 0)
+                    return BattleFormationRules.LineupBusy;
+            return null;
         }
 
         public bool BeginFormation(string controller)
@@ -52,34 +57,38 @@ namespace Pal3.Battle
             return true;
         }
 
-        public string CanSwapFormation(string actorId, BattleSlot destination)
+        public string CanSwapFormation(string actorId, BattleSlot destination) =>
+            ValidateFormationSwap(actorId, destination, out _, out _);
+
+        private string ValidateFormationSwap(string actorId, BattleSlot destination, out Actor actor, out Actor other)
         {
+            actor = other = null;
             if (Status != BattleSessionStatus.Running || _formationController == null)
                 return "Open the formation panel first.";
             if (IsBattleInputSuspended)
                 return "The battle movie is playing or its frame is resuming.";
-            if (!Enum.IsDefined(typeof(BattleSlot), destination))
+            if (destination is < BattleSlot.Water or > BattleSlot.Center)
                 return "Unknown formation slot.";
-            if (!_byId.TryGetValue(actorId ?? "", out Actor actor) || actor.Initial.Side != BattleSide.Ally)
+            if (!_byId.TryGetValue(actorId ?? "", out actor) || actor.Initial.Side != BattleSide.Ally)
                 return "Only an allied participant can change formation.";
-            string denied = FormationRules().CanMove(FormationActor(actor)).FailureReason;
+            string denied = BattleFormationRules.MovementFailure(actor.Alive, actor.States.Keys);
             if (denied != null)
                 return denied;
-            Actor other = _actors.FirstOrDefault(value => value.Initial.Side == BattleSide.Ally && value.Slot == destination && value != actor);
-            if (other != null)
-                return FormationRules().CanMove(FormationActor(other)).FailureReason;
+            foreach (Actor ally in _hudAllies)
+            {
+                if (ally == actor || ally.Slot != destination)
+                    continue;
+                other = ally;
+                return BattleFormationRules.MovementFailure(other.Alive, other.States.Keys);
+            }
             return null;
         }
 
         public bool SwapFormation(string actorId, BattleSlot destination)
         {
             EnsureOutsideProgressCallback();
-            if (CanSwapFormation(actorId, destination) != null)
+            if (ValidateFormationSwap(actorId, destination, out Actor actor, out Actor other) != null || actor.Slot == destination)
                 return false;
-            Actor actor = _byId[actorId];
-            if (actor.Slot == destination)
-                return false;
-            Actor other = _actors.FirstOrDefault(value => value.Initial.Side == BattleSide.Ally && value.Slot == destination && value != actor);
             var geometry = (IBattleStageGeometry)_catalog;
             bool crossing = _scenario.Variant == "PAL3" && other != null &&
                 (actor.Definition.Identity == 0 && other.Definition.Identity == 4 || actor.Definition.Identity == 4 && other.Definition.Identity == 0);
@@ -154,7 +163,9 @@ namespace Pal3.Battle
             return true;
         }
 
-        private BattleFormationRules FormationRules() => new(_scenario.Variant);
+        private BattleFormationRules _formationRules;
+
+        private BattleFormationRules FormationRules() => _formationRules ??= new BattleFormationRules(_scenario.Variant);
 
         private BattleFormationActor FormationActor(Actor actor)
         {

@@ -1032,7 +1032,8 @@ namespace Pal3.Game
 
         private void OnLowMemory()
         {
-            _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
+            _renderingSettingsManager?.Upscaling.TrimMetalFXContexts();
+            _mainMenu?.ReleaseInactiveThumbnails();
             _waterReflectionController?.HandleLowMemory();
             _battleManager?.ReleaseScenePreloads();
             Scene.Details.ScenePackStore.TrimCurrent();

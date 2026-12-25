@@ -175,19 +175,11 @@ namespace Pal3.Battle
         public string CanChooseAction(string actorId, BattleAction action, int abilityId = 0) =>
             ValidateCommand(new BattleCommand(actorId, action, abilityId: abilityId), fromController: false, elementWheel: false, requireExplicitTarget: false);
 
-        public int HudAllyCount
-        {
-            get
-            {
-                int count = 0;
-                foreach (Actor actor in _actors)
-                {
-                    if (actor.Initial.Side == BattleSide.Ally)
-                        count++;
-                }
-                return count;
-            }
-        }
+        private readonly Actor[] _hudAllies;
+
+        public int HudAllyCount => _hudAllies.Length;
+
+        public string HudAllyId(int index) => _hudAllies[index].Initial.InstanceId;
 
         public bool HasAutomaticAlly
         {
@@ -581,7 +573,10 @@ namespace Pal3.Battle
         // Only reuse candidates from the same command and synchronous HUD update.
         // A hover can change the anchor without changing the set of legal targets.
         public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command,
-            IReadOnlyList<BattleActorSnapshot> candidates)
+            IReadOnlyList<BattleActorSnapshot> candidates) => GetPotentialAffectedTargets(command, candidates, null);
+
+        private IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command,
+            IReadOnlyList<BattleActorSnapshot> candidates, List<BattleActorSnapshot> buffer)
         {
             BattleTargetRange range = GetActionTargetRange(command);
             if (range == BattleTargetRange.None)
@@ -589,13 +584,34 @@ namespace Pal3.Battle
             candidates ??= GetTargetCandidates(command);
             if (range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll)
                 return candidates;
-            BattleActorSnapshot anchor = candidates.FirstOrDefault(actor => actor.Id == command.Target);
+
+            BattleActorSnapshot anchor = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (candidates[i].Id == command.Target)
+                {
+                    anchor = candidates[i];
+                    break;
+                }
+            }
             if (anchor == null)
                 return Array.Empty<BattleActorSnapshot>();
+
+            // The public snapshot never borrows the HUD's mutable result list.
+            var result = buffer ?? new List<BattleActorSnapshot>();
+            result.Clear();
             if (range is BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn)
-                return Array.AsReadOnly(candidates.Where(actor => BattleTargetRules.Aligned(anchor.Side,
-                    anchor.Slot, actor.Slot, range == BattleTargetRange.OpponentRow, _scenario.SceneElement)).ToArray());
-            return Array.AsReadOnly(new[] { anchor });
+            {
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    BattleActorSnapshot actor = candidates[i];
+                    if (BattleTargetRules.Aligned(anchor.Side, anchor.Slot, actor.Slot, range == BattleTargetRange.OpponentRow, _scenario.SceneElement))
+                        result.Add(actor);
+                }
+            }
+            else
+                result.Add(anchor);
+            return buffer == null ? result.AsReadOnly() : result;
         }
     }
 }

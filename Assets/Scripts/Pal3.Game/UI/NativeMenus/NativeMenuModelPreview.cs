@@ -27,6 +27,7 @@ namespace Pal3.Game.UI.NativeMenus
 
         private ResourceModelPreview _preview;
         private RawImage _image;
+        private bool _ownsImage;
         private Vector2Int _lastSize;
         private float _time;
         private float _rotationSpeed;
@@ -56,86 +57,140 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             var component = host.gameObject.AddComponent<NativeMenuModelPreview>();
-            bool createdImage = false;
+            return component.Initialize(resources, art, path, textureOverride, rotationSpeed, freezeAtEnd,
+                book, nativeTitle, swordProjection, purifiedFaces);
+        }
+
+        internal static bool TryCreateItem(GameResourceProvider resources, NativeMenuArt art, string path,
+            RectTransform host, string textureOverride)
+        {
+            if (resources == null || art == null || string.IsNullOrWhiteSpace(path) || host == null)
+                return false;
+            var component = host.gameObject.AddComponent<NativeMenuModelPreview>();
+            return component.Initialize(resources, art, path, textureOverride, itemAttempt: 0);
+        }
+
+        private static readonly float[] RetryDelays = { .125f, .25f, .5f, 1f, 2f };
+
+        internal static double RetryDelay(int attempt) =>
+            attempt < RetryDelays.Length ? RetryDelays[attempt] : double.PositiveInfinity;
+
+        private System.Collections.IEnumerator RetryItem(GameResourceProvider resources, NativeMenuArt art,
+            string path, string textureOverride, int attempt)
+        {
+            yield return new WaitForSecondsRealtime(RetryDelays[attempt]);
+            Initialize(resources, art, path, textureOverride, itemAttempt: attempt + 1);
+        }
+
+        private bool Initialize(GameResourceProvider resources, NativeMenuArt art, string path,
+            string textureOverride, float rotationSpeed = 24, bool freezeAtEnd = false, bool book = false,
+            bool nativeTitle = false, (Rect Viewport, float HalfWidth, float OriginY)? swordProjection = null,
+            int? purifiedFaces = null, int itemAttempt = -1)
+        {
+            bool loadingModel = true;
             try
             {
                 ResourceCatalog catalog = art.Models;
                 ResourceEntry entry = catalog?.Find(path);
                 if (entry == null)
                 {
-                    component.CleanupFailedCreation(destroyImage: false);
+                    CleanupFailedCreation();
                     return false;
                 }
 
                 object decoded = ResourceFormats.Read(entry, catalog.Read(entry), resources.Codepage);
                 string resolvedTextureOverride = ResolveTextureOverride(catalog, entry.Path, textureOverride);
 
-                component._preview = ResourceModelPreview.CreateUnscaledPreview(catalog);
-                component._preview.Load(entry, decoded, resolvedTextureOverride);
+                _preview = ResourceModelPreview.CreateUnscaledPreview(catalog);
+                _preview.Load(entry, decoded, resolvedTextureOverride);
+                loadingModel = false;
                 // The crystal shares the sword projection but has no blade faces.
                 if (swordProjection.HasValue && purifiedFaces is int faces)
                 {
-                    component._supersampleSword = true;
+                    _supersampleSword = true;
                     if (faces != 0)
-                        ApplySwordMarkings(component._preview, faces);
+                        ApplySwordMarkings(_preview, faces);
                 }
 
-                component._rotationSpeed = book || nativeTitle ? 0f : rotationSpeed;
-                component._freezeAtEnd = freezeAtEnd || book || nativeTitle;
-                component._book = book;
-                component._nativeTitle = nativeTitle;
-                component._swordProjection = swordProjection;
-                component._baseYaw = DefaultPreviewYaw;
-                component._pitch = DefaultPreviewPitch;
+                _rotationSpeed = book || nativeTitle ? 0f : rotationSpeed;
+                _freezeAtEnd = freezeAtEnd || book || nativeTitle;
+                _book = book;
+                _nativeTitle = nativeTitle;
+                _swordProjection = swordProjection;
+                _baseYaw = DefaultPreviewYaw;
+                _pitch = DefaultPreviewPitch;
 
-                if (component._freezeAtEnd && component._preview.Duration > 0f)
+                if (_freezeAtEnd && _preview.Duration > 0f)
                 {
-                    component._preview.Sample(component._preview.Duration);
+                    _preview.Sample(_preview.Duration);
                 }
 
-                component._image = host.gameObject.GetComponent<RawImage>();
-                if (component._image == null)
+                _image = gameObject.GetComponent<RawImage>();
+                if (_image == null)
                 {
-                    component._image = host.gameObject.AddComponent<RawImage>();
-                    createdImage = true;
+                    _image = gameObject.AddComponent<RawImage>();
+                    _ownsImage = true;
                 }
 
-                component._image.raycastTarget = false;
+                _image.raycastTarget = false;
 
-                Vector2Int targetSize = component.ComputeTargetSize();
+                Vector2Int targetSize = ComputeTargetSize();
                 if (nativeTitle)
                 {
-                    component.ConfigureNativeTitleProjection();
+                    ConfigureNativeTitleProjection();
                 }
                 else if (book)
                 {
-                    component._preview.FrameOrthographicFront(JusticeBookTiltXDegrees, JusticeBookFitMargin);
+                    _preview.FrameOrthographicFront(JusticeBookTiltXDegrees, JusticeBookFitMargin);
                 }
                 else if (!swordProjection.HasValue)
                 {
                     float aspect = targetSize.x / (float)Mathf.Max(1, targetSize.y);
-                    component._preview.FramePerspective(component._baseYaw, component._pitch, aspect);
+                    _preview.FramePerspective(_baseYaw, _pitch, aspect);
                 }
 
-                component._preview.HideFromRuntimeCameras();
-                component.Render(targetSize);
+                _preview.HideFromRuntimeCameras();
+                Render(targetSize);
                 return true;
             }
-            catch (Exception exception) when (IsMissingOrUnsupportedResource(exception))
+            catch (Exception error) when (itemAttempt >= 0 && isActiveAndEnabled && IsTransientFailure(error))
             {
-                component.CleanupFailedCreation(createdImage);
+                Release();
+                if (_image != null)
+                    _image.enabled = false;
+                if (itemAttempt >= RetryDelays.Length)
+                {
+                    CleanupFailedCreation();
+                    return false;
+                }
+
+                // The detail panel may keep the same selection indefinitely.
+                // Retry on its own host so changing items cancels pending work.
+                StartCoroutine(RetryItem(resources, art, path, textureOverride, itemAttempt));
+                return true;
+            }
+            catch (Exception exception) when (IsMissingOrUnsupportedResource(exception) ||
+                loadingModel && exception is ArgumentException ||
+                _preview == null && exception is InvalidOperationException)
+            {
+                CleanupFailedCreation();
                 return false;
             }
             catch
             {
-                component.CleanupFailedCreation(createdImage);
+                CleanupFailedCreation();
                 throw;
             }
         }
 
+        internal static bool IsTransientFailure(Exception error) =>
+            error is UnityException or InvalidOperationException or UnauthorizedAccessException ||
+            error is IOException and not (EndOfStreamException or FileNotFoundException or DirectoryNotFoundException);
+
         private static bool IsMissingOrUnsupportedResource(Exception exception)
         {
-            return exception is IOException or InvalidDataException or NotSupportedException;
+            return exception is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or
+                FormatException or OverflowException;
         }
 
         private static void ApplySwordMarkings(ResourceModelPreview preview, int faces)
@@ -337,12 +392,14 @@ namespace Pal3.Game.UI.NativeMenus
             if (_swordProjection is { } projection)
                 ConfigureSwordProjection(projection.Viewport, projection.HalfWidth, projection.OriginY);
             _image.texture = _preview.RenderIsolated(size.x, size.y, Color.clear);
+            _image.enabled = _image.texture != null;
             _lastSize = size;
         }
 
         // A page is deactivated immediately; release its isolated camera before deferred Destroy.
         private void OnDisable()
         {
+            StopAllCoroutines();
             Release();
         }
 
@@ -351,12 +408,12 @@ namespace Pal3.Game.UI.NativeMenus
             Release();
         }
 
-        private void CleanupFailedCreation(bool destroyImage)
+        private void CleanupFailedCreation()
         {
             enabled = false;
             RawImage image = _image;
             Release();
-            if (destroyImage && image != null)
+            if (_ownsImage && image != null)
             {
                 image.enabled = false;
                 image.texture = null;

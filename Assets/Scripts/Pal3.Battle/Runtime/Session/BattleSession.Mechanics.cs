@@ -390,8 +390,12 @@ namespace Pal3.Battle
             if (RuntimeNormalAttackRange(source) is BattleTargetRange.OpponentColumn or BattleTargetRange.OpponentAll)
                 return true;
             if (source.Initial.Side == BattleSide.Enemy && target.Initial.Side == BattleSide.Ally && (int)target.Slot + 1 == BattleEffectRules.GreaterElement(_scenario.SceneElement))
-                return !_actors.Any(actor => actor.Initial.Side == BattleSide.Ally && actor.Slot == BattleSlot.Center && actor.Hp > 0 &&
-                    !actor.Escaped && !IsFleeing(actor));
+            {
+                foreach (Actor ally in _hudAllies)
+                    if (ally.Slot == BattleSlot.Center && ally.Hp > 0 && !ally.Escaped && !IsFleeing(ally))
+                        return false;
+                return true;
+            }
             if (source.Initial.Side == BattleSide.Ally && NativeActorIndex(target) == 6)
             {
                 Actor center = ActorAtNativeIndex(10);

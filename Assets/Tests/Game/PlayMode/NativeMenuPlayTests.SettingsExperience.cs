@@ -655,10 +655,20 @@ namespace Pal3.Game.Tests
                 Assert.That(modelPixels, Is.GreaterThan(0));
                 Assert.That(iconPixels, Is.GreaterThan(0));
                 var size = new Vector2Int(frozen.width, frozen.height);
+                var preview = (global::Pal3.ResourceBrowser.ResourceModelPreview)Field(host.GetComponent<NativeMenuModelPreview>(), "_preview");
+                var create = preview.CreateTarget;
+                LogAssert.Expect(LogType.Warning, $"Cannot allocate preview texture {size.x}x{size.y}: target unavailable");
+                preview.CreateTarget = _ => throw new UnityException("target unavailable");
                 frozen.Release();
+                yield return null;
+                Assert.That(image.enabled, Is.False, "An empty RawImage would paint a white rectangle.");
+                // RawImage may retain the managed wrapper of a destroyed Unity texture.
+                Assert.That(image.texture == null, Is.True);
+                preview.CreateTarget = create;
                 shared.Release();
                 yield return null;
                 yield return null;
+                Assert.That(image.enabled, Is.True);
                 var restored = (RenderTexture)image.texture;
                 Assert.That(new Vector2Int(restored.width, restored.height), Is.EqualTo(size));
                 Assert.That(restored.IsCreated(), Is.True, "Static preview lost its render texture.");
@@ -679,9 +689,541 @@ namespace Pal3.Game.Tests
                 view.BeginOverlay("Result", null);
                 yield return Wait(() => icons.All(raw => raw.enabled), "retained background icons under dialog");
                 Assert.That(Visible(shared), Is.EqualTo(iconPixels));
+
+                Call(Pal3.Instance, "OnLowMemory");
+                yield return null;
+                Assert.That(Visible(shared), Is.EqualTo(iconPixels), "The overlay still displays this page.");
+                view.Begin("Next page", null);
+                Call(Pal3.Instance, "OnLowMemory");
+                yield return null;
+                Assert.That(shared == null, Is.True, "Inactive thumbnails must be evicted under memory pressure.");
+                var rebuilt = (RenderTexture)view.Art.GetItemThumbnail(model, skin);
+                Assert.That(Visible(rebuilt), Is.EqualTo(iconPixels));
             }
             finally
             {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ScrollingThumbnailsEvictOnlyUnboundTextures()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            try
+            {
+                view.Begin("Long thumbnail list", null);
+                menu.ReleaseInactiveThumbnails();
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                const int columns = 10, rows = 26, height = 48;
+                var scroll = view.Scroll("Inventory", new Rect(0, 0, 520, height), rows * height);
+                for (int i = 0; i < rows * columns; i++)
+                {
+                    // Distinct skin keys exercise the real cache using one known model.
+                    var bounds = new Rect(i % columns * height, i / columns * height, 42, 42);
+                    view.ItemThumbnail(6201, bounds, scroll.content, model, i == 0 ? skin : $"qa-skin-{i}.tga", defer: true);
+                }
+                var icons = scroll.content.GetComponentsInChildren<RawImage>();
+                Assert.That(icons.Length, Is.EqualTo(rows * columns));
+                var pinned = view.Rect("Persistent icon", new Rect(550, 0, 48, 48), view.Content);
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), pinned, model.Replace('\\', '/'), skin.ToUpperInvariant(), defer: false);
+                var shared = (RenderTexture)pinned.GetComponentInChildren<RawImage>().texture;
+                var cache = (IDictionary)Field(view.Art.ItemThumbnails, "_entries");
+                RenderTexture first = null;
+                for (int row = 0; row < rows; row++)
+                {
+                    scroll.content.anchoredPosition = new Vector2(0, row * height);
+                    yield return Wait(() => icons.Skip(row * columns).Take(columns).All(icon => icon.enabled && icon.texture != null),
+                        "visible row " + row);
+                    if (row == 0)
+                    {
+                        first = (RenderTexture)icons[1].texture;
+                        Assert.That(icons[0].texture, Is.SameAs(shared));
+                    }
+                }
+                Assert.That(cache.Count, Is.LessThanOrEqualTo(256));
+                Assert.That(first == null || !first.IsCreated(), Is.True);
+                Assert.That(shared.IsCreated(), Is.True);
+                var last = (RenderTexture)icons[^1].texture;
+                view.BeginOverlay("Keep visible icons", null);
+                menu.ReleaseInactiveThumbnails();
+                Assert.That(cache.Count, Is.EqualTo(columns + 1));
+                Assert.That(shared.IsCreated() && last.IsCreated(), Is.True);
+                Assert.That(icons[1].enabled, Is.False);
+                scroll.content.anchoredPosition = Vector2.zero;
+                yield return Wait(() => icons.Take(columns).All(icon => icon.enabled && icon.texture != null), "reloaded first row");
+                Assert.That(icons[0].texture, Is.SameAs(shared));
+                Assert.That(((RenderTexture)icons[1].texture).IsCreated(), Is.True);
+
+                UnityEngine.Object.Destroy(pinned.gameObject);
+                UnityEngine.Object.Destroy(scroll.gameObject);
+                yield return null;
+                view.CheckThumbnailTargets();
+                menu.ReleaseInactiveThumbnails();
+                Assert.That(cache.Count, Is.Zero, "Destroyed rows cannot pin their last textures.");
+            }
+            finally
+            {
+                menu.HideMenu();
+                menu.ReleaseInactiveThumbnails();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TransientItemThumbnailFailuresRecoverOnTheSamePage()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var thumbnails = view.Art.ItemThumbnails;
+            var create = thumbnails.CreateTarget;
+            try
+            {
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                var host = view.Rect("Retry icons", new Rect(0, 0, 144, 48), view.Content);
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
+                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: true);
+                var icons = host.GetComponentsInChildren<RawImage>();
+                Assert.That(icons.Length, Is.EqualTo(2));
+                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "shared icons");
+                var shared = (RenderTexture)icons[0].texture;
+                Assert.That(icons[1].texture, Is.SameAs(shared));
+                static int Visible(RenderTexture target) => ScreenEffectsPlayTests.Read(target).Count(pixel => pixel.a > 16);
+                int pixels = Visible(shared);
+                Assert.That(pixels, Is.GreaterThan(0));
+
+                int attempts = 0;
+                thumbnails.CreateTarget = target => ++attempts > 1 && create(target);
+                shared.Release();
+                view.CheckThumbnailTargets();
+                Assert.That(icons.All(raw => !raw.enabled), Is.True);
+                double deadline = Time.realtimeSinceStartupAsDouble + 5;
+                while (icons.Any(raw => !raw.enabled) && Time.realtimeSinceStartupAsDouble < deadline)
+                    yield return null;
+
+                Assert.That(attempts, Is.EqualTo(2));
+                Assert.That(icons.Count(raw => raw.enabled && raw.texture != null), Is.EqualTo(2),
+                    "Every instance must rebind after a transient failure, even when the cache recovered first.");
+                var restored = (RenderTexture)icons[0].texture;
+                Assert.That(icons[1].texture, Is.SameAs(restored));
+                Assert.That(restored.IsCreated(), Is.True);
+                Assert.That(Visible(restored), Is.EqualTo(pixels));
+
+                // A destroyed Unity object compares equal to null but is not a missing model.
+                UnityEngine.Object.Destroy(restored);
+                yield return null;
+                view.CheckThumbnailTargets();
+                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "destroyed thumbnail replacement");
+                Assert.That(icons[0].texture, Is.SameAs(icons[1].texture));
+                Assert.That(Visible((RenderTexture)icons[0].texture), Is.EqualTo(pixels));
+                Assert.That(attempts, Is.EqualTo(3));
+            }
+            finally
+            {
+                thumbnails.CreateTarget = create;
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MalformedModelsDoNotBlockLaterThumbnails()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var lookup = (IDictionary)Field(view.Art.Models, "_lookup");
+            string directory = PlayModeTestArtifacts.CreateTempDirectory("MalformedThumbnails");
+            const string count = "qa-invalid-count.pol";
+            const string color = "qa-invalid-color.pol";
+            try
+            {
+                view.Begin("Invalid models", null);
+                menu.ReleaseInactiveThumbnails();
+                var host = view.Rect("Icons", new Rect(0, 0, 144, 48), view.Content);
+                foreach (string path in new[] { count, color })
+                {
+                    string file = System.IO.Path.Combine(directory, path);
+                    using (var writer = new System.IO.BinaryWriter(System.IO.File.Create(file)))
+                    {
+                        writer.Write("POLY".ToCharArray());
+                        writer.Write(101);
+                        writer.Write(path == count ? -1 : 0);
+                        if (path == color)
+                        {
+                            writer.Write(1);
+                            writer.Write(new byte[32 + 16 * sizeof(float)]); // Tag name and transform.
+                            writer.Write(0);
+                            writer.Write(5);
+                            writer.Write("x 1 2".ToCharArray());
+                        }
+                    }
+                    lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
+                    LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex($"Unable to render item thumbnail '{path}'"));
+                    view.ItemThumbnail(6201, new Rect(path == count ? 0 : 48, 0, 42, 42), host, path, null, defer: true);
+                }
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                view.ItemThumbnail(6201, new Rect(96, 0, 42, 42), host, model, null, defer: true);
+                var icons = host.GetComponentsInChildren<RawImage>();
+                Assert.That(icons.Length, Is.EqualTo(3));
+                yield return Wait(() => icons[2].enabled && icons[2].texture != null, "valid icon after malformed models");
+                Assert.That(icons[0].enabled || icons[1].enabled, Is.False);
+                Assert.That(view.Art.ItemThumbnails.Get(count, null).RetryAt, Is.Zero);
+                Assert.That(view.Art.ItemThumbnails.Get(color, null).RetryAt, Is.Zero);
+            }
+            finally
+            {
+                lookup.Remove(count);
+                lookup.Remove(color);
+                System.IO.Directory.Delete(directory, true);
+                menu.HideMenu();
+                menu.ReleaseInactiveThumbnails();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator InvalidItemTriangleDoesNotInterruptDetailCreation()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var lookup = (IDictionary)Field(view.Art.Models, "_lookup");
+            string directory = PlayModeTestArtifacts.CreateTempDirectory("ItemTriangle");
+            const string path = "qa-invalid-index.pol";
+            try
+            {
+                view.Begin("Invalid item mesh", null);
+                string file = System.IO.Path.Combine(directory, path);
+                using (var writer = new System.IO.BinaryWriter(System.IO.File.Create(file)))
+                {
+                    writer.Write("POLY".ToCharArray());
+                    writer.Write(100);
+                    writer.Write(1);
+                    writer.Write(new byte[52]); // One geometry node.
+                    writer.Write(new byte[6 * sizeof(float)]); // Bounds.
+                    writer.Write(0); // No optional vertex fields.
+                    writer.Write(1); // One vertex.
+                    writer.Write(1); // One surface.
+                    writer.Write(new byte[sizeof(int) + 17 * sizeof(float)]); // Blend and material.
+                    writer.Write(1);
+                    writer.Write(new byte[64]); // White texture.
+                    writer.Write(new byte[3 * sizeof(int)]); // Vertex range.
+                    writer.Write(1); // Triangle references two nonexistent vertices.
+                    writer.Write((ushort)0);
+                    writer.Write((ushort)1);
+                    writer.Write((ushort)2);
+                }
+                lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
+                var host = view.Rect("Invalid detail", new Rect(0, 0, 128, 128), view.Content);
+                Assert.That(NativeMenuModelPreview.TryCreateItem(Get<Data.GameResourceProvider>(), view.Art, path, host, null), Is.False);
+                yield return null;
+                Assert.That(host.GetComponent<NativeMenuModelPreview>() == null, Is.True);
+                Assert.That(host.GetComponent<RawImage>() == null, Is.True);
+            }
+            finally
+            {
+                lookup.Remove(path);
+                System.IO.Directory.Delete(directory, true);
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LockedItemModelRecoversWithoutChangingSelection()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var resources = Get<Data.GameResourceProvider>();
+            var catalog = view.Art.Models;
+            var lookup = (IDictionary)Field(catalog, "_lookup");
+            string directory = PlayModeTestArtifacts.CreateTempDirectory("LockedItem");
+            const string path = "qa-locked-item.pol";
+            try
+            {
+                view.Begin("Locked item", null);
+                var item = resources.GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                var host = view.Rect("Detail", new Rect(0, 0, 128, 128), view.Content);
+                var cancelled = view.Rect("Old detail", new Rect(144, 0, 128, 128), view.Content);
+                string file = System.IO.Path.Combine(directory, path);
+                lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
+                using (var locked = System.IO.File.Create(file))
+                {
+                    Assert.That(NativeMenuModelPreview.TryCreateItem(resources, view.Art, path, host, skin), Is.True);
+                    Assert.That(NativeMenuModelPreview.TryCreateItem(resources, view.Art, path, cancelled, skin), Is.True);
+                    Assert.That(host.GetComponent<RawImage>() == null, Is.True);
+                    cancelled.gameObject.SetActive(false);
+                }
+
+                lookup[path] = catalog.Find(model);
+                yield return Wait(() => host.GetComponent<RawImage>()?.texture != null, "detail after unlocking item");
+                Assert.That(host.GetComponents<NativeMenuModelPreview>().Length, Is.EqualTo(1));
+                Assert.That(cancelled.GetComponent<RawImage>() == null, Is.True);
+            }
+            finally
+            {
+                lookup.Remove(path);
+                System.IO.Directory.Delete(directory, true);
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PreviewCreationFailureDoesNotBlockLaterThumbnails()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var thumbnails = view.Art.ItemThumbnails;
+            var create = thumbnails.CreatePreview;
+            try
+            {
+                view.Begin("Preview recovery", null);
+                menu.ReleaseInactiveThumbnails();
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                int attempts = 0;
+                thumbnails.CreatePreview = catalog => ++attempts switch
+                {
+                    1 => throw new UnityException("preview unavailable"),
+                    2 => throw new System.IO.IOException("archive busy"),
+                    _ => create(catalog),
+                };
+                var host = view.Rect("Preview recovery", new Rect(0, 0, 144, 48), view.Content);
+                LogAssert.Expect(LogType.Warning, $"Unable to draw item thumbnail '{model}': preview unavailable");
+                LogAssert.Expect(LogType.Warning, $"Unable to draw item thumbnail '{model}': archive busy");
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: true);
+                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, null, defer: true);
+                var icons = host.GetComponentsInChildren<RawImage>();
+                Assert.That(icons.Length, Is.EqualTo(2));
+                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "both icons without scrolling");
+                Assert.That(attempts, Is.EqualTo(4));
+            }
+            finally
+            {
+                thumbnails.CreatePreview = create;
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PersistentThumbnailFailuresSleepUntilFocusOrPageChanges()
+        {
+            yield return BootAndEnter();
+            yield return CheckThumbnailRetryWakeup(changePage: false);
+            yield return CheckThumbnailRetryWakeup(changePage: true);
+        }
+
+        private static IEnumerator CheckThumbnailRetryWakeup(bool changePage)
+        {
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var thumbnails = view.Art.ItemThumbnails;
+            var create = thumbnails.CreateTarget;
+            try
+            {
+                view.Begin("Retry limit", null);
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                ((RenderTexture)view.Art.GetItemThumbnail(model, skin)).Release();
+                int attempts = 0;
+                thumbnails.CreateTarget = _ =>
+                {
+                    attempts++;
+                    return false;
+                };
+                var host = view.Rect("Failed icons", new Rect(0, 0, 144, 48), view.Content);
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: true);
+                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model.Replace('\\', '/'), skin.ToUpperInvariant(), defer: true);
+                yield return Wait(() => double.IsPositiveInfinity((double)Field(view, "_nextThumbnailUpdate")) && attempts > 0,
+                    "suspended thumbnail retry");
+                Assert.That(attempts, Is.EqualTo(6));
+                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.EqualTo(double.PositiveInfinity));
+                Assert.That(attempts, Is.EqualTo(6));
+                thumbnails.CreateTarget = create;
+                if (changePage)
+                {
+                    view.Begin("Next page", null);
+                    var replacement = thumbnails.Get(model, skin);
+                    Assert.That(replacement.Texture != null, Is.True);
+                    Assert.That(replacement.RetryAt, Is.Zero);
+                    yield break;
+                }
+                Call(view.Root.GetComponent<NativeMenuViewDriver>(), "OnApplicationFocus", true);
+                var icons = host.GetComponentsInChildren<RawImage>();
+                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "resume on focus");
+                Assert.That(icons[1].texture, Is.SameAs(icons[0].texture));
+            }
+            finally
+            {
+                thumbnails.CreateTarget = create;
+                menu.HideMenu();
+                menu.ReleaseInactiveThumbnails();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LowMemoryEvictsHiddenWarmupThumbnail()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.HideMenu();
+            var art = View().Art;
+            var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+            string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+            var warmed = art.GetItemThumbnail(model, item.ModelName + item.ImageId + ".tga");
+            Assert.That(warmed != null, Is.True);
+            Call(Pal3.Instance, "OnLowMemory");
+            yield return null;
+            Assert.That(warmed == null, Is.True);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ThumbnailCatalogAndSourceFailuresRecoverWithoutScrolling()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var resources = Get<Data.GameResourceProvider>();
+            var original = view.Art.ItemThumbnails;
+            var cache = typeof(NativeMenuArt).GetField("_itemThumbnails", Members);
+            int opens = 0;
+            using var thumbnails = new NativeMenuItemThumbnails(() =>
+                ++opens == 1 ? throw new System.IO.IOException("archive unavailable") : view.Art.Models, resources.Codepage);
+            try
+            {
+                view.Begin("Catalog retry", null);
+                cache.SetValue(view.Art, thumbnails);
+                var item = resources.GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                int allocations = 0, renders = 0;
+                var create = thumbnails.CreatePreview;
+                thumbnails.CreatePreview = catalog =>
+                {
+                    var preview = create(catalog);
+                    preview.CreateTarget = target => ++allocations > 1 && target.Create();
+                    preview.Rendering += _ => renders++;
+                    return preview;
+                };
+                var host = view.Rect("Icons", new Rect(0, 0, 96, 48), view.Content);
+                LogAssert.Expect(LogType.Warning, "Unable to open item thumbnail catalog: archive unavailable");
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
+                view.ItemThumbnail(6201, new Rect(48, 0, 42, 42), host, model, null, defer: true);
+                double retry = thumbnails.Get(model, skin).RetryAt;
+                Assert.That(retry, Is.GreaterThan(Time.unscaledTimeAsDouble));
+                Assert.That(thumbnails.Get(model, null).RetryAt, Is.EqualTo(retry));
+                Assert.That(opens, Is.EqualTo(1));
+                view.ResumeThumbnailRetries();
+                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.EqualTo(retry));
+                var icons = host.GetComponentsInChildren<RawImage>();
+                Assert.That(icons.Length, Is.EqualTo(2));
+                yield return Wait(() => icons.All(icon => icon.enabled && icon.texture != null), "icons after archive and source recovery");
+                Assert.That(opens, Is.EqualTo(2));
+                Assert.That(allocations, Is.EqualTo(3));
+                Assert.That(renders, Is.EqualTo(2), "A failed source must never reach camera rendering.");
+            }
+            finally
+            {
+                cache.SetValue(view.Art, original);
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator UnsupportedThumbnailTargetsDoNotScheduleRepeatedDraws()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            try
+            {
+                var resources = Get<Data.GameResourceProvider>();
+                var item = resources.GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                // The game host is shared. A permanent failure must stay local to this test.
+                using var thumbnails = new NativeMenuItemThumbnails(() => view.Art.Models, resources.Codepage);
+                thumbnails.CreateTarget = _ => throw new NotSupportedException("unsupported format");
+                LogAssert.Expect(LogType.Warning, $"Unable to render item thumbnail '{model}': unsupported format");
+                var result = thumbnails.Get(model, skin);
+                Assert.That(result.Texture, Is.Null);
+                Assert.That(result.RetryAt, Is.Zero);
+                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.Zero);
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ImmediateItemThumbnailsShareRetriesAndSkipMissingModels()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            var view = View();
+            var thumbnails = view.Art.ItemThumbnails;
+            var create = thumbnails.CreateTarget;
+            try
+            {
+                view.Begin("Thumbnail retries", null);
+                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
+                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
+                string skin = item.ModelName + item.ImageId + ".tga";
+                var released = (RenderTexture)view.Art.GetItemThumbnail(model, skin);
+                released.Release();
+                var failed = new RenderTexture[2];
+                int attempts = 0;
+                thumbnails.CreateTarget = target =>
+                {
+                    if (++attempts > failed.Length)
+                        return create(target);
+                    failed[attempts - 1] = target;
+                    return false;
+                };
+                var host = view.Rect("Immediate icons", new Rect(0, 0, 144, 48), view.Content);
+                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
+                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: false);
+                view.ItemThumbnail(0, new Rect(84, 0, 42, 42), host, model + ".missing", skin, defer: false);
+                Assert.That(attempts, Is.EqualTo(1), "A second binding must respect the same retry deadline.");
+                var pending = (IList)Field(view, "_pendingThumbnails");
+                Assert.That(pending.Count, Is.EqualTo(2), "Missing models must not be retried.");
+                view.BeginOverlay("Result", null);
+                yield return Wait(() => pending.Count == 0, "immediate thumbnail retries under an overlay");
+
+                var icons = host.GetComponentsInChildren<RawImage>();
+                Assert.That(attempts, Is.EqualTo(3));
+                Assert.That(failed[0], Is.SameAs(released));
+                Assert.That(failed[1], Is.Not.SameAs(released));
+                // Destroy is deferred. Both failed attempts must have lost their native objects.
+                Assert.That(failed.All(target => target is not null && target == null), Is.True);
+                Assert.That(icons.Count(raw => raw.enabled && raw.texture != null), Is.EqualTo(2));
+                Assert.That(icons.Single(raw => raw.name == "Item 0").enabled, Is.False);
+            }
+            finally
+            {
+                thumbnails.CreateTarget = create;
                 menu.HideMenu();
             }
         }

@@ -290,7 +290,7 @@ namespace Pal3.Game.MiniGames
             float pan = (horizontal - 50) * .5f;
             _preview.SetHorizontalCameraOrientation(eye, Quaternion.AngleAxis(pan, up) * forward, up, horizontal);
             _preview.SetClipPlanes(50f.ToUnityDistance(), 6000f.ToUnityDistance());
-            _image.texture = _preview.RenderIsolated(pixels.x, pixels.y, Color.black);
+            RenderImage(pixels, Color.black);
 
             // The board is fitted to the safe area, but the scene extends behind the insets.
             RectTransform root = _resolutionSource.Root;

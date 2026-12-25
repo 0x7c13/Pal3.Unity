@@ -672,7 +672,9 @@ namespace Pal3.Game.Tests
                     }
                 }
 
-                menu.ShowNativeInventory(category: 0, page: 0, selected: healingItems[0]);
+                // The menu remembers its sort order. Select the first displayed row
+                // so revealing a specific item cannot scroll the list before the test.
+                menu.ShowNativeInventory();
                 yield return null;
 
                 Transform content = View().Content;
@@ -685,6 +687,7 @@ namespace Pal3.Game.Tests
                 Assert.That(itemScroll.viewport.GetComponent<RectMask2D>(), Is.Not.Null,
                     "Inventory viewport must retain RectMask2D clipping for additive selection highlights.");
 
+                Assert.That(itemScroll.content.anchoredPosition.y, Is.EqualTo(0f).Within(0.5f));
                 var icons = itemScroll.content.GetComponentsInChildren<RawImage>()
                     .Where(image => image.name.StartsWith("Item ", StringComparison.Ordinal)).ToArray();
                 Assert.That(icons.Length, Is.GreaterThan(12));

@@ -311,7 +311,7 @@ namespace Pal3.Game.UI.NativeMenus
             (_pageImages, _previousImages) = (_previousImages, _pageImages);
             _pendingThumbnails.Clear();
             _displayedThumbnails.Clear();
-            _thumbnailVisibilityDirty = false;
+            _nextThumbnailUpdate = double.PositiveInfinity;
             Art?.ReleasePageThumbnails();
         }
 
@@ -451,7 +451,9 @@ namespace Pal3.Game.UI.NativeMenus
 
         private readonly List<(RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin)> _displayedThumbnails = new();
 
-        private bool _thumbnailVisibilityDirty;
+        // Zero schedules the next tick. A page with no visible work sleeps until
+        // scrolling, a target loss or a pending retry makes it necessary to draw.
+        private double _nextThumbnailUpdate = double.PositiveInfinity;
 
         internal void ItemThumbnail(int itemId, Rect bounds, Transform parent, string model, string skin, bool defer)
         {
@@ -466,7 +468,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             image.enabled = false;
-            _thumbnailVisibilityDirty = true;
+            _nextThumbnailUpdate = 0;
             // Paged grids have no scroll viewport. Their visible rows share the same frame budget.
             Rect area = scroll == null ? default : GetTopDownRectInAncestor(scroll.content, host);
             _pendingThumbnails.Add((image, scroll, area, model, skin));
@@ -474,14 +476,49 @@ namespace Pal3.Game.UI.NativeMenus
 
         private void BindThumbnail((RawImage Image, ScrollRect Scroll, Rect Bounds, string Model, string Skin) entry)
         {
-            entry.Image.texture = Art.GetItemThumbnail(entry.Model, entry.Skin);
-            entry.Image.enabled = entry.Image.texture != null;
-            if (entry.Image.enabled)
+            var (texture, retryAt) = Art.ItemThumbnails.Get(entry.Model, entry.Skin);
+            entry.Image.texture = texture;
+            entry.Image.enabled = texture != null;
+            if (texture != null)
+            {
+                Art.ItemThumbnails.KeepBound(texture);
                 _displayedThumbnails.Add(entry);
+            }
+            else if (retryAt > 0)
+            {
+                _pendingThumbnails.Add(entry);
+                _nextThumbnailUpdate = Math.Min(_nextThumbnailUpdate, retryAt);
+            }
         }
 
-        internal void CheckThumbnailTargets()
+        internal void ResumeThumbnailRetries()
         {
+            if (_pendingThumbnails.Count > 0 && Art?.ResumeSuspendedThumbnails() == true)
+                _nextThumbnailUpdate = 0;
+        }
+
+        internal void ReleaseInactiveThumbnails()
+        {
+            if (IsVisible)
+                RefreshThumbnailTargets(checkVisibility: true);
+            Art?.ReleaseInactiveThumbnails(IsVisible);
+        }
+
+        private static bool IsThumbnailVisible(ScrollRect scroll, Rect bounds)
+        {
+            if (scroll == null)
+                return true;
+            float top = scroll.content.anchoredPosition.y;
+            return bounds.yMax > top && bounds.yMin < top + scroll.viewport.rect.height;
+        }
+
+        internal void CheckThumbnailTargets() => RefreshThumbnailTargets(checkVisibility: false);
+
+        private void RefreshThumbnailTargets(bool checkVisibility)
+        {
+            // Rebuild from visible images so scrolling one copy away never unpins another.
+            if (checkVisibility)
+                Art?.ResetThumbnailBindings();
             // A canvas draw can silently recreate an empty render texture. Hide
             // lost icons before that happens and reuse the normal drawing budget.
             for (int i = _displayedThumbnails.Count - 1; i >= 0; i--)
@@ -489,11 +526,18 @@ namespace Pal3.Game.UI.NativeMenus
                 var entry = _displayedThumbnails[i];
                 if (entry.Image != null)
                 {
-                    if (entry.Image.texture is RenderTexture target && target != null && target.IsCreated())
+                    bool visible = !checkVisibility || IsThumbnailVisible(entry.Scroll, entry.Bounds);
+                    if (visible && entry.Image.texture is RenderTexture target && target != null && target.IsCreated())
+                    {
+                        if (checkVisibility)
+                            Art.ItemThumbnails.KeepBound(target);
                         continue;
+                    }
                     entry.Image.enabled = false;
+                    entry.Image.texture = null;
                     _pendingThumbnails.Add(entry);
-                    _thumbnailVisibilityDirty = true;
+                    if (visible)
+                        _nextThumbnailUpdate = 0;
                 }
                 _displayedThumbnails.RemoveAt(i);
             }
@@ -503,11 +547,15 @@ namespace Pal3.Game.UI.NativeMenus
         {
             // Rendering an uncached model needs a camera and must stay on the Unity thread.
             // Limit work per frame and reconsider visibility after every scroll or page change.
-            if (!_thumbnailVisibilityDirty)
+            if (Time.unscaledTimeAsDouble < _nextThumbnailUpdate)
                 return;
-            _thumbnailVisibilityDirty = false;
+            if (_nextThumbnailUpdate == 0)
+                RefreshThumbnailTargets(checkVisibility: true);
+            _nextThumbnailUpdate = double.PositiveInfinity;
             double deadline = Time.realtimeSinceStartupAsDouble + .003;
-            for (int i = 0; i < _pendingThumbnails.Count; i++)
+            // BindThumbnail can append failures. Visit only the original entries
+            // so a failed icon yields to the rest of the page.
+            for (int i = 0, remaining = _pendingThumbnails.Count; remaining > 0; i++, remaining--)
             {
                 var entry = _pendingThumbnails[i];
                 if (entry.Image == null)
@@ -516,18 +564,14 @@ namespace Pal3.Game.UI.NativeMenus
                     continue;
                 }
 
-                if (entry.Scroll != null)
-                {
-                    float top = entry.Scroll.content.anchoredPosition.y;
-                    if (entry.Bounds.yMax <= top || entry.Bounds.yMin >= top + entry.Scroll.viewport.rect.height)
-                        continue;
-                }
+                if (!IsThumbnailVisible(entry.Scroll, entry.Bounds))
+                    continue;
 
                 _pendingThumbnails.RemoveAt(i--);
                 BindThumbnail(entry);
-                if (Time.realtimeSinceStartupAsDouble >= deadline)
+                if (remaining > 1 && Time.realtimeSinceStartupAsDouble >= deadline)
                 {
-                    _thumbnailVisibilityDirty = true;
+                    _nextThumbnailUpdate = 0;
                     break;
                 }
             }

@@ -479,7 +479,7 @@ namespace Pal3.Game.UI.NativeMenus
                 _alwaysShowScrollbarTracks.Add(scrollRect);
             }
 
-            scrollRect.onValueChanged.AddListener(_ => _thumbnailVisibilityDirty = true);
+            scrollRect.onValueChanged.AddListener(_ => _nextThumbnailUpdate = 0);
             _scrolls.Add(scrollRect);
             return scrollRect;
         }
@@ -1252,6 +1252,18 @@ namespace Pal3.Game.UI.NativeMenus
         {
             _backdropArmed = false;
             View?.Highlights?.Presses.CancelPress();
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (focused)
+                View?.ResumeThumbnailRetries();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (!paused)
+                View?.ResumeThumbnailRetries();
         }
 
         private void LateUpdate()

@@ -47,6 +47,7 @@ namespace Pal3.Game.Settings
     public sealed class UpscalingController : IDisposable
     {
         private readonly GameSettings _settings;
+        private readonly RuntimePlatform _platform = Application.platform;
         private readonly global::Pal3.Game.Scene.SceneManager _scenes;
         private readonly UniversalRenderPipelineAsset _asset;
         private readonly Dictionary<UpscalingMethod, string> _unavailable = new();
@@ -69,8 +70,8 @@ namespace Pal3.Game.Settings
         private IUpscalerContext _reportedContext;
         private bool _requiresPostProcessing;
         private Camera _battleCamera;
-        private IUpscalerContext _worldSpatial;
-        private IUpscalerContext _battleSpatial;
+        private MetalFXContexts _worldMetalFX;
+        private MetalFXContexts _battleMetalFX;
         private bool _postProcessingObserved;
 
         public event Action Changed;
@@ -154,7 +155,7 @@ namespace Pal3.Game.Settings
 
         internal void OnDisplayResized()
         {
-            TrimSpatialContexts();
+            TrimMetalFXContexts();
             ClearReportedFrame();
             ResetHistory();
         }
@@ -215,12 +216,12 @@ namespace Pal3.Game.Settings
                 if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
                     ClearReportedFrame();
-                    // On iOS, expiring and recreating a spatial scaler repeatedly leaves
-                    // native allocations behind. Reuse the two camera contexts while idle.
+                    // Recreating either MetalFX scaler repeatedly on iOS leaves native
+                    // allocations behind. Reuse only contexts that actually rendered.
                     // URP validates dimensions and options on the next acquire.
                     UpscalingMetricsFeature.ContextObserved -= ObserveContext;
-                    if (pipelineChanged || Application.platform != RuntimePlatform.IPhonePlayer)
-                        TrimSpatialContexts();
+                    if (pipelineChanged || _platform != RuntimePlatform.IPhonePlayer)
+                        TrimMetalFXContexts();
                     EffectiveMethod = method;
                     _requiresPostProcessing = UpscalingPolicy.RequiresPostProcessing(method, scale);
                     if (_requiresPostProcessing && method != UpscalingMethod.FSR1)
@@ -243,24 +244,16 @@ namespace Pal3.Game.Settings
             {
                 if (!ReferenceEquals(_main, null))
                     ReleaseRuntimeCamera(_main);
-                _worldSpatial = null;
+                _worldMetalFX = default;
                 _main = main;
                 if (main != null)
                     TrackCamera(main).History.Invalidate();
             }
             if (main != null)
                 ApplyCamera(main, TrackCamera(main));
-            // World and battle alternate on screen. Keep both MetalFX contexts in use
-            // while their cameras live, including during long encounters and exploration.
-            // URP still owns invalidation on resolution/options changes and pipeline disposal.
-            if (_main == null)
-                _worldSpatial = null;
-            else if (_worldSpatial != null)
-                _worldSpatial.lastUsedFrame = Time.frameCount;
-            if (_battleCamera == null)
-                _battleSpatial = null;
-            else if (_battleSpatial != null)
-                _battleSpatial.lastUsedFrame = Time.frameCount;
+            // Keep inactive cameras warm across long encounters and exploration.
+            if (_worldMetalFX.HasContexts || _battleMetalFX.HasContexts)
+                KeepMetalFXContextsAlive(Time.frameCount);
             string status = Status();
             if (_lastStatus != status)
             {
@@ -269,25 +262,69 @@ namespace Pal3.Game.Settings
             }
         }
 
+        private void KeepMetalFXContextsAlive(int frame)
+        {
+            if (_main == null)
+                _worldMetalFX = default;
+            else
+                _worldMetalFX.KeepAlive(frame);
+            if (_battleCamera == null)
+            {
+                _battleCamera = null;
+                _battleMetalFX = default;
+            }
+            else
+                _battleMetalFX.KeepAlive(frame);
+        }
+
+        // URP keys contexts by camera and scaler type. Keep one of each per
+        // camera without creating either backend or bypassing the iOS gate.
+        internal struct MetalFXContexts
+        {
+            private IUpscalerContext _temporal;
+
+            internal IUpscalerContext Spatial
+            {
+                get; private set;
+            }
+
+            internal bool HasContexts => Spatial != null || _temporal != null;
+
+            internal void Observe(UpscalingMethod method, IUpscalerContext context, RuntimePlatform platform)
+            {
+                if (method == UpscalingMethod.MetalFXSpatial)
+                    Spatial = context;
+                else if (method == UpscalingMethod.MetalFXTemporal && platform == RuntimePlatform.IPhonePlayer)
+                    _temporal = context;
+            }
+
+            internal void KeepAlive(int frame)
+            {
+                if (Spatial != null)
+                    Spatial.lastUsedFrame = frame;
+                if (_temporal != null)
+                    _temporal.lastUsedFrame = frame;
+            }
+        }
+
         private void ObserveContext(Camera camera, IUpscalerContext context)
         {
             if (camera != _reportedCamera)
                 return;
             _reportedContext = context;
-
-            if (EffectiveMethod != UpscalingMethod.MetalFXSpatial)
+            if (EffectiveMethod is not (UpscalingMethod.MetalFXSpatial or UpscalingMethod.MetalFXTemporal))
                 return;
             if (camera == _main)
-                _worldSpatial = context;
+                _worldMetalFX.Observe(EffectiveMethod, context, _platform);
             else if (camera == _battleCamera)
-                _battleSpatial = context;
+                _battleMetalFX.Observe(EffectiveMethod, context, _platform);
         }
 
         // Let URP expire idle contexts. Active cameras will be observed again on render.
-        internal void TrimSpatialContexts()
+        internal void TrimMetalFXContexts()
         {
-            _worldSpatial = null;
-            _battleSpatial = null;
+            _worldMetalFX = default;
+            _battleMetalFX = default;
         }
 
         private UpscalingMethod SelectMethod(bool pipelineChanged)
@@ -374,7 +411,7 @@ namespace Pal3.Game.Settings
             if (_battleCamera != camera)
             {
                 _battleCamera = camera;
-                _battleSpatial = null;
+                _battleMetalFX = default;
             }
             // SingleCameraRequest invokes OnBeginCamera before URP reads the
             // camera settings. Register here and apply them once in that callback.
@@ -504,11 +541,13 @@ namespace Pal3.Game.Settings
             UpscalingMetricsFeature.FrameObserved -= ReportFrame;
             UpscalingMetricsFeature.ContextObserved -= ObserveContext;
             ClearReportedFrame();
-            TrimSpatialContexts();
+            TrimMetalFXContexts();
             foreach (var entry in _cameras)
                 if (entry.Key != null)
                     RestoreCamera(entry.Key, entry.Value);
             _cameras.Clear();
+            _battleCamera = null;
+            _main = null;
         }
 
         private static void RestoreCamera(Camera camera, CameraState state)

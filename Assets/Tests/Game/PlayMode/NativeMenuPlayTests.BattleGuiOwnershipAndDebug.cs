@@ -468,6 +468,9 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var rendering = Get<RenderingSettingsManager>();
             var upscaling = rendering.Upscaling;
+            IUpscalerContext WorldSpatial() => ((UpscalingController.MetalFXContexts)Field(upscaling, "_worldMetalFX")).Spatial;
+            IUpscalerContext BattleSpatial() => ((UpscalingController.MetalFXContexts)Field(upscaling, "_battleMetalFX")).Spatial;
+
             var previousMethod = settings.Upscaling;
             var previousQuality = settings.UpscalingQuality;
             bool combat = settings.IsTurnBasedCombatEnabled;
@@ -533,7 +536,7 @@ namespace Pal3.Game.Tests
                     else
                     {
                         yield return null;
-                        var world = (IUpscalerContext)Field(upscaling, "_worldSpatial");
+                        var world = WorldSpatial();
                         Assert.That(world, Is.Not.Null);
                         int lastWorldFrame = world.lastUsedFrame;
                         yield return null;
@@ -551,7 +554,7 @@ namespace Pal3.Game.Tests
                     Assert.That(camera.GetUniversalAdditionalCameraData().history.GetHistoryForRead<TaaHistory>(), Is.Null);
                     if (spatial)
                     {
-                        var battle = (IUpscalerContext)Field(upscaling, "_battleSpatial");
+                        var battle = BattleSpatial();
                         Assert.That(battle, Is.Not.Null);
                         int lastBattleFrame = battle.lastUsedFrame;
                         yield return null;
@@ -570,19 +573,19 @@ namespace Pal3.Game.Tests
                             battle.lastUsedFrame = trimmedFrame;
                             rendering.Update(0f);
                         }
-                        Assert.That(Field(upscaling, "_worldSpatial"), Is.Null);
-                        Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+                        Assert.That(WorldSpatial(), Is.Null);
+                        Assert.That(BattleSpatial(), Is.Null);
                         worldCamera.Render();
-                        Assert.That(Field(upscaling, "_worldSpatial"), Is.Not.Null);
-                        Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+                        Assert.That(WorldSpatial(), Is.Not.Null);
+                        Assert.That(BattleSpatial(), Is.Null);
                         yield return null;
                         Assert.That(battle.lastUsedFrame, Is.EqualTo(trimmedFrame));
                     }
                 }
                 settings.Upscaling = UpscalingMethod.Basic;
                 yield return null;
-                Assert.That(Field(upscaling, "_worldSpatial"), Is.Null);
-                Assert.That(Field(upscaling, "_battleSpatial"), Is.Null);
+                Assert.That(WorldSpatial(), Is.Null);
+                Assert.That(BattleSpatial(), Is.Null);
             }
             finally
             {

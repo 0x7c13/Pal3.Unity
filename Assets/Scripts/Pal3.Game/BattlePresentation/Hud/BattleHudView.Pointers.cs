@@ -43,7 +43,7 @@ namespace Pal3.BattleEditor
         {
             _pointerActorIds.Clear();
             if (!WorldSelectionOpen || PreviewWorldSelection)
-                CollectPointerActors(combat, _presenter, targets, _pointerActorIds);
+                CollectPointerActors(combat, _presenter, targets, _pointerActorIds, _actorBuffer);
             return _pointerActorIds;
         }
 
@@ -55,27 +55,25 @@ namespace Pal3.BattleEditor
         }
 
         private static void CollectPointerActors(BattleSession combat, BattleHudPresenter presenter,
-            IReadOnlyList<BattleActorSnapshot> targets, List<string> result)
+            IReadOnlyList<BattleActorSnapshot> targets, List<string> result, BattleSession.ActorPresentationBuffer buffer = null)
         {
             if (combat == null || combat.IsModalPresentation || combat.Status != BattleSessionStatus.Running || presenter.Controller == null)
                 return;
             if (presenter.Page == BattleHudPage.Targets)
             {
-                var affected = targets == null ? presenter.Affected : combat.GetPotentialAffectedTargets(presenter.Command, targets);
+                var affected = targets == null || buffer == null
+                    ? presenter.Affected
+                    : buffer.CaptureAffectedTargets(combat, presenter.Command, targets);
                 for (int i = 0; i < affected.Count; i++)
                     result.Add(affected[i].Id);
                 return;
             }
-            bool usesFocus = presenter.Page == BattleHudPage.Protection ||
-                presenter.Page == BattleHudPage.Ai && presenter.AllowToolAiEditing;
-            string focus = usesFocus ? presenter.FocusedId : null;
-            string selectedActor = presenter.Page == BattleHudPage.Ai
-                ? (presenter.AllowToolAiEditing
-                    ? (focus?.StartsWith("ai-actor:", StringComparison.Ordinal) == true ? focus[9..] : presenter.AiActor)
-                    : presenter.Controller)
-                : presenter.Page == BattleHudPage.Protection
-                    ? (focus?.StartsWith("protect:", StringComparison.Ordinal) == true ? focus[8..] : presenter.ProtectionSelection)
-                    : presenter.Controller;
+            string selectedActor = presenter.Page switch
+            {
+                BattleHudPage.Protection => presenter.FocusedActorId ?? presenter.ProtectionSelection,
+                BattleHudPage.Ai when presenter.AllowToolAiEditing => presenter.FocusedActorId ?? presenter.AiActor,
+                _ => presenter.Controller
+            };
             if (presenter.Page != BattleHudPage.Formation && combat.TryGetHudActor(selectedActor, out var selected))
                 result.Add(selected.Id);
         }

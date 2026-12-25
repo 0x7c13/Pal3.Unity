@@ -60,6 +60,11 @@ namespace Pal3.ResourceBrowser
         private readonly List<IDisposable> _renderers = new();
         private readonly List<Action<float>> _samplers = new();
         private RenderTexture _target;
+        private Vector2Int _failedTargetSize;
+        private double _retryTargetAt;
+
+        internal Func<RenderTexture, bool> CreateTarget { get; set; } = static target => target.Create();
+
         private RenderTexture _presented;
         private Vector2Int _presentedSize;
         private readonly DisplayFramePacer _drawPacer = new();
@@ -396,7 +401,7 @@ namespace Pal3.ResourceBrowser
 #if PAL3A
         private Plane[] _lastNativeRenderFrustum;
 
-        // Called only after the actual isolated game-camera draw. Keep this
+        // Called after applying the isolated game camera for this frame. Keep this
         // cache separate from queued framing settings and other Unity cameras.
         internal void CaptureNativeRenderFrustum()
         {
@@ -1087,10 +1092,17 @@ namespace Pal3.ResourceBrowser
         private RenderTexture RenderCore(int width, int height, Dictionary<Transform, int> previousLayers)
         {
             Vector2Int size = FrameEffect?.TargetSize(width, height) ?? new Vector2Int(width, height);
-            EnsureTarget(size.x, size.y);
+            bool ready = EnsureTarget(size.x, size.y);
             // Projection belongs to the presented image; the history viewport
             // only packs that image into its fixed native render texture.
             ConfigureCamera(width, height, FrameEffect?.Viewport ?? new Rect(0, 0, 1, 1));
+            // Mini-games also use this camera for visibility and input. Keep
+            // its projection current even when no pixels can be presented.
+            if (!ready)
+            {
+                _camera.rect = new Rect(0, 0, 1, 1);
+                return null;
+            }
             bool fixedResolution = FrameEffect?.UsesFixedResolution == true;
             if (fixedResolution)
                 _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
@@ -1163,18 +1175,47 @@ namespace Pal3.ResourceBrowser
             }
         }
 
-        private void EnsureTarget(int width, int height)
+        private bool EnsureTarget(int width, int height)
         {
             if (_target != null && _target.width == width && _target.height == height && _target.IsCreated())
-                return;
+                return true;
+            var size = new Vector2Int(width, height);
+            if (_failedTargetSize == size && Time.realtimeSinceStartupAsDouble < _retryTargetAt)
+                return false;
+
             ResetCameraHistory();
-            if (_target != null)
+            ReleaseTarget();
+            try
             {
-                _target.Release();
-                Object.DestroyImmediate(_target);
+                _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave, antiAliasing = 1 };
+                if (CreateTarget(_target))
+                {
+                    _failedTargetSize = default;
+                    _retryTargetAt = 0;
+                    return true;
+                }
             }
-            _target = new RenderTexture(width, height, 24) { hideFlags = HideFlags.HideAndDontSave, antiAliasing = 1 };
-            _target.Create();
+            catch (Exception error) when (error is UnityException or InvalidOperationException)
+            {
+                if (_failedTargetSize != size)
+                    Debug.LogWarning($"Cannot allocate preview texture {width}x{height}: {error.Message}");
+            }
+
+            // Allow one immediate recovery, then limit repeated allocations.
+            // A new size (for example a lower resolution) can always try immediately.
+            ReleaseTarget();
+            _retryTargetAt = _failedTargetSize == size ? Time.realtimeSinceStartupAsDouble + .25 : 0;
+            _failedTargetSize = size;
+            return false;
+        }
+
+        private void ReleaseTarget()
+        {
+            if (_target == null)
+                return;
+            _target.Release();
+            Object.DestroyImmediate(_target);
+            _target = null;
         }
 
         public void Dispose()
@@ -1277,12 +1318,7 @@ namespace Pal3.ResourceBrowser
             _textures.Clear();
             _presented = null;
             _presentedSize = default;
-            if (_target != null)
-            {
-                _target.Release();
-                Object.DestroyImmediate(_target);
-                _target = null;
-            }
+            ReleaseTarget();
 
             ResourcePreviewScene.Close(_scene);
         }

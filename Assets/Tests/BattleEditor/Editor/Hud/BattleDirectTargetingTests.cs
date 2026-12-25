@@ -67,7 +67,8 @@ namespace Pal3.BattleEditor.Tests
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(battle);
             presenter.ChooseAction(BattleAction.Attack);
-            presenter.SetFocusLayout(new[] { ("target:E", 100f, 100f), ("target:E2", 200f, 90f), ("target:E3", 150f, 200f) });
+            // Projected actor positions override earlier controls for the same ID.
+            presenter.SetFocusLayout(new[] { ("target:E2", 0f, 0f), ("target:E", 100f, 100f), ("target:E2", 200f, 90f), ("target:E3", 150f, 200f) });
             Assert.That(presenter.FocusItems().Select(item => item.Id), Does.Not.Contain("back"));
             presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Right));
             Assert.That(presenter.Target, Is.EqualTo("E2"));
@@ -607,6 +608,23 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Commands, Is.Zero);
         }
 
+        [Test]
+        public void FirstTargetRepaintKeepsTheEnemyAlreadyPickedByTheMouse()
+        {
+            ChooseSingleEnemySpell(false);
+            var hud = _canvas.Hud;
+            string other = hud.Presenter.Targets.Single(actor => actor.Id != hud.Presenter.Target).Id;
+            Assert.That(_editor.Preview.TryActorSelectionPoint(other, _canvas.Area, out Vector2 point), Is.True);
+            var viewport = new BattleHudViewport(_canvas.Area, default);
+            hud.PreparePointers(_editor.Battle, _editor.Data, _editor.Preview, mouse: (point, true, viewport));
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EqualTo(new[] { other }));
+
+            _canvas.Paint();
+            Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EqualTo(new[] { other }));
+            Assert.That(hud.Presenter.Target, Is.EqualTo(other));
+            Assert.That(Commands, Is.Zero);
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public void ClickConfirmsTheEnemyRevealedUnderTheMouseButDraggingCancels(bool spell)
@@ -877,6 +895,30 @@ namespace Pal3.BattleEditor.Tests
             hud.SendPointer(BattleHudIntentKind.PointerDown, 11, target, true);
             hud.SendPointer(BattleHudIntentKind.PointerUp, 11, target, true);
             Assert.That(Commands, Is.EqualTo(1));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ManualEnemyConfirmsOnTheTargetSideOfTheField(bool left)
+        {
+            var scenario = _editor.CapturedScenario;
+            scenario.Encounter = BattleEncounter.EnemyAmbush;
+            scenario.Participants.RemoveAt(2);
+            _editor.StartBattle(scenario);
+            _editor.Preview.Audio.Muted = _editor.Preview.Effects.Muted = true;
+            _editor.Battle.SetAutomatic(BattleSide.Enemy, false);
+            var hud = _canvas.Hud;
+            _canvas.Touch = true;
+            _canvas.Paint();
+            Assert.That(hud.Presenter.Controller, Is.EqualTo(_enemy));
+            Assert.That(hud.Presenter.ChooseAction(BattleAction.Attack), Is.True);
+            _canvas.Paint();
+            var point = EmptyPoint(left);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 11, point);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 11, point);
+            Assert.That(Commands, Is.EqualTo(left ? 0 : 1));
+            if (left)
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
         }
 
         [Test]

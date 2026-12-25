@@ -64,7 +64,7 @@ namespace Pal3.BattleEditor
             _buttonSprites.Clear();
             _sequenceSprites.Clear();
             _vitalLabels.Clear();
-            _inspectControls.Clear();
+            _actorControls.Clear();
             _selectedEnemyStatusIcons.Clear();
             _presenter.Synchronize(null);
             _presenter.SetFocusLayout(Array.Empty<(string, float, float)>());
@@ -118,7 +118,7 @@ namespace Pal3.BattleEditor
                 _spritePixels.Clear();
                 _spriteTextures.Clear();
                 _sequenceSprites.Clear();
-                _inspectControls.Clear();
+                _actorControls.Clear();
                 if (_preparedPointerBattle != combat || _preparedPointerPreview != preview)
                     ClearPreparedPointerClock();
                 _abilityPreview = null;
@@ -185,13 +185,6 @@ namespace Pal3.BattleEditor
                 if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category ||
                     _layoutMenuRevision != _presenter.MenuViewRevision)
                 {
-                    // The next press may already belong to the new page before its first repaint.
-                    if (_layoutPage != _presenter.Page && !_presenter.CapturedPointerId.HasValue)
-                    {
-                        _touchTargetArmed = null;
-                        _touchTargetConfirm = false;
-                        _pointerTarget = null;
-                    }
                     ReleaseNativeScrollbarControl();
                     _layoutPage = _presenter.Page;
                     _layoutCategory = _presenter.Category;
@@ -203,8 +196,9 @@ namespace Pal3.BattleEditor
                     _scrollFocus = null;
                     ResetTouchGesture();
                 }
-                var menu = _presenter.CaptureMenuView();
-                _renderFocus = menu.Focus;
+                // Target markers use the synchronized candidates. No command list is drawn.
+                var menu = _presenter.Page == BattleHudPage.Targets ? default : _presenter.CaptureMenuView();
+                _renderFocus = menu.Focus ?? Array.Empty<BattleHudFocus>();
                 _renderFocusedId = menu.FocusedId;
                 // Repaint can retain the last tap after the touch has opened another page.
                 // A touch-capable desktop can still return to mouse input without changing layout.
