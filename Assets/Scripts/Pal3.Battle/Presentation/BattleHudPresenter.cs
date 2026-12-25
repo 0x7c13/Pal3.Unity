@@ -264,6 +264,9 @@ namespace Pal3.Battle.Presentation
 
         public BattleCommand Command => new(Controller, _action, Target, _ability);
 
+        public bool TargetingMagic => Page == BattleHudPage.Targets && _action == BattleAction.Skill &&
+            _session?.Definitions?.Skills.TryGetValue(_ability, out var ability) == true && IsMagicMenu(ability);
+
         public BattleTargetRange Range => _session?.GetActionTargetRange(Command) ?? BattleTargetRange.None;
 
         public IReadOnlyList<BattleActorSnapshot> Targets => _session?.GetTargetCandidates(Command) ?? Array.Empty<BattleActorSnapshot>();
@@ -331,8 +334,7 @@ namespace Pal3.Battle.Presentation
             BattleState state;
             if (Page == BattleHudPage.Items || Page == BattleHudPage.Targets && _action == BattleAction.Item)
                 state = BattleState.Forbidden;
-            else if (Page == BattleHudPage.Magic || Page == BattleHudPage.Targets && _action == BattleAction.Skill &&
-                _session?.Definitions?.Skills.TryGetValue(_ability, out var ability) == true && IsMagicMenu(ability))
+            else if (Page == BattleHudPage.Magic || TargetingMagic)
                 state = BattleState.Seal;
             else
                 return false;

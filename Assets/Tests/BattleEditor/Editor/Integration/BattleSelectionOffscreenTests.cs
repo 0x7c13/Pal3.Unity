@@ -274,11 +274,12 @@ namespace Pal3.BattleEditor.Tests
         [Test]
         public void ScrollbarClaimAfterTouchDownReleasesPendingPanForTheNextFinger()
         {
-            var hud = new BattleHudView();
+            using var session = Create(false, out _);
+            var hud = BoundHud(session, true, new Rect(0, 0, 800, 600));
+            hud.Presenter.Open(BattleHudPage.Skills);
             var list = new Rect(10, 10, 160, 100);
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
             var type = typeof(BattleHudView);
-            type.GetField("_interaction", fields).SetValue(hud, new BattleHudInteractionProfile(true));
             type.GetField("_touchPanel", fields).SetValue(hud, list);
             MethodInfo gesture = type.GetMethod("TouchGesture", fields);
             FieldInfo candidate = type.GetField("_touchCandidatePointer", fields);
@@ -764,6 +765,132 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(hud.Presenter.Target, Is.EqualTo(other));
         }
 
+        [TestCase(70)]
+        [TestCase(140)]
+        [TestCase(204)]
+        public void TouchingTheAllyCardCannotConfirmAnOffensiveSkill(int x)
+        {
+            using var session = Create(false, out string enemy);
+            var area = new Rect(0, 0, 800, 600);
+            session.Preview.View.SetViewportContext(area);
+            var hud = TargetHud(session, true, enemy, area);
+            var point = new BattleHudViewport(area, default).StateCard(0, 1).position + new Vector2(x, 59);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 9, point);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 9, point);
+            Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Skills));
+        }
+
+        [TestCase(false, 6201, false)]
+        [TestCase(true, 6201, true)]
+        [TestCase(true, 6211, true)]
+        [TestCase(false, 302, false)]
+        [TestCase(true, 4105, false)]
+        [TestCase(true, 324, false)]
+        [TestCase(true, 324, true)]
+        [TestCase(false, 324, true)]
+        public void BottomPortraitSelectsTheDisplayedAllyBeforeTheWorld(bool touch, int ability, bool fallen)
+        {
+            using var session = Create(false, out _);
+            var scenario = session.CapturedScenario;
+            var leader = scenario.Participants[0];
+            leader.Attributes[1] = leader.Vitals[1] = 100;
+            leader.Attributes[2] = leader.Vitals[2] = 100;
+            var companion = session.Data.CreateParticipant(BattleData.Variant == "PAL3A" ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
+            companion.Vitals[0] = fallen ? 0 : 1;
+            scenario.Participants.Add(companion);
+            if (ability is 6201 or 6211)
+                scenario.Items.Add(new BattleItem { Id = ability, Count = 1 });
+            session.StartBattle(scenario);
+            var preview = session.Preview;
+            preview.Audio.Muted = preview.Effects.Muted = true;
+            var area = touch ? new Rect(0, 0, 1920, 1080) : new Rect(40, 20, 3440, 1440);
+            var viewport = new BattleHudViewport(area, new Vector4(68, 10, 32, 24));
+            preview.View.SetViewportContext(area);
+            var hud = BoundHud(session, touch, area);
+            var page = ability switch
+            {
+                6201 or 6211 => BattleHudPage.Items,
+                4105 => BattleHudPage.Skills,
+                _ => BattleHudPage.Magic
+            };
+            hud.Presenter.Open(page);
+            Assert.That(hud.Presenter.ChooseAbility(ability), Is.True, hud.Presenter.Message);
+            Assert.That(hud.Presenter.HoverTarget(leader.InstanceId), Is.True);
+            var point = viewport.ToViewport(viewport.StateCard(1, 2).position + new Vector2(65, 55));
+            hud.PreparePointers(session.Battle, session.Data, preview, mouse: (point, !touch, viewport));
+            if (!touch && ability != 324)
+                Assert.That(hud.Presenter.Target, Is.EqualTo(companion.InstanceId));
+            int pointer = touch ? 9 : 0;
+            hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, point);
+            Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, point);
+            if (fallen && ability == 6201)
+            {
+                Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Items));
+                return;
+            }
+            var command = session.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command);
+            Assert.That(command.AbilityId, Is.EqualTo(ability));
+            Assert.That(command.Target, Is.EqualTo(ability == 324 ? null : companion.InstanceId));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void DraggingBetweenPortraitAndSameAllyDoesNotUseTheItem(bool fromPortrait)
+        {
+            using var session = Create(false, out _);
+            var scenario = session.CapturedScenario;
+            scenario.Items.Add(new BattleItem { Id = 6201, Count = 1 });
+            session.StartBattle(scenario);
+            var preview = session.Preview;
+            preview.Audio.Muted = preview.Effects.Muted = true;
+            var area = new Rect(0, 0, 800, 600);
+            preview.View.SetViewportContext(area);
+            var hud = BoundHud(session, false, area);
+            hud.Presenter.Open(BattleHudPage.Items);
+            Assert.That(hud.Presenter.ChooseAbility(6201), Is.True);
+            var portrait = new BattleHudViewport(area, default).StateCard(0, 1).position + new Vector2(70, 55);
+            Assert.That(preview.TryActorSelectionPoint(hud.Presenter.Controller, area, out var body), Is.True);
+            Assert.That(area.Contains(body), Is.True);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 0, fromPortrait ? portrait : body);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 0, fromPortrait ? body : portrait);
+            Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Targets));
+        }
+
+        [Test]
+        public void ScaledPortraitUsesRosterOrderAndCancelsADragBetweenAllies()
+        {
+            using var session = Create(false, out _);
+            var scenario = session.CapturedScenario;
+            int[] allies = BattleData.Variant == "PAL3A" ? new[] { 102, 103, 104, 105 } : new[] { 104, 106, 107, 102 };
+            for (int i = allies.Length - 1; i >= 0; i--)
+            {
+                var ally = session.Data.CreateParticipant(allies[i], BattleSide.Ally, (BattleSlot)(i + 1));
+                ally.Vitals[0] = i == 0 ? 0 : 1;
+                scenario.Participants.Add(ally);
+            }
+            scenario.Items.Add(new BattleItem { Id = 6201, Count = 1 });
+            session.StartBattle(scenario);
+            session.Preview.Audio.Muted = session.Preview.Effects.Muted = true;
+            var area = new Rect(0, 0, 800, 600);
+            session.Preview.View.SetViewportContext(area);
+            var hud = BoundHud(session, true, area);
+            hud.Presenter.Open(BattleHudPage.Items);
+            Assert.That(hud.Presenter.ChooseAbility(6201), Is.True);
+            var viewport = new BattleHudViewport(area, default);
+            Vector2 Point(int index) => viewport.StateCard(index, 5).position + new Vector2(30, 40);
+            string last = scenario.Participants.Single(actor => actor.ActorId == allies[3]).InstanceId;
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 1, Point(3));
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 1, Point(4));
+            Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 2, Point(4));
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 2, Point(4));
+            Assert.That(session.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(last));
+        }
+
         [Test]
         public void ActorPickingCannotSnapTouchToAnInvisibleAlly()
         {
@@ -921,7 +1048,7 @@ namespace Pal3.BattleEditor.Tests
         public void ObbPickingAndOriginalCvdPointersWorkAcrossAllFourAspectsWithoutAWindow()
         {
             using var session = Create(false, out string enemy);
-            var hud = new BattleHudView();
+            var hud = BoundHud(session, false, new Rect(0, 0, 800, 600));
             hud.TakeNavigationInput(session.Battle);
             Assert.That(hud.Presenter.ChooseAction(BattleAction.Attack), Is.True);
             int inputs = session.Battle.Inputs.Count;
@@ -936,13 +1063,8 @@ namespace Pal3.BattleEditor.Tests
                 var marker = session.Preview.View.Root.transform.Find("Battle selection pointer " + enemy);
                 Assert.That(marker, Is.Not.Null);
                 Assert.That(marker.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.True);
-                // Bind only the input adapter's world-picking dependencies.
-                // This exercises real SendPointer/PreparePointers transitions
-                // without claiming to execute the IMGUI Draw/window lifecycle.
-                const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
-                typeof(BattleHudView).GetField("_preview", fields).SetValue(hud, session.Preview);
-                typeof(BattleHudView).GetField("_viewport", fields).SetValue(hud, new BattleHudViewport(viewport, default));
-                typeof(BattleHudView).GetField("_inputEnabled", fields).SetValue(hud, true);
+                typeof(BattleHudView).GetField("_viewport", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(hud, new BattleHudViewport(viewport, default));
                 Assert.That(hud.SendPointer(BattleHudIntentKind.PointerMove, 0, center), Is.True);
                 hud.PreparePointers(session.Battle, session.Data, session.Preview, .1);
                 Assert.That(marker.GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.True, "Mouse hover must preserve the navigation marker.");

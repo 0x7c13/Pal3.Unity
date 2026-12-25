@@ -36,7 +36,7 @@ namespace Pal3.BattleEditor
             return control;
         }
 
-        private void DrawStateCards(IReadOnlyList<BattleActorSnapshot> actors)
+        private void DrawStateCards(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selected)
         {
             _vitalIndex = 0;
             int partyCount = _battle.HudAllyCount;
@@ -50,17 +50,18 @@ namespace Pal3.BattleEditor
                 Rect card = _viewport.StateCard(index, partyCount);
                 bool sword = !_layout.IsPal3A && index == 0;
                 float scale = card.height / BattleHudLayout.StateCardHeight;
+                bool targeted = _presenter.Page == BattleHudPage.Targets && selected.Contains(actor.Id);
                 if (scale < 1f)
                 {
                     Rect drawArea = card;
                     // The portrait and status icons extend below the panel.
                     drawArea.height += 2 * scale;
                     using var group = new GUI.GroupScope(drawArea);
-                    DrawStateCard(actor, Vector2.zero, sword, scale);
+                    DrawStateCard(actor, Vector2.zero, sword, scale, targeted);
                 }
                 else
                 {
-                    DrawStateCard(actor, card.position, sword, 1f);
+                    DrawStateCard(actor, card.position, sword, 1f, targeted);
                 }
 
                 GUI.Label(card, Event.current.type == EventType.Repaint && card.Contains(Event.current.mousePosition)
@@ -69,9 +70,7 @@ namespace Pal3.BattleEditor
                 RegisterControl(InspectControl(actor.Id), card);
                 if (_presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id)
                 {
-                    float faceX = _layout.IsPal3A ? 33 : sword ? 43 : 33;
-                    Rect portrait = new(card.x + faceX * scale, card.y + 14 * scale,
-                        64 * scale, (_layout.IsPal3A ? 93 : 82) * scale);
+                    Rect portrait = _layout.StatePortrait(card.position, sword, scale);
                     RegisterControl("repeat", portrait);
                     GUI.Label(portrait, RepeatTooltip, GUIStyle.none);
                 }
@@ -79,23 +78,23 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawStateCard(BattleActorSnapshot actor, Vector2 position, bool sword, float scale)
+        private void DrawStateCard(BattleActorSnapshot actor, Vector2 position, bool sword, float scale, bool targeted)
         {
             Sprite(sword ? "state/StatePanel0" : "state/StatePanel", new Rect(position.x, position.y, 157, 106), scale);
             int identity = BattleData.PlayerIdentity(actor.ActorId);
             if (identity is >= 0 and < 5)
             {
-                float faceX = _layout.IsPal3A ? 33 : sword ? 43 : 33;
                 Color previous = GUI.color;
                 GUI.color *= BattleHudLayout.FaceTint(actor);
-                if (_navigationInput && _renderFocusedId == "repeat" &&
+                bool repeatFocused = _navigationInput && _renderFocusedId == "repeat" &&
                     _presenter.Page == BattleHudPage.Commands && _presenter.Controller == actor.Id &&
-                    IsRenderFocusEnabled("repeat") && _inputEnabled)
+                    IsRenderFocusEnabled("repeat") && _inputEnabled;
+                if (targeted || repeatFocused)
                 {
                     float pulse = .7f + .3f * Mathf.Sin((float)BattleGui.TimeSeconds * 7.8f);
                     GUI.color *= new Color(1f, .92f, .65f, pulse);
                 }
-                Sprite(_layout.StateFace(identity), new Rect(position.x + faceX, position.y + 14, 64, _layout.IsPal3A ? 93 : 82), scale);
+                Sprite(_layout.StateFace(identity), _layout.StatePortrait(position, sword), scale);
                 GUI.color = previous;
                 DrawStateName(_layout.StateName(identity), position, sword, scale);
             }

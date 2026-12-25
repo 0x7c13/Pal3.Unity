@@ -50,24 +50,23 @@ namespace Pal3.BattleEditor
             }
             if (_touchCandidatePointer.HasValue && _touchCandidatePointer != pointerId)
                 return true;
-            if (phase == BattleHudIntentKind.PointerDown && !_presenter.CapturedPointerId.HasValue && !_touchCandidatePointer.HasValue && _touchPanel.Contains(point))
+            // A second tap can reach the battlefield before the old list is repainted.
+            if (phase == BattleHudIntentKind.PointerDown && AbilityMenuOpen && !_presenter.CapturedPointerId.HasValue &&
+                !_touchCandidatePointer.HasValue && _touchPanel.Contains(point))
             {
                 _touchCandidatePointer = pointerId;
                 _touchStart = _touchPrevious = point;
                 _touchPressedPage = _presenter.Page;
-                if (AbilityMenuOpen)
+                // Keep a press separate from navigation focus. A later pan
+                // must not make its starting item the next submit target.
+                string row = HitControl(_viewport.ToCanvas(point), true, inspectAbilityRows: true);
+                if (row?.StartsWith("ability:", StringComparison.Ordinal) == true)
                 {
-                    // Keep a press separate from navigation focus. A later pan
-                    // must not make its starting item the next submit target.
-                    string row = HitControl(_viewport.ToCanvas(point), true, inspectAbilityRows: true);
-                    if (row?.StartsWith("ability:", StringComparison.Ordinal) == true)
-                    {
-                        _pressedAbilityRow = row;
-                        _pressedRowEnabled = _presenter.Abilities().Any(item => item.ControlId == row && item.Denied == null);
-                        _rowPressTime = BattleGui.TimeSeconds;
-                        _abilityPreview = row;
-                        return _pressedRowEnabled;
-                    }
+                    _pressedAbilityRow = row;
+                    _pressedRowEnabled = _presenter.Abilities().Any(item => item.ControlId == row && item.Denied == null);
+                    _rowPressTime = BattleGui.TimeSeconds;
+                    _abilityPreview = row;
+                    return _pressedRowEnabled;
                 }
             }
             if (_touchCandidatePointer != pointerId)

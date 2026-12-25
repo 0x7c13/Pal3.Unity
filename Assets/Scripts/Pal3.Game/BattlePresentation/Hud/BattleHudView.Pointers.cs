@@ -31,7 +31,11 @@ namespace Pal3.BattleEditor
         private bool PreviewWorldSelection => WorldSelectionOpen && (_navigationInput ||
             (_touchPointer
                 ? TouchCanConfirmFocusedOpponent || TouchCanConfirmAllies || _touchTargetArmed != null || _touchWorldPreview != null
-                : _pointerTarget != null || MouseCanConfirmInViewport && _lastPointer is Vector2 mouse && _viewport.Viewport.Contains(mouse)));
+                : _pointerTarget != null || PreviewMouseFocus));
+
+        // Use the default only until the first world hit test, even if it found no target.
+        private bool PreviewMouseFocus => !_trackingTargetMouse && (MouseCanConfirmInViewport || SelectingSingleEnemySpell) &&
+            _lastPointer is Vector2 mouse && _viewport.Viewport.Contains(mouse) && StateCardAt(_viewport.ToCanvas(mouse), out _) < 0;
 
         // Only valid until the next synchronous HUD query. The public helper
         // below returns an independent snapshot for callers that retain IDs.

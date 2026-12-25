@@ -20,6 +20,27 @@ namespace Pal3.BattleEditor
         private readonly List<string> _pickCandidates = new();
         private bool _trackingTargetMouse;
 
+        // The whole card masks the scene and the touch shortcuts for empty ground.
+        // Only the portrait accepts a target. PAL3A faces extend below the card.
+        private int StateCardAt(Vector2 point, out bool portrait)
+        {
+            portrait = false;
+            int count = _battle.HudAllyCount;
+            for (int i = 0; i < count; i++)
+            {
+                Rect card = _viewport.StateCard(i, count);
+                float scale = card.height / BattleHudLayout.StateCardHeight;
+                // The GP bar and status icons extend past the panel artwork.
+                card.width = BattleHudLayout.StateCardContentWidth * scale;
+                card.height += 2 * scale;
+                if (!card.Contains(point))
+                    continue;
+                portrait = _layout.StatePortrait(card.position, !_layout.IsPal3A && i == 0, scale).Contains(point);
+                return i;
+            }
+            return -1;
+        }
+
         // Hover, press and release must agree about occlusion and empty ground.
         // Attacks and group actions keep the current focus over non-targets.
         // For other actions a visible but invalid recipient blocks selection.
@@ -27,6 +48,25 @@ namespace Pal3.BattleEditor
         {
             if (!_viewport.Viewport.Contains(point))
                 return null;
+
+            if (_presenter.Page == BattleHudPage.Targets)
+            {
+                int card = StateCardAt(_viewport.ToCanvas(point), out bool portrait);
+                if (card >= 0)
+                {
+                    if (!portrait)
+                        return null;
+                    string ally = _presenter.Range switch
+                    {
+                        // Use the full display roster, including fallen allies.
+                        BattleTargetRange.OwnSingle => _actorBuffer.Capture(_battle)[card].Id,
+                        // The portrait confirms the group even when that ally cannot benefit.
+                        BattleTargetRange.OwnAll => _presenter.Target,
+                        _ => null
+                    };
+                    return FindActor(targets, ally)?.Id;
+                }
+            }
 
             bool viewportClick = !isTouch && MouseCanConfirmInViewport;
             var candidates = viewportClick ? targets : _actorBuffer.Capture(_battle);
@@ -55,15 +95,20 @@ namespace Pal3.BattleEditor
                 }
                 if (hit != null)
                     return hit;
-                // Reserve the opposite half for the touch-only Back gesture.
-                if (!_viewport.SafeRect.Contains(point) ||
-                    !(point.x < _viewport.SafeRect.center.x ? TouchCanConfirmFocusedOpponent : TouchCanConfirmAllies))
-                    return null;
             }
-            else if (!viewportClick)
-                return null;
 
-            return FindActor(targets, _presenter.Target)?.Id;
+            return viewportClick || CanConfirmOnEmptyGround(point, isTouch)
+                ? FindActor(targets, _presenter.Target)?.Id
+                : null;
+        }
+
+        private bool CanConfirmOnEmptyGround(Vector2 point, bool isTouch)
+        {
+            if (!_viewport.SafeRect.Contains(point))
+                return false;
+            if (point.x < _viewport.SafeRect.center.x)
+                return isTouch ? TouchCanConfirmFocusedOpponent : SelectingSingleEnemySpell;
+            return isTouch && TouchCanConfirmAllies;
         }
 
         // The camera, pose and legal recipients can change under a stationary
@@ -73,13 +118,15 @@ namespace Pal3.BattleEditor
             if (!_inputEnabled || _battle == null || _preview == null)
                 return;
             _viewport = viewport;
-            if (_presenter.Page == BattleHudPage.Targets && _trackingTargetMouse &&
+            // Closing the wheel or spell list can reveal an enemy under a stationary mouse.
+            if (_presenter.Page == BattleHudPage.Targets && (_trackingTargetMouse || !moved && PreviewMouseFocus) &&
                 !_navigationInput && !_touchPointer && !_presenter.CapturedPointerId.HasValue && !_retiredPointers.Contains(0))
             {
                 string hit = PickWorldActor(point, targets, isTouch: false);
                 _lastPointer = point;
-                if (hit != _pointerTarget || hit != null && hit != _presenter.Target)
+                if (!_trackingTargetMouse || hit != _pointerTarget || hit != null && hit != _presenter.Target)
                 {
+                    _trackingTargetMouse = true;
                     _pointerTarget = hit;
                     if (hit != null)
                         _presenter.HoverTarget(hit);
@@ -89,9 +136,16 @@ namespace Pal3.BattleEditor
             else if (moved)
                 SendMouseHover(point);
             else if (!_touchPointer && !viewport.Viewport.Contains(point))
-                // An overlay control masks the world without taking navigation focus.
+            {
+                // The first hover after choosing an action can already be on an overlay.
+                // Invalidate the default mouse preview without taking navigation focus.
+                _lastPointer = point;
                 _pointerTarget = null;
+            }
         }
+
+        private bool SelectingSingleEnemySpell => _presenter.TargetingMagic && _presenter.Target != null &&
+            _presenter.Range == BattleTargetRange.OpponentSingle;
 
         private bool MouseCanConfirmInViewport => SelectingAll || _presenter.Page == BattleHudPage.Targets &&
             _presenter.Command.Action == BattleAction.Attack && _presenter.Target != null;

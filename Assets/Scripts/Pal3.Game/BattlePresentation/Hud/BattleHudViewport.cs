@@ -88,7 +88,7 @@ namespace Pal3.BattleEditor
             if (partyCount > 4)
             {
                 // Include the first card's wider magic sword gauges in the fit.
-                const float contentWidth = 216f;
+                const float contentWidth = BattleHudLayout.StateCardContentWidth;
                 float slotWidth = layout.width / partyCount;
                 float scale = Mathf.Min(1f, slotWidth / contentWidth);
                 return new Rect(layout.x + localIndex * slotWidth, layout.yMax - 109 * scale,

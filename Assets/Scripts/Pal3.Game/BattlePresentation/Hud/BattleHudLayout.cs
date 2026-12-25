@@ -14,6 +14,7 @@ namespace Pal3.BattleEditor
 
     public sealed class BattleHudLayout
     {
+        internal const float StateCardContentWidth = 216f;
         internal const float StateCardHeight = 106f;
         internal const float ResultCardSize = 256f;
         // Native PAL3 CBDisplayChain.cpp:110-120 ShowTxt + gbunicodefont.cpp:278-346,477-495:
@@ -128,8 +129,13 @@ namespace Pal3.BattleEditor
         public static bool Hit(Rect canvasRect, Vector2 point, Rect content) => content.width > 0 && content.height > 0 &&
             content.Contains(point) && canvasRect.Contains(ToCanvas(point, content));
 
+        private static readonly float[] StateCardOffsets = { 0f, 207, 403, 600 };
+
         public static Rect StateCard(int index, int page = 0) =>
-            new(new[] { 0f, 207, 403, 600 }[index - page * 4], 491, 200, StateCardHeight);
+            new(StateCardOffsets[index - page * 4], 491, 200, StateCardHeight);
+
+        internal Rect StatePortrait(Vector2 origin, bool sword, float scale = 1f) =>
+            new(origin.x + (sword ? 43 : 33) * scale, origin.y + 14 * scale, 64 * scale, (IsPal3A ? 93 : 82) * scale);
 
         internal static Rect ResultCard(int index, int partyCount, double seconds)
         {

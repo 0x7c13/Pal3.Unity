@@ -185,7 +185,8 @@ namespace Pal3.BattleEditor
                 if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category ||
                     _layoutMenuRevision != _presenter.MenuViewRevision)
                 {
-                    if (_layoutPage != _presenter.Page)
+                    // The next press may already belong to the new page before its first repaint.
+                    if (_layoutPage != _presenter.Page && !_presenter.CapturedPointerId.HasValue)
                     {
                         _touchTargetArmed = null;
                         _touchTargetConfirm = false;
@@ -216,11 +217,11 @@ namespace Pal3.BattleEditor
                     DrawWheelControls();
                     DrawSceneField();
                     actors = _actorBuffer.Capture(combat);
-                    DrawStateCards(actors);
                     // Selection only changes the painted portraits and health labels.
                     var selected = Event.current.type == EventType.Repaint
                         ? VisiblePointerActors(combat, targets)
                         : Array.Empty<string>();
+                    DrawStateCards(actors, selected);
                     DrawSequence(actors, selected);
                     DrawSelectedHealth(actors, selected);
                 }

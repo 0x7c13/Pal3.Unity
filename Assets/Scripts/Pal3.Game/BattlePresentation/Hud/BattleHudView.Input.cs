@@ -285,11 +285,14 @@ namespace Pal3.BattleEditor
             }
             if (OutsideMenuGesture(phase, pointerId, viewportPoint, id, isTouch))
                 return true;
-            // World targets and formation portraits have their own drag rules.
-            if ((isTouch || SelectingAll) && _presenter.CapturedPointerId == pointerId && _touchWorldPointer != pointerId && !slotsOnly &&
-                phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp && IsTouchDrag(_buttonPressStart, viewportPoint))
+            // Empty ground, a portrait and a model can resolve to the same target.
+            // World touches and formation portraits have their own drag rules.
+            if (_presenter.CapturedPointerId == pointerId && _touchWorldPointer != pointerId && !slotsOnly &&
+                phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp &&
+                (isTouch || _presenter.Page == BattleHudPage.Targets) && IsTouchDrag(_buttonPressStart, viewportPoint))
             {
-                // Cancel on the first excursion, even if the finger later returns.
+                // Cancel on the first excursion, even if the pointer later returns.
+                _pointerTarget = null;
                 _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
                 if (phase == BattleHudIntentKind.PointerMove)
                     _retiredPointers.Add(pointerId);
@@ -358,6 +361,7 @@ namespace Pal3.BattleEditor
                         _focusBeforeTouch = _presenter.FocusedId;
                         _touchWorldPointer = pointerId;
                         _touchWorldStart = viewportPoint;
+                        _touchWorldPressedAt = BattleGui.TimeSeconds;
                         _touchWorldDragged = false;
                     }
                     else
@@ -369,7 +373,8 @@ namespace Pal3.BattleEditor
                 if (_touchWorldPointer == pointerId && phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
                     bool valid = phase == BattleHudIntentKind.PointerUp && !_touchWorldDragged && id == _touchWorldPreview;
-                    bool confirm = valid && _touchTargetConfirm;
+                    bool previewOnly = SelectingSingleEnemySpell && BattleGui.TimeSeconds - _touchWorldPressedAt >= .4;
+                    bool confirm = valid && _touchTargetConfirm && !previewOnly;
                     _touchWorldPointer = null;
                     _touchWorldPreview = null;
                     _touchTargetConfirm = false;
@@ -377,9 +382,9 @@ namespace Pal3.BattleEditor
                     {
                         _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
                         _touchTargetArmed = valid ? id : null;
-                        // A canceled preview must not redirect the next blank tap.
-                        // SetFocus checks that the previous choice is still enabled.
-                        _presenter.SetFocus(valid ? id : _focusBeforeTouch);
+                        // Over valid empty ground the picker returns the last highlighted enemy.
+                        bool selectEnemy = phase == BattleHudIntentKind.PointerUp && SelectingSingleEnemySpell && worldControl;
+                        _presenter.SetFocus(valid || selectEnemy ? id : _focusBeforeTouch);
                         if (!valid)
                             _pointerTarget = null;
                         _repaint?.Invoke();
@@ -462,6 +467,7 @@ namespace Pal3.BattleEditor
         private bool _touchTargetConfirm;
         private int? _touchWorldPointer;
         private Vector2 _touchWorldStart;
+        private double _touchWorldPressedAt;
         private Vector2 _buttonPressStart;
         private string _touchWorldPreview;
         private string _focusBeforeTouch;
