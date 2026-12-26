@@ -191,7 +191,7 @@ namespace Pal3.Game.Dev
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
         {
             // The Toolkit page consumes UI.Cancel once for all bindings, including Escape and gamepad East.
-            if (_titleScreen != null)
+            if (_titleScreen != null || _saves != null && _releaseOriginalSaveReadMenu == null)
                 return;
             if (IsNativeMedicinePresenting)
                 return;
@@ -434,7 +434,11 @@ namespace Pal3.Game.Dev
         {
             if (_saveManager.CanLoadFromCurrentLocation)
                 return true;
-            Pal3.Instance.Execute(new UIDisplayNoteCommand("当前场景无法读取存档"));
+            string message = T("当前场景无法读取存档", "目前場景無法讀取存檔");
+            if (_saves != null)
+                _saves.Notify(message);
+            else
+                Pal3.Instance.Execute(new UIDisplayNoteCommand(message));
             return false;
         }
 
@@ -529,6 +533,7 @@ namespace Pal3.Game.Dev
 
             void RestoreMenuFocus()
             {
+                _originalSaveCancelFrame = Time.frameCount;
                 _releaseOriginalSaveReadMenu = null;
                 if (!IsOpen)
                     return;
@@ -553,11 +558,16 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            if (slotChanged || _titleScreen != null)
+            string message = slotChanged ? SaveChangedMessage : T("存档文件不存在或读取失败", "存檔不存在或讀取失敗");
+            if (_saves != null || _titleScreen != null)
+            {
+                OpenSaves(UI.Saves.SavePage.Load, message);
+                return;
+            }
+
+            if (slotChanged)
                 ShowNativeSaveSlots(SaveSlotStore.IsAutoSaveSlot(slot) ? NativeSaveMode.Auto : NativeSaveMode.Load);
-            Pal3.Instance.Execute(new UIDisplayNoteCommand(slotChanged
-                ? "存档位已变化，请重新选择"
-                : "存档文件不存在或读取失败"));
+            Pal3.Instance.Execute(new UIDisplayNoteCommand(message));
         }
 
         public void Execute(ToggleMainMenuRequest command)

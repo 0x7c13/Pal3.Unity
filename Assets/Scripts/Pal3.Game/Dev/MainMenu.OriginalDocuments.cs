@@ -402,12 +402,7 @@ namespace Pal3.Game.Dev
                         if (!OwnsMenu())
                             yield break;
                         release(false);
-#if PAL3
-                        ShowNativeSaveSlots(NativeSaveMode.Load);
-#elif PAL3A
-                        ShowNativeSaveSlots(_nativeCurrentSaveMode);
-#endif
-                        NativeMessage("导入存档", import.Result, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+                        ShowSaveImportResult(import.Result);
                     }
                     else if (!_saveManager.TryImportOriginalDocumentBytes(bytes.Data, bytes.Screenshot, generation, HideMenu, bytes.ArchiveName))
                         ReportOriginalDocumentFailure(kind);
@@ -479,13 +474,16 @@ namespace Pal3.Game.Dev
                     message = import.Result;
                 }
                 lease(false);
-                NativeMessage("导入存档", message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
+                ShowSaveImportResult(message);
             }
             finally
             {
                 lease(false);
             }
         }
+
+        private void ShowSaveImportResult(string message) =>
+            NativeMessage(T("导入存档", "匯入存檔"), message, () => ShowNativeSaveSlots(NativeSaveMode.Load));
 
         private async Task<string> ImportOriginalFolderMessage(OriginalArchiveBytes[] archives, int generation, Func<bool> ownsMenu)
         {

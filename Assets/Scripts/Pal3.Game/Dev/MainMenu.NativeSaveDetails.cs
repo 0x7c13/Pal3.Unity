@@ -124,7 +124,16 @@ namespace Pal3.Game.Dev
             return $"{title} · {card.Location}{level}\n金钱 {money} · {date}{backup}";
         }
 
-        private void ShowNativeSaveSlots(NativeSaveMode mode) => BuildNativeSaveSlots(mode, null);
+        private void ShowNativeSaveSlots(NativeSaveMode mode)
+        {
+            if (!UseClassicTitle && mode is NativeSaveMode.Load or NativeSaveMode.Auto or NativeSaveMode.Save)
+            {
+                OpenSaves(mode == NativeSaveMode.Save ? UI.Saves.SavePage.Save : UI.Saves.SavePage.Load,
+                    automatic: mode == NativeSaveMode.Auto);
+                return;
+            }
+            BuildNativeSaveSlots(mode, null);
+        }
 
         private void BuildNativeSaveSlots(NativeSaveMode mode, SaveSlotStore.ListPreview? recent)
         {
@@ -182,12 +191,15 @@ namespace Pal3.Game.Dev
 
             Action back = NativeSystemBack;
 #if PAL3A
+            if (!UseClassicTitle && mode == NativeSaveMode.Delete)
+                back = () => OpenSaves(UI.Saves.SavePage.Manage);
             if (completion)
                 back = CloseCompletionSaveToSystem;
             if (inherit)
                 back = () => BeginNativeNewGame(null);
 #endif
-            NativeBegin(page, title, back, navigation: !_isInInitView && HasNativeToolbarSession);
+            bool showBack = _isInInitView || !HasNativeToolbarSession || _settingsSaveBrowser;
+            NativeBegin(page, title, back, navigation: !showBack);
 #if PAL3
             _nativeView.SystemPageRequested = direction =>
                 {
@@ -322,7 +334,6 @@ namespace Pal3.Game.Dev
 #endif
             }
 
-            bool showBack = _isInInitView || !HasNativeToolbarSession || _settingsSaveBrowser;
             Action returnToPage = () => ShowNativeSaveSlots(mode);
             if (!_isInInitView)
             {

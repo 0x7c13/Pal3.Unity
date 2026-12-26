@@ -45,6 +45,7 @@ namespace Pal3.Game.Dev
 
         private void ShowNativeTitle()
         {
+            CloseSaves();
             CloseTitleScreen();
             _nativeSettingsReturn = null;
             if (UseClassicTitle || _titleUnavailable)
@@ -96,6 +97,7 @@ namespace Pal3.Game.Dev
 
         private void EndTitleSession()
         {
+            CloseSaves();
             CloseTitleScreen();
             _title = null;
         }

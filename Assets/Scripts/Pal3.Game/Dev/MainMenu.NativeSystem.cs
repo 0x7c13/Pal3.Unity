@@ -39,7 +39,13 @@ namespace Pal3.Game.Dev
         private Action NativeSystemBack => _settingsSaveBrowser ? ReturnToSettingsFromSaves : _isInInitView ? ShowNativeTitle : HasNativeToolbarSession
             ? () => ShowNativeParty(_nativeActor) : () => CloseServiceMenu();
 
-        private void ShowNativeSystem() => ShowNativeSaveSlots(load: !_saveManager.CanSave());
+        private void ShowNativeSystem()
+        {
+            if (UseClassicTitle)
+                ShowNativeSaveSlots(load: !_saveManager.CanSave());
+            else
+                OpenSaves(UI.Saves.SavePage.Archive);
+        }
 
         private void ShowNativeSaveSlots(bool load) =>
             ShowNativeSaveSlots(load ? NativeSaveMode.Load : NativeSaveMode.Save);

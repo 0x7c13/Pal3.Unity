@@ -131,6 +131,7 @@ namespace Pal3.Game.Dev
 
         private void RestoreOriginalUnlockImportFocus()
         {
+            _originalSaveCancelFrame = UnityEngine.Time.frameCount;
             _releaseOriginalSaveReadMenu = null;
             if (!IsOpen)
                 return;
