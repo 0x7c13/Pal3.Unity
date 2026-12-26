@@ -8,7 +8,6 @@ namespace Pal3.Game.Dev
     using System;
     using System.Threading;
     using System.Threading.Tasks;
-    using Constants;
     using Rendering.Title;
     using State;
     using UI.NativeMenus;
@@ -35,16 +34,13 @@ namespace Pal3.Game.Dev
         private bool _titleUnavailable;
         private bool _introShown = Pal3.IsReloading;
 
-        private bool UseTraditionalChinese => _settingsInitialLanguage == Language.TraditionalChinese;
-
-        private string T(string zh, string tw) => UseTraditionalChinese ? tw : zh;
-
         private bool CanUseToolkitMenu() => _mainMenuCanvasGroup.interactable && IsOpen &&
             _originalSaveCancelFrame != Time.frameCount &&
             !_gameStateManager.IsDebugging && _gameStateManager.GetCurrentState() == GameState.UI;
 
         private void ShowNativeTitle()
         {
+            CloseSettings();
             CloseSaves();
             CloseTitleScreen();
             _nativeSettingsReturn = null;
@@ -97,6 +93,7 @@ namespace Pal3.Game.Dev
 
         private void EndTitleSession()
         {
+            CloseSettings();
             CloseSaves();
             CloseTitleScreen();
             _title = null;

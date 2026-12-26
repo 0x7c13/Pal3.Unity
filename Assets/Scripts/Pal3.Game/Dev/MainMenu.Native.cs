@@ -46,6 +46,7 @@ namespace Pal3.Game.Dev
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true,
             bool darkBackdrop = true, bool preserveTradeScroll = false, bool opaqueBackdrop = false, bool toolbarSubpage = false)
         {
+            CloseSettings();
             CloseSaves();
             CloseTitleScreen();
             CancelNativeMedicinePresentation();
@@ -59,9 +60,6 @@ namespace Pal3.Game.Dev
             {
                 _settingsSaveBrowser = false;
             }
-            _nativeFrameRateButton = null;
-            _frameRateChoices = null;
-            _nativeVSyncButton = null;
 #if PAL3A
             _nativePaperweightInventoryPage = null;
 #endif

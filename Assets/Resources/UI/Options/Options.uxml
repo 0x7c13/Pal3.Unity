@@ -1,0 +1,19 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="options" class="fill">
+        <ui:VisualElement name="veil" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="glints" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="page" class="fill" />
+        <ui:VisualElement name="hints" picking-mode="Ignore">
+            <ui:Label name="move-key" class="key" text="↑ ↓" picking-mode="Ignore" />
+            <ui:Label name="move" class="hint" picking-mode="Ignore" />
+            <ui:Label name="adjust-key" class="key" text="← →" picking-mode="Ignore" />
+            <ui:Label name="adjust" class="hint" picking-mode="Ignore" />
+            <ui:Label name="confirm-key" class="key" picking-mode="Ignore" />
+            <ui:Label name="confirm" class="hint" picking-mode="Ignore" />
+            <ui:Label name="compare-key" class="key" picking-mode="Ignore" />
+            <ui:Label name="compare" class="hint" picking-mode="Ignore" />
+            <ui:Label name="back-key" class="key" picking-mode="Ignore" />
+            <ui:Label text="返回" picking-mode="Ignore" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

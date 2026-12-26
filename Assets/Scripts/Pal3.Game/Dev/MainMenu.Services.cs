@@ -158,7 +158,6 @@ namespace Pal3.Game.Dev
             _nativePartySession = false;
             _gameStateManager.RemoveGamePlayStateLocker(_serviceStateLock);
             RestoreNativeSavePermission();
-            _settingsReadReturn = null;
             EndTitleSession();
             RestoreNativeTitleState();
             _nativeView?.Hide();

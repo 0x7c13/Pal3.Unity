@@ -30,6 +30,7 @@ namespace Pal3.Game.Dev
 
         private void OpenSaves(SavePage page, string notice = null, bool automatic = false)
         {
+            CloseSettings();
             CloseTitleScreen();
             // Reopening a paused menu after saving need not render the same world again.
             var currentView = !_isInInitView ? _saves?.TakeCurrentView() : null;

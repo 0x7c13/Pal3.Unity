@@ -2397,7 +2397,7 @@ namespace Pal3.Game.Tests
                 settings.SpellEffects = EffectQuality.Ultra;
                 settings.DepthOfField = settings.EnhancedGraphicsActive ? DepthOfFieldQuality.Off : DepthOfFieldQuality.Light;
                 Call(menu, "ShowNativeSettings");
-                Assert.That(NativeLabel("新版特效 hint"), Does.Contain(settings.EnhancedGraphicsActive ? "下次播放" : "重启"));
+                Assert.That(NativeLabel("新版特效 hint"), Does.Contain(settings.EnhancedGraphicsActive ? "下次播放" : "重新加载"));
                 yield return Activate(ButtonFor("新版特效：开启"), "pad");
                 Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Original));
                 yield return Activate(ButtonFor("新版特效：关闭"), "mouse");
@@ -2423,7 +2423,7 @@ namespace Pal3.Game.Tests
                 {
                     var depthButton = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "景深：轻量");
                     Assert.That(depthButton.interactable, Is.False);
-                    Assert.That(NativeLabel("景深 hint"), Does.Contain("重启"));
+                    Assert.That(NativeLabel("景深 hint"), Does.Contain("重新加载"));
                 }
                 string[] effects = { "新版特效", "环境光遮蔽", "高级水面", "雪地足迹", "火光投影", "景深" };
                 bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()

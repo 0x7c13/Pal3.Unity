@@ -191,7 +191,7 @@ namespace Pal3.Game.Dev
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
         {
             // The Toolkit page consumes UI.Cancel once for all bindings, including Escape and gamepad East.
-            if (_titleScreen != null || _saves != null && _releaseOriginalSaveReadMenu == null)
+            if (_titleScreen != null || _options != null || _saves != null && _releaseOriginalSaveReadMenu == null)
                 return;
             if (IsNativeMedicinePresenting)
                 return;
@@ -236,6 +236,17 @@ namespace Pal3.Game.Dev
 
             if (_mainMenuCanvasGroup.interactable)
             {
+                // Settings subpages replace the Toolkit screen but keep its return destination.
+                if (_nativeSettingsReturn != null && NeedsSettingsReload)
+                {
+                    if (_options != null)
+                        _options.Back();
+                    else if (_saves != null)
+                        _saves.Back();
+                    else
+                        _pageBack?.Invoke();
+                    return;
+                }
                 HideMenu();
                 _gameStateManager.TryGoToState(GameState.Gameplay);
             }
@@ -308,7 +319,6 @@ namespace Pal3.Game.Dev
             ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
             _settingsSaveBrowser = false;
-            _settingsReadReturn = null;
             if (IsServiceMenuOpen)
             {
                 CloseServiceMenu();
@@ -591,7 +601,10 @@ namespace Pal3.Game.Dev
             CancelNativeGallerySession();
             if (_nativeTitleView)
                 CloseServiceMenu(resume: false);
-            ShowInitView();
+            if (NeedsSettingsReload)
+                Pal3.Instance.Reload();
+            else
+                ShowInitView();
         }
 
         internal void ReleaseInactiveThumbnails() => _nativeView?.ReleaseInactiveThumbnails();

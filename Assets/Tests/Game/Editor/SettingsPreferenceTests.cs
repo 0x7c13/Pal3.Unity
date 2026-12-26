@@ -113,8 +113,8 @@ namespace Pal3.Game.Tests
             Assert.That(original.EnhancedGraphicsActive, Is.False);
         }
 
-        [TestCase(false, "选择增强版", "当前为原版。重启后将切换到增强版")]
-        [TestCase(true, "同范围下靠后的插件优先", "当前为增强版。重启后将切换到原版")]
+        [TestCase(false, "选择增强版", "当前为原版。重新加载后将切换到增强版")]
+        [TestCase(true, "同范围下靠后的插件优先", "当前为增强版。重新加载后将切换到原版")]
         public void ScenePackHintTracksActiveModeAndPendingRestart(bool enhanced, string current, string pending)
         {
             var store = new InMemoryKeyValueStore();

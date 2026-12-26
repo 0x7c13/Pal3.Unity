@@ -42,19 +42,19 @@ namespace Pal3.Game.Settings
             _ => "unity.bilinear",
         };
 
-        public static string Label(UpscalingMethod method) => method switch
+        public static string Label(UpscalingMethod method, bool traditional = false) => method switch
         {
-            UpscalingMethod.Native => "原生分辨率",
-            UpscalingMethod.Basic => "普通缩放",
-            UpscalingMethod.MetalFXTemporal => "MetalFX（时域）",
-            UpscalingMethod.MetalFXSpatial => "MetalFX（空间）",
+            UpscalingMethod.Native => traditional ? "原生解析度" : "原生分辨率",
+            UpscalingMethod.Basic => traditional ? "普通縮放" : "普通缩放",
+            UpscalingMethod.MetalFXTemporal => traditional ? "MetalFX（時域）" : "MetalFX（时域）",
+            UpscalingMethod.MetalFXSpatial => traditional ? "MetalFX（空間）" : "MetalFX（空间）",
             UpscalingMethod.STP => "STP",
             UpscalingMethod.FSR1 => "FSR 1",
             UpscalingMethod.DLSS => "DLSS",
             UpscalingMethod.FSR2 => "FSR 2",
             UpscalingMethod.FSR3 => "FSR 3",
             UpscalingMethod.FSR4 => "FSR 4",
-            _ => "普通缩放",
+            _ => traditional ? "普通縮放" : "普通缩放",
         };
 
         internal static bool SupportsAdaptive(UpscalingMethod method) =>

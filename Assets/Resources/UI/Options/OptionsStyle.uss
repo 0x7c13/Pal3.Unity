@@ -1,0 +1,40 @@
+#options #hints { position: absolute; flex-direction: row; align-items: center; color: #c4d9e5; }
+#options.rose #hints { color: #ead5df; }
+#options #hints Label { -unity-font-style: normal; }
+#options .icon { -unity-background-image-tint-color: #acd9f1; }
+#options.rose .icon { -unity-background-image-tint-color: #ffc1d6; }
+#options .selected .icon, #options.rose .selected .icon { -unity-background-image-tint-color: #ffe0a1; }
+#options .row .accent { display: none; }
+#options .row .wash { top: 0; bottom: 0; }
+#options .row.selected .divider { background-color: rgba(255,223,157,.64); }
+#options .disabled { opacity: .54; }
+#options .value, #options .note { color: #aedff6; -unity-font-style: normal; }
+#options.rose .value, #options.rose .note { color: #ffc8da; }
+#options .selected .value, #options.rose .selected .value { color: #ffdf9d; }
+#options .gem { rotate: 45deg; background-color: #ffe0a1; }
+#options .toggle, #options .handle {
+    border-width: 1px;
+    border-radius: 999px;
+    border-color: #bfd5df;
+    background-color: rgba(3,18,30,.48);
+}
+#options .handle { color: #ffe0a1; border-color: #ffe0a1; background-color: rgba(3,18,30,.8); }
+#options .knob { border-radius: 999px; transition-property: translate; transition-duration: 125ms; }
+#options .knob, #options .meter { background-color: #aedff6; }
+#options.rose .knob, #options.rose .meter { background-color: #ffc8da; }
+#options .on .knob { translate: 168% 0; }
+#options .on .toggle { background-color: rgba(114,200,224,.25); }
+#options.rose .on .toggle { background-color: rgba(235,132,174,.24); }
+#options .selected .toggle { border-color: #ffdf9d; }
+#options .selected.on .toggle { background-color: rgba(255,218,156,.25); }
+#options .selected .knob, #options .selected .meter { background-color: #ffdf9d; }
+#options .thumb { rotate: 45deg; border-width: 2px; border-color: #aedff6; background-color: #102537; }
+#options.rose .thumb { border-color: #ffc8da; background-color: #34202f; }
+#options .selected .thumb { border-color: #ffdf9d; }
+#options .slider { opacity: 0; margin: 0; padding: 0; }
+#options .badge { background-color: rgba(3,15,28,.74); border-radius: 3px; }
+#options .scrim { background-color: rgba(0,8,16,.71); }
+#options .popup { background-color: #142c3c; border-width: 1px; border-color: #e2c48e; }
+#options.rose .popup { background-color: #392232; }
+#options .choice { -unity-text-align: middle-center; flex-shrink: 0; border-top-width: 1px; border-top-color: rgba(205,227,241,.22); }
+#options .choice.selected { background-color: rgba(255,210,129,.15); color: #ffe0a1; }

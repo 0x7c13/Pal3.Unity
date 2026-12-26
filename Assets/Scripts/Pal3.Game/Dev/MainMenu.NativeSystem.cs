@@ -152,19 +152,6 @@ namespace Pal3.Game.Dev
             NativeComplete(preferConfirm ? accept : cancel);
         }
 
-        private void ShowNativeSettings() => ShowNativeSettingsPage();
-
-        private void NativeToggle(string label, float y, Func<bool> get, Action<bool> set, float height = 40f)
-        {
-            Button button = null;
-            button = NativeButton($"{label}：{(get() ? "开启" : "关闭")}", new Rect(145, y, 510, height), () =>
-            {
-                set(!get());
-                _gameSettings.SaveSettings();
-                UpdateNativeButtonLabel(button, $"{label}：{(get() ? "开启" : "关闭")}");
-            });
-        }
-
         private static void UpdateNativeButtonLabel(Button button, string label, string textValue = null)
         {
             if (button == null)
@@ -183,13 +170,6 @@ namespace Pal3.Game.Dev
             {
                 control.Label = label;
             }
-        }
-
-        private void ShowNativeDisplaySettings()
-        {
-            _settingsCategory = SettingsCategory.Graphics;
-            _settingsEffects = false;
-            ShowNativeSettingsPage();
         }
 
         private void NativeTitleBackground()

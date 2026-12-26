@@ -45,7 +45,7 @@ namespace Pal3.Game.Dev
 
         private void ShowNativeGameDataSettings()
         {
-            Button backButton = BeginSettingsFrame(ShowNativeSettings, sidebar: false, title: "游戏数据目录");
+            Button backButton = BeginSettingsFrame(ResumeSettings, sidebar: false, title: "游戏数据目录");
             var body = NativeDescription("Dialog body", GameDataBodyRect, 13, out var scroll);
             body.color = SettingsMuted;
             body.text = BuildGameDataStatusSummary();
@@ -108,8 +108,8 @@ namespace Pal3.Game.Dev
                 : "可选择同作品的兼容 Mod 或简／繁体原版数据根目录。";
 
             return $"当前生效：{effectiveSummary}\n\n" +
-                   $"下次启动：{pendingSummary}\n\n" +
-                   $"{sourceHint}\n校验通过后将在下次重启生效；原有游戏数据与存档不受影响。";
+                   $"下次加载：{pendingSummary}\n\n" +
+                   $"{sourceHint}\n更换目录后需重新加载，原有游戏数据与存档不受影响。";
         }
 
         private void ResetGameDataLocationToAutomatic()
@@ -119,13 +119,6 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            string effective = GetEffectiveGameDataRoot();
-            string expectedAuto = _gameSettings.GetExpectedAutomaticGameDataFolderPath();
-            bool alreadyOnAutomatic = !string.IsNullOrEmpty(effective) &&
-                (!string.IsNullOrEmpty(expectedAuto)
-                    ? _gameSettings.AreSameDirectoryPath(effective, expectedAuto)
-                    : _gameSettings.IsAutomaticSearchLocation(effective));
-
             if (!_gameSettings.TryClearAndSavePreferredGameDataFolderPath(out Exception saveError))
             {
                 EngineLogger.LogWarning($"Unable to reset game data folder setting: {saveError.GetBaseException().Message}");
@@ -133,18 +126,19 @@ namespace Pal3.Game.Dev
                 return;
             }
 
+            _reloadDataFolder = _gameSettings.HasPendingGameDataFolderChange();
             string message;
-            if (alreadyOnAutomatic)
+            if (!_reloadDataFolder)
             {
-                message = "已取消待生效的游戏数据目录更改，下次启动将继续使用当前默认数据。";
+                message = "已取消待生效的游戏数据目录更改，继续使用当前默认数据。";
             }
             else if (_gameSettings.HasEmbeddedGameData())
             {
-                message = "已恢复为内置游戏数据目录，请手动重启游戏以生效；原有数据与存档不受影响。";
+                message = "已恢复为内置游戏数据目录，重新加载后生效。原有数据与存档不受影响。";
             }
             else
             {
-                message = "已恢复为自动检测游戏数据目录，请手动重启游戏以生效；原有数据与存档不受影响。";
+                message = "已恢复为自动检测游戏数据目录，重新加载后生效。原有数据与存档不受影响。";
             }
 
             NativeMessage("游戏数据目录", message, ShowNativeGameDataSettings);
@@ -652,7 +646,6 @@ namespace Pal3.Game.Dev
         private void PublishValidatedGameDataFolder(string validatedPath, bool isNewManagedCopy, string persistentRoot)
         {
             string normalized = GameSettings.NormalizeDirectoryPath(validatedPath);
-            string effective = GetEffectiveGameDataRoot();
 
             if (!_gameSettings.TrySetAndSavePreferredGameDataFolderPath(normalized, out Exception saveError))
             {
@@ -669,9 +662,10 @@ namespace Pal3.Game.Dev
             }
 
             string displayPath = GameDataLocationManager.FormatDisplayPath(_gameSettings, normalized);
-            string message = !string.IsNullOrEmpty(effective) && _gameSettings.AreSameDirectoryPath(normalized, effective)
-                ? $"已确认为当前正在使用的游戏数据目录，无需重启。\n\n当前目录：\n{displayPath}"
-                : $"游戏数据目录校验通过，已设为下次启动优先目录。\n\n下次启动将使用：\n{displayPath}\n\n请手动重启游戏以加载新数据；原有游戏文件与存档均已保留。";
+            _reloadDataFolder = _gameSettings.HasPendingGameDataFolderChange();
+            string message = !_reloadDataFolder
+                ? $"已确认为当前正在使用的游戏数据目录，无需重新加载。\n\n当前目录：\n{displayPath}"
+                : $"游戏数据目录校验通过，重新加载后生效。\n\n将使用：\n{displayPath}\n\n原有游戏文件与存档均已保留。";
 
             NativeMessage("游戏数据目录", message, ShowNativeGameDataSettings);
         }

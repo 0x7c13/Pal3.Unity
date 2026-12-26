@@ -30,7 +30,7 @@ namespace Pal3.Game.Settings
 
         internal bool EnhancedGraphicsActive => _startupToonRendering ?? ToonRendering;
 
-        // Only offer and render depth of field when both the running and selected modes are enhanced.
+        // Only render depth of field when both the running and selected modes are enhanced.
         internal bool DepthOfFieldAvailable => EnhancedGraphicsActive && ToonRendering;
 
         internal int ActiveFireShadowBudget =>
@@ -118,7 +118,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<string>("Settings.GameDataFolderPath",
                 "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = NormalizeDirectoryPath(_));
             DebugLogConsole.AddCommand<string>("Settings.PreferredGameDataFolderPath",
-                "设置下次启动优先使用的游戏数据文件夹路径", path =>
+                "设置下次加载优先使用的游戏数据文件夹路径", path =>
                 {
                     bool saved = string.IsNullOrWhiteSpace(path)
                         ? TryClearAndSavePreferredGameDataFolderPath(out Exception error)
@@ -130,7 +130,7 @@ namespace Pal3.Game.Settings
                 });
 
             DebugLogConsole.AddCommand<bool>("Settings.ToonRendering",
-                "切换画面效果（开启为增强版，关闭为原版），重启后生效", enabled =>
+                "切换画面效果（开启为增强版，关闭为原版），重新加载后生效", enabled =>
                 {
                     ToonRendering = enabled;
                     SaveSettings();
@@ -245,7 +245,7 @@ namespace Pal3.Game.Settings
         public void InitOrLoadSettings()
         {
             LoadUpscalingPreferences();
-            if (SettingsStore.TryGet(nameof(Language), out Language language))
+            if (SettingsStore.TryGet(nameof(Language), out Language language) && Enum.IsDefined(typeof(Language), language))
             {
                 Language = language;
             }

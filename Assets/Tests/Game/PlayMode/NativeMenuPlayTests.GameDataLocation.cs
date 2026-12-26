@@ -154,7 +154,7 @@ namespace Pal3.Game.Tests
                 string bodyText = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
                     .Single(t => t.name == "Dialog body").text;
                 Assert.That(bodyText, Does.Contain("当前生效："));
-                Assert.That(bodyText, Does.Contain("下次启动："));
+                Assert.That(bodyText, Does.Contain("下次加载："));
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-GameDataPage-1280x720");
                 yield return CaptureSettingsNativeFrame(captureSize, "F10-GameData-page-1280x720");
 
@@ -251,7 +251,7 @@ namespace Pal3.Game.Tests
                     "Managed copy must be isolated in a distinct versioned directory from the active open root.");
                 string noticeBody = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
                     .Single(t => t.name == "Dialog body").text;
-                Assert.That(noticeBody, Does.Contain("请手动重启游戏"));
+                Assert.That(noticeBody, Does.Contain("重新加载后生效"));
                 yield return CaptureSettingsNativeFrame(captureSize, "F07-GameDataRestartNotice-1280x720");
 
                 yield return null; // Newly rebuilt dialog graphics must register before pointer hit-testing.
@@ -259,7 +259,7 @@ namespace Pal3.Game.Tests
                 Assert.That(View().Title, Is.EqualTo("游戏数据目录"));
                 string updatedBody = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
                     .Single(t => t.name == "Dialog body").text;
-                Assert.That(updatedBody, Does.Contain("重启后生效"));
+                Assert.That(updatedBody, Does.Contain("重新加载后生效"));
 
                 // 7. Reset-to-default clears PreferredGameDataFolderPath & GameDataFolderPath and survives SaveSettings.
                 Button resetButton = View().Selectables.OfType<Button>()

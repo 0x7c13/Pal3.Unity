@@ -7,6 +7,7 @@ namespace Pal3.Game.Dev
 {
     using System;
     using System.IO;
+    using System.Linq;
     using System.Collections.Generic;
     using System.Threading.Tasks;
     using Scene.Details;
@@ -15,10 +16,23 @@ namespace Pal3.Game.Dev
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
+    using UnityEngine.UI;
 
     public sealed partial class MainMenu
     {
         private int _packPage;
+
+        private void ShowScenePacks()
+        {
+            BeginSettingsFrame(ResumeSettings, sidebar: true, title: "插件管理");
+            SettingsText("Pack list", "已安装插件", new Rect(236, 136, 96, 26), 16);
+            Button back = SettingsButton("返回设置", new Rect(52, 146, 144, 46), ResumeSettings);
+            DrawScenePacks();
+            var focus = _nativeView.Selectables.OfType<Button>().FirstOrDefault(button =>
+                _settingsFocus != null && (button.name == _settingsFocus || button.name.StartsWith(_settingsFocus + "：", StringComparison.Ordinal)));
+            NativeComplete(focus ?? back);
+            _settingsFocus = null;
+        }
 
         private void DrawScenePacks()
         {
@@ -112,7 +126,7 @@ namespace Pal3.Game.Dev
                 else
                 {
                     SettingsButton("卸载", new Rect(664, y + 11, 84, 38), () =>
-                        NativeConfirm($"卸载「{title}」？\n{target.Id}", "卸载", ShowNativeSettingsPage,
+                        NativeConfirm($"卸载「{title}」？\n{target.Id}", "卸载", ShowScenePacks,
                             () => ChangePack(() => store.Uninstall(target))), enabled: installed);
                 }
             }
@@ -124,7 +138,7 @@ namespace Pal3.Game.Dev
                 {
                     _packPage--;
                     _settingsFocus = _packPage > 0 ? "上一页" : "下一页";
-                    ShowNativeSettingsPage();
+                    ShowScenePacks();
                 }, enabled: _packPage > 0);
                 var page = SettingsText("Page", $"{_packPage + 1} / {pages}", new Rect(563, 511, 83, 42), 15);
                 page.alignment = TextAlignmentOptions.Midline;
@@ -132,7 +146,7 @@ namespace Pal3.Game.Dev
                 {
                     _packPage++;
                     _settingsFocus = _packPage + 1 < pages ? "下一页" : "上一页";
-                    ShowNativeSettingsPage();
+                    ShowScenePacks();
                 }, enabled: _packPage + 1 < pages);
                 _nativeView.LinkHorizontal(import, previous);
                 _nativeView.LinkHorizontal(previous.interactable ? previous : import, next);
@@ -152,12 +166,12 @@ namespace Pal3.Game.Dev
             if (settings.EnhancedGraphicsActive != settings.ToonRendering)
             {
                 return settings.EnhancedGraphicsActive
-                    ? "当前为增强版。重启后将切换到原版，场景插件将暂停生效。"
-                    : "当前为原版。重启后将切换到增强版，已启用的场景插件才会生效。";
+                    ? "当前为增强版。重新加载后将切换到原版，场景插件将暂停生效。"
+                    : "当前为原版。重新加载后将切换到增强版，已启用的场景插件才会生效。";
             }
             if (!settings.EnhancedGraphicsActive)
             {
-                return "请在「画面 → 视觉效果」选择增强版，重启游戏后生效。";
+                return "请在「视觉效果 → 画面风格」选择增强版，重新加载后生效。";
             }
             return "同范围下靠后的插件优先。停用插件时，依赖它的插件也会暂停。";
         }
@@ -174,7 +188,7 @@ namespace Pal3.Game.Dev
         private void ShowPackDescription(string title, string version, string description)
         {
             _nativePage = NativeMenuPage.Dialog;
-            _pageBack = ShowNativeSettingsPage;
+            _pageBack = ShowScenePacks;
             _nativeView.BeginOverlay("插件详情", _pageBack);
             SettingsFill("Pack dialog background", new Rect(137, 133, 526, 334), NativeMenuSkin.PanelColor);
             NativePanel(new Rect(135, 131, 530, 338));
@@ -187,7 +201,7 @@ namespace Pal3.Game.Dev
             text.color = SettingsTextColor;
             text.text = $"{title}\n\n{description}";
             ResizeNativeDescription(text, scroll);
-            NativeComplete(SettingsButton("确定", new Rect(340, 408, 120, 40), ShowNativeSettingsPage));
+            NativeComplete(SettingsButton("确定", new Rect(340, 408, 120, 40), ShowScenePacks));
         }
 
         private void ChangePack(Action change)
@@ -195,11 +209,11 @@ namespace Pal3.Game.Dev
             try
             {
                 change();
-                ShowNativeSettingsPage();
+                ShowScenePacks();
             }
             catch (Exception error)
             {
-                NativeMessage("插件操作失败", error.GetBaseException().Message, ShowNativeSettingsPage);
+                NativeMessage("插件操作失败", error.GetBaseException().Message, ShowScenePacks);
             }
         }
 
@@ -225,7 +239,7 @@ namespace Pal3.Game.Dev
                     if (OwnsPage())
                     {
                         staged.Apply();
-                        ShowNativeSettingsPage();
+                        ShowScenePacks();
                     }
                     return;
                 }
@@ -243,13 +257,13 @@ namespace Pal3.Game.Dev
                 bool replace = store.Exists(pack.Target);
                 string action = replace ? "替换" : "安装";
                 string note = replace ? "原包将被覆盖，不保留旧版。" : "";
-                NativeConfirm($"{action} {pack.Title}（{pack.Version}）？\n{pack.Target.Id}\n{note}", action, ShowNativeSettingsPage,
+                NativeConfirm($"{action} {pack.Title}（{pack.Version}）？\n{pack.Target.Id}\n{note}", action, ShowScenePacks,
                     () => _ = RunPackImportAsync(path, pack.Stage));
             }
             catch (Exception error)
             {
                 if (OwnsPage())
-                    NativeMessage("无法导入插件", error.GetBaseException().Message, ShowNativeSettingsPage);
+                    NativeMessage("无法导入插件", error.GetBaseException().Message, ShowScenePacks);
             }
         }
 
@@ -333,7 +347,7 @@ namespace Pal3.Game.Dev
                 }
                 if (path == null)
                 {
-                    ShowNativeSettingsPage();
+                    ShowScenePacks();
                     return;
                 }
                 _ = ConfirmScenePackAsync(path);

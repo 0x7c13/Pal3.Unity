@@ -47,6 +47,7 @@ namespace Pal3.Game.Settings
     public sealed class UpscalingController : IDisposable
     {
         private readonly GameSettings _settings;
+        private readonly bool _traditional;
         private readonly RuntimePlatform _platform = Application.platform;
         private readonly global::Pal3.Game.Scene.SceneManager _scenes;
         private readonly UniversalRenderPipelineAsset _asset;
@@ -130,6 +131,7 @@ namespace Pal3.Game.Settings
             Func<bool> mainPostProcessingRequired = null)
         {
             _settings = settings;
+            _traditional = settings.Language == Constants.Language.TraditionalChinese;
             _gameCamera = mainCamera;
             _mainPostProcessingRequired = mainPostProcessingRequired;
             _scenes = Engine.Services.ServiceLocator.GetExisting<global::Pal3.Game.Scene.SceneManager>();
@@ -507,19 +509,20 @@ namespace Pal3.Game.Settings
         public string Status()
         {
             if (!IsReady)
-                return "等待图形初始化";
+                return _traditional ? "等待圖形初始化" : "等待图形初始化";
             if (_reportedCamera == null || _inputWidth <= 0)
-                return "正在应用画面设置";
+                return _traditional ? "正在套用畫面設定" : "正在应用画面设置";
             if (_requiresPostProcessing)
             {
+                string inactive = _traditional ? "目前相機未執行超解析度" : "当前相机未执行超分辨率";
                 if (!_postProcessingObserved)
-                    return "当前相机未执行超分辨率";
+                    return inactive;
                 // FSR 1 uses URP's built-in pass without a per-camera context.
                 if (EffectiveMethod != UpscalingMethod.FSR1 && !HasContext(_reportedContext))
-                    return IsTemporal ? "当前相机未执行时域重建" : "当前相机未执行超分辨率";
+                    return !IsTemporal ? inactive : _traditional ? "目前相機未執行時域重建" : "当前相机未执行时域重建";
             }
             else if (EffectiveMethod == UpscalingMethod.MetalFXSpatial)
-                return "原生分辨率（无需空间放大）";
+                return _traditional ? "原生解析度（無需空間放大）" : "原生分辨率（无需空间放大）";
 
             bool fallback = _settings.Upscaling != EffectiveMethod;
             var key = (EffectiveMethod, fallback, _inputWidth, _inputHeight, _outputWidth, _outputHeight);
@@ -527,7 +530,7 @@ namespace Pal3.Game.Settings
             {
                 _statusKey = key;
                 string suffix = fallback ? "（已回退）" : string.Empty;
-                _resolutionStatus = $"{UpscalingPolicy.Label(EffectiveMethod)}{suffix} · {_inputWidth}×{_inputHeight} → {_outputWidth}×{_outputHeight}";
+                _resolutionStatus = $"{UpscalingPolicy.Label(EffectiveMethod, _traditional)}{suffix} · {_inputWidth}×{_inputHeight} → {_outputWidth}×{_outputHeight}";
             }
             return _resolutionStatus;
         }
