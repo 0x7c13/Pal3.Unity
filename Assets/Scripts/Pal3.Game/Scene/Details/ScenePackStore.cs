@@ -100,6 +100,8 @@ namespace Pal3.Game.Scene.Details
 
         internal static void TrimCurrent() => _current?.TrimCache();
 
+        internal static void DiscardCurrent() => _current?.DiscardCache();
+
         internal void TrimCache()
         {
             // Drop only reloadable references. Never publish a worker's old cache after a warning.

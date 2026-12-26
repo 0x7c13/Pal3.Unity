@@ -54,18 +54,15 @@ namespace Pal3.Game
         private BattleStartupCache _battleStartupCache;
         private Scene.Details.ScenePackStore _warmingPacks;
 
-        private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation?.IsCancellationRequested == true;
+        private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation is not { IsCancellationRequested: false };
 
-        protected override void OnDisableGameEntity()
-        {
-            CancelStartup();
-            _battleStartupCache?.Dispose();
-        }
+        protected override void OnDisableGameEntity() => CancelStartup();
 
         private IEnumerator Start()
         {
             _resourceImportCancellation = new CancellationTokenSource();
-            yield return StartupNotice.Show(loadingText, _resourceImportCancellation.Token);
+            if (!Pal3.IsReloading)
+                yield return StartupNotice.Show(loadingText, _resourceImportCancellation.Token);
             if (!InitializationRetired)
             {
                 loadingText.text = "正在加载游戏数据...";
@@ -79,14 +76,22 @@ namespace Pal3.Game
 
             // A failed import can end the coroutine without disabling the initializer.
             CancelStartup();
-            ReleaseImportCancellation();
         }
 
         private void CancelStartup()
         {
-            _resourceImportCancellation?.Cancel();
+            // A successful startup has already handed the registered services to Pal3.
+            if (_resourceImportCancellation == null)
+                return;
+
+            _resourceImportCancellation.Cancel();
+            ReleaseImportCancellation();
+            _battleStartupCache?.Dispose();
+            _battleStartupCache = null;
             _warmingPacks?.DiscardCache();
             StopMonitoringPackMemory();
+            GetComponent<ServiceLocator>()?.UnregisterAll();
+            Pal3.ResetReloadState();
         }
 
         private void StopMonitoringPackMemory()
@@ -122,8 +127,10 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register<GameSettings>(gameSettings);
 
             Task packWarmUp = Task.CompletedTask;
+            if (!gameSettings.EnhancedGraphicsActive || !gameSettings.ToonSceneDetails)
+                Scene.Details.ScenePackStore.DiscardCurrent();
 #if !UNITY_WEBGL || UNITY_EDITOR
-            if (gameSettings.EnhancedGraphicsActive && gameSettings.ToonSceneDetails && Scene.Details.ScenePackStore.Current.HasCapabilities)
+            else if (Scene.Details.ScenePackStore.Current.HasCapabilities)
             {
                 // Keep decoding in parallel with game data and battle setup.
                 _warmingPacks = Scene.Details.ScenePackStore.Current;
@@ -390,9 +397,6 @@ namespace Pal3.Game
             IMaterialFactory materialFactory = new UnityMaterialFactory();
             ServiceLocator.Instance.Register<IMaterialFactory>(materialFactory);
 
-            // Select the material family for the lifetime of this session.
-            IMaterialManager materialManager = new GameMaterialManager(materialFactory, gameSettings.EnhancedGraphicsActive);
-
             // Init command related services
             SceCommandTypeResolver sceCommandTypeResolver = new SceCommandTypeResolver();
             sceCommandTypeResolver.Init();
@@ -410,23 +414,15 @@ namespace Pal3.Game
             sceneObjectFactory.Init();
             ServiceLocator.Instance.Register<ISceneObjectFactory>(sceneObjectFactory);
 
-            // Init Game resource provider
-            GameResourceProvider resourceProvider = new GameResourceProvider(cpkFileSystem,
-                textureLoaderFactory,
-                textureFactory,
-                materialManager,
-                gameSettings);
-            ServiceLocator.Instance.Register(resourceProvider);
-
             loadingText.text = "正在准备游戏...";
             yield return null;
             if (InitializationRetired)
                 yield break;
-            _battleStartupCache = new BattleStartupCache(resourceProvider.DataRoot, codepage, _resourceImportCancellation.Token);
+            _battleStartupCache = new BattleStartupCache(cpkFileSystem.GetRootPath(), codepage, _resourceImportCancellation.Token);
             BattleEditor.BattlePreview.WarmUp();
             if (gameSettings.EnhancedGraphicsActive)
                 Rendering.Toon.ToonSceneLighting.WarmUp();
-            while (!_battleStartupCache.IsCompleted)
+            while (!InitializationRetired && !_battleStartupCache.IsCompleted)
                 yield return null;
             if (InitializationRetired)
                 yield break;
@@ -436,7 +432,6 @@ namespace Pal3.Game
             }
             catch (Exception error)
             {
-                _battleStartupCache.Dispose();
                 loadingText.text = "游戏数据准备失败，请检查数据文件后重新启动。";
                 EngineLogger.LogError($"Battle startup data could not be loaded: {error}");
                 yield break;
@@ -455,8 +450,6 @@ namespace Pal3.Game
             if (packWarmUp.IsFaulted)
                 EngineLogger.LogWarning($"Plugin warm-up failed: {packWarmUp.Exception.GetBaseException().Message}");
 
-            EngineLogger.Log("Game resources initialized");
-
             loadingText.text = $"正在启动 {GameConstants.AppNameCNShort}...";
             yield return null; // Wait for next frame to make sure the text is updated
             if (InitializationRetired)
@@ -464,9 +457,26 @@ namespace Pal3.Game
                 yield break;
             }
 
+            // Only create materials and register the provider once startup can hand them to Pal3.
+            var materials = new GameMaterialManager(materialFactory, gameSettings.EnhancedGraphicsActive);
+            GameResourceProvider provider;
+            try
+            {
+                provider = new GameResourceProvider(cpkFileSystem, textureLoaderFactory, textureFactory, materials, gameSettings);
+            }
+            catch (Exception error)
+            {
+                materials.Dispose();
+                loadingText.text = "游戏资源初始化失败，请检查数据文件后重新启动。";
+                EngineLogger.LogError($"Game resources could not be loaded: {error}");
+                yield break;
+            }
+            ServiceLocator.Instance.Register(provider);
+
             // Keep ownership through the last yield so retiring startup can still release it.
             ServiceLocator.Instance.Register(_battleStartupCache);
             _battleStartupCache = null;
+            EngineLogger.Log("Game resources initialized");
 
             // Instantiate starting component
             GameObject startingGameObject = Instantiate(startingComponent, null);

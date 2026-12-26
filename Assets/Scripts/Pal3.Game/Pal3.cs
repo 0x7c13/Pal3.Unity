@@ -58,6 +58,7 @@ namespace Pal3.Game
     using UnityEngine.Rendering;
     using UnityEngine.UI;
     using UnityEngine.Video;
+    using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
     using Video;
     using PostProcessManager = Effect.PostProcessing.PostProcessManager;
 
@@ -745,11 +746,41 @@ namespace Pal3.Game
             }
         }
 
+        internal static bool IsReloading
+        {
+            get; private set;
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        internal static void ResetReloadState() => IsReloading = false;
+
+        internal void Reload()
+        {
+            if (IsReloading)
+                return;
+
+            // Both singletons normally persist. Retire them with the scene so OnDisable
+            // releases the current services before the next resource initializer runs.
+            var scene = UnitySceneManager.GetActiveScene();
+            if (UnitySceneManager.LoadSceneAsync(scene.path) == null)
+                return;
+
+            UnitySceneManager.MoveGameObjectToScene(gameObject, scene);
+            UnitySceneManager.MoveGameObjectToScene(ServiceLocator.Instance.gameObject, scene);
+            IsReloading = true;
+            mainMenuCanvasGroup.interactable = false;
+        }
+
         private void Start()
         {
             EngineLogger.Log("Game started");
 
             _mainMenu.ShowInitView();
+            if (IsReloading)
+            {
+                ResetReloadState();
+                return;
+            }
 
 #if !UNITY_EDITOR
             // Check latest version and notify if a newer version is found.
@@ -1045,6 +1076,8 @@ namespace Pal3.Game
         {
             ClearFieldDamage();
             Application.lowMemory -= OnLowMemory;
+            DebugLogConsole.RemoveCommand("info");
+            DebugLogConsole.RemoveCommand("Script.Trace");
             _gamepadFeedback?.Dispose();
             _gamepadFeedback = null;
             _wasCameraSuspendedByPause = false;
@@ -1086,8 +1119,10 @@ namespace Pal3.Game
                 IDisposable[] services = _allDisposableServices ??
                     FindAnyObjectByType<ServiceLocator>(FindObjectsInactive.Include)?.GetAllRegisteredServices()
                         .OfType<IDisposable>().Distinct().ToArray() ?? Array.Empty<IDisposable>();
-                foreach (IDisposable service in services)
+                // Detach consumers before tearing down the input actions and resources they use.
+                for (int i = services.Length - 1; i >= 0; i--)
                 {
+                    IDisposable service = services[i];
                     try
                     {
                         EngineLogger.Log($"Disposing service: [{service.GetType().Name}]");
