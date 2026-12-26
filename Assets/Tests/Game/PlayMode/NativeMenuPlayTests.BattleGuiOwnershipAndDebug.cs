@@ -474,14 +474,12 @@ namespace Pal3.Game.Tests
             var previousMethod = settings.Upscaling;
             var previousQuality = settings.UpscalingQuality;
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var worldCamera = UnityEngine.Camera.main;
             var previousTarget = worldCamera.targetTexture;
             var target = new RenderTexture(800, 600, 24);
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 worldCamera.targetTexture = target;
                 settings.UpscalingQuality = UpscalingQuality.Quality;
@@ -596,7 +594,6 @@ namespace Pal3.Game.Tests
                 target.Release();
                 Object.Destroy(target);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 settings.Upscaling = previousMethod;
                 settings.UpscalingQuality = previousQuality;
                 Get<MainMenu>().HideMenu();
@@ -613,12 +610,10 @@ namespace Pal3.Game.Tests
             var states = Get<GameStateManager>();
             var settings = Get<GameSettings>();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var original = manager.Progress.Capture();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 var saved = manager.Progress.Capture();
                 saved.AiProfiles.Clear();
@@ -661,7 +656,6 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 manager.Progress.Restore(original);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 Get<MainMenu>().HideMenu();
                 states.TryGoToState(GameState.Gameplay);
             }
@@ -725,12 +719,10 @@ namespace Pal3.Game.Tests
             var states = Get<GameStateManager>();
             var settings = Get<GameSettings>();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var original = manager.Progress.Capture();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 var saved = manager.Progress.Capture();
                 saved.AiProfiles.Clear();
@@ -926,69 +918,11 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 manager.Progress.Restore(original);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 Get<MainMenu>().HideMenu();
                 states.TryGoToState(GameState.Gameplay);
             }
         }
 #endif
-
-        [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator GlobalAutomaticBattleAttacksWithOnlyItemPermissionAndNoItems()
-        {
-            yield return BootAndEnter();
-            var manager = Get<BattleManager>();
-            var states = Get<GameStateManager>();
-            var settings = Get<GameSettings>();
-            bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
-            var original = manager.Progress.Capture();
-            try
-            {
-                settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = true;
-                uint enemy = PrepareRuntimeBattleField(states);
-                var saved = manager.Progress.Capture();
-                // F5 followed by F can leave the manual actor with only the item bit.
-                foreach (PlayerActorId actor in Get<GameSystems.Team.TeamManager>().GetActorsInTeam())
-                {
-                    saved.AiProfiles[(int)actor] = 8;
-                }
-                manager.Progress.Restore(saved);
-                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
-                MuteRuntimeBattleAudio(manager);
-                var session = manager.Session;
-                Assert.That(session.Inventory, Is.Empty);
-                foreach (var actor in session.Actors.Where(actor => actor.Side == Model.BattleSide.Ally))
-                {
-                    Assert.That(session.GetAiProfile(actor.Id), Is.EqualTo(41));
-                }
-
-                bool AllyActed() => session.Events.Any(e => e.Kind == Model.BattleEventKind.Command &&
-                    e.Source.StartsWith("party:", StringComparison.Ordinal));
-
-                for (int tick = 0; tick < 2000 && !AllyActed() && session.Status == Model.BattleSessionStatus.Running; tick++)
-                {
-                    session.Step();
-                }
-                Assert.That(AllyActed(), Is.True);
-                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: true);
-                Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(saved.AiProfiles));
-                Call(Field(manager, "_overlay"), "OnGamepad", new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Transport));
-                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
-                Assert.That(session.GetAiProfile("party:0"), Is.EqualTo(8));
-            }
-            finally
-            {
-                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
-                manager.ExitBattle();
-                manager.Progress.Restore(original);
-                settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
-                Get<MainMenu>().HideMenu();
-                states.TryGoToState(GameState.Gameplay);
-            }
-        }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator MixedBattleAiSupportsExplicitStopWhileManualCommandsStayAvailable()
@@ -1002,12 +936,10 @@ namespace Pal3.Game.Tests
             var states = Get<GameStateManager>();
             var settings = Get<GameSettings>();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var original = manager.Progress.Capture();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 var saved = manager.Progress.Capture();
                 saved.AiProfiles.Clear();
@@ -1076,23 +1008,18 @@ namespace Pal3.Game.Tests
                 Assert.That(gui.HotControl, Is.Zero);
 
                 manager.Progress.Restore(saved);
-                manager.SetAutomaticBattle(true);
-                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: true);
-                Assert.That(manager.Progress.Capture().AiProfiles, Is.EquivalentTo(saved.AiProfiles));
-
-                settings.IsAutomaticCombatEnabled = false;
+                manager.Progress.ApplyAiProfiles(session);
                 Assert.That(session.GetAiProfile("party:0"), Is.EqualTo(47));
                 Assert.That(session.GetAiProfile("party:2"), Is.EqualTo(16));
                 Assert.That(session.AreActiveAlliesAutomatic, Is.False);
-                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: false);
+                manager.Progress.StoreAiProfiles(session);
                 Assert.That(manager.Progress.Capture().AiProfiles[0], Is.EqualTo(47));
 
-                manager.SetAutomaticBattle(true);
-                manager.SetAutomaticBattle(false);
-                manager.Progress.StoreAiProfiles(session, globalAutomaticBattle: false);
+                manager.StopAutomaticBattle();
+                manager.Progress.StoreAiProfiles(session);
                 var after = manager.Progress.Capture();
                 Assert.That(after.AiProfiles[0], Is.EqualTo(15));
-                Assert.That(after.AiProfiles[2], Is.EqualTo(16), "Temporary global permissions must not leak into the next battle.");
+                Assert.That(after.AiProfiles[2], Is.EqualTo(16), "Stopping automation must preserve manual permissions.");
                 Assert.That(after.AiProfiles[3], Is.Zero);
                 Assert.That(after.AiProfiles[4], Is.EqualTo(63));
 
@@ -1117,8 +1044,7 @@ namespace Pal3.Game.Tests
                 Assert.That(session.HasAutomaticAlly, Is.False);
                 Assert.That(session.GetAiProfile(controller), Is.Zero);
                 Assert.That(session.GetConfiguredAiProfile(controller), Is.EqualTo(1));
-                manager.SetAutomaticBattle(true);
-                Assert.That(session.GetAiProfile(controller), Is.EqualTo(33));
+
             }
             finally
             {
@@ -1126,7 +1052,6 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 manager.Progress.Restore(original);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 Get<MainMenu>().HideMenu();
                 states.TryGoToState(GameState.Gameplay);
             }
@@ -1146,11 +1071,9 @@ namespace Pal3.Game.Tests
             var coordinator = Get<BattleCoordinator>();
             var manager = Get<BattleManager>();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             try
             {
                 uint enemyId = PrepareRuntimeBattleField(states);
@@ -1177,7 +1100,7 @@ namespace Pal3.Game.Tests
                 });
 
                 // (a) Holding mouse on the native auto-battle button then pressing Escape must release hotControl.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 Assert.That(manager.AutomaticBattleEnabled, Is.True);
                 Assert.That(manager.Session.PendingInputActor, Is.Null);
                 Rect toggleRect = GetAutomaticToggleRect();
@@ -1215,7 +1138,7 @@ namespace Pal3.Game.Tests
                 gui.RunOutsidePass(() => Assert.That(hud.CanReceiveTouch, Is.True));
 
                 // (b) Holding mouse on the auto-battle button then right-clicking must also release hotControl.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
                 {
@@ -1242,7 +1165,7 @@ namespace Pal3.Game.Tests
                 Assert.That(gui.HotControl, Is.Zero);
 
                 // (c) Opening debug console while holding the auto-battle button must release hotControl.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
                 {
@@ -1265,7 +1188,7 @@ namespace Pal3.Game.Tests
                 yield return null;
 
                 // (d) Focus loss while holding the auto-battle button must release hotControl.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
                 {
@@ -1280,7 +1203,7 @@ namespace Pal3.Game.Tests
                 gui.RunOutsidePass(() => Call(overlay, "OnApplicationFocus", true));
 
                 // (e) Exiting battle while holding the auto-battle button must release hotControl and allow a new battle's input.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
                 {
@@ -1310,7 +1233,7 @@ namespace Pal3.Game.Tests
                 Call(activeOverlay, "LateUpdate");
                 gui.RunOutsidePass(() => Assert.That(hud.CanReceiveTouch, Is.True));
 
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
                 {
@@ -1329,7 +1252,7 @@ namespace Pal3.Game.Tests
                 Assert.That(gui.HotControl, Is.Zero);
 
                 // (f) Foreign hotControl must remain untouched across overlay passes, debug entry, focus loss, and battle exit.
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 drawForeignButton = true;
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
@@ -1375,7 +1298,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 Get<MainMenu>().HideMenu();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);
@@ -1401,11 +1323,9 @@ namespace Pal3.Game.Tests
             var manager = Get<BattleManager>();
             var inventory = Get<InventoryManager>();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             var addedItems = new List<int>();
             try
             {
@@ -1579,7 +1499,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 Get<MainMenu>().HideMenu();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);
@@ -1601,11 +1520,9 @@ namespace Pal3.Game.Tests
             var manager = Get<BattleManager>();
             MonoBehaviour debugConsole = GetDebugLogManager();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             AudioListener.pause = true;
             AudioListener.volume = 0f;
             try
@@ -1977,7 +1894,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 Get<MainMenu>().HideMenu();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);

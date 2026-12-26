@@ -1108,9 +1108,7 @@ namespace Pal3.Game.Tests
             var slots = (SaveSlotStore)Field(saves, "_slots");
             bool Validate(GameSaveSnapshot snapshot) => (bool)Call(saves, "ValidateSnapshot", snapshot);
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             try
             {
                 uint initialCount = manager.Progress.Capture().BattleCount;
@@ -1263,7 +1261,6 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 Call(Get<ScriptManager>(), "ClearScripts");
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 states.TryGoToState(GameState.Gameplay);
             }
             AssertQaAudioMuted();

@@ -181,27 +181,6 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void AutomaticCombatDefaultsToManualAndPersistsAnExplicitToggle()
-        {
-            var store = new InMemoryKeyValueStore();
-            using (var settings = new GameSettings(store))
-            {
-                settings.InitOrLoadSettings();
-                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
-                settings.IsAutomaticCombatEnabled = true;
-                settings.SaveSettings();
-            }
-            using var restored = new GameSettings(store);
-            restored.InitOrLoadSettings();
-            Assert.That(restored.IsAutomaticCombatEnabled, Is.True);
-            restored.IsAutomaticCombatEnabled = false;
-            restored.SaveSettings();
-            using var manual = new GameSettings(store);
-            manual.InitOrLoadSettings();
-            Assert.That(manual.IsAutomaticCombatEnabled, Is.False);
-        }
-
-        [Test]
         public void FirstRunDefaultsAndExplicitPreferencesSurviveReload()
         {
             int sleep = Screen.sleepTimeout;

@@ -334,7 +334,6 @@ namespace Pal3.Game.Settings
             IsVoiceOverEnabled = SettingsStore.TryGet(nameof(IsVoiceOverEnabled), out bool voiceOver) && voiceOver;
             IsDebugInfoDetailed = SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) && detailed;
 
-            IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;

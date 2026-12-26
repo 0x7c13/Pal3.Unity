@@ -40,7 +40,6 @@ namespace Pal3.Game.Tests
             var progress = Get<PlayerProgressManager>();
             var saved = progress.CaptureProgress();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var errors = new List<string>();
             void Observe(string message, string stack, LogType type)
             {
@@ -51,7 +50,6 @@ namespace Pal3.Game.Tests
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 PrepareRuntimeBattleField(states);
                 var team = Get<TeamManager>();
                 ClearTeamMembers(team);
@@ -119,7 +117,6 @@ namespace Pal3.Game.Tests
                 states.TryGoToState(GameState.Gameplay);
                 progress.RestoreProgress(saved);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
             }
         }
 

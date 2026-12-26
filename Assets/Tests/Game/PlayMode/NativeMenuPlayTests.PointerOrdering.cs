@@ -2842,12 +2842,10 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var states = Get<GameStateManager>();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var original = manager.Progress.Capture();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
                 MuteRuntimeBattleAudio(manager);
@@ -2961,7 +2959,6 @@ namespace Pal3.Game.Tests
                 manager.ExitBattle();
                 manager.Progress.Restore(original);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 Get<MainMenu>().HideMenu();
                 states.TryGoToState(GameState.Gameplay);
             }

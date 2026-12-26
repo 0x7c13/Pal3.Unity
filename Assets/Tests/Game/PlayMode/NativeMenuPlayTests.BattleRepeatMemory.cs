@@ -33,9 +33,7 @@ namespace Pal3.Game.Tests
             var progress = Get<PlayerProgressManager>();
             var saved = progress.CaptureProgress();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             try
             {
                 uint enemyId = PrepareRuntimeBattleField(states);
@@ -127,7 +125,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 progress.RestoreProgress(saved);
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 states.TryGoToState(GameState.Gameplay);
             }
             AssertQaAudioMuted();

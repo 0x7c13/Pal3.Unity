@@ -13,7 +13,6 @@ namespace Pal3.Game.Dev
     using Engine.Services;
     using Actor.Controllers;
     using GamePlay;
-    using GameSystems.Battle;
     using Input;
     using Settings;
     using TMPro;
@@ -86,7 +85,7 @@ namespace Pal3.Game.Dev
 
         private void DrawSettingsCategories()
         {
-            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取", "导入 · 启停 · 卸载" };
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "文字版本", "游戏资源 · 存档读取", "导入 · 启停 · 卸载" };
             int count = Scene.Details.ScenePackStore.Current.HasCapabilities ? SettingsCategories.Length : (int)SettingsCategory.Plugins;
             if ((int)_settingsCategory >= count)
             {
@@ -447,34 +446,8 @@ namespace Pal3.Game.Dev
             _ => "自动",
         };
 
-        private void DrawAutomaticBattleSetting(BattleManager battles)
-        {
-            bool enabled = _gameSettings.IsTurnBasedCombatEnabled;
-            const string disabledHint = "请在标题画面「逆天改命」的全局设置中开启战斗";
-            if (_isInInitView || !battles.Progress.HasPersonalAutomation)
-            {
-                SettingsToggle("自动战斗", enabled ? "全队自动行动，也可在队列中单独设置角色" : disabledHint,
-                    () => _gameSettings.IsAutomaticCombatEnabled, value => _gameSettings.IsAutomaticCombatEnabled = value, enabled);
-                return;
-            }
-
-            var team = _teamManager.GetActorsInMenuOrder();
-            int automatic = team.Count(actor => (battles.Progress.GetAiProfile(actor) & 32) != 0);
-            string status = automatic == 0 ? "仅离队角色自动" : $"{automatic}/{team.Count} 人自动";
-            SettingsValue("自动战斗", enabled ? "可切换全队自动、按角色行动或全部手动" : disabledHint,
-                _gameSettings.IsAutomaticCombatEnabled ? "开启" : status, () =>
-                    ShowSettingsChoices("自动战斗", new[]
-                    {
-                        ("全部手动（含离队角色）", (Action)(() => battles.SetAutomaticBattle(false))),
-                        ("按队列设置行动 · " + status, (Action)(() => _gameSettings.IsAutomaticCombatEnabled = false)),
-                        ("开启全队自动", (Action)(() => _gameSettings.IsAutomaticCombatEnabled = true)),
-                    }), enabled: enabled);
-        }
-
         private void DrawSettingsGame()
         {
-            var battles = ServiceLocator.Instance.Get<BattleManager>();
-            DrawAutomaticBattleSetting(battles);
             SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>
                 ShowSettingsChoices("原版数据文字版本", new[]
                 {

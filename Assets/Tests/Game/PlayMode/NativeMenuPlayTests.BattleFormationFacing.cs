@@ -47,7 +47,6 @@ namespace Pal3.Game.Tests
             var teamManager = Get<TeamManager>();
 
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             Dictionary<int, PlayerProgressManager.ActorProgress> savedProgress = progress.CaptureProgress();
             IReadOnlyList<PlayerActorId> initialTeam = teamManager.GetActorsInTeam().ToList();
             Dictionary<PlayerActorId, ElementPosition> savedPositions = initialTeam
@@ -56,7 +55,6 @@ namespace Pal3.Game.Tests
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
 
             BattlePreview preview = null;
             bool previousLimitToRefreshRate = true;
@@ -329,7 +327,6 @@ namespace Pal3.Game.Tests
                 RestoreTeamState(teamManager, initialTeam, savedPositions);
                 progress.RestoreProgress(savedProgress);
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);

@@ -60,19 +60,17 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator FormationStrategyEditsOnlySelectedIdentityAndSettingsShowMixedParty()
+        public IEnumerator FormationStrategyEditsOnlySelectedIdentity()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
             var settings = Get<Settings.GameSettings>();
             bool combat = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var progress = Get<BattleManager>().Progress;
             var original = progress.Capture();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 var saved = progress.Capture();
                 saved.AiProfiles.Clear();
                 saved.AiProfiles[0] = 47;
@@ -98,54 +96,13 @@ namespace Pal3.Game.Tests
                 yield return Activate(ButtonFor("普通攻击：开"), "touch");
                 Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.Zero);
                 yield return Activate(ButtonFor("返回队列"), "pad");
-                Call(menu, "ShowNativeSettings");
-                yield return null;
-                yield return Activate(ButtonFor("游戏"), "mouse");
-                Capture(View(), "Formation-MixedSetting");
-                yield return Activate(ButtonFor("自动战斗：1/4 人自动"), "touch");
-                yield return Activate(ButtonFor("开启全队自动"), "pad");
-                Assert.That(settings.IsAutomaticCombatEnabled, Is.True);
-                yield return Activate(ButtonFor("自动战斗：开启"), "mouse");
-                yield return Activate(ButtonFor("按队列设置行动 · 1/4 人自动"), "touch");
-                Assert.That(settings.IsAutomaticCombatEnabled, Is.False);
                 Assert.That(progress.GetAiProfile((PlayerActorId)0), Is.EqualTo(47));
-                yield return Activate(ButtonFor("自动战斗：1/4 人自动"), "pad");
-                yield return Activate(ButtonFor("全部手动（含离队角色）"), "mouse");
-                Assert.That(progress.GetAiProfile((PlayerActorId)0), Is.EqualTo(15));
-                Assert.That(progress.GetAiProfile((PlayerActorId)4), Is.EqualTo(31));
-                Assert.That(ButtonFor("自动战斗：关闭"), Is.Not.Null);
-
-                saved.AiProfiles.Remove(0);
-                progress.Restore(saved);
-                Call(menu, "ShowNativeSettings");
-                yield return null;
-                yield return Activate(ButtonFor("自动战斗：仅离队角色自动"), "mouse");
-                yield return Activate(ButtonFor("全部手动（含离队角色）"), "touch");
-                Assert.That(progress.HasPersonalAutomation, Is.False);
-                Assert.That(ButtonFor("自动战斗：关闭"), Is.Not.Null);
-
-                yield return Activate(ButtonFor("自动战斗：关闭"), "pad");
-                menu.ShowNativeFormation((PlayerActorId)2);
-                yield return null;
-                yield return Activate(ButtonFor("战斗：全队自动"), "touch");
-                string ActiveStrategy() => View().Content.GetComponentsInChildren<TextMeshProUGUI>()
-                    .Single(label => label.name == "Active strategy").text;
-
-                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、仙术、特技、物品、优先救援"));
-                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(16));
-                yield return Activate(ButtonFor("个人自动：关"), "pad");
-                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、优先救援"));
-                yield return Activate(ButtonFor("使用物品：关"), "mouse");
-                Assert.That(ActiveStrategy(), Is.EqualTo("全队自动允许 普攻、物品、优先救援"));
-                Assert.That(progress.GetAiProfile((PlayerActorId)2), Is.EqualTo(57));
-                AssertVisibleControlsFit(View(), "global strategy");
-                Capture(View(), "Formation-GlobalStrategy");
+                Assert.That(progress.GetAiProfile((PlayerActorId)4), Is.EqualTo(63));
             }
             finally
             {
                 progress.Restore(original);
                 settings.IsTurnBasedCombatEnabled = combat;
-                settings.IsAutomaticCombatEnabled = automatic;
                 menu.HideMenu();
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             }

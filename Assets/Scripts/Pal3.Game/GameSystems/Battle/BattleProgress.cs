@@ -222,8 +222,6 @@ namespace Pal3.Game.GameSystems.Battle
         internal void SkipEncounter(bool mustFail) =>
             _state.LastOutcome = mustFail ? EncounterOutcome.Defeat : EncounterOutcome.Victory;
 
-        internal bool HasPersonalAutomation => _state.AiProfiles.Values.Any(flags => (flags & 32) != 0);
-
         internal int GetAiProfile(PlayerActorId actor) => _state.AiProfiles.GetValueOrDefault((int)actor);
 
         internal void ToggleStrategy(PlayerActorId actor, int bit)
@@ -236,18 +234,17 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void DisableAutomaticProfiles(BattleModel.BattleSession session)
         {
-            // A battle shortcut affects combatants only. The settings menu can reset everyone.
-            IEnumerable<int> targets = session == null
-                ? _state.AiProfiles.Keys.ToArray()
-                : session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally)
-                    .Select(actor => BattleData.PlayerIdentity(actor.ActorId));
-            foreach (int actor in targets)
+            // Stop only the current combatants, retaining their action permissions.
+            foreach (var actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
             {
-                if (_state.AiProfiles.TryGetValue(actor, out int flags))
-                {
-                    _state.AiProfiles[actor] = flags & ~32;
-                }
+                int identity = BattleData.PlayerIdentity(actor.ActorId);
+                if (_state.AiProfiles.TryGetValue(identity, out int flags))
+                    _state.AiProfiles[identity] = flags & ~32;
+                int profile = session.GetConfiguredAiProfile(actor.Id);
+                if ((profile & 32) != 0)
+                    session.SetAiProfile(actor.Id, profile & ~32);
             }
+            session.SetAiAutoOnly(false);
         }
 
         internal void ApplyAiProfiles(BattleModel.BattleSession session)
@@ -259,28 +256,21 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
-        internal void StoreAiProfiles(BattleModel.BattleSession session, bool globalAutomaticBattle)
+        internal void StoreAiProfiles(BattleModel.BattleSession session)
         {
-            // The global override must neither enable manual actors nor erase personal strategies.
-            if (globalAutomaticBattle)
-            {
-                return;
-            }
-
             foreach (BattleModel.BattleActorSnapshot actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
             {
                 _state.AiProfiles[BattleData.PlayerIdentity(actor.ActorId)] = session.GetConfiguredAiProfile(actor.Id);
             }
         }
 
-        internal void Settle(BattleModel.BattleSession session, Action inventoryCommitted = null, bool globalAutomaticBattle = false)
+        internal void Settle(BattleModel.BattleSession session, Action inventoryCommitted = null)
         {
             BattleModel.BattleResult result = session.Result;
             if (result.Status != BattleModel.BattleSessionStatus.Completed)
                 return;
 
-            // The global setting reapplies on entry; do not bake its enable bit into a save.
-            StoreAiProfiles(session, globalAutomaticBattle);
+            StoreAiProfiles(session);
             // Result.Items is sorted by ID. The live battle bag retains stack removal and pickup order.
             var items = session.InventoryEntries.Where(item => item.Count > 0).ToDictionary(item => item.Id, item => item.Count);
             var treasureUses = result.TreasureUses.ToDictionary(item => item.Id, item => item.Count);

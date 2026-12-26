@@ -472,21 +472,6 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private bool _isAutomaticCombatEnabled;
-
-        public bool IsAutomaticCombatEnabled
-        {
-            get => _isAutomaticCombatEnabled;
-            set
-            {
-                if (_isAutomaticCombatEnabled == value)
-                    return;
-                _isAutomaticCombatEnabled = value;
-                SettingsStore.Set(nameof(IsAutomaticCombatEnabled), value);
-                NotifyPropertyChanged();
-            }
-        }
-
         internal static readonly ReadOnlyCollection<float> GameSpeeds = Array.AsReadOnly(new[] { 1f, 1.2f, 1.5f, 2f });
 
         public float GameSpeed { get; private set; } = 1f;

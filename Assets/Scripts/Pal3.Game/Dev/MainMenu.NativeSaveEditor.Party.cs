@@ -149,7 +149,7 @@ namespace Pal3.Game.Dev
             int actor = _editActor;
             int flags = Editing.Battle?.AiProfiles.GetValueOrDefault(actor) ?? 0;
             bool automatic = (flags & 32) != 0;
-            _editHint = automatic ? "关闭普通攻击会一并关闭自动战斗。" : "开启后可选择行动。全局自动战斗设置优先。";
+            _editHint = automatic ? "关闭普通攻击会一并关闭自动战斗。" : "开启后可选择行动。";
             void Toggle(string label, int bit) =>
                 EditorToggle(label, (flags & (1 << bit)) != 0, _ => _editDraft.ToggleStrategy(actor, bit));
             Toggle("自动战斗", 5);

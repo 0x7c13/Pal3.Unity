@@ -171,8 +171,6 @@ namespace Pal3.Game.GameSystems.Battle
                 var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects, progress: progress);
                 view.BindBattle(session, animations);
                 _progress.ApplyAiProfiles(session);
-                if (_settings.IsAutomaticCombatEnabled)
-                    ApplyAutomaticBattle(session, true);
                 view.ApplyBattle(session, animations);
                 view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 view.Audio.SetSfxGain(_settings.SfxVolume);
@@ -250,20 +248,6 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
             _view?.View.ApplyRuntimeSettings(_settings);
-            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled) || Session == null)
-                return;
-
-            if (_settings.IsAutomaticCombatEnabled)
-            {
-                CancelQueuedRepeat();
-                ApplyAutomaticBattle(Session, true);
-            }
-            else
-            {
-                // Restore personal strategies. An explicit stop already cleared the combatants' enable bits.
-                _progress.ApplyAiProfiles(Session);
-                Session.SetAiAutoOnly(false);
-            }
         }
 
         private bool _repeatOnReady;
@@ -341,49 +325,12 @@ namespace Pal3.Game.GameSystems.Battle
             Session.RequestAiRepeat(actor);
         }
 
-        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
+        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic == true;
 
-        internal void SetAutomaticBattle(bool enabled)
+        internal void StopAutomaticBattle()
         {
-            if (!enabled)
-            {
+            if (Session != null)
                 _progress.DisableAutomaticProfiles(Session);
-            }
-
-            if (_settings.IsAutomaticCombatEnabled != enabled)
-            {
-                _settings.IsAutomaticCombatEnabled = enabled;
-                _settings.SaveSettings();
-            }
-            else if (Session != null)
-            {
-                // Personal AI can be active even when the preference is already off.
-                ApplyAutomaticBattle(Session, enabled);
-            }
-        }
-
-        internal static int GlobalAutomaticProfile(int profile)
-        {
-            // F can leave a manual character with only item or spell permissions.
-            // Keep those preferences and guarantee an attack when no resources remain.
-            const int attack = 1;
-            const int allActions = 15;
-            const int automatic = 32;
-            return profile | automatic | ((profile & allActions) == 0 ? allActions : attack);
-        }
-
-        private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)
-        {
-            // Stop future AI commands; an action already playing completes normally.
-            foreach (var actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
-            {
-                int profile = session.GetConfiguredAiProfile(actor.Id);
-                if (enabled || (profile & 32) != 0)
-                {
-                    session.SetAiProfile(actor.Id, enabled ? GlobalAutomaticProfile(profile) : profile & ~32);
-                }
-            }
-            session.SetAiAutoOnly(enabled);
         }
 
         public void Dispose()
@@ -410,7 +357,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
                 _titleBinding?.MarkInventoryDelivered(session);
 #endif
-            }, globalAutomaticBattle: _settings.IsAutomaticCombatEnabled);
+            });
         }
 
         internal bool CanPresent => Session != null && _gameState.GetCurrentState() == GameState.Combat;

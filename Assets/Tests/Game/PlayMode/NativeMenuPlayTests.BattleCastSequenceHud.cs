@@ -45,13 +45,11 @@ namespace Pal3.Game.Tests
             var resources = Get<GameResourceProvider>();
 
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             Dictionary<int, PlayerProgressManager.ActorProgress> savedProgress = progress.CaptureProgress();
 
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
 
             try
             {
@@ -338,7 +336,6 @@ namespace Pal3.Game.Tests
                 Get<MainMenu>().HideMenu();
                 progress.RestoreProgress(savedProgress);
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);

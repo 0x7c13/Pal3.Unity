@@ -267,7 +267,7 @@ namespace Pal3.Game.GameSystems.Battle
                 input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.AutomaticBattleEnabled && _manager.Session.PendingInputActor == null)
             {
                 RecordGamepad();
-                _manager.SetAutomaticBattle(false);
+                _manager.StopAutomaticBattle();
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
@@ -394,7 +394,7 @@ namespace Pal3.Game.GameSystems.Battle
             if (phase == BattleHudIntentKind.PointerDown && CanToggleAutomatic && AutomaticToggleRect().Contains(point))
             {
                 _automaticToggleFinger = pointerId;
-                _manager.SetAutomaticBattle(false);
+                _manager.StopAutomaticBattle();
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
@@ -931,7 +931,7 @@ namespace Pal3.Game.GameSystems.Battle
                     (key && input.keyCode == KeyCode.F5 || cancel && battle.PendingInputActor == null && battle.AreActiveAlliesAutomatic))
                 {
                     ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(key ? Keyboard.current : Mouse.current);
-                    _manager.SetAutomaticBattle(false);
+                    _manager.StopAutomaticBattle();
                     ReleaseAutomaticToggleHotControl();
                     input.Use();
                 }
@@ -1042,7 +1042,7 @@ namespace Pal3.Game.GameSystems.Battle
                             }
                             if (pressed)
                             {
-                                _manager.SetAutomaticBattle(false);
+                                _manager.StopAutomaticBattle();
                                 ReleaseAutomaticToggleHotControl();
                             }
                         }

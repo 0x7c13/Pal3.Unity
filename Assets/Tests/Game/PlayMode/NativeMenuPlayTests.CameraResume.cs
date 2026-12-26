@@ -518,7 +518,6 @@ namespace Pal3.Game.Tests
             var manager = Get<BattleManager>();
 
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             float previousMusic = settings.MusicVolume;
             float previousSfx = settings.SfxVolume;
             float previousCaptureDelta = Time.captureDeltaTime;
@@ -535,7 +534,6 @@ namespace Pal3.Game.Tests
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
 
                 PrepareRuntimeBattleField(states);
                 ClearTeamMembers(teamManager);
@@ -657,7 +655,6 @@ namespace Pal3.Game.Tests
 
                 Time.captureDeltaTime = previousCaptureDelta;
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = previousMusic;
                 settings.SfxVolume = previousSfx;
                 states.TryGoToState(GameState.Gameplay);

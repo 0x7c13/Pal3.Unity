@@ -43,11 +43,9 @@ namespace Pal3.Game.Tests
             var coordinator = Get<BattleCoordinator>();
             var manager = Get<BattleManager>();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             try
             {
 #if PAL3
@@ -178,7 +176,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 Get<MainMenu>().HideMenu();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);

@@ -85,11 +85,9 @@ namespace Pal3.Game.Tests
             var states = Get<GameStateManager>();
             var manager = Get<BattleManager>();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemyId = PrepareRuntimeBattleField(states);
                 Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
                 MuteRuntimeBattleAudio(manager);
@@ -116,7 +114,6 @@ namespace Pal3.Game.Tests
                 Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
                 manager.ExitBattle();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 states.TryGoToState(GameState.Gameplay);
             }
         }
@@ -149,7 +146,6 @@ namespace Pal3.Game.Tests
             var input = Get<InputManager>();
             var previousDevice = input.GetLastActiveInputDevice();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             var screen = entry == BattleTouchEntry.LateScreen ? null : CreateTestDevice<Touchscreen>();
             Touchscreen disabledScreen = null;
             var pad = CreateTestDevice<Gamepad>();
@@ -158,7 +154,6 @@ namespace Pal3.Game.Tests
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemyId = PrepareRuntimeBattleField(states);
                 if (entry == BattleTouchEntry.Gamepad)
                 {
@@ -267,7 +262,6 @@ namespace Pal3.Game.Tests
                     InputSystem.RemoveDevice(screen);
                 input.RecordActiveDevice(previousDevice);
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 states.TryGoToState(GameState.Gameplay);
             }
         }
@@ -283,11 +277,9 @@ namespace Pal3.Game.Tests
             var manager = Get<BattleManager>();
             MonoBehaviour debugConsole = GetDebugLogManager();
             bool previousCombat = settings.IsTurnBasedCombatEnabled;
-            bool previousAuto = settings.IsAutomaticCombatEnabled;
             settings.MusicVolume = 0f;
             settings.SfxVolume = 0f;
             settings.IsTurnBasedCombatEnabled = true;
-            settings.IsAutomaticCombatEnabled = false;
             AudioListener.pause = true;
             AudioListener.volume = 0f;
             using var devices = new MiniGameDebugDevicesScope();
@@ -595,7 +587,7 @@ namespace Pal3.Game.Tests
                 // 1c. Same-frame ShowLogWindow -> HideLogWindow without intervening Update must release
                 //     self-owned auto-battle toggle hotControl and block same-frame click/cancel.
 #if UNITY_EDITOR
-                manager.SetAutomaticBattle(true);
+                manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                 Rect toggleRect = GetAutomaticToggleRect();
                 gui.Paint(screenSize);
                 gui.SendEvent(new Event
@@ -980,7 +972,6 @@ namespace Pal3.Game.Tests
                 Call(Get<ScriptManager>(), "ClearScripts");
                 Get<MainMenu>().HideMenu();
                 settings.IsTurnBasedCombatEnabled = previousCombat;
-                settings.IsAutomaticCombatEnabled = previousAuto;
                 settings.MusicVolume = 0f;
                 settings.SfxVolume = 0f;
                 states.TryGoToState(GameState.Gameplay);

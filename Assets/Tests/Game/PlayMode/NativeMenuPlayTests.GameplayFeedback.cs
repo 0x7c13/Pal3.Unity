@@ -2864,11 +2864,9 @@ namespace Pal3.Game.Tests
             var player = scene.GetActorGameEntity(0);
             var settings = Get<GameSettings>();
             bool previous = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var simulation = Physics.simulationMode;
             try
             {
-                settings.IsAutomaticCombatEnabled = false;
                 settings.IsTurnBasedCombatEnabled = false;
                 Physics.simulationMode = SimulationMode.Script;
                 // Keep real capsules touching as the player descends an adjacent stair.
@@ -2892,7 +2890,6 @@ namespace Pal3.Game.Tests
             {
                 Physics.simulationMode = simulation;
                 settings.IsTurnBasedCombatEnabled = previous;
-                settings.IsAutomaticCombatEnabled = automatic;
             }
         }
 
@@ -2904,14 +2901,12 @@ namespace Pal3.Game.Tests
             var enemy = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
             var settings = Get<GameSettings>();
             bool previous = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var coordinator = Get<BattleCoordinator>();
             int playerId = Get<PlayerActorManager>().GetPlayerActorId();
             var player = scene.GetActorGameEntity(playerId);
             var movement = player.GetComponent<ActorMovementController>();
             try
             {
-                settings.IsAutomaticCombatEnabled = false;
                 Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
                 var entity = scene.GetActorGameEntity(enemy.Id);
                 var collider = entity.GetComponent<Collider>();
@@ -2946,27 +2941,19 @@ namespace Pal3.Game.Tests
                 var stored = manager.Progress.Capture();
                 stored.AiProfiles[0] = 63;
                 manager.Progress.Restore(stored);
-                manager.SetAutomaticBattle(false);
-                Assert.That(manager.Progress.Capture().AiProfiles[0], Is.EqualTo(31), "An explicit off setting also clears stored AI enable flags.");
-                manager.SetAutomaticBattle(true);
-                Assert.That(manager.AutomaticBattleEnabled, Is.True);
-                manager.Progress.StoreAiProfiles(manager.Session, globalAutomaticBattle: true);
-                var savedAutomatic = manager.Progress.Capture();
-                Assert.That(savedAutomatic.AiProfiles.Values.All(profile => (profile & 32) == 0), Is.True,
-                    "A global override must not reenable itself after loading a save with the setting off.");
-                manager.SetAutomaticBattle(false);
-                manager.Progress.Restore(savedAutomatic);
-                manager.Progress.ApplyAiProfiles(manager.Session);
+                manager.StopAutomaticBattle();
+                Assert.That(manager.Progress.Capture().AiProfiles[0], Is.EqualTo(31), "Stopping automation clears the stored enable flag for combatants.");
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
                 var profiles = manager.Session.Actors.Where(actor => actor.Side == global::Pal3.Battle.BattleSide.Ally)
                     .ToDictionary(actor => actor.Id, actor => manager.Session.GetAiProfile(actor.Id) & 31);
-                manager.SetAutomaticBattle(true);
+                foreach (var profile in profiles)
+                    manager.Session.SetAiProfile(profile.Key, profile.Value | 32);
                 var overlayForFocus = (BattleGameOverlay)Field(manager, "_overlay");
                 typeof(BattleGameOverlay).GetField("_automaticToggleFinger", Members).SetValue(overlayForFocus, (int?)0);
                 Call(overlayForFocus, "OnApplicationFocus", false);
                 Assert.That(Field(overlayForFocus, "_automaticToggleFinger"), Is.Null);
                 Call(overlayForFocus, "OnApplicationFocus", true);
-                manager.SetAutomaticBattle(false);
+                manager.StopAutomaticBattle();
                 Assert.That(manager.AutomaticBattleEnabled, Is.False);
                 foreach (var profile in profiles)
                     Assert.That(manager.Session.GetAiProfile(profile.Key), Is.EqualTo(profile.Value), "Turning off AI retains capability choices.");
@@ -2975,7 +2962,6 @@ namespace Pal3.Game.Tests
             {
                 Call(coordinator, "CancelActiveBattle", true, false);
                 settings.IsTurnBasedCombatEnabled = previous;
-                settings.IsAutomaticCombatEnabled = automatic;
                 settings.SaveSettings();
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             }
@@ -2994,20 +2980,18 @@ namespace Pal3.Game.Tests
             var enemy = scene.GetAllActors().Values.First(actor => actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
             var settings = Get<GameSettings>();
             bool previous = settings.IsTurnBasedCombatEnabled;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var coordinator = Get<BattleCoordinator>();
             var manager = Get<BattleManager>();
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
                 int playerId = Get<PlayerActorManager>().GetPlayerActorId();
                 Pal3.Instance.Execute(new BattleActorCollideWithPlayerActorNotification(enemy.Id, playerId));
                 Assert.That(manager.Session, Is.Not.Null);
                 var allies = manager.Session.Actors.Where(actor => actor.Side == global::Pal3.Battle.BattleSide.Ally && actor.Alive).ToArray();
                 Assert.That(allies.Length, Is.GreaterThan(1));
-                manager.SetAutomaticBattle(false);
+                manager.StopAutomaticBattle();
                 MuteRuntimeBattleAudio(manager);
                 var overlay = (BattleGameOverlay)Field(manager, "_overlay");
                 var touch = CreateTestDevice<Touchscreen>();
@@ -3052,7 +3036,7 @@ namespace Pal3.Game.Tests
                     Assert.That(manager.AutomaticBattleEnabled, Is.False, "The hidden automatic battle button must not enable AI.");
                     SendContact(touch, 210, point, UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
-                    manager.SetAutomaticBattle(true);
+                    manager.Session.SetAutomatic(global::Pal3.Battle.BattleSide.Ally, true);
                     SendContact(touch, 211, point, UnityEngine.InputSystem.TouchPhase.Began);
                     yield return null;
                     Assert.That(manager.AutomaticBattleEnabled, Is.False, "The visible stop button must turn off automatic battle.");
@@ -3074,14 +3058,13 @@ namespace Pal3.Game.Tests
                     Touch.onFingerDown -= ObserveDown;
                     Touch.onFingerUp -= ObserveUp;
                     InputSystem.RemoveDevice(touch);
-                    manager.SetAutomaticBattle(false);
+                    manager.StopAutomaticBattle();
                 }
             }
             finally
             {
                 Call(coordinator, "CancelActiveBattle", true, false);
                 settings.IsTurnBasedCombatEnabled = previous;
-                settings.IsAutomaticCombatEnabled = automatic;
                 settings.SaveSettings();
                 Get<GameStateManager>().TryGoToState(GameState.Gameplay);
             }

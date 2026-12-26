@@ -1425,11 +1425,9 @@ namespace Pal3.Game.Tests
             var coordinator = Get<BattleCoordinator>();
             var states = Get<GameStateManager>();
             bool previousBattles = settings.IsTurnBasedCombatEnabled;
-            bool previousAutomatic = settings.IsAutomaticCombatEnabled;
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 uint enemy = PrepareRuntimeBattleField(states);
                 Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy, 0, 0, 0, 0, 0));
                 MuteRuntimeBattleAudio(manager);
@@ -1476,7 +1474,6 @@ namespace Pal3.Game.Tests
                     Call(coordinator, "CancelActiveBattle", true, false);
                 states.TryGoToState(GameState.Gameplay);
                 settings.IsTurnBasedCombatEnabled = previousBattles;
-                settings.IsAutomaticCombatEnabled = previousAutomatic;
             }
         }
 
@@ -1525,7 +1522,6 @@ namespace Pal3.Game.Tests
             var previousMethod = settings.Upscaling;
             var previousQuality = settings.UpscalingQuality;
             bool previousBattles = settings.IsTurnBasedCombatEnabled;
-            bool previousAutomatic = settings.IsAutomaticCombatEnabled;
             int previousSamples = settings.AntiAliasing;
             var errors = new System.Collections.Generic.List<string>();
             void Observe(string message, string stack, LogType type)
@@ -1537,7 +1533,6 @@ namespace Pal3.Game.Tests
             try
             {
                 settings.IsTurnBasedCombatEnabled = true;
-                settings.IsAutomaticCombatEnabled = false;
                 settings.UpscalingQuality = UpscalingQuality.Quality;
                 settings.AntiAliasing = 4;
                 uint enemy = PrepareRuntimeBattleField(states);
@@ -1669,7 +1664,6 @@ namespace Pal3.Game.Tests
                 settings.UpscalingQuality = previousQuality;
                 settings.AntiAliasing = previousSamples;
                 settings.IsTurnBasedCombatEnabled = previousBattles;
-                settings.IsAutomaticCombatEnabled = previousAutomatic;
             }
         }
 
@@ -2346,7 +2340,6 @@ namespace Pal3.Game.Tests
             bool contact = settings.ToonContactShadows;
             var depthOfField = settings.DepthOfField;
             bool vibration = settings.GamepadVibration;
-            bool automatic = settings.IsAutomaticCombatEnabled;
             var method = settings.Upscaling;
             var quality = settings.UpscalingQuality;
             int samples = settings.AntiAliasing;
@@ -2377,7 +2370,6 @@ namespace Pal3.Game.Tests
                 Assert.That(ao.method, Is.EqualTo(ScreenSpaceAmbientOcclusionNoiseMethod.InterleavedGradient),
                     "Without temporal filtering, the GTAO sample pattern must stay fixed between frames.");
                 yield return Activate(ButtonFor("游戏"), "mouse");
-                settings.IsAutomaticCombatEnabled = true;
                 settings.IsTurnBasedCombatEnabled = true;
                 Call(menu, "ShowNativeSettings");
                 Assert.That(View().Selectables.Any(control => control.name.StartsWith("开启战斗：")), Is.False);
@@ -2398,9 +2390,6 @@ namespace Pal3.Game.Tests
                 Call(menu, "ShowNativeSettings");
                 Assert.That(settings.IsTurnBasedCombatEnabled, Is.False);
                 Assert.That(Get<BattleCoordinator>().EncountersEnabled, Is.False);
-                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "自动战斗：开启").interactable, Is.False);
-                Assert.That(NativeLabel("自动战斗 hint"), Does.Contain("标题画面"));
-                Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
                 yield return Activate(ButtonFor("画面"), "touch");
                 yield return Activate(ButtonFor("视觉效果"), "pad");
@@ -2471,7 +2460,6 @@ namespace Pal3.Game.Tests
             finally
             {
                 settings.IsTurnBasedCombatEnabled = battles;
-                settings.IsAutomaticCombatEnabled = automatic;
                 settings.ToonRendering = toon;
                 settings.SpellEffects = spellEffects;
                 settings.ToonContactShadows = contact;
