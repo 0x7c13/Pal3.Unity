@@ -101,7 +101,7 @@ namespace Pal3.Game.Input
         }
 
         internal void Record(int frame, (int Device, int Touch) key, PointerPhase phase,
-            Vector2 position, bool dragged = false)
+            Vector2 position, bool dragged = false, float distanceSquared = 0f)
         {
             if (frame != _frame)
             {
@@ -131,6 +131,11 @@ namespace Pal3.Game.Input
             else
                 serial = _contacts.Current(key);
 
+            // Retain the furthest sample even when an out-and-back move is coalesced.
+            // Each UI can apply its own drag threshold without changing uGUI's tap verdict.
+            if (contact.Up < 0 && distanceSquared > contact.MaxDistanceSquared)
+                contact.MaxDistanceSquared = distanceSquared;
+
             var change = new PointerChange(key, serial, phase, position, dragged);
             int index = _changes.Count;
             if (index > 0 && _changes[index - 1].Key == key && _changes[index - 1].Phase == phase)
@@ -140,6 +145,7 @@ namespace Pal3.Game.Input
                 if (phase == PointerPhase.Moved)
                 {
                     _changes[index - 1] = change;
+                    _frames[key] = contact;
                     return;
                 }
                 if (_changes[index - 1].Position == position)
@@ -235,6 +241,7 @@ namespace Pal3.Game.Input
         internal int Down;
         internal int Move;
         internal int Up;
+        internal float MaxDistanceSquared;
 
         internal PointerFrame(PointerTimeline timeline, int frame, (int Device, int Touch) key, int serial)
         {
@@ -243,6 +250,7 @@ namespace Pal3.Game.Input
             Key = key;
             Serial = serial;
             Down = Move = Up = -1;
+            MaxDistanceSquared = 0f;
         }
 
         internal void Record(PointerChange change, int index)

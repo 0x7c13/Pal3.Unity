@@ -1,0 +1,97 @@
+.menu {
+    background-color: #183349;
+    color: #fff9e7;
+    -unity-text-align: middle-center;
+    text-shadow: 0 1px 4px rgba(0, 16, 26, .96);
+}
+.menu.rose { background-color: #533347; }
+.fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+}
+.menu Label {
+    margin: 0;
+    padding: 0;
+    white-space: nowrap;
+    -unity-font-style: normal;
+}
+.menu .key {
+    background-color: rgba(7, 25, 37, .42);
+    border-color: rgba(255, 255, 255, .65);
+    border-width: 1px;
+    border-radius: 4px;
+    -unity-text-align: middle-center;
+}
+.menu.rose .key { background-color: rgba(51, 19, 40, .48); border-color: rgba(255, 219, 230, .78); }
+.row {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    color: #fff9e7;
+}
+.row .word {
+    flex-shrink: 0;
+    transition-property: translate, scale, color;
+    transition-duration: 150ms, 90ms, 150ms;
+}
+.menu .word, .menu .detail {
+    -unity-font-style: bold;
+    text-shadow: 0 2px 5px rgba(0, 20, 32, .96);
+}
+.row .word { -unity-text-align: middle-left; }
+.row.selected .word { color: #ffe0a3; translate: 3.5% 0; }
+.rose .row.selected .word { color: #fce0b4; }
+.row.pressed .word { scale: 0.965 0.965; }
+.row .wash, .row .accent, .row .dial {
+    position: absolute;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 150ms;
+}
+.row .wash { top: 3%; bottom: 3%; }
+.row .accent {
+    bottom: 4%;
+    transform-origin: left center;
+    scale: 0 1;
+    transition-property: scale, opacity;
+    transition-duration: 180ms, 150ms;
+}
+.row .dial {
+    rotate: -44deg;
+    transition-property: rotate, opacity;
+    transition-duration: 250ms, 140ms;
+}
+.row.selected .wash { opacity: 1; }
+.row.selected .accent { scale: 1 1; opacity: 1; }
+.row.selected .dial { rotate: 0deg; opacity: 1; }
+.detail {
+    color: #fff8e6;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -unity-text-align: middle-left;
+    flex-shrink: 1;
+}
+
+#saves, #options { background-color: #0b1a2b; }
+#saves.rose, #options.rose { background-color: #21121f; }
+#saves Label, #options Label {
+    -unity-text-align: middle-left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -unity-font-style: bold;
+    text-shadow: 0 1px 3px rgba(5,12,22,.65);
+}
+#saves .muted, #options .muted { color: #c2d5e1; -unity-font-style: normal; }
+#saves.rose .muted, #options.rose .muted { color: #e4ced9; }
+#saves .gold, #options .gold { color: #ffe0a1; }
+#saves .action, #options .action { transition-property: background-color, scale; transition-duration: 140ms, 85ms; }
+#saves .action:hover, #options .action:hover { background-color: rgba(255,233,178,.07); }
+#saves .action.pressed, #options .action.pressed { scale: 0.987 0.987; }
+#saves .action:disabled, #options .action:disabled { opacity: .43; }
+#saves .underline, #options .underline { background-color: #ffe0a1; border-radius: 2px; }
+#saves .frame, #options .frame { background-color: rgba(3,12,23,.46); border-width: 1px; border-color: rgba(250,228,185,.57); }
+#saves .line, #options .line { background-color: rgba(202,224,239,.29); }
+#saves .key, #options .key { -unity-text-align: middle-center; }

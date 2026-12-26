@@ -97,15 +97,13 @@ namespace Pal3.Game.Input
             if (_isDisposed)
                 return;
 
-            _isDisposed = true;
-            _climbCameraOrbitRequested = false;
-            _isPlayerInputDisabled = true;
             InputSystem.onActionChange -= OnInputActionChange;
             InputSystem.onDeviceChange -= OnDeviceChange;
+            _climbCameraOrbitRequested = false;
+            DisablePlayerInput();
+            _isDisposed = true;
             RefreshPointerSampling();
             RestoreUiRightStick();
-            if (_climbCameraActionMap.enabled)
-                _climbCameraActionMap.Disable();
             _climbCameraActionMap.Dispose();
         }
 
@@ -240,7 +238,8 @@ namespace Pal3.Game.Input
             // uGUI may see only the last position, even after a trip outside
             // the button and back. Retain the excursion until this contact ends.
             float threshold = EventSystem.current != null ? EventSystem.current.pixelDragThreshold : 10;
-            if (position != start && (position - start).sqrMagnitude >= threshold * threshold)
+            float distanceSquared = (position - start).sqrMagnitude;
+            if (distanceSquared > 0f && distanceSquared >= threshold * threshold)
                 _draggedTouches.Add(key);
 
             var edge = phase switch
@@ -250,7 +249,7 @@ namespace Pal3.Game.Input
                 TouchPhase.Ended => PointerPhase.Ended,
                 _ => PointerPhase.Canceled
             };
-            Pointers.Record(Time.frameCount, key, edge, position, _draggedTouches.Contains(key));
+            Pointers.Record(Time.frameCount, key, edge, position, _draggedTouches.Contains(key), distanceSquared);
             if (phase is TouchPhase.Ended or TouchPhase.Canceled)
                 _draggedTouches.Remove(key);
         }
