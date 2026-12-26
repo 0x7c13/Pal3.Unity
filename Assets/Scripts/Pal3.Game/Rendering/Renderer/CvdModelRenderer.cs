@@ -53,7 +53,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         private List<Waterfall> _waterfalls;
 
-        internal void SetWaterfalls(WaterLook? look)
+        internal void SetWaterfalls(WaterLook? look, WaterSurfaceRegistry registry = null)
         {
             if (_waterfalls != null)
             {
@@ -73,7 +73,7 @@ namespace Pal3.Game.Rendering.Renderer
                         continue;
 
                     var renderer = section.MeshRenderer.GetComponent<MeshRenderer>();
-                    if (Waterfall.ForStream(renderer, section.Mesh, look.Value) is { } waterfall)
+                    if (Waterfall.ForStream(renderer, section.Mesh, look.Value, registry ?? WaterSurfaceRegistry.Shared) is { } waterfall)
                         (_waterfalls ??= new()).Add(waterfall);
                 }
             }

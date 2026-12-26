@@ -55,6 +55,9 @@ namespace Pal3.Game.Rendering.Renderer
         private Color _tintColor;
         private bool _forceOpaqueWater;
         private bool _animateWater;
+
+        internal WaterSurfaceRegistry WaterRegistry { get; set; } = WaterSurfaceRegistry.Shared;
+
         private PolModelMode _modelMode;
         private List<(RenderModelOpacity materials, ITexture2D firstFrame, WaterSurfaceCandidate candidate)> _waterSurfaces;
         private List<WaterSurfaceCandidate> _waterCandidates;
@@ -483,7 +486,7 @@ namespace Pal3.Game.Rendering.Renderer
                     _waterSurfaces[waterSurfaceIndex] = (entry.materials, entry.firstFrame, candidate);
                 }
 
-                WaterSurfaceRegistry.Shared.Register(candidate);
+                WaterRegistry.Register(candidate);
             }
             if (appearance?.UnlitBackground == true)
             {
@@ -573,7 +576,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             foreach (WaterSurfaceCandidate candidate in _waterCandidates)
             {
-                WaterSurfaceRegistry.Shared.Register(candidate);
+                WaterRegistry.Register(candidate);
             }
         }
 
@@ -586,7 +589,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             foreach (WaterSurfaceCandidate candidate in _waterCandidates)
             {
-                WaterSurfaceRegistry.Shared.Unregister(candidate);
+                WaterRegistry.Unregister(candidate);
             }
         }
 

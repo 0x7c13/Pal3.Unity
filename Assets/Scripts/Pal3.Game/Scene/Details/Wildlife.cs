@@ -551,12 +551,12 @@ namespace Pal3.Game.Scene.Details
             return models;
         }
 
-        internal void Prepare(SceneDetailLayer layer, ScenePackRule rule, string key, bool night, UnityEngine.Camera camera)
+        internal void Prepare(SceneDetailLayer layer, ScenePackRule rule, string key, bool night, UnityEngine.Camera camera, bool preview = false)
         {
             _camera = camera;
             _block = new MaterialPropertyBlock();
-            _state = ServiceLocator.GetExisting<GameStateManager>();
-            _weather = ServiceLocator.GetExisting<PostProcessManager>();
+            _state = preview ? null : ServiceLocator.GetExisting<GameStateManager>();
+            _weather = preview ? null : ServiceLocator.GetExisting<PostProcessManager>();
             _routes = rule.WildlifeMaps[key];
             _night = night;
             _visible = Playing ? 1 : 0;

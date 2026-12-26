@@ -330,7 +330,8 @@ namespace Pal3.Game.Rendering.Water
             return fallback;
         }
 
-        internal bool ApplyReflectionMaterial(WaterMaterialStyle style, float reflectionWeight, WaterWake wake = null)
+        internal bool ApplyReflectionMaterial(WaterMaterialStyle style, float reflectionWeight, WaterWake wake = null,
+            WaterSceneStyle? sceneStyle = null)
         {
             if (!IsAlive || style == null || !style.IsSupported)
             {
@@ -339,10 +340,8 @@ namespace Pal3.Game.Rendering.Water
 
             if (_reflectionMaterial == null)
             {
-                var scene = Renderer.GetComponentInParent<GameScene>();
-                WaterSceneStyle atmosphere = scene != null
-                    ? scene.WaterStyle
-                    : WaterSceneStyle.Resolve(default, Color.white, false, false);
+                WaterSceneStyle atmosphere = sceneStyle ?? Renderer.GetComponentInParent<GameScene>()?.WaterStyle
+                    ?? WaterSceneStyle.Resolve(default, Color.white, false, false);
                 Vector3 scale = Transform.lossyScale;
                 Color palette = IsOpaque || atmosphere.IsSailingCourse
                     ? WaterMaterialStyle.DefaultPalette

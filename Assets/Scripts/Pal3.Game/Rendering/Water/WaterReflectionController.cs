@@ -40,6 +40,7 @@ namespace Pal3.Game.Rendering.Water
         private GameSettings _settings;
         private SceneManager _sceneManager;
         private WaterSurfaceRegistry _registry;
+        private WaterPreviewScene _preview;
 
         private bool _cameraOverridesApplied;
         private CameraOverrideOption _savedDepthOption;
@@ -118,8 +119,9 @@ namespace Pal3.Game.Rendering.Water
             SkippedRenderCount = 0;
         }
 
-        internal void Bind(GameSettings settings, WaterSurfaceRegistry registry)
+        internal void Bind(GameSettings settings, WaterSurfaceRegistry registry, WaterPreviewScene preview = null)
         {
+            _preview = preview;
             UnsubscribeEvents();
             _camera = GetComponent<Camera>();
             _cameraData = GetComponent<UniversalAdditionalCameraData>();
@@ -127,7 +129,7 @@ namespace Pal3.Game.Rendering.Water
             _settings = settings;
             _registry = registry ?? WaterSurfaceRegistry.Shared;
             _registry.FirstSurfaceRegistered += OnFirstSurfaceRegistered;
-            _sceneManager = ServiceLocator.GetExisting<SceneManager>();
+            _sceneManager = _preview == null ? ServiceLocator.GetExisting<SceneManager>() : null;
 
             if (_settings != null)
             {
@@ -220,7 +222,7 @@ namespace Pal3.Game.Rendering.Water
                 return;
             }
 
-            if (_sceneManager == null)
+            if (_preview == null && _sceneManager == null)
             {
                 var manager = ServiceLocator.GetExisting<SceneManager>();
                 if (manager != null)
@@ -295,27 +297,23 @@ namespace Pal3.Game.Rendering.Water
                 RestoreCameraTextures();
             }
 
-            if (selection.HasActivePlane)
+            bool prepareOnly = !_hasRenderedReflection && selection.ActiveWeight == 0f;
+            _hasRenderedReflection = selection.HasActivePlane &&
+                _renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates,
+                    prepareOnly: prepareOnly, preview: _preview);
+            if (_hasRenderedReflection)
+                _lastRenderedPlaneY = selection.ActivePlaneY;
+            if (!selection.HasActivePlane)
+                SkippedRenderCount++;
+
+            if (_preview == null && _hasRenderedReflection)
             {
-                if (_renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates,
-                        prepareOnly: !_hasRenderedReflection && selection.ActiveWeight == 0f))
-                {
-                    _lastRenderedPlaneY = selection.ActivePlaneY;
-                    _hasRenderedReflection = true;
-                    _renderer.BindGlobals(now);
-                }
-                else
-                {
-                    _hasRenderedReflection = false;
-                    _renderer.ResetBoundGlobals();
-                    Shader.SetGlobalFloat(WaterTimeId, now);
-                }
+                _renderer.BindGlobals(now);
             }
             else
             {
-                SkippedRenderCount++;
-                _hasRenderedReflection = false;
-                _renderer.ResetBoundGlobals();
+                if (_preview == null)
+                    _renderer.ResetBoundGlobals();
                 Shader.SetGlobalFloat(WaterTimeId, now);
             }
 
@@ -328,13 +326,19 @@ namespace Pal3.Game.Rendering.Water
                     selection,
                     _lastRenderedPlaneY,
                     _hasRenderedReflection);
-                candidate.ApplyReflectionMaterial(_style, weight, currentScene?.WaterWake);
+                if (candidate.ApplyReflectionMaterial(_style, weight, currentScene?.WaterWake, _preview?.Style) &&
+                    weight > 0f && _hasRenderedReflection)
+                {
+                    _preview?.BindMirror(_renderer, candidate.Renderer);
+                }
             }
         }
 
         private Transform ResolveSceneRoot(out GameScene currentScene)
         {
             currentScene = null;
+            if (_preview != null)
+                return _preview.Root;
             if (_sceneManager == null)
             {
                 return null;

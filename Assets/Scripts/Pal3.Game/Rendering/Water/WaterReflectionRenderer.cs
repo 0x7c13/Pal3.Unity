@@ -654,7 +654,8 @@ namespace Pal3.Game.Rendering.Water
             GameScene currentScene,
             WaterMaterialStyle style,
             float planeY,
-            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false, bool staticBattle = false)
+            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false, bool staticBattle = false,
+            WaterPreviewScene preview = null)
         {
             if (_isRendering || mainCamera == null || style == null || !style.IsSupported)
             {
@@ -669,10 +670,11 @@ namespace Pal3.Game.Rendering.Water
                 return false;
             }
 
+            SceneDetailLayer details = preview?.Details ?? currentScene?.DetailLayer;
             bool rebuilt = _proxySceneDirty || _proxySceneRoot != sceneRoot;
             if (rebuilt)
             {
-                RebuildProxyScene(sceneRoot, staticBattle ? sceneRoot : currentScene?.StaticSceneModelRoot,
+                RebuildProxyScene(sceneRoot, staticBattle ? sceneRoot : preview?.StaticModelRoot ?? currentScene?.StaticSceneModelRoot,
                     style.ProxyShader, waterCandidates);
             }
 
@@ -700,14 +702,14 @@ namespace Pal3.Game.Rendering.Water
                 }
 
                 bool batchPending = _pendingBatchRoot != null;
-                PrepareSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
+                PrepareSceneProxies(planeY, eye, cullViewProjection, details, style.ProxyShader);
                 // Don't stack extra work on a rebuild or a batching attempt.
                 // Banks without cutouts can use the same zero-weight frame.
                 if (prepareOnly)
                 {
                     if (!rebuilt && !(batchPending && _pendingBatchRoot == null))
                     {
-                        PrepareStaticDraws(currentScene?.DetailLayer, style.ProxyShader, MaxFadeInSections);
+                        PrepareStaticDraws(details, style.ProxyShader, MaxFadeInSections);
                     }
 
                     LastCharacterDrawCount = 0;
@@ -724,7 +726,7 @@ namespace Pal3.Game.Rendering.Water
                 _proxyBuffer.SetGlobalFloat(ProxyPlaneYId, planeY + ProxyClipOffset);
 
                 _proxyBuffer.SetGlobalFloat(ProxyFadeId, 1f / reach);
-                int sceneDraws = SubmitSceneProxies(planeY, eye, currentScene?.DetailLayer, style.ProxyShader);
+                int sceneDraws = SubmitSceneProxies(planeY, eye, details, style.ProxyShader);
                 int characterDraws = currentScene != null
                     ? SubmitCharacterProxies(currentScene, planeY, eye, view)
                     : 0;
@@ -747,7 +749,7 @@ namespace Pal3.Game.Rendering.Water
             }
         }
 
-        // The battle camera renders offscreen and must not replace the field camera's globals.
+        // Offscreen cameras must not replace the field camera's globals.
         internal void BindMirror(MaterialPropertyBlock properties)
         {
             properties.SetTexture(ReflectionTexId, _mirror);

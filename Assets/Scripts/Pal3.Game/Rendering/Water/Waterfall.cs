@@ -37,7 +37,7 @@ namespace Pal3.Game.Rendering.Water
             string.Equals(name, "shui 11.tga", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(name, "w0001.tga", StringComparison.OrdinalIgnoreCase);
 
-        internal static Waterfall ForStream(MeshRenderer renderer, Mesh mesh, in WaterLook look)
+        internal static Waterfall ForStream(MeshRenderer renderer, Mesh mesh, in WaterLook look, WaterSurfaceRegistry registry)
         {
             Vector3[] vertices = mesh.vertices;
             int[] triangles = mesh.triangles;
@@ -51,7 +51,7 @@ namespace Pal3.Game.Rendering.Water
             material.mainTexture = renderer.sharedMaterial.mainTexture;
             // CVD only animates UV0. Keep the travel and splash ranges of each
             // disconnected tier in UV1, even when several share one section.
-            var levels = PoolLevels(renderer);
+            var levels = PoolLevels(renderer, registry);
             Vector2[] ranges = StreamRanges(vertices, triangles, levels.Keys);
             var waterfall = new Waterfall(renderer, material, mesh);
             waterfall.AddContacts(vertices, triangles, ranges, levels);
@@ -62,11 +62,11 @@ namespace Pal3.Game.Rendering.Water
 
         // Original CVD sheets often extend below the pool. Find the waterline
         // in section space once, including the stacked pools of Shu Mountain.
-        private static Dictionary<float, WaterSurfaceCandidate> PoolLevels(MeshRenderer stream)
+        private static Dictionary<float, WaterSurfaceCandidate> PoolLevels(MeshRenderer stream, WaterSurfaceRegistry registry)
         {
             var levels = new Dictionary<float, WaterSurfaceCandidate>();
             Transform local = stream.transform;
-            foreach (WaterSurfaceCandidate pool in WaterSurfaceRegistry.Shared.Candidates)
+            foreach (WaterSurfaceCandidate pool in registry.Candidates)
             {
                 if (!pool.IsAlive || !pool.IsStatic || pool.Transform.root != local.root ||
                     !pool.Renderer.bounds.Intersects(stream.bounds))
