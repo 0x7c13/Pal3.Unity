@@ -13,7 +13,6 @@ namespace Pal3.Game.Dev
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Engine.Logging;
-    using Input;
     using State;
     using UnityEngine;
     using UnityEngine.EventSystems;
@@ -245,7 +244,7 @@ namespace Pal3.Game.Dev
             }
 
             if (!selectFallbackWhenUnselected &&
-                TryGetNativeService<InputManager>()?.GetLastActiveInputDevice() is Pointer)
+                _inputManager.GetLastActiveInputDevice() is Pointer)
             {
                 _eventSystem.SetSelectedGameObject(null);
                 yield break;

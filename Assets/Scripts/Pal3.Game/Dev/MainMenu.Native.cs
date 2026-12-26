@@ -40,9 +40,13 @@ namespace Pal3.Game.Dev
         internal static readonly Color NativeInk = new(0, 31 / 255f, 12 / 255f);
         private static readonly Color NativeLight = new(1, 234 / 255f, 177 / 255f);
 
+        private NativeMenuView EnsureNativeView() =>
+            _nativeView ??= new NativeMenuView(_partyResources, _menuFont, _eventSystem, _mainMenuCanvasGroup);
+
         private NativeMenuView NativeBegin(NativeMenuPage page, string title, Action back, bool navigation = true,
             bool darkBackdrop = true, bool preserveTradeScroll = false, bool opaqueBackdrop = false, bool toolbarSubpage = false)
         {
+            CloseTitleScreen();
             CancelNativeMedicinePresentation();
             if (!preserveTradeScroll)
             {
@@ -68,8 +72,7 @@ namespace Pal3.Game.Dev
 #if PAL3A
             CancelInheritancePrompt();
 #endif
-            _nativeView ??= new NativeMenuView(_partyResources,
-                _menuFont, _eventSystem, _mainMenuCanvasGroup);
+            EnsureNativeView();
             _mainMenuCanvasGroup.enabled = true;
             _mainMenuCanvasGroup.alpha = 1f;
             _mainMenuCanvasGroup.blocksRaycasts = true;

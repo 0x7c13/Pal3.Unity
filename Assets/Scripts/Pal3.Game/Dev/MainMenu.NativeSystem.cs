@@ -215,7 +215,7 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        private void ShowNativeTitle()
+        private void ShowClassicTitle()
         {
             _nativeSettingsReturn = null;
             NativeBegin(NativeMenuPage.Title, "标题", null, navigation: false);
@@ -229,7 +229,8 @@ namespace Pal3.Game.Dev
             NativeButton("前尘忆梦", new Rect(59, 175, 128, 256), NativeClick(ShowNativeGallery), @"ui\menu\btn_qianchenyimeng");
             NativeButton("把臂同游", new Rect(585, 179, 128, 256), NativeClick(ShowNativeTitleReplays), @"ui\menu\btn_babitongyou");
             NativeButton("制作群", new Rect(142, 446, 236, 154), NativeClick(ShowNativeCredits), @"ui\menu\btn_zhizuoqun");
-            NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeClick(NativeQuit), @"ui\menu\btn_likaiyouxi");
+            if (CanQuitGame)
+                NativeButton("离开游戏", new Rect(410, 446, 236, 154), NativeClick(NativeQuit), @"ui\menu\btn_likaiyouxi");
 #elif PAL3A
             Image logo = _nativeView.Picture(@"ui\menu\log0.tga", new Rect(211, 204, 376, 199));
             _nativeView.Picture(@"ui\menu\ditu.tga", new Rect(0, 0, 800, 600));
@@ -240,7 +241,8 @@ namespace Pal3.Game.Dev
             NativeButton("前尘听梦", new Rect(82, 175, 137, 247), NativeClick(ShowNativeGallery), @"ui\menu\btn_qctm");
             NativeButton("仙剑图目", new Rect(166, 423, 222, 170), NativeClick(ShowNativeArtbook), @"ui\menu\btn_xjtm");
             NativeButton("游戏信息", new Rect(579, 179, 131, 243), NativeClick(ShowNativeSettings), @"ui\menu\btn_yxxx");
-            NativeButton("离开游戏", new Rect(406, 420, 226, 172), NativeClick(NativeQuit), @"ui\menu\btn_lkyx");
+            if (CanQuitGame)
+                NativeButton("离开游戏", new Rect(406, 420, 226, 172), NativeClick(NativeQuit), @"ui\menu\btn_lkyx");
 #endif
             if (logo != null)
                 logo.gameObject.AddComponent<NativeTitleSaveEditor>().Bind(_nativeView, logo, OpenSaveEditor);
@@ -263,7 +265,11 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        private void NativeQuit() => NativeConfirm("离开游戏？", "离开游戏", NativeClick(ShowNativeTitle), NativeClick(() =>
+        private static bool CanQuitGame => Application.platform is not (RuntimePlatform.IPhonePlayer or RuntimePlatform.WebGLPlayer);
+
+        private void NativeQuit() => NativeConfirm("离开游戏？", "离开游戏", NativeClick(ShowNativeTitle), NativeClick(QuitGame));
+
+        private void QuitGame()
         {
             _gameSettings.SaveSettings();
 #if UNITY_EDITOR
@@ -271,7 +277,7 @@ namespace Pal3.Game.Dev
 #else
             Application.Quit();
 #endif
-        }));
+        }
 
 #if PAL3
         // Original UICoverFrm::Reset sets m_speed = 22.68f in 800x600 space

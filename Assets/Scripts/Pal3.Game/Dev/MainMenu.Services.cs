@@ -154,11 +154,12 @@ namespace Pal3.Game.Dev
             ResetNativeTradeScrollState();
             _nativeSettingsReturn = null;
             _settingsSaveBrowser = false;
-            _settingsReadReturn = null;
             _serviceWaiter = null;
             _nativePartySession = false;
             _gameStateManager.RemoveGamePlayStateLocker(_serviceStateLock);
             RestoreNativeSavePermission();
+            _settingsReadReturn = null;
+            EndTitleSession();
             RestoreNativeTitleState();
             _nativeView?.Hide();
             _pageBack = null;

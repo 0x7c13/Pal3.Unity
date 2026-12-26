@@ -89,8 +89,11 @@ namespace Pal3.Game.Dev
 
         private void ReturnFromTitleReplay()
         {
-            ShowInitView();
-            ShowNativeTitleReplays();
+            // A script-owned title already holds the UI state and cannot open a second menu.
+            if (_nativeTitleView)
+                ShowNativeTitleReplays();
+            else
+                OpenTitlePage(ShowNativeTitleReplays);
             // A finish/cancel press belongs to the game that just closed.
             _mainMenuCanvasGroup.interactable = false;
             Pal3.Instance.StartCoroutine(EnableReplayMenuNextFrame(_nativeView.Content));

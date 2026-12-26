@@ -10,15 +10,12 @@ namespace Pal3.Game.UI.NativeMenus
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
     using UnityEngine.UI;
+    using static global::Pal3.Game.UI.Title.SaveEditorGesture;
 
     // Owned by the title logo, never registered as a keyboard or gamepad navigation target.
     internal sealed class NativeTitleSaveEditor : MonoBehaviour, IMenuPressSurface, IPointerDownHandler, IPointerUpHandler,
         IPointerClickHandler, IPointerMoveHandler
     {
-        private const int RequiredTaps = 13;
-        private const double TapTimeout = 3;
-        private const double HoldDuration = 7;
-
         private NativeMenuView _view;
         private Action _open;
         private SwordGlint _glint;
@@ -92,23 +89,13 @@ namespace Pal3.Game.UI.NativeMenus
             }
 
             double now = Time.unscaledTimeAsDouble;
-            if (_holding != null && (!_holding.added || !_holding.enabled ||
-                !_holding.leftShoulder.isPressed || !_holding.rightShoulder.isPressed ||
-                _holding.leftShoulder.wasReleasedThisFrame || _holding.rightShoulder.wasReleasedThisFrame))
-                _holding = null;
-
-            if (_holding == null)
+            if (!StillHeld(_holding))
             {
-                // Require a new press on this page. Returning with both shoulders still down is inert.
-                foreach (var pad in Gamepad.all)
+                _holding = NewHold();
+                if (_holding != null)
                 {
-                    if (!pad.enabled || !pad.leftShoulder.isPressed || !pad.rightShoulder.isPressed ||
-                        !(pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
-                        continue;
-                    _holding = pad;
                     _started = now;
                     _pulses = 0;
-                    break;
                 }
                 return;
             }

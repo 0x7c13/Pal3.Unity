@@ -49,7 +49,7 @@ namespace Pal3.Game.Dev
         private readonly Engine.Display.IDisplaySettings _displaySettings;
         private readonly UpscalingController _settingsUpscalingController;
         private readonly EventSystem _eventSystem;
-        private readonly PlayerInputActions _playerInputActions;
+        private readonly InputManager _inputManager;
         private readonly IUserVariableStore<ushort, int> _userVariableStore;
         private readonly ScriptManager _scriptManager;
         private readonly TeamManager _teamManager;
@@ -99,23 +99,25 @@ namespace Pal3.Game.Dev
             _menuFont = Requires.IsNotNull(menuFont, nameof(menuFont));
             _eventSystem = Requires.IsNotNull(eventSystem, nameof(eventSystem));
 
-            _playerInputActions = Requires.IsNotNull(inputManager, nameof(inputManager)).GetPlayerInputActions();
+            _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
 
             _mainMenuCanvasGroup.alpha = 0f;
             _mainMenuCanvasGroup.blocksRaycasts = false;
             _mainMenuCanvasGroup.interactable = false;
 
-            _playerInputActions.Gameplay.ToggleMainMenu.performed += ToggleMainMenuPerformed;
-            _playerInputActions.UI.ToggleMainMenu.performed += ToggleMainMenuPerformed;
-            _playerInputActions.UI.ExitCurrentShowingMenu.performed += HideMainMenuPerformed;
-            _playerInputActions.UI.Navigate.performed += RestoreOriginalPickerNavigation;
-            _playerInputActions.UI.Submit.performed += SubmitOriginalPickerText;
+            var actions = _inputManager.GetPlayerInputActions();
+            actions.Gameplay.ToggleMainMenu.performed += ToggleMainMenuPerformed;
+            actions.UI.ToggleMainMenu.performed += ToggleMainMenuPerformed;
+            actions.UI.ExitCurrentShowingMenu.performed += HideMainMenuPerformed;
+            actions.UI.Navigate.performed += RestoreOriginalPickerNavigation;
+            actions.UI.Submit.performed += SubmitOriginalPickerText;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
+            EndTitleSession();
             ClearSaveEditor();
             CancelNativeMedicinePresentation();
             _displaySettings.Changed -= RefreshNativeDisplaySettings;
@@ -136,11 +138,12 @@ namespace Pal3.Game.Dev
             _nativeView?.Dispose();
             _nativeView = null;
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
-            _playerInputActions.Gameplay.ToggleMainMenu.performed -= ToggleMainMenuPerformed;
-            _playerInputActions.UI.ToggleMainMenu.performed -= ToggleMainMenuPerformed;
-            _playerInputActions.UI.ExitCurrentShowingMenu.performed -= HideMainMenuPerformed;
-            _playerInputActions.UI.Navigate.performed -= RestoreOriginalPickerNavigation;
-            _playerInputActions.UI.Submit.performed -= SubmitOriginalPickerText;
+            var actions = _inputManager.GetPlayerInputActions();
+            actions.Gameplay.ToggleMainMenu.performed -= ToggleMainMenuPerformed;
+            actions.UI.ToggleMainMenu.performed -= ToggleMainMenuPerformed;
+            actions.UI.ExitCurrentShowingMenu.performed -= HideMainMenuPerformed;
+            actions.UI.Navigate.performed -= RestoreOriginalPickerNavigation;
+            actions.UI.Submit.performed -= SubmitOriginalPickerText;
         }
 
         private void ToggleMainMenuPerformed(InputAction.CallbackContext context)
@@ -187,6 +190,9 @@ namespace Pal3.Game.Dev
 
         private void HideMainMenuPerformed(InputAction.CallbackContext _)
         {
+            // The Toolkit page consumes UI.Cancel once for all bindings, including Escape and gamepad East.
+            if (_titleScreen != null)
+                return;
             if (IsNativeMedicinePresenting)
                 return;
             if (_releaseOriginalSaveReadMenu is { } release)
@@ -217,7 +223,7 @@ namespace Pal3.Game.Dev
 
         private void ToggleMainMenu()
         {
-            if (_editDraft != null)
+            if (_editDraft != null || Pal3.IsReloading)
                 return;
             if (IsNativeMedicinePresenting)
                 return;
@@ -250,19 +256,23 @@ namespace Pal3.Game.Dev
 #endif
         }
 
-        public void ShowInitView()
+        public void ShowInitView() => OpenTitlePage(ShowNativeTitle);
+
+        private void OpenTitlePage(Action showPage)
         {
 #if PAL3
             TitleReplays?.Cancel(returnToMenu: false);
 #endif
             _isInInitView = true;
-            ShowMenu();
+            OpenMenu(showPage);
             Pal3.Instance.Execute(new PlayScriptMusicCommand(AudioConstants.ThemeMusicName, -1));
         }
 
         internal bool IsOpen => _mainMenuCanvasGroup.alpha > 0f;
 
-        public void ShowMenu()
+        public void ShowMenu() => OpenMenu(SetupMainMenuButtons);
+
+        private void OpenMenu(Action showPage)
         {
             if (IsServiceMenuOpen || !_gameStateManager.TryGoToState(GameState.UI))
                 return;
@@ -273,7 +283,7 @@ namespace Pal3.Game.Dev
 #if PAL3A
             CaptureNativePaperweightMenuSelection();
 #endif
-            SetupMainMenuButtons();
+            showPage();
 
             _mainMenuCanvasGroup.alpha = 1f;
             _mainMenuCanvasGroup.blocksRaycasts = true;
@@ -282,6 +292,7 @@ namespace Pal3.Game.Dev
 
         public void HideMenu()
         {
+            EndTitleSession();
             ClearSaveEditor();
             CancelNativeMedicinePresentation();
 #if PAL3A
@@ -316,22 +327,25 @@ namespace Pal3.Game.Dev
             _isInInitView = false;
         }
 
+        private void BeginToolkitPage(NativeMenuPage page)
+        {
+            CancelNativeMedicinePresentation();
+            _nativeView?.Hide();
+            _nativePage = page;
+            _pageBack = null;
+            _mainMenuCanvasGroup.enabled = true;
+            _mainMenuCanvasGroup.alpha = 1f;
+            _mainMenuCanvasGroup.interactable = true;
+            _mainMenuCanvasGroup.blocksRaycasts = true;
+            _eventSystem.SetSelectedGameObject(null);
+        }
+
         private void SetupMainMenuButtons()
         {
             if (_isInInitView)
                 ShowNativeTitle();
             else
                 ShowNativeParty(_nativeActor);
-        }
-
-        private void SetupSettingButtons()
-        {
-            ShowNativeSettings();
-        }
-
-        private void SetupVisualEffectButtons()
-        {
-            ShowNativeDisplaySettings();
         }
 
         private void SetupSaveMenuButtons()
@@ -523,12 +537,14 @@ namespace Pal3.Game.Dev
             }
         }
 
-        private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision)
+        private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision) =>
+            LoadSlot(slot, revision, _nativeView?.Highlights?.Presses.CurrentMouseClick);
+
+        private void LoadSlot(int slot, SaveSlotStore.SlotRevision revision,
+            (Mouse Device, Vector2 Position, double Time)? mouseClick)
         {
             if (!CheckLoadLocation())
                 return;
-            // Loading can replace the page and its input arbiter.
-            var mouseClick = _nativeView.Highlights.Presses.CurrentMouseClick;
             if (_saveManager.TryLoadSlot(slot, revision, HideMenu, out bool slotChanged))
             {
                 if (mouseClick is { } click)
@@ -537,7 +553,7 @@ namespace Pal3.Game.Dev
                 return;
             }
 
-            if (slotChanged)
+            if (slotChanged || _titleScreen != null)
                 ShowNativeSaveSlots(SaveSlotStore.IsAutoSaveSlot(slot) ? NativeSaveMode.Auto : NativeSaveMode.Load);
             Pal3.Instance.Execute(new UIDisplayNoteCommand(slotChanged
                 ? "存档位已变化，请重新选择"
@@ -578,7 +594,7 @@ namespace Pal3.Game.Dev
                 return;
 
             _saveManager.EnableAutoSaveAfterSceneLoad();
-            if (_itemPreviewWarmed || _nativeView?.Art == null || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+            if (_itemPreviewWarmed || SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
                 return;
 
             // Pay the first isolated camera draw during scene loading. The starter
@@ -590,7 +606,7 @@ namespace Pal3.Game.Dev
                 {
                     string model = FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
                     if (_partyResources.FileExists(model))
-                        _nativeView.Art.GetItemThumbnail(model, item.ModelName + item.ImageId + ".tga");
+                        EnsureNativeView().Art.GetItemThumbnail(model, item.ModelName + item.ImageId + ".tga");
                 }
             }
             catch (Exception exception)
