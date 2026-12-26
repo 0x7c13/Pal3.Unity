@@ -90,7 +90,8 @@ namespace Pal3.Game.State
             cancellation.ThrowIfCancellationRequested();
         }
 
-        internal async Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(CancellationToken cancellation)
+        internal async Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(
+            CancellationToken cancellation, RecentSlotPolicy policy = RecentSlotPolicy.LoadBrowser)
         {
             await WaitForAutoSaveAsync(cancellation);
 #if PAL3A
@@ -99,7 +100,8 @@ namespace Pal3.Game.State
             HashSet<int> itemIds = null;
 #endif
             var cards = (SaveSlotCardData[])_listCards.Clone();
-            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation).ConfigureAwait(false);
+            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards, policy), cancellation)
+                .ConfigureAwait(false);
         }
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
@@ -130,7 +132,9 @@ namespace Pal3.Game.State
             internal readonly int? LeaderLevel;
             internal readonly SavedPartyMemberPreview[] Party;
             internal readonly byte[] Screenshot;
+            internal readonly string PreviewKey;
             internal readonly bool CompletionSave;
+            internal readonly double PlayTimeSeconds;
 
             internal SaveSlotCardData(
                 int slot,
@@ -142,7 +146,7 @@ namespace Pal3.Game.State
                 DateTime modified,
                 int leaderActorId,
                 int? leaderLevel,
-                SavedPartyMemberPreview[] party, byte[] screenshot = null, bool completionSave = false)
+                SavedPartyMemberPreview[] party, byte[] screenshot = null, bool completionSave = false, double playTimeSeconds = 0, string previewKey = null)
             {
                 Slot = slot;
                 Revision = revision;
@@ -155,7 +159,9 @@ namespace Pal3.Game.State
                 LeaderLevel = leaderLevel;
                 Party = party ?? Array.Empty<SavedPartyMemberPreview>();
                 Screenshot = screenshot;
+                PreviewKey = previewKey;
                 CompletionSave = completionSave;
+                PlayTimeSeconds = playTimeSeconds;
             }
         }
 
@@ -223,6 +229,9 @@ namespace Pal3.Game.State
                 _listReaders.Release();
             }
         }
+
+        internal Task<byte[]> ReadDisplayPreviewAsync(SaveSlotCardData card, CancellationToken token) =>
+            Task.Run(() => _slots.ReadDisplayPreview(card.Slot, card.RecoveredBackup, card.PreviewKey), token);
 
         internal SaveSlotCardData ResolveListCard(int slot, SaveSlotStore.ListPreview preview, bool inheritanceOnly)
         {
@@ -509,7 +518,8 @@ namespace Pal3.Game.State
                 modified: modified,
                 leaderActorId: snapshot.Player,
                 leaderLevel: leaderLevel,
-                party: members.ToArray(), screenshot: snapshot.Screenshot, completionSave: completionSave);
+                party: members.ToArray(), screenshot: snapshot.Screenshot, completionSave: completionSave,
+                playTimeSeconds: snapshot.PlayTimeSeconds, previewKey: snapshot.PreviewKey);
         }
 
         private static int? ResolveSavedActorLevel(
@@ -590,12 +600,16 @@ namespace Pal3.Game.State
 
         public bool SaveGameStateToSlot(int slotIndex) => SaveGameStateToSlot(slotIndex, null, out _);
 
-        internal bool SaveGameStateToSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
+        internal bool SaveGameStateToSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged, RenderTexture currentView = null)
         {
             slotChanged = false;
             if (!IsManualSaveSlot(slotIndex) || !CanSave())
                 return false;
-            return CaptureAndWriteSlot(slotIndex, expectedRevision, out slotChanged);
+            bool saved = CaptureAndWriteSlot(slotIndex, expectedRevision, out slotChanged, currentView);
+            // A projected primary may fail full validation. Refresh the actual recovery source.
+            if (slotChanged)
+                GetSlotCardData(slotIndex);
+            return saved;
         }
 
         private SaveSlotStore.AutoSaveWrite _autoSave;
@@ -657,12 +671,12 @@ namespace Pal3.Game.State
                 publication?.Commit();
         }
 
-        private bool CaptureAndWriteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged)
+        private bool CaptureAndWriteSlot(int slotIndex, SaveSlotStore.SlotRevision expectedRevision, out bool slotChanged, RenderTexture currentView)
         {
             slotChanged = false;
             try
             {
-                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication);
+                GameSaveSnapshot snapshot = CaptureSlotSnapshot(out var publication, currentView);
                 return WriteSlotSnapshot(_slots, slotIndex, snapshot, ValidateSnapshot, expectedRevision, out slotChanged,
                     onPrimaryOpened: publication == null ? null : publication.Commit);
             }
@@ -694,10 +708,10 @@ namespace Pal3.Game.State
             return saved;
         }
 
-        private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication)
+        private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication, RenderTexture currentView = null)
         {
             GameSaveSnapshot snapshot = CaptureSlotState(out publication);
-            snapshot.Screenshot = SaveScreenshot.CaptureScene(UnityEngine.Camera.main);
+            SaveScreenshot.CaptureSave(UnityEngine.Camera.main, snapshot, currentView);
             return snapshot;
         }
 

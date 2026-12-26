@@ -16,6 +16,12 @@ namespace Pal3.Game.State
     using Newtonsoft.Json;
     using UnityEngine.Scripting;
 
+    internal enum RecentSlotPolicy
+    {
+        LoadBrowser,
+        Continue
+    }
+
     internal sealed partial class SaveSlotStore
     {
         // Display data only. Never pass a projected record to restoration or publication.
@@ -28,9 +34,11 @@ namespace Pal3.Game.State
             [JsonProperty(Required = Required.Always)] public string Scene;
             [JsonProperty(Required = Required.Always)] public int Player;
             [JsonProperty(Required = Required.Always)] public int Money;
+            [JsonProperty] public double PlayTimeSeconds;
             [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Formation;
             [JsonProperty(Required = Required.Always)] public Dictionary<int, Member> Progress;
             [JsonProperty] public byte[] Screenshot;
+            [JsonIgnore] internal string PreviewKey;
             [JsonProperty] public string OriginalArchiveSha256;
 #if PAL3A
             [JsonProperty] public bool CompletionSave;
@@ -39,7 +47,7 @@ namespace Pal3.Game.State
 
             internal bool IsValidOrdinarySave()
             {
-                if (Money < 0 || !Enum.IsDefined(typeof(PlayerActorId), Player) ||
+                if (Money < 0 || !PlayTimeTracker.IsValid(PlayTimeSeconds) || !Enum.IsDefined(typeof(PlayerActorId), Player) ||
                     !SaveManager.IsResourceName(City) || !SaveManager.IsResourceName(Scene) ||
                     !SaveManager.IsValidFormation(Formation) || !SaveScreenshot.IsValid(Screenshot))
                     return false;
@@ -62,11 +70,13 @@ namespace Pal3.Game.State
                     City = snapshot.City,
                     Scene = snapshot.Scene,
                     Money = snapshot.Money,
+                    PlayTimeSeconds = snapshot.PlayTimeSeconds,
                     Player = snapshot.Player,
                     Formation = snapshot.Formation,
                     Progress = snapshot.Progress?.ToDictionary(pair => pair.Key,
                         pair => pair.Value == null ? null : new Member { Level = pair.Value.Level, Experience = pair.Value.Experience }),
                     Screenshot = snapshot.Screenshot,
+                    PreviewKey = snapshot.PreviewKey,
 #if PAL3A
                     CompletionSave = snapshot.CompletionSave,
 #endif
@@ -103,14 +113,19 @@ namespace Pal3.Game.State
         // usable backup. Sort by the newest possible time, then compare the
         // actual loadable previews until no remaining pair can win.
         internal (int Slot, ListPreview? Preview) MostRecentLoadableSlot(HashSet<int> itemIds,
-            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards = null)
+            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards = null,
+            RecentSlotPolicy policy = RecentSlotPolicy.LoadBrowser)
         {
-            var manual = FindRecent(Enumerable.Range(1, ManualSlotCount), itemIds, cancellation, cards);
-            return manual.Preview.HasValue ? manual : FindRecent(AutoSaveSlots, itemIds, cancellation, cards);
+            var manualSlots = Enumerable.Range(1, ManualSlotCount);
+            if (policy == RecentSlotPolicy.Continue)
+                return FindRecent(manualSlots.Concat(AutoSaveSlots), itemIds, cancellation, cards, policy);
+
+            var manual = FindRecent(manualSlots, itemIds, cancellation, cards, policy);
+            return manual.Preview.HasValue ? manual : FindRecent(AutoSaveSlots, itemIds, cancellation, cards, policy);
         }
 
         private (int Slot, ListPreview? Preview) FindRecent(IEnumerable<int> slots, HashSet<int> itemIds,
-            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards)
+            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards, RecentSlotPolicy policy)
         {
             var candidates = new List<(int Slot, DateTime Latest)>();
             foreach (int slot in slots)
@@ -136,6 +151,10 @@ namespace Pal3.Game.State
                 // or selected its backup. Reuse that verdict only for the exact pair.
                 var cached = cards == null ? default : cards[candidate.Slot];
                 var preview = ReadListPreview(candidate.Slot, cached.Revision, itemIds);
+                // Direct resume requires a verifiable pair. A locked file must not hide the next usable slot.
+                if (policy == RecentSlotPolicy.Continue && !preview.Revision.CanVerify)
+                    continue;
+
                 DateTime modified;
                 if (preview.Revision.CanVerify && preview.Revision.Matches(cached.Revision))
                 {
@@ -235,7 +254,7 @@ namespace Pal3.Game.State
                     data.Items.Keys.All(id => itemIds?.Contains(id) == true);
                 var save = ReadValidated(payload, value => value != null && GameSaveSnapshot.SupportsVersion(value.Version) &&
                     value.Game == GameSaveSnapshot.CurrentGame &&
-                    (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _);
+                    (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _, bytes);
                 if (save == null)
                 {
                     var original = ReadValidatedRecord<OriginalCompletionRecord>(payload,
@@ -281,7 +300,8 @@ namespace Pal3.Game.State
 
                 lock (SlotLock)
                 {
-                    RememberIdentity(GetFileChecksum(bytes), new ImportIdentity
+                    entry.PreviewKey = GetFileChecksum(bytes);
+                    RememberIdentity(entry.PreviewKey, new ImportIdentity
                     {
                         OriginalArchiveSha256 = entry.OriginalArchiveSha256,
                         City = entry.City,

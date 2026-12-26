@@ -31,12 +31,12 @@ namespace Pal3.Game.State
                 var backup = ReadSlotFile(path + ".bak");
                 var revision = new SlotRevision(primary.Revision, backup.Revision);
                 string payload = DecodePayload(primary.Bytes);
-                GameSaveSnapshot snapshot = ReadValidated(payload, validate, out _);
+                GameSaveSnapshot snapshot = ReadValidated(payload, validate, out _, primary.Bytes);
                 OriginalCompletionRecord original = ReadOriginalCompletion(payload);
                 if (snapshot != null || original != null)
                     return (revision, snapshot, original, primary.Modified, false);
                 payload = DecodePayload(backup.Bytes);
-                snapshot = ReadValidated(payload, validate, out _);
+                snapshot = ReadValidated(payload, validate, out _, backup.Bytes);
                 original = ReadOriginalCompletion(payload);
                 return (revision, snapshot, original, backup.Modified, snapshot != null || original != null);
             }

@@ -82,6 +82,10 @@ namespace Pal3.Game.State
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string OriginalArchiveSha256;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int OriginalImportRevision;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] Screenshot;
+
+        // Local preview only. Never increase the v2 save payload or change its schema.
+        [JsonIgnore] internal byte[] FullPreview;
+        [JsonIgnore] internal string PreviewKey;
         public SavedBattleProgress Battle;
         public GameSystems.Special.SpecialGameplayState Special;
         public GameSystems.Minimap.MinimapExplorationState Minimap;

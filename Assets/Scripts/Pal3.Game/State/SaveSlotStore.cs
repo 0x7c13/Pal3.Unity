@@ -199,11 +199,11 @@ namespace Pal3.Game.State
                 var primary = ReadSlotFile(path);
                 var backup = ReadSlotFile(path + ".bak");
                 var revision = new SlotRevision(primary.Revision, backup.Revision);
-                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _);
+                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _, primary.Bytes);
                 if (snapshot != null)
                     return (revision, snapshot, primary.Modified, false);
 
-                snapshot = ReadValidated(DecodePayload(backup.Bytes), validate, out _);
+                snapshot = ReadValidated(DecodePayload(backup.Bytes), validate, out _, backup.Bytes);
                 return (revision, snapshot, backup.Modified, snapshot != null);
             }
         }
@@ -453,10 +453,12 @@ namespace Pal3.Game.State
                     if (!_revision.Matches(primary.Revision, backup.Revision))
                         throw new IOException("Automatic save slot changed during preparation.");
 
-                    if (primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes))
+                    bool rotate = primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes);
+                    if (rotate)
                         Publish(path + ".bak", primary.Bytes, Array.Empty<byte>(), modifiedUtc: primary.ModifiedUtc);
 
-                    Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true);
+                    Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true, replaceExisting: _revision.Occupied);
+                    UpdateDisplayPreview(path, _encoded.Checksum, _snapshot.FullPreview, rotate);
                     _store.RememberIdentity(_encoded.Checksum, _snapshot);
                     _store._unsavedRestoreFailures.Remove(Slot);
                 }
@@ -488,6 +490,9 @@ namespace Pal3.Game.State
         private bool WriteRecord(int slot, object record, Func<GameSaveSnapshot, bool> validate,
             bool replaceExisting, SlotRevision expectedRevision, bool allowOverwriteCorrupt, Action onPrimaryOpened = null)
         {
+            // An empty slot is a create-only request, even if another writer appears during the flush.
+            if (expectedRevision is { Occupied: false })
+                replaceExisting = false;
             var (header, payload, checksum) = EncodeRecord(record);
             lock (SlotLock)
             {
@@ -570,6 +575,7 @@ namespace Pal3.Game.State
                 }
 
                 Publish(path, header, payload, onPrimaryOpened, replaceExisting, backupOnReplace);
+                UpdateDisplayPreview(path, checksum, (record as GameSaveSnapshot)?.FullPreview, rotateBackup);
                 if (record is GameSaveSnapshot saved)
                     RememberIdentity(checksum, saved);
                 _unsavedRestoreFailures.Remove(slot);
@@ -635,6 +641,7 @@ namespace Pal3.Game.State
 
                 _unsavedRestoreFailures.Remove(slot);
                 CleanupStagedDeletes(staged);
+                UpdateDisplayPreview(path, null, null, false);
                 return DeleteOutcome.Deleted;
             }
         }
@@ -847,7 +854,7 @@ namespace Pal3.Game.State
                 return null;
             try
             {
-                return ReadValidated(DecodePayload(bytes), validate, out _);
+                return ReadValidated(DecodePayload(bytes), validate, out _, bytes);
             }
             catch (Exception exception) when (exception is NullReferenceException or ArgumentException)
             {
@@ -913,8 +920,14 @@ namespace Pal3.Game.State
             return snapshot;
         }
 
-        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion) =>
-            ReadValidatedRecord(payload, validate, out newerVersion);
+        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate,
+            out bool newerVersion, byte[] previewSource = null)
+        {
+            var snapshot = ReadValidatedRecord(payload, validate, out newerVersion);
+            if (snapshot != null && previewSource != null)
+                snapshot.PreviewKey = GetFileChecksum(previewSource);
+            return snapshot;
+        }
 
         private static bool ValidateRecord<T>(T snapshot, Func<T, bool> validate)
         {

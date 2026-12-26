@@ -77,7 +77,7 @@ namespace Pal3.Game.State
             return state is GameState.Gameplay or GameState.Cutscene or GameState.Combat;
         }
 
-        internal static string Format(double seconds)
+        internal static string Format(double seconds, bool includeSeconds = true)
         {
             if (!IsValid(seconds))
             {
@@ -87,6 +87,8 @@ namespace Pal3.Game.State
             long totalSeconds = seconds >= long.MaxValue ? long.MaxValue : (long)Math.Floor(seconds);
             long hours = totalSeconds / 3600L;
             int minutes = (int)((totalSeconds / 60L) % 60L);
+            if (!includeSeconds)
+                return $"{hours:00}:{minutes:00}";
             int remainingSeconds = (int)(totalSeconds % 60L);
             return $"{hours:00}:{minutes:00}:{remainingSeconds:00}";
         }

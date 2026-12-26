@@ -94,6 +94,7 @@ namespace Pal3.Game.UI.NativeMenus
             }
             RawImage image = Rect("SaveScreenshot", bounds, parent).gameObject.AddComponent<RawImage>();
             image.texture = texture;
+            image.uvRect = SaveScreenshot.CenterCrop(texture, bounds.width, bounds.height);
             image.raycastTarget = false;
             return image;
         }
