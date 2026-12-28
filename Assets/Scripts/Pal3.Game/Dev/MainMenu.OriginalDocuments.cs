@@ -8,6 +8,7 @@ namespace Pal3.Game.Dev
     using System;
     using System.Collections;
     using System.IO;
+    using System.Threading;
     using System.Threading.Tasks;
     using Core.Command.SceCommands;
     using Engine.Logging;
@@ -430,9 +431,12 @@ namespace Pal3.Game.Dev
             int generation = _saveManager.OriginalImportGeneration;
             string[] selection = (string[])paths.Clone();
             bool singleFolder = selection is { Length: 1 } && Directory.Exists(selection[0]);
-            Func<OriginalDocumentKind, string[], OriginalDocumentBytes> reader =
-                _readOriginalDocuments ?? OriginalDocumentSession.ReadSelection;
-            Task<OriginalDocumentBytes> read = Task.Run(() => reader(OriginalDocumentKind.Save, selection));
+            using var cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            var reader = _readOriginalDocuments;
+            Task<OriginalDocumentBytes> read = Task.Run(() => reader != null
+                ? reader(OriginalDocumentKind.Save, selection)
+                : OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, selection, token));
             Action<bool> lease = null;
             bool cancelled = false;
             ShowOriginalImportLoadingDialog(
@@ -444,6 +448,7 @@ namespace Pal3.Game.Dev
                 if (!ReferenceEquals(_releaseOriginalSaveReadMenu, lease))
                     return;
                 cancelled = true;
+                cancellation.Cancel();
                 _releaseOriginalSaveReadMenu = null;
                 _cancelOriginalDocuments = null;
                 restore();

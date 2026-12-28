@@ -21,6 +21,7 @@ namespace Pal3.Game.State
         Completion = 2,
         SaveFolder = 3,
         GameDataFolder = 4,
+        Plugin = 5,
     }
 
     internal enum OriginalDocumentStatus
@@ -121,6 +122,7 @@ namespace Pal3.Game.State
         private readonly OriginalDocumentKind _kind;
         private readonly Func<OriginalDocumentKind, string[], OriginalDocumentBytes> _reader;
         private OriginalDocumentSelection _selection;
+        private readonly CancellationTokenSource _cancel = new();
         private Task<OriginalDocumentBytes> _read;
         private int _disposed;
 
@@ -131,7 +133,7 @@ namespace Pal3.Game.State
             if (kind is not (OriginalDocumentKind.Save or OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion or OriginalDocumentKind.SaveFolder))
                 throw new ArgumentOutOfRangeException(nameof(kind));
             _kind = kind;
-            _reader = reader ?? ReadSelection;
+            _reader = reader;
         }
 
         internal OriginalDocumentSelection Poll()
@@ -153,11 +155,12 @@ namespace Pal3.Game.State
             if (Volatile.Read(ref _disposed) != 0 || _selection?.Status != OriginalDocumentStatus.Selected || _read != null)
                 throw new InvalidOperationException("A document selection may be read only once by its live owner.");
             string[] paths = _selection.Paths;
+            var token = _cancel.Token;
             _read = Task.Run(() =>
             {
                 try
                 {
-                    return _reader(_kind, paths);
+                    return _reader != null ? _reader(_kind, paths) : ReadSelection(_kind, paths, token);
                 }
                 catch (Exception exception)
                 {
@@ -167,40 +170,41 @@ namespace Pal3.Game.State
             return _read;
         }
 
-        internal static OriginalDocumentBytes ReadSelection(OriginalDocumentKind kind, string[] paths)
+        internal static OriginalDocumentBytes ReadSelection(OriginalDocumentKind kind, string[] paths, CancellationToken token = default)
         {
             try
             {
+                token.ThrowIfCancellationRequested();
                 if (kind == OriginalDocumentKind.SaveFolder)
                 {
                     if (paths is not { Length: 1 } || string.IsNullOrEmpty(paths[0]) || !Directory.Exists(paths[0]))
                         throw new InvalidDataException("请选择一个存档文件夹。");
-                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
+                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0], token) };
                 }
 
                 if (kind == OriginalDocumentKind.Save && paths is { Length: 1 } &&
                     !string.IsNullOrEmpty(paths[0]) && Directory.Exists(paths[0]))
-                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0]) };
+                    return new OriginalDocumentBytes(null, null) { Archives = OriginalSaveFolder.Read(paths[0], token) };
 
                 if (kind == OriginalDocumentKind.Save)
                 {
                     // Preserve the whole selection, including an unreadable
                     // optional JPEG, until its filename pairing is checked.
-                    if (paths == null || paths.Length == 0 ||
-                        paths.Any(path => string.IsNullOrEmpty(path) || Directory.Exists(path)) ||
-                        HasDuplicatePaths(paths) ||
-                        !SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out SaveScreenshot.SelectedOriginalArchive[] selected))
+                    if (paths == null || paths.Length == 0 || paths.Length > 2 * OriginalSaveFolder.MaximumArchives ||
+                        !ValidFilePaths(paths, token) ||
+                        !SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out SaveScreenshot.SelectedOriginalArchive[] selected, token))
                         throw new InvalidDataException("Choose one or more archives and optionally their matching screenshots.");
 
                     if (selected.Length == 1)
                     {
                         byte[] singleData = ReadFile(selected[0].ArchivePath, SaveSlotStore.MaximumFileBytes);
+                        token.ThrowIfCancellationRequested();
                         byte[] singleImage = selected[0].ScreenshotPath == null ? null : SaveScreenshot.ReadOptional(() =>
                             ReadFile(selected[0].ScreenshotPath, SaveScreenshot.MaximumBytes));
                         return new OriginalDocumentBytes(singleData, singleImage) { ArchiveName = Path.GetFileName(selected[0].ArchivePath) };
                     }
 
-                    return new OriginalDocumentBytes(null, null) { Archives = ReadSelectedArchives(selected) };
+                    return new OriginalDocumentBytes(null, null) { Archives = ReadSelectedArchives(selected, token) };
                 }
 
                 if (kind is not (OriginalDocumentKind.Unlocks or OriginalDocumentKind.Completion) ||
@@ -230,11 +234,14 @@ namespace Pal3.Game.State
             }
         }
 
-        private static bool HasDuplicatePaths(string[] paths)
+        private static bool ValidFilePaths(string[] paths, CancellationToken token)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string path in paths)
             {
+                token.ThrowIfCancellationRequested();
+                if (string.IsNullOrEmpty(path) || Directory.Exists(path))
+                    return false;
                 string full;
                 try
                 {
@@ -242,34 +249,30 @@ namespace Pal3.Game.State
                 }
                 catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
                 {
-                    return true;
+                    return false;
                 }
 
                 if (!seen.Add(full))
-                    return true;
+                    return false;
             }
 
-            return false;
+            return true;
         }
 
-        private static OriginalArchiveBytes[] ReadSelectedArchives(SaveScreenshot.SelectedOriginalArchive[] selected)
+        private static OriginalArchiveBytes[] ReadSelectedArchives(SaveScreenshot.SelectedOriginalArchive[] selected, CancellationToken token)
         {
-            if (selected.Length > OriginalSaveFolder.MaximumArchives)
-                throw new InvalidDataException($"所选存档数量超过 {OriginalSaveFolder.MaximumArchives} 个。");
-
             var archives = new List<OriginalArchiveBytes>(selected.Length);
             long total = 0;
             foreach (SaveScreenshot.SelectedOriginalArchive entry in selected
                 .OrderBy(item => Path.GetFileName(item.ArchivePath), StringComparer.OrdinalIgnoreCase)
                 .ThenBy(item => item.ArchivePath, StringComparer.OrdinalIgnoreCase))
             {
+                token.ThrowIfCancellationRequested();
                 byte[] data = ReadFile(entry.ArchivePath, SaveSlotStore.MaximumFileBytes);
-                total += data.Length;
-                if (total > OriginalSaveFolder.MaximumTotalBytes)
-                    throw new InvalidDataException("所选存档的总大小超过 256 MiB。");
-
+                token.ThrowIfCancellationRequested();
                 byte[] image = entry.ScreenshotPath == null ? null : SaveScreenshot.ReadOptional(() =>
                     ReadFile(entry.ScreenshotPath, SaveScreenshot.MaximumBytes));
+                OriginalSaveFolder.AddToTotal(ref total, data, image);
                 archives.Add(new OriginalArchiveBytes
                 {
                     Name = Path.GetFileName(entry.ArchivePath),
@@ -291,6 +294,8 @@ namespace Pal3.Game.State
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
                 return;
+            _cancel.Cancel();
+            _cancel.Dispose();
             Task<OriginalDocumentBytes> read = _read;
             if (read == null || read.IsCompleted)
             {

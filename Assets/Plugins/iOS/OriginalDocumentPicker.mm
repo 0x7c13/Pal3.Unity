@@ -24,6 +24,7 @@ static const int PAL3DocumentKindSave = 0;
 static const int PAL3DocumentKindUnlocks = 1;
 static const int PAL3DocumentKindCompletion = 2;
 static const int PAL3DocumentKindGameDataFolder = 4;
+static const int PAL3DocumentKindPlugin = 5;
 
 static const uint64_t PAL3GameDataMaxFileBytes = 2ULL * 1024 * 1024 * 1024;
 static const uint64_t PAL3GameDataMaxTotalBytes = 8ULL * 1024 * 1024 * 1024;
@@ -415,7 +416,7 @@ static BOOL PAL3ValidateSelection(PAL3OriginalDocumentRequest *request, NSArray<
     NSUInteger maximum = request.kind == 0 ? 2 : 1;
     if (urls.count == 0 || urls.count > maximum)
     {
-        *error = PAL3DocumentError(@"Select one archive, optionally with its matching JPEG; unlock import accepts one file.");
+        *error = PAL3DocumentError(@"请选择一个存档和可选的 JPEG 配图。批量导入请选择文件夹，解锁记录仅支持单个文件。");
         return NO;
     }
     NSUInteger archives = 0;
@@ -444,7 +445,16 @@ static BOOL PAL3ValidateSelection(PAL3OriginalDocumentRequest *request, NSArray<
         }
         [names addObject:key];
         NSString *extension = name.pathExtension.lowercaseString;
-        if (request.kind == 1)
+        if (request.kind == PAL3DocumentKindPlugin)
+        {
+            if (![extension isEqualToString:@"pal3pack"])
+            {
+                *error = PAL3DocumentError(@"请选择一个 .pal3pack 文件。");
+                return NO;
+            }
+            archives++;
+        }
+        else if (request.kind == 1)
         {
             if (![extension isEqualToString:@"reg"] && ![extension isEqualToString:@"txt"])
             {
@@ -458,13 +468,13 @@ static BOOL PAL3ValidateSelection(PAL3OriginalDocumentRequest *request, NSArray<
             images++;
         else
         {
-            *error = PAL3DocumentError(@"Save import requires ARC/SAVE and, optionally, JPEG files.");
+            *error = PAL3DocumentError(@"请选择 ARC 或 SAVE 存档，可同时选择对应的 JPEG 配图。");
             return NO;
         }
     }
     if (request.kind != 1 && (archives != 1 || images > 1))
     {
-        *error = PAL3DocumentError(@"Select exactly one ARC/SAVE file.");
+        *error = PAL3DocumentError(@"请选择一个 ARC 或 SAVE 存档。批量导入请选择文件夹。");
         return NO;
     }
     return YES;
@@ -1028,7 +1038,7 @@ static void PAL3StageSelection(PAL3OriginalDocumentRequest *request, NSArray<NSU
                         }
                         NSURL *source = urls[index];
                         BOOL image = request.kind == PAL3DocumentKindSave && ![source.pathExtension.lowercaseString isEqualToString:@"arc"] && ![source.pathExtension.lowercaseString isEqualToString:@"save"];
-                        uint64_t maximum = image ? 128 * 1024 : request.kind == PAL3DocumentKindUnlocks ? 1024 * 1024 : 16 * 1024 * 1024;
+                        uint64_t maximum = request.kind == PAL3DocumentKindPlugin ? 64 * 1024 * 1024 : image ? 128 * 1024 : request.kind == PAL3DocumentKindUnlocks ? 1024 * 1024 : 16 * 1024 * 1024;
                         NSError *fileError = nil;
                         BOOL copied = PAL3ReadDocument(request, source,
                             [NSURL fileURLWithPath:paths[index]], maximum, &fileError);
@@ -1076,7 +1086,7 @@ extern "C" __attribute__((visibility("default"))) int PAL3OriginalDocumentsOpen(
         PAL3InitializeState();
         NSString *key = PAL3ReadToken(token);
         BOOL validKind = (kind >= PAL3DocumentKindSave && kind <= PAL3DocumentKindCompletion) ||
-            kind == PAL3DocumentKindGameDataFolder;
+            kind == PAL3DocumentKindGameDataFolder || kind == PAL3DocumentKindPlugin;
         if (key == nil || !validKind)
             return 0;
         if (@available(iOS 15.0, *))

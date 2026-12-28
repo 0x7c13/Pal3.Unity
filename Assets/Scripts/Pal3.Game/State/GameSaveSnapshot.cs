@@ -49,6 +49,12 @@ namespace Pal3.Game.State
                     (Battle?.HasCatalogueHistory == true || Minimap?.ShouldSerializeMazeHistory() == true ||
                      Minimap?.RevealCurrent == true))
                     return CatalogueVersion;
+#if PAL3
+                // Earlier readers reject edited archives with more than six recipes per actor.
+                if (_version >= CurrentVersion && _version < CatalogueVersion &&
+                    Special?.Compose?.Values.Any(recipes => recipes?.Count > 6) == true)
+                    return CatalogueVersion;
+#endif
                 if (_version >= CurrentVersion && _version < WanderCenterVersion && Actors != null)
                 {
                     bool returning = false;

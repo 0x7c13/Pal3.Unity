@@ -153,7 +153,13 @@ namespace Pal3.Game.GameSystems.Special
         };
 
         internal bool IsValid() => Compose != null && Compose.All(actor =>
-            actor.Key is >= 0 and < 5 && actor.Value != null && actor.Value.Count <= 6 &&
+            actor.Key is >= 0 and < 5 && actor.Value != null &&
+#if PAL3
+            // Six is the learning limit. Edited archives can contain all eight native recipes.
+            actor.Value.Count <= CraftingRules.MedicineIds.Length &&
+#elif PAL3A
+            actor.Value.Count <= 6 &&
+#endif
             actor.Value.All(recipe => CraftingRules.MedicineIds.Contains(recipe.Key) && recipe.Value is >= 0 and <= 100))
 #if PAL3
             && (MedicineRateOverrides == null || MedicineRateOverrides.All(actor =>

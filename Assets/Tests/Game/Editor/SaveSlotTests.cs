@@ -38,6 +38,18 @@ namespace Pal3.Game.Tests
                 Directory.Delete(_root, recursive: true);
         }
 
+#if PAL3
+        [TestCase(6, GameSaveSnapshot.CurrentVersion)]
+        [TestCase(7, GameSaveSnapshot.CatalogueVersion)]
+        [TestCase(8, GameSaveSnapshot.CatalogueVersion)]
+        public void EditedMedicineRecipesProtectOnlyExtendedSaves(int count, int version)
+        {
+            var save = new GameSaveSnapshot { City = "m01", Scene = "2", Special = new GameSystems.Special.SpecialGameplayState() };
+            save.Special.Compose[0] = GameSystems.Special.CraftingRules.MedicineIds.Take(count).ToDictionary(id => id, _ => 1);
+            Assert.That(JObject.FromObject(save)["Version"].Value<int>(), Is.EqualTo(version));
+        }
+#endif
+
         [Test]
         public void LocalWanderCenterOptsIntoNewerSlotProtectionOnlyWhenNeeded()
         {
