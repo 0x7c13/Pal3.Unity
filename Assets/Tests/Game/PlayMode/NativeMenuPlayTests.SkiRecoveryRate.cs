@@ -8,6 +8,8 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections;
+    using System.Linq;
+    using Core.DataReader.Mv3;
     using Core.DataReader.Pol;
     using GameSystems.MiniGames;
     using MiniGames;
@@ -82,6 +84,73 @@ namespace Pal3.Game.Tests
             Assert.That(Math.Abs(oneSecondGain[0] - oneSecondGain[1]), Is.LessThan(.01f),
                 "30 FPS and 120 FPS must recover at the same native 46.68 Hz rate.");
             AssertQaAudioMuted();
+        }
+
+        private static SkiSession SkiNativeSession(MiniGameScreen screen) => (SkiSession)screen.Tick.Target;
+
+        private static IEnumerator SkiNativeBegin(MiniGameScreen screen)
+        {
+            Assert.That(SkiNativeSession(screen).State.Mode, Is.EqualTo(SkiRoundMode.Instructions));
+            yield return Pal3MiniGameSoundsFrame(screen);
+            yield return Pal3MiniGameSoundsFrame(screen, .625f);
+            Assert.That(SkiNativeSession(screen).State.CanAcceptModal, Is.True);
+            yield return Pal3MiniGameSoundsFrame(screen, input: new MiniGameInput { Primary = true });
+            Assert.That(SkiNativeSession(screen).State.Mode, Is.EqualTo(SkiRoundMode.Running));
+            Assert.That(SkiNativeSession(screen).State.Seconds, Is.EqualTo(59));
+        }
+
+        private static MiniGameModelStage.Character SkiMotionSkier(MiniGameScreen screen) =>
+            (MiniGameModelStage.Character)Field(SkiNativeSession(screen), "_skier");
+
+        private static string SkiMotionMode(MiniGameScreen screen) => Field(SkiNativeSession(screen), "_motion").ToString();
+
+        private static Bounds SkiMotionActorLocal(Mv3File file)
+        {
+            // Independent resource-header fixture: no Renderer bounds, board or height-based proxy.
+            Vector3 low = new(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            Vector3 high = new(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            foreach (var mesh in file.Meshes)
+            {
+                foreach (var raw in new[] { mesh.GameBoxBoundsMin, mesh.GameBoxBoundsMax })
+                {
+                    Vector3 value = new(-raw.X / 20, raw.Y / 20, raw.Z / 20);
+                    low = Vector3.Min(low, value);
+                    high = Vector3.Max(high, value);
+                }
+            }
+            var result = new Bounds();
+            result.SetMinMax(low, high);
+            return result;
+        }
+
+        private static Bounds SkiMotionPolLocal(PolFile file)
+        {
+            Assert.That(file.NodeDescriptions.Length, Is.EqualTo(1));
+            Assert.That(file.Meshes.Length, Is.EqualTo(1));
+            var mesh = file.Meshes[0];
+            var result = new Bounds();
+            result.SetMinMax(new Vector3(-mesh.GameBoxBoundsMax.X / 20, mesh.GameBoxBoundsMin.Y / 20, mesh.GameBoxBoundsMin.Z / 20),
+                new Vector3(-mesh.GameBoxBoundsMin.X / 20, mesh.GameBoxBoundsMax.Y / 20, mesh.GameBoxBoundsMax.Z / 20));
+            return result;
+        }
+
+        private static Bounds SkiMotionActorWorld(MiniGameScreen screen)
+        {
+            var route = (SkiRoute)Field(SkiNativeSession(screen), "_route");
+            Bounds local = SkiMotionActorLocal(SkiMotionSkier(screen).Model);
+            Vector3 position = route.Sample((float)Field(SkiNativeSession(screen), "_distance"));
+            if (SkiMotionMode(screen) == "Jumping")
+                position.y = (float)Field(SkiNativeSession(screen), "_jumpWorldY");
+            return new Bounds(local.center + position, local.size);
+        }
+
+        private static void SkiMotionClearContacts(MiniGameScreen screen)
+        {
+            // Move the actual installed models to isolate this controlled contract. Do not edit collision caches or outcomes.
+            int index = 0;
+            foreach (GameObject model in ((GameObject[])Field(SkiNativeSession(screen), "_obstacles"))
+                .Concat((GameObject[])Field(SkiNativeSession(screen), "_treasureModels")))
+                model.transform.position = new Vector3(10000 + 20 * index++, 10000, 10000);
         }
     }
 }

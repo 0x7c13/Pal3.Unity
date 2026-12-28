@@ -101,7 +101,7 @@ namespace Pal3.Game.GameSystems.Presentation
 #if PAL3A
             if (view == ScriptViewKind.Ghost)
             {
-                if (_games.Current?.Canvas.name != "永安当捉鬼")
+                if (_games.Current?.Name != "永安当捉鬼")
                     MissingContext(command.State);
                 else
                 {

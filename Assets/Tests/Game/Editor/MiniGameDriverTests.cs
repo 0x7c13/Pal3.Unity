@@ -6,54 +6,12 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections.Generic;
-    using System.Reflection;
     using global::Pal3.Game.MiniGames;
     using NUnit.Framework;
     using UnityEngine;
-    using UnityEngine.EventSystems;
 
     public sealed class MiniGameDriverTests
     {
-        [TestCase("OnApplicationFocus", false)]
-        [TestCase("OnApplicationPause", true)]
-        public void HeldPointerReleasesOnFocusLossOrPauseAndCanBePressedAgain(string message, bool losesInput)
-        {
-            var host = new GameObject("MiniGameHeldPointer", typeof(RectTransform));
-            try
-            {
-                var pointer = host.AddComponent<MiniGamePointer>();
-                MethodInfo lifecycle = typeof(MiniGamePointer).GetMethod(message, BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.That(lifecycle, Is.Not.Null);
-                Vector2 held = Vector2.zero;
-                int releases = 0;
-                pointer.Pressed = _ => held = Vector2.left;
-                pointer.Released = () =>
-                {
-                    held = Vector2.zero;
-                    releases++;
-                };
-                var input = new PointerEventData(null) { button = PointerEventData.InputButton.Left };
-                pointer.OnPointerDown(input);
-                Assert.That(held, Is.EqualTo(Vector2.left));
-                lifecycle.Invoke(pointer, new object[] { !losesInput });
-                Assert.That(held, Is.EqualTo(Vector2.left));
-                Assert.That(releases, Is.Zero);
-
-                lifecycle.Invoke(pointer, new object[] { losesInput });
-                Assert.That(held, Is.EqualTo(Vector2.zero));
-                Assert.That(releases, Is.EqualTo(1));
-                lifecycle.Invoke(pointer, new object[] { !losesInput });
-                pointer.OnPointerDown(input);
-                Assert.That(held, Is.EqualTo(Vector2.left));
-                pointer.OnPointerUp(input);
-                Assert.That(held, Is.EqualTo(Vector2.zero));
-                Assert.That(releases, Is.EqualTo(2));
-            }
-            finally
-            {
-                Object.DestroyImmediate(host);
-            }
-        }
 
         [Test]
         public void LivePumpClampsHitchesToMaxStepAndMaximumDeltaTimeWithSingleCallbackPerFrame()

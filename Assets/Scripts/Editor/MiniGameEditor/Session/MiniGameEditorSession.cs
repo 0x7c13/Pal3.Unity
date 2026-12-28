@@ -6,18 +6,13 @@
 namespace Pal3.MiniGameEditor
 {
     using System;
-    using System.Collections.Generic;
-    using System.Linq;
     using Game.MiniGames;
     using MiniGames;
     using ResourceBrowser;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
-    using UnityEngine.Rendering;
-    using UnityEngine.Rendering.Universal;
+    using UnityEngine.UIElements;
     using UnityEngine.SceneManagement;
-    using UnityEngine.UI;
     using Object = UnityEngine.Object;
 
     // The owner of one preview scene, catalog, canvas, font and sandbox snapshot.
@@ -29,19 +24,15 @@ namespace Pal3.MiniGameEditor
         internal readonly MiniGameRuntimeHost Host;
         internal readonly MiniGameData Data;
         private Scene _scene;
-        private Camera _camera;
-        private EventSystem _events;
-        private TMP_FontAsset _font;
         private RenderTexture _target;
-        private GameObject _pressed;
-        private GameObject _dragged;
-        private PointerEventData _pointer;
+        private VisualElement _pressed;
+        private Vector2 _lastPoint;
         private bool _disposed;
 
         internal string Result { get; private set; } = "运行中";
         internal RenderTexture Texture => _target;
         internal bool Running => Host?.Current != null;
-        internal bool HasPointerCapture => _pressed != null || _dragged != null;
+        internal bool HasPointerCapture => _pressed != null;
         internal MiniGameScreen Screen => Host.Current;
 
         internal MiniGameEditorSession(string dataRoot, int codepage, MiniGameKind kind,
@@ -60,43 +51,16 @@ namespace Pal3.MiniGameEditor
 #endif
                 State = new MiniGameSandboxState(Data.GetGameItemInfos().Keys, names, money, health);
                 _scene = ResourcePreviewScene.Create("MiniGame Editor");
-                var root = new GameObject("MiniGame Editor", typeof(Camera));
-                root.hideFlags = HideFlags.HideAndDontSave;
-                SceneManager.MoveGameObjectToScene(root, _scene);
-                _camera = root.GetComponent<Camera>();
-                _camera.enabled = false;
-                _camera.scene = _scene;
-                _camera.orthographic = true;
-                _camera.orthographicSize = 300;
-                _camera.nearClipPlane = .1f;
-                _camera.farClipPlane = 10;
-                _camera.cullingMask = 1 << 30;
-                _camera.clearFlags = CameraClearFlags.SolidColor;
-                _camera.backgroundColor = new Color(.055f, .075f, .1f);
-                _camera.GetUniversalAdditionalCameraData().renderPostProcessing = false;
-                _target = new RenderTexture(800, 600, 24) { name = "MiniGame Editor", hideFlags = HideFlags.HideAndDontSave };
+                _target = new RenderTexture(1600, 1200, 24) { name = "MiniGame Editor", hideFlags = HideFlags.HideAndDontSave };
                 _target.Create();
-                _camera.targetTexture = _target;
-                var events = new GameObject("Private UI events");
-                events.SetActive(false);
-                events.hideFlags = HideFlags.HideAndDontSave;
-                SceneManager.MoveGameObjectToScene(events, _scene);
-                _events = events.AddComponent<EventSystem>();
-                _events.enabled = false;
-                // Keep this EventSystem out of the global active EventSystem list.
-                events.SetActive(true);
-                _font = TMP_FontAsset.CreateFontAsset(Resources.Load<Font>("Fonts/LXGWWenKai-Regular"));
-                _font.name = "MiniGame Editor Font";
-                _font.hideFlags = HideFlags.HideAndDontSave;
-                _font.isMultiAtlasTexturesEnabled = true;
                 var context = new MiniGameContext(State, State, options);
                 context.AppraisalResult = value => State.Journal.Add($"Appraisal mask: {value}");
                 context.TaskCompleted = id => State.Journal.Add($"Task completed: {id}");
-                Host = new MiniGameRuntimeHost(Data, _font, _events, context, manual: true);
-                Host.Attach = canvas =>
+                Host = new MiniGameRuntimeHost(Data, null, context, manual: true);
+                Host.Attach = owner =>
                 {
-                    canvas.hideFlags = HideFlags.HideAndDontSave;
-                    SceneManager.MoveGameObjectToScene(canvas, _scene);
+                    owner.hideFlags = HideFlags.HideAndDontSave;
+                    SceneManager.MoveGameObjectToScene(owner, _scene);
                 };
                 Host.Closed = (_, interrupted, callback) =>
                 {
@@ -104,14 +68,9 @@ namespace Pal3.MiniGameEditor
                     State.Journal.Add($"{Result}; callback={callback}");
                 };
                 Open(kind);
-                Canvas canvas = Screen.Canvas;
-                canvas.renderMode = RenderMode.ScreenSpaceCamera;
-                canvas.worldCamera = _camera;
-                canvas.planeDistance = 1;
-                foreach (Transform child in canvas.GetComponentsInChildren<Transform>(true))
-                    child.gameObject.layer = 30;
-                // Raycast explicitly on editor pointer events, never through the game's input module.
-                canvas.GetComponent<GraphicRaycaster>().enabled = false;
+                Screen.Hud.Panel.targetTexture = _target;
+                Screen.Hud.Panel.clearColor = true;
+                Screen.Hud.Fit();
                 Screen.Advance(0, default);
                 Screen.Advance(0, default);
             }
@@ -163,103 +122,41 @@ namespace Pal3.MiniGameEditor
         {
             if (!Running || _disposed)
                 return;
-            Canvas.ForceUpdateCanvases();
-            RenderPipeline.SubmitRenderRequest(_camera, new UniversalRenderPipeline.SingleCameraRequest { destination = _target });
+            Screen.Hud.Root.MarkDirtyRepaint();
+            UnityEditor.EditorApplication.QueuePlayerLoopUpdate();
         }
 
-        // Screen coordinates are in the 800x600 target, with origin at bottom left.
-        internal void Pointer(Vector2 position, bool down, bool up)
+        internal void Pointer(Vector2 position, bool down, bool up, Vector2? scroll = null)
         {
-            if (!Running || !Screen.IsReady)
+            if (!Running || !Screen.IsReady || Screen.Root.panel is not { } panel)
                 return;
-            _pointer ??= new PointerEventData(_events) { button = PointerEventData.InputButton.Left };
-            _pointer.delta = down ? Vector2.zero : position - _pointer.position;
-            _pointer.position = position;
-            var hits = new List<RaycastResult>();
-            Screen.Canvas.GetComponent<GraphicRaycaster>().Raycast(_pointer, hits);
-            GameObject hit = hits.Count == 0 ? null : hits[0].gameObject;
-            _pointer.pointerCurrentRaycast = hits.Count == 0 ? default : hits[0];
-            UpdatePointerHover(hit);
-            if (_pointer.delta.sqrMagnitude > 0f || down)
-                foreach (GameObject hovered in _pointer.hovered.ToArray())
-                    ExecuteEvents.Execute(hovered, _pointer, ExecuteEvents.pointerMoveHandler);
+
+            Vector2 point = new(position.x, 600 - position.y);
+            VisualElement target = panel.GetCapturingElement(PointerId.mousePointerId) as VisualElement
+                ?? panel.Pick(point) ?? Screen.Root;
             if (down)
+                _pressed = target;
+
+            var input = new Event
             {
-                _pointer.pressPosition = position;
-                _pointer.dragging = false;
-                _pointer.useDragThreshold = true;
-                _pointer.pointerPressRaycast = _pointer.pointerCurrentRaycast;
-                _pressed = ExecuteEvents.GetEventHandler<IPointerDownHandler>(hit);
-                ExecuteEvents.Execute<IPointerDownHandler>(_pressed, _pointer, (handler, data) =>
-                {
-                    // Selectable would write to EventSystem.current. Keep the
-                    // minigame press latch without changing global selection.
-                    if (handler is MiniGameButton button)
-                        button.HandlePointerPress((PointerEventData)data);
-                    else if (handler is not Selectable)
-                        handler.OnPointerDown((PointerEventData)data);
-                });
-                _dragged = ExecuteEvents.GetEventHandler<IDragHandler>(hit);
-                _pointer.pointerDrag = _dragged;
-                ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.initializePotentialDrag);
-            }
-            else if (!up && _dragged != null && _pointer.delta.sqrMagnitude > 0f)
-            {
-                if (!_pointer.dragging && (!_pointer.useDragThreshold ||
-                    (position - _pointer.pressPosition).sqrMagnitude >= _events.pixelDragThreshold * _events.pixelDragThreshold))
-                {
-                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.beginDragHandler);
-                    _pointer.dragging = true;
-                }
-                if (_pointer.dragging)
-                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.dragHandler);
-            }
-            if (up || (_dragged == null && _pressed != null && !down && hit != _pressed && !IsChild(hit, _pressed)))
-            {
-                GameObject pressed = _pressed;
+                type = scroll.HasValue ? EventType.ScrollWheel : down ? EventType.MouseDown : up ? EventType.MouseUp : EventType.MouseMove,
+                mousePosition = point,
+                delta = scroll ?? (down ? Vector2.zero : point - _lastPoint),
+                button = 0
+            };
+            if (!scroll.HasValue)
+                _lastPoint = point;
+            using EventBase evt = scroll.HasValue ? WheelEvent.GetPooled(input)
+                : down ? PointerDownEvent.GetPooled(input)
+                : up ? PointerUpEvent.GetPooled(input) : PointerMoveEvent.GetPooled(input);
+            if (up)
                 _pressed = null;
-                ExecuteEvents.Execute<IPointerUpHandler>(pressed, _pointer, (handler, data) =>
-                {
-                    if (handler is not Selectable)
-                        handler.OnPointerUp((PointerEventData)data);
-                });
-                if (_pointer.dragging)
-                    ExecuteEvents.Execute(_dragged, _pointer, ExecuteEvents.endDragHandler);
-                else if (up && IsChild(hit, pressed))
-                    ExecuteEvents.Execute(pressed, _pointer, ExecuteEvents.pointerClickHandler);
-                _dragged = null;
-                _pointer.pointerDrag = null;
-                _pointer.dragging = false;
-            }
+            // Keep the offscreen panel hit when the editor dispatches a synthetic pointer event.
+            evt.target = target;
+            target.SendEvent(evt);
         }
 
-        internal void PointerLeave()
-        {
-            if (_pointer == null)
-                return;
-            _pointer.pointerCurrentRaycast = default;
-            UpdatePointerHover(null);
-        }
-
-        private void UpdatePointerHover(GameObject hit)
-        {
-            GameObject previous = _pointer.pointerEnter;
-            if (previous == hit)
-                return;
-            Transform common = hit != null ? hit.transform : null;
-            while (common != null && (previous == null || !previous.transform.IsChildOf(common)))
-                common = common.parent;
-            for (Transform node = previous != null ? previous.transform : null; node != null && node != common; node = node.parent)
-                ExecuteEvents.Execute(node.gameObject, _pointer, ExecuteEvents.pointerExitHandler);
-            _pointer.pointerEnter = hit;
-            for (Transform node = hit != null ? hit.transform : null; node != null && node != common; node = node.parent)
-                ExecuteEvents.Execute(node.gameObject, _pointer, ExecuteEvents.pointerEnterHandler);
-            _pointer.hovered.Clear();
-            for (Transform node = hit != null ? hit.transform : null; node != null; node = node.parent)
-                _pointer.hovered.Add(node.gameObject);
-        }
-
-        private static bool IsChild(GameObject item, GameObject parent) => item != null && parent != null && item.transform.IsChildOf(parent.transform);
+        internal void PointerLeave() => Pointer(new Vector2(-1, -1), false, false);
 
         public void Dispose()
         {
@@ -276,15 +173,6 @@ namespace Pal3.MiniGameEditor
                 {
                     _target.Release();
                     Object.DestroyImmediate(_target);
-                }
-                if (_font != null)
-                {
-                    foreach (Texture2D atlas in _font.atlasTextures)
-                        if (atlas != null)
-                            Object.DestroyImmediate(atlas);
-                    if (_font.material != null)
-                        Object.DestroyImmediate(_font.material);
-                    Object.DestroyImmediate(_font);
                 }
                 ResourcePreviewScene.Close(_scene);
                 Data?.Dispose();

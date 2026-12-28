@@ -82,11 +82,7 @@ namespace Pal3.Game.MiniGames
                 Instructions = () => Accept(EncampPhase.Instructions, _state.Instructions),
                 Prompt = () => Accept(EncampPhase.Prompt, _state.AcknowledgeMessage),
                 Stop = () => Accept(EncampPhase.Wheel, _state.Stop),
-                Result = () => Accept(EncampPhase.Result, () =>
-                {
-                    _state.AcknowledgeMessage();
-                    context.PlaySound?.Invoke("wa001");
-                }),
+                Result = () => Accept(EncampPhase.Result, _state.AcknowledgeMessage),
                 Continue = () => Accept(EncampPhase.Statistics, _state.Continue)
             };
             _view = screen.Own(new EncampPresentation(screen, _display, actions,
@@ -111,10 +107,12 @@ namespace Pal3.Game.MiniGames
                 return;
             if ((phase is EncampPhase.Prompt or EncampPhase.Result) && !_state.DialogAdmitted)
                 return;
-            if (phase == EncampPhase.Statistics && !_state.CanExitStatistics)
+            if (phase == EncampPhase.Wheel && _state.IsStopping ||
+                phase == EncampPhase.Statistics && !_state.CanExitStatistics)
                 return;
             _acceptedInputFrame = _screen.InputFrame;
             action();
+            _screen.Context.PlaySound?.Invoke("wa001");
             Project();
         }
 
@@ -126,17 +124,11 @@ namespace Pal3.Game.MiniGames
                     Accept(EncampPhase.Instructions, _state.Instructions);
                     break;
                 case EncampPhase.Prompt:
-                    Accept(EncampPhase.Prompt, _state.AcknowledgeMessage);
+                case EncampPhase.Result:
+                    Accept(_state.Phase, _state.AcknowledgeMessage);
                     break;
                 case EncampPhase.Wheel:
                     Accept(EncampPhase.Wheel, _state.Stop);
-                    break;
-                case EncampPhase.Result:
-                    Accept(EncampPhase.Result, () =>
-                    {
-                        _state.AcknowledgeMessage();
-                        _screen.Context.PlaySound?.Invoke("wa001");
-                    });
                     break;
                 case EncampPhase.Statistics:
                     Accept(EncampPhase.Statistics, _state.Continue);
@@ -196,17 +188,20 @@ namespace Pal3.Game.MiniGames
         {
             if (_retired || !_screen.IsOpen)
                 return;
-            int[] members = _screen.Context.Party.Members;
-            int same = portraits.All(actor => actor == portraits[0]) && members.Contains(portraits[0]) ? portraits[0] : -1;
-            ApplyResult(_screen.Context.Party, portraits, percent, name =>
+            int same = ApplyResult(_screen.Context.Party, portraits, percent, name =>
             {
                 if (!_retired && _screen.IsOpen)
                     _screen.Context.PlaySound?.Invoke(name);
             });
             string ordinary = _text(185) + _text(156) + _text(14) + percent + "%";
             _display.ResultText = ordinary;
-            _display.BonusText = same is 0 or 4 ? _text(64 + same) + _text(154) :
-                same >= 0 ? _text(64 + same) + _text(155) + "+10" : string.Empty;
+            _display.BonusText = same switch
+            {
+                0 or 4 => _text(64 + same) + _text(154),
+                >= 1 and <= 3 => _text(64 + same) + "好感 +10" +
+                    (percent == 0 ? string.Empty : _screen.Resources.Codepage == 950 ? "　額外恢復精" : "　额外恢复精"),
+                _ => string.Empty
+            };
         }
 
         private EncampMemberValues[] CaptureStatistics() => _screen.Context.Party.Members.Distinct().OrderBy(actor => actor)
@@ -243,7 +238,6 @@ namespace Pal3.Game.MiniGames
                 display.JingPixels = member.Jing.Pixels;
                 display.ShenPixels = member.Shen.Pixels;
             }
-            _screen.PointerPressConfirms = _state.Phase == EncampPhase.Prompt;
         }
 
         private void Retire()
@@ -268,7 +262,7 @@ namespace Pal3.Game.MiniGames
             return remark.Groups[1].Value.Replace("\\n", "\n");
         }
 
-        internal static string ApplyResult(IMiniGameParty party, int[] portraits, int percent, Action<string> sound = null)
+        internal static int ApplyResult(IMiniGameParty party, int[] portraits, int percent, Action<string> sound = null)
         {
             if (percent is < 0 or > 100)
                 throw new ArgumentOutOfRangeException(nameof(percent));
@@ -293,8 +287,7 @@ namespace Pal3.Game.MiniGames
                     Heal(actor);
                 sound?.Invoke("wd001");
             }
-            return $"全队恢复精 {percent}%" + (same is 0 or 4 ? $"\n{party.GetName(same)}的精、气、神全部恢复" :
-                same >= 0 ? $"\n{party.GetName(same)}额外恢复精，好感 +10" : "");
+            return same;
 
             void Heal(int actor)
             {

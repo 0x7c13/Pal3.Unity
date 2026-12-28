@@ -63,10 +63,8 @@ namespace Pal3.Game.MiniGames
                 screen.Cancel = () => screen.Close();
                 screen.Button("继续 · 确认", new Vector2(0, -210), () => screen.Primary(), 180);
                 screen.Button("结束", new Vector2(270, -210), () => screen.Close(), 110);
-                var left = screen.DirectionButton("左舵", new Vector2(-300, -210), Vector2.left, 90);
-                var right = screen.DirectionButton("右舵", new Vector2(-190, -210), Vector2.right, 90);
-                left.GetComponent<MiniGamePointer>().Released += ReleaseRudder;
-                right.GetComponent<MiniGamePointer>().Released += ReleaseRudder;
+                screen.DirectionButton("左舵", new Vector2(-300, -210), Vector2.left, 90, ReleaseRudder);
+                screen.DirectionButton("右舵", new Vector2(-190, -210), Vector2.right, 90, ReleaseRudder);
                 for (int gear = 0; gear < 4; gear++)
                 {
                     int selected = gear;

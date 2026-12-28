@@ -13,7 +13,7 @@ namespace Pal3.Game.MiniGames
     using Engine.Extensions;
     using ResourceBrowser;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
 
     internal sealed class AppraisalModels : IDisposable
     {
@@ -30,7 +30,8 @@ namespace Pal3.Game.MiniGames
         private float _zoom = 1;
         private float _minimumZoom = .4f;
         private float _maximumZoom = 2;
-        private RawImage _boundImage;
+        private Image _boundImage;
+        private (Vector2 Rotation, float Zoom, Vector2Int Size)? _renderedPose;
         private bool _disposed;
 
         internal AppraisalModels(MiniGameScreen screen, IReadOnlyList<int> originals, IReadOnlyList<int> imitations)
@@ -65,16 +66,17 @@ namespace Pal3.Game.MiniGames
         {
             if (_disposed)
                 return;
+            _renderedPose = null;
             _drop = Vector2.zero;
             _zoom = 1;
             _minimumZoom = .4f;
             _maximumZoom = 2;
         }
 
-        internal void AdjustZoom(int direction)
+        internal void AdjustZoom(float factor)
         {
-            if (!_disposed && direction != 0)
-                _zoom = Mathf.Clamp(_zoom * (direction > 0 ? .85f : 1 / .85f), _minimumZoom, _maximumZoom);
+            if (!_disposed && factor > 0)
+                _zoom /= factor;
         }
 
         internal void Drag(Vector2 screenDelta)
@@ -96,8 +98,8 @@ namespace Pal3.Game.MiniGames
             _boundImage = view.ModelsImage;
             if (state.Mode == AppraisalMode.Result)
             {
-                HideAll();
-                _boundImage.texture = null;
+                ApplyVisibility();
+                _boundImage.image = null;
                 return;
             }
             if (state.Mode == AppraisalMode.Study)
@@ -105,7 +107,15 @@ namespace Pal3.Game.MiniGames
             else
                 AdvanceYaw(ref _comparisonYaw, delta);
 
-            HideAll();
+            // Apply both fingers' deltas before clamping so a pan at the limit doesn't zoom.
+            _zoom = Mathf.Clamp(_zoom, _minimumZoom, _maximumZoom);
+
+            // A magnified exhibit has no idle motion. ResetView invalidates the pose on item changes.
+            Vector2Int size = view.ModelTargetSize;
+            if (state.CanManipulateModel && _renderedPose == (_drop, _zoom, size) &&
+                _boundImage.image is RenderTexture targetTexture && targetTexture.IsCreated())
+                return;
+
             float halfWidth;
             float originY;
             LoadedModel focusedModel = null;
@@ -114,7 +124,7 @@ namespace Pal3.Game.MiniGames
             if (state.Mode == AppraisalMode.Study && !state.StudyZoomed)
             {
                 halfWidth = 1180;
-                originY = 300;
+                originY = 280;
                 Quaternion spin = Quaternion.AngleAxis(-_studyYaw, Vector3.up);
                 for (int item = 0; item < 5; item++)
                     Show(0, item, StudyPositions[item], spin);
@@ -136,12 +146,14 @@ namespace Pal3.Game.MiniGames
             else
             {
                 halfWidth = 600;
-                originY = 320;
+                // Project the pair at y = 303, the centre of the two comparison frames.
+                originY = 262;
                 Quaternion spin = Quaternion.AngleAxis(-_comparisonYaw, Vector3.up);
                 Show(0, state.CurrentItem, new GameBoxVector3(state.CorrectSide == 0 ? -220 : 220, -80, 0), spin);
                 Show(1, state.CurrentItem, new GameBoxVector3(state.CorrectSide == 0 ? 220 : -220, -80, 0), spin);
             }
 
+            ApplyVisibility();
             if (focusedModel != null && focusedModel.TryGetBounds(out Bounds bounds))
             {
                 float nativeHalfWidth = state.Mode == AppraisalMode.Study ? 560 : 580;
@@ -150,7 +162,7 @@ namespace Pal3.Game.MiniGames
                 // even when a large or tilted exhibit requires a factor above two.
                 _maximumZoom = Math.Max(2, _minimumZoom * 2);
                 // Keep the requested view at the actual limit, so the next zoom-out
-                // responds immediately after repeatedly pressing zoom-in at the boundary.
+                // responds immediately after continuing to zoom in at the boundary.
                 _zoom = Mathf.Clamp(_zoom, _minimumZoom, _maximumZoom);
                 halfWidth = nativeHalfWidth * _zoom;
             }
@@ -163,8 +175,8 @@ namespace Pal3.Game.MiniGames
             Vector3 target = new GameBoxVector3(0, -translationY, 0).ToUnityPosition();
             _preview.SetFixedOrthographicCamera(eye, target, Vector3.up,
                 halfWidth * .75f / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit, 4f / 3, 2.5f, 300);
-            Vector2Int size = view.ModelTargetSize;
-            _boundImage.texture = _preview.RenderIsolated(size.x, size.y, UnityEngine.Color.clear);
+            _boundImage.image = _preview.RenderIsolated(size.x, size.y, UnityEngine.Color.clear);
+            _renderedPose = focusedModel == null ? null : (_drop, _zoom, size);
         }
 
         internal static float ConstrainFocusedHalfWidth(float requested, Bounds bounds, float originY)
@@ -199,14 +211,17 @@ namespace Pal3.Game.MiniGames
             model.Object.transform.localPosition = position.ToUnityPosition();
             model.Object.transform.localRotation = rotation;
             model.Object.transform.localScale = Vector3.one;
-            model.SetVisible(true);
+            model.VisibleThisFrame = true;
             return model;
         }
 
-        private void HideAll()
+        private void ApplyVisibility()
         {
             foreach (LoadedModel model in _models)
-                model.SetVisible(false);
+            {
+                model.SetVisible(model.VisibleThisFrame);
+                model.VisibleThisFrame = false;
+            }
         }
 
         public void Dispose()
@@ -215,7 +230,7 @@ namespace Pal3.Game.MiniGames
                 return;
             _disposed = true;
             if (_boundImage != null)
-                _boundImage.texture = null;
+                _boundImage.image = null;
             _preview.Dispose();
         }
 
@@ -226,6 +241,7 @@ namespace Pal3.Game.MiniGames
             private readonly Renderer[] _renderers;
             private readonly bool[] _enabled;
             private bool _visible = true;
+            internal bool VisibleThisFrame;
 
             internal LoadedModel(GameObject target, string path)
             {

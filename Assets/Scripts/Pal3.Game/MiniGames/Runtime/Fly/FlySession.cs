@@ -7,15 +7,15 @@
 namespace Pal3.Game.MiniGames
 {
     using System;
-    using System.Linq;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using UI.Toolkit;
 
     internal static class FlySession
     {
         private sealed class Fly
         {
-            internal RawImage Image;
+            internal Image Image;
             internal Vector2 Position;
             internal Vector2 Target;
             internal float Speed;
@@ -90,13 +90,15 @@ namespace Pal3.Game.MiniGames
             int healthCost = HealthCost(actors.GetCurrentAttributes(0)[0]);
             var view = screen.Own(new FlyPresentation(screen, healthCost));
             var flies = CreateFlies(screen, view);
+            Func<Vector2> nextTarget = () => new Vector2(screen.Random.Range(-400f, 400f), screen.Random.Range(-300f, 300f));
             var swatter = screen.Own(new FlySwatterPresentation(screen));
             int money = 0, killed = 0;
             bool finished = false, settled = false, overflow = false;
             var primary = screen.Button("挥拍", new Vector2(0, -270), () => screen.Primary());
             var leave = screen.Button("离开", new Vector2(220, -270), () => screen.Cancel());
-            var primaryLabel = primary.GetComponentInChildren<TMPro.TextMeshProUGUI>();
-            var leaveLabel = leave.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            screen.IgnorePointerPress = () => finished && !view.CanConfirm;
+            var primaryLabel = primary.Q<Label>();
+            var leaveLabel = leave.Q<Label>();
             int restartFrame = int.MinValue;
             // Only the current round owns a loop. Do not retain retired sounds until the game closes.
             IDisposable buzzing = screen.Context.LoopSound?.Invoke("wa039");
@@ -110,6 +112,7 @@ namespace Pal3.Game.MiniGames
 
             void BeginResult()
             {
+                screen.Hud.Cancel();
                 view.BeginResult(killed, money);
                 primaryLabel.text = overflow ? "重试领取" : "重新开始";
                 leaveLabel.text = overflow ? "放弃并离开" : "离开";
@@ -135,6 +138,7 @@ namespace Pal3.Game.MiniGames
             void Restart()
             {
                 // Stay in the original script's mini-game and keep its frozen world snapshot.
+                screen.Hud.Cancel();
                 restartFrame = screen.InputFrame;
                 healthCost = HealthCost(actors.GetCurrentAttributes(0)[0]);
                 money = killed = 0;
@@ -171,7 +175,7 @@ namespace Pal3.Game.MiniGames
                     fly.Speed = .3f;
                     view.MarkDead(fly.Image);
                 }
-                if (flies.All(fly => fly.Dead || fly.Gone))
+                if (Array.TrueForAll(flies, fly => fly.Dead || fly.Gone))
                     StopBuzzing();
             }
 
@@ -192,7 +196,7 @@ namespace Pal3.Game.MiniGames
             screen.Point = Swat;
             screen.Cancel = () =>
             {
-                if (!screen.IsOpen || screen.InputFrame == restartFrame)
+                if (!screen.IsOpen || screen.InputFrame == restartFrame || finished && !view.CanConfirm)
                     return;
                 finished = true;
                 swatter.Finish();
@@ -236,18 +240,17 @@ namespace Pal3.Game.MiniGames
                     else
                     {
                         Vector2 motion = StepLiveFly(ref fly.Position, ref fly.Target, fly.Speed, delta,
-                            ref fly.Edges, ref fly.Gone,
-                            () => new Vector2(screen.Random.Range(-400f, 400f), screen.Random.Range(-300f, 300f)));
+                            ref fly.Edges, ref fly.Gone, nextTarget);
                         escaped |= fly.Gone;
                         if (motion.sqrMagnitude > 0)
-                            fly.Image.rectTransform.localRotation = Quaternion.Euler(0, 0, FlyPresentationState.Heading(motion));
+                            fly.Image.style.rotate = new Rotate(Angle.Degrees(-FlyPresentationState.Heading(motion)));
                     }
-                    fly.Image.rectTransform.anchoredPosition = fly.Position;
-                    fly.Image.gameObject.SetActive(!fly.Gone);
+                    MiniGameScreen.Center(fly.Image, fly.Position, Vector2.one * FlyPresentationState.FlySize);
+                    fly.Image.visible = !fly.Gone;
                 }
-                if (escaped && flies.All(fly => fly.Dead || fly.Gone))
+                if (escaped && Array.TrueForAll(flies, fly => fly.Dead || fly.Gone))
                     StopBuzzing();
-                if (flies.All(fly => fly.Gone))
+                if (Array.TrueForAll(flies, fly => fly.Gone))
                 {
                     finished = true;
                     swatter.Finish();

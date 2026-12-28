@@ -18,9 +18,11 @@ namespace Pal3.Game.MiniGames
     using Engine.Extensions;
     using global::Pal3.MiniGames;
     using Scene;
-    using TMPro;
+    using Settings;
+    using UI.Toolkit;
+    using UnityEngine.InputSystem;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
 
     // One original NAV map, five rounds. Gameplay state is separate from the story actors.
     internal sealed partial class GhostHuntRound : IDisposable
@@ -52,11 +54,15 @@ namespace Pal3.Game.MiniGames
         private readonly float _playerRadius;
         private GameObject _cursor;
         private int _cursorType;
-        private readonly TextMeshProUGUI _facing;
-        private readonly TextMeshProUGUI _selection;
-        private readonly TextMeshProUGUI _hint;
-        private readonly TextMeshProUGUI _useLabel, _startLabel;
-        private readonly Button _use, _start, _delete, _mode, _forfeit;
+        private readonly Label _facing;
+        private readonly Label _selection;
+        private (int Level, int Hp, int BossHp, int Seconds, int Money)? _statusValues;
+        private (bool Editing, bool Traps, int Item, int Count)? _selectionValues;
+        private (bool Editing, bool Shop, bool Placing, bool Touch, InputDevice Device) _buttonValues;
+        private (GhostHuntResultStage Stage, bool Exit, bool Touch, InputDevice Device)? _shownResult;
+        private readonly Label _hint;
+        private readonly Label _useLabel, _startLabel;
+        private readonly VisualElement _use, _start, _delete, _mode;
         private int _level, _selected, _prop, _trapSpend, _propSpend, _hp, _bossHp, _combo, _totalCombo;
         // Wallet refunds track net debits independently of native Edit+74,
         // whose reward accounting intentionally retains canceled purchases.
@@ -66,8 +72,9 @@ namespace Pal3.Game.MiniGames
         private bool _editing, _finished, _won, _propsMode, _disposed;
         private readonly GhostHuntResultFlow _result;
         private readonly Action _completeAllClear;
-        private readonly Button[] _buttons;
-        private readonly Button _previous, _next, _leave, _turn, _up, _down, _left, _right;
+        private readonly VisualElement[] _buttons;
+        private readonly MiniGameHud.Decision _decision;
+        private readonly VisualElement _previous, _next, _leave, _turn, _up, _down, _left, _right;
         private bool _touchControls;
         private bool _confirmEditingExit;
         private int _lastConfirmationFrame = int.MinValue;
@@ -77,6 +84,9 @@ namespace Pal3.Game.MiniGames
         private int _choiceArmedFrame = int.MinValue;
 
         private bool HasChoice => _confirmEditingExit || _result.Stage is GhostHuntResultStage.ContinueChoice or GhostHuntResultStage.RetryChoice;
+
+        private bool IsInformation => _result.Stage is GhostHuntResultStage.AwaitConfirmation or
+            GhostHuntResultStage.ResultInformation or GhostHuntResultStage.AllClearInformation;
 
         private double UiClock => _screen.IsManual ? _manualUiClock : Time.realtimeSinceStartupAsDouble;
 
@@ -116,9 +126,7 @@ namespace Pal3.Game.MiniGames
                 screen.Context.GhostLevelWon?.Invoke(level);
             }, CompleteAllClear);
             screen.IgnorePointerPress = () => HasChoice && !ChoiceAcceptsInput;
-            screen.Board.SetAsFirstSibling();
-            screen.Board.GetComponent<MiniGamePointer>().UsePressOrigin = true;
-            screen.Title.gameObject.SetActive(false);
+            screen.Board.SendToBack();
             _stage = new MiniGameModelStage(screen, matchScreenResolution: true);
             try
             {
@@ -165,25 +173,22 @@ namespace Pal3.Game.MiniGames
                 _playerRadius = GhostHuntGeometry.StandingRadius(playerStanding);
                 _nativePlayerAiRadius = GhostHuntAiMath.StandingRadius(playerStanding.NativeSize.x, playerStanding.NativeSize.z);
                 _cursor = _stage.AddPol(@"basedata.cpk\object\ZG\JG01.POL");
-                _facing = screen.Label("朝向", screen.Board, new Vector2(80, 25), Vector2.zero, 17);
-                _facing.color = Color.green;
-                _selection = screen.Label("", screen.Root, new Vector2(740, 30), new Vector2(0, -164), 17);
-                _hint = screen.Label("", screen.Root, new Vector2(740, 52), new Vector2(0, 136), 16);
-                _propCursor = screen.Label("+", screen.Board, new Vector2(24, 24), Vector2.zero, 24);
-                _propCursor.color = Color.yellow;
-                _propCursor.gameObject.SetActive(false);
+                _facing = MiniGameHud.Caption(screen.Board, "", default);
+                _selection = MiniGameHud.Caption(screen.Root, "", default, 17);
+                _hint = MiniGameHud.Caption(screen.Root, "", default, 16);
+                _propCursor = MiniGameHud.Caption(screen.Board, "＋", default, 24);
+                _propCursor.AddToClassList("gold");
+                _propCursor.visible = false;
                 _bossEmote = new GhostHuntBossEmoteOwner(screen, _stage);
-                _use = screen.Button("布置 · A", new Vector2(-210, -210), PrimaryFromButton, 135);
-                _useLabel = _use.GetComponentInChildren<TextMeshProUGUI>();
-                _start = screen.Button("开始 · X", new Vector2(-60, -210), Next, 135);
-                _startLabel = _start.GetComponentInChildren<TextMeshProUGUI>();
+                _use = screen.Button("布置", new Vector2(-210, -210), PrimaryFromButton, 135);
+                _useLabel = _use.Q<Label>();
+                _start = screen.Button("开始", new Vector2(-60, -210), Next, 135);
+                _startLabel = _start.Q<Label>();
                 _delete = screen.Button("拆除退款", new Vector2(90, -210), Delete, 135);
                 _previous = screen.Button("上一种", new Vector2(-290, -266), () => Select(-1), 125);
                 _next = screen.Button("下一种", new Vector2(-150, -266), () => Select(1), 125);
                 _mode = screen.Button("机关 / 道具", new Vector2(0, -266), ToggleEditingMode, 150);
-                _leave = screen.Button("离开 · B", new Vector2(290, -266), Leave, 125);
-                _forfeit = screen.Button("放弃本次现金 · Y", new Vector2(160, -266), () => QueueResult(ResultRequest.DiscardCash), 155);
-                _forfeit.gameObject.SetActive(false);
+                _leave = screen.Button("离开", new Vector2(290, -266), Leave, 125);
                 _up = screen.DirectionButton("↑", new Vector2(-300, -48), Vector2.up);
                 _down = screen.DirectionButton("↓", new Vector2(-300, -128), Vector2.down);
                 _left = screen.DirectionButton("←", new Vector2(-340, -88), Vector2.left);
@@ -208,7 +213,7 @@ namespace Pal3.Game.MiniGames
                             QueueResult(ResultRequest.Primary);
                         return;
                     }
-                    if (InShop || !_editing && !CanControlPlayer || IsControlArea(point + _screen.Board.anchoredPosition) ||
+                    if (InShop || !_editing && !CanControlPlayer || IsControlArea(point) ||
                         _touchControls && !_aimOnly && _screen.Direction.sqrMagnitude > .01f)
                         return;
                     if (!_editing && _aimOnly)
@@ -236,8 +241,16 @@ namespace Pal3.Game.MiniGames
                 screen.Cancel = Leave;
                 screen.Closing = interrupted => { if (!interrupted) RefundEditing(); };
                 screen.Tick = Tick;
-                _buttons = screen.Root.GetComponentsInChildren<Button>(true);
+                _buttons = new[] { _up, _down, _left, _right, _use, _start, _delete, _previous, _next, _mode, _turn, _leave };
                 InitializeHud();
+                _decision = new MiniGameHud.Decision(screen.Hud,
+                        // Information pages consume the raw press in AdvanceResult. Never arm
+                        // another confirmation on release, including a newly opened overflow prompt.
+                        () => screen.CanAcceptInput && !ConsumedResultInput &&
+                            (HasChoice ? ChoiceAcceptsInput : _result.Stage == GhostHuntResultStage.CashOverflow),
+                        () => QueueResult(!_confirmEditingExit && _result.Stage == GhostHuntResultStage.CashOverflow
+                            ? ResultRequest.DiscardCash : ResultRequest.Primary),
+                        () => QueueResult(ResultRequest.Alternate));
                 UpdateViewport();
                 Begin(screen.Options.GhostStartingLevel >= 0 ? screen.Options.GhostStartingLevel :
                     startingLevel ?? (progress.LastWonLevel < 0 ? 0 : progress.LastWonLevel == 4 ? 1 : progress.LastWonLevel + 1));
@@ -259,20 +272,22 @@ namespace Pal3.Game.MiniGames
 
         private string ThrowTarget => _prop == 1 ? "方向" : "落点";
 
-        private string PlayingHint => Caption(IsThrowable ? $"点地面行走，按「瞄准」选择{ThrowTarget}。" : "方向键或点地面行走，按「使用」施放道具。",
-            "点地面行走 · 右键使用 · Q / E 切换道具");
+        private string PlayingHint(bool pad) => Caption(IsThrowable ? $"点地面行走，按「瞄准」选择{ThrowTarget}。" : "方向键或点地面行走，按「使用」施放道具。",
+            pad ? "左摇杆移动 · 肩键切换道具" : "点地面行走 · 右键使用 · Q / E 切换道具");
 
         private void SetAiming(bool aiming)
         {
             _aimOnly = aiming;
             if (aiming)
                 ClearDestination();
-            _turn.gameObject.SetActive(IsThrowable);
+            _turn.visible = IsThrowable;
             _turnLabel.text = aiming ? "取消瞄准" : "瞄准";
-            _hint.text = aiming ? $"点选{ThrowTarget}，再按「使用」投掷。" : PlayingHint;
+            _hint.text = aiming ? $"点选{ThrowTarget}，再按「使用」投掷。" : PlayingHint(ActiveDevice is Gamepad);
         }
 
-        private string EditingHint => Caption("点地面选位置，再按布置。", "点地面选位置 · 空格布置 · Q / E 切换机关");
+        private string EditingHint(InputDevice device) => !_touchControls && device is Joystick ? "扳机布置 · ↑ + 返回开始" :
+            Caption("点地面选位置，再按布置。", device is Gamepad ? "左摇杆选位置 · 肩键切换机关 · 开始键切换商店" :
+                "点地面选位置 · 空格布置 · Q / E 切换机关");
 
         private Vector3 Ground(Vector3 position) => _map.GetWorldPosition(_map.GetTilePosition(position, 0), 0);
 
@@ -313,7 +328,7 @@ namespace Pal3.Game.MiniGames
             // 51669D prepares templates only; actual birth and start draws
             // belong to 516FEE, after the player confirms Start.
             PrepareNativeSpawnTemplates();
-            MiniGameModelStage.SetVisible(_player.Root, false);
+            _player.SetVisible(false);
             BeginRecovery();
             foreach (FixedTrap trap in _fixed)
             {
@@ -334,7 +349,7 @@ namespace Pal3.Game.MiniGames
             {
                 _selected = (_selected + direction + 9) % 9;
                 DiscardPendingPlacementOnTypeChange();
-                _hint.text = EditingHint;
+                _hint.text = EditingHint(ActiveDevice);
             }
             else
             {
@@ -362,27 +377,26 @@ namespace Pal3.Game.MiniGames
 
         private void RefreshEditingControls()
         {
-            _modeLabel.text = _propsMode ? Caption("返回布置", "返回布置 · I") : Caption("道具商店", "道具商店 · I");
             // Blood curse draws from HP during play and has no shop item.
-            _use.gameObject.SetActive(!_propsMode || _prop != 0);
+            _use.visible = !_propsMode || _prop != 0;
             _turnLabel.text = "转向";
             MiniGameModelStage.SetVisible(_cursor, !_propsMode);
-            _facing.gameObject.SetActive(!_propsMode);
-            _turn.gameObject.SetActive(!_propsMode);
-            _delete.gameObject.SetActive(!_propsMode);
+            _facing.visible = !_propsMode;
+            _turn.visible = !_propsMode;
+            _delete.visible = !_propsMode;
             ShowDirections(!_propsMode);
             if (_placingTrap == null)
-                _hint.text = !_propsMode ? EditingHint : _prop == 0
+                _hint.text = !_propsMode ? EditingHint(ActiveDevice) : _prop == 0
                     ? "血咒无需购买，按「下一种」查看道具。"
                     : "按「上一种」「下一种」切换，购买后本局可用。";
         }
 
         private void ShowDirections(bool visible)
         {
-            _up.gameObject.SetActive(visible);
-            _down.gameObject.SetActive(visible);
-            _left.gameObject.SetActive(visible);
-            _right.gameObject.SetActive(visible);
+            _up.visible = visible;
+            _down.visible = visible;
+            _left.visible = visible;
+            _right.visible = visible;
         }
 
         private void Primary()
@@ -486,7 +500,7 @@ namespace Pal3.Game.MiniGames
             _placingTrap = null;
             StartNativeGhostActors();
             _editing = false;
-            MiniGameModelStage.SetVisible(_player.Root, true);
+            _player.SetVisible(true);
             Ghost boss = _ghosts.FirstOrDefault(ghost => ghost.Type == 0);
             if (boss != null)
             {
@@ -499,12 +513,12 @@ namespace Pal3.Game.MiniGames
                 };
             }
             _propsMode = true;
-            _start.gameObject.SetActive(false);
-            _delete.gameObject.SetActive(false);
-            _mode.gameObject.SetActive(false);
-            _use.gameObject.SetActive(true);
+            _start.visible = false;
+            _delete.visible = false;
+            _mode.visible = false;
+            _use.visible = true;
             SetAiming(false);
-            _facing.gameObject.SetActive(false);
+            _facing.visible = false;
             ShowDirections(true);
             ClearDestination();
             MiniGameModelStage.SetVisible(_cursor, false);
@@ -721,7 +735,7 @@ namespace Pal3.Game.MiniGames
         {
             if (!_editing)
             {
-                MiniGameModelStage.SetVisible(_player.Root, _nativePlayerActorEnabled);
+                _player.SetVisible(_nativePlayerActorEnabled);
                 _player.Root.transform.position = _playerPose.Render.ToUnityPosition();
                 // Raw playing heading has its own lifetime. In particular the
                 // first Render must not roundtrip an inherited unwrapped yaw.
@@ -757,14 +771,63 @@ namespace Pal3.Game.MiniGames
             UpdatePlacementMarkers();
             if (!_finished && !_confirmEditingExit)
             {
-                _screen.Status.text = $"第 {_level + 1}/5 档   ·   精 {_hp}/{_screen.Options.GhostPlayerHealth}   ·   龙葵 {_bossHp}/{_screen.Options.GhostBossHealth}   ·   {Mathf.CeilToInt(_time)} 秒   ·   {_inventory.GetTotalMoney()} 文";
-                _selection.text = _editing && !_propsMode ? $"{Names[_selected]}   ·   {Prices[_selected]} 文   ·   已布置 {_traps.Count} 件" :
-                    _prop == 0 ? $"血咒   ·   消耗 1 点精   ·   可用 {Math.Max(0, _hp - 1)} 次" :
-                    $"{Props[_prop]}   ·   持有 {_inventory.GetQuantity(6701 + _prop)} 件" + (_editing ? $"   ·   {PropPrices[_prop]} 文" : "");
-                _useLabel.text = !_editing ? Caption("使用", "使用 · A") :
-                    _propsMode ? Caption("购买", "购买 · A") :
-                    _placingTrap != null ? Caption("确认", "确认 · A") : Caption("布置", "布置 · A");
+                UpdateCounters();
+                UpdateButtons();
             }
+        }
+
+        private InputDevice ActiveDevice => _screen.Context.ActiveInputDevice?.Invoke();
+
+        private string ActionText(string action, string key) =>
+            _touchControls || ActiveDevice is Joystick || string.IsNullOrEmpty(key) ? action : $"{action} · {key}";
+
+        private void UpdateButtons()
+        {
+            var device = ActiveDevice;
+            bool placing = _placingTrap != null;
+            var values = (_editing, _propsMode, placing, _touchControls, device);
+            if (_buttonValues == values)
+                return;
+            var lastDevice = _buttonValues.Device;
+            _buttonValues = values;
+            var prompts = new MenuPrompts(device, InputPromptStyle.Automatic);
+            bool pad = device is Gamepad;
+            // Keep placement errors and purchase feedback when input switches.
+            if (lastDevice != device && !_touchControls)
+            {
+                if (_editing && _hint.text == EditingHint(lastDevice))
+                    _hint.text = EditingHint(device);
+                else if (!_editing && _hint.text == PlayingHint(lastDevice is Gamepad))
+                    _hint.text = PlayingHint(pad);
+            }
+            string use = !_editing ? "使用" : _propsMode ? "购买" : placing ? "确认" : "布置";
+            _useLabel.text = ActionText(use, pad ? prompts.Confirm : "空格");
+            _startLabel.text = ActionText("开始", pad ? prompts.Compare : "Tab");
+            _leaveLabel.text = placing ? "取消布置" : ActionText("离开", prompts.Back);
+            _modeLabel.text = ActionText(_propsMode ? "返回布置" : "道具商店", pad ? "" : "I");
+        }
+
+        private void UpdateCounters()
+        {
+            int seconds = Mathf.CeilToInt(_time);
+            int money = _inventory.GetTotalMoney();
+            var status = (_level, _hp, _bossHp, seconds, money);
+            if (_statusValues != status)
+            {
+                _statusValues = status;
+                _screen.Status.text = $"第 {_level + 1}/5 档   ·   精 {_hp}/{_screen.Options.GhostPlayerHealth}   ·   龙葵 {_bossHp}/{_screen.Options.GhostBossHealth}   ·   {seconds} 秒   ·   {money} 文";
+                _screen.ShowReadout(new Rect(25, 18, 750, 42), 19, true);
+            }
+
+            bool traps = _editing && !_propsMode;
+            int count = traps ? _traps.Count : _prop == 0 ? Math.Max(0, _hp - 1) : _inventory.GetQuantity(6701 + _prop);
+            var selection = (_editing, traps, traps ? _selected : _prop, count);
+            if (_selectionValues == selection)
+                return;
+            _selectionValues = selection;
+            _selection.text = traps ? $"{Names[_selected]}   ·   {Prices[_selected]} 文   ·   已布置 {count} 件" :
+                _prop == 0 ? $"血咒   ·   消耗 1 点精   ·   可用 {count} 次" :
+                $"{Props[_prop]}   ·   持有 {count} 件" + (_editing ? $"   ·   {PropPrices[_prop]} 文" : "");
         }
 
         private void Finish(bool won)
@@ -772,6 +835,7 @@ namespace Pal3.Game.MiniGames
             if (!AcceptsCallbacks || _finished)
                 return;
             _finished = true;
+            _screen.Hud.Cancel();
             _lastConfirmationFrame = _screen.InputFrame;
             _won = won;
             //517AA3 /517C12: E also disables input immediately when the
@@ -838,19 +902,19 @@ namespace Pal3.Game.MiniGames
                 ShowResult();
                 return;
             }
+            if (IsInformation)
+                input.SampleAnyPress();
             if (request == ResultRequest.None)
                 request = input.Cancel ? ResultRequest.Cancel : input.Primary ? ResultRequest.Primary :
                     !choice && input.Alternate ? ResultRequest.Alternate :
                     input.Buy && _result.Stage == GhostHuntResultStage.CashOverflow ? ResultRequest.DiscardCash :
-                    !choice && (input.AnyPressed || input.PointerPressed || input.Secondary || input.Previous || input.Next || input.Rotate || input.Delete || input.Toggle) ? ResultRequest.Primary : ResultRequest.None;
+                    IsInformation && (input.AnyPressed || input.PointerPressed || input.Secondary || input.Previous || input.Next || input.Rotate || input.Delete || input.Toggle) ? ResultRequest.Primary : ResultRequest.None;
             if (request == ResultRequest.None)
             {
                 ShowResult();
                 return;
             }
             _lastConfirmationFrame = _screen.InputFrame;
-            if (input.PointerPressed && !_confirmEditingExit && (_result.Stage is GhostHuntResultStage.AwaitConfirmation or GhostHuntResultStage.ResultInformation or GhostHuntResultStage.AllClearInformation))
-                _screen.ConsumedInformationPointerFrame = _screen.InputFrame;
             if (_confirmEditingExit)
             {
                 if (request == ResultRequest.Primary)
@@ -886,38 +950,46 @@ namespace Pal3.Game.MiniGames
 
         private void ShowGameplayControls()
         {
-            _screen.PointerPressConfirms = false;
-            foreach (Button button in _buttons)
-                button.gameObject.SetActive(button != _forfeit);
+            _shownResult = null;
+            _decision?.Hide();
+            _screen.Status.visible = true;
+            foreach (var button in _buttons)
+                button.visible = true;
+            _hint.visible = true;
             ArrangeControls();
-            _startLabel.text = Caption("开始", "开始 · X");
-            _hint.transform.parent.gameObject.SetActive(true);
             RefreshEditingControls();
         }
 
         private void ShowResult()
         {
-            bool choice = HasChoice;
-            bool information = _result.Stage is GhostHuntResultStage.AwaitConfirmation or GhostHuntResultStage.ResultInformation or GhostHuntResultStage.AllClearInformation;
-            _screen.PointerPressConfirms = information && !_confirmEditingExit;
-            foreach (Button button in _buttons)
-            {
-                bool active = button == _use && (choice || information) || button == _start && choice ||
-                    button == _forfeit && _result.Stage == GhostHuntResultStage.CashOverflow;
-                if (button.gameObject.activeSelf != active)
-                    button.gameObject.SetActive(active);
-            }
+            var values = (_result.Stage, _confirmEditingExit, _touchControls, ActiveDevice);
+            if (_shownResult == values)
+                return;
+            _shownResult = values;
+            foreach (var button in _buttons)
+                button.visible = false;
+            _selectionValues = null;
+            _statusValues = null;
             _selection.text = "";
             ArrangeControls();
-            _hint.transform.parent.gameObject.SetActive(_confirmEditingExit || _result.Stage != GhostHuntResultStage.VictoryCamera);
+            bool victory = !_confirmEditingExit && _result.Stage == GhostHuntResultStage.VictoryCamera;
+            _hint.visible = false;
+            _screen.Status.visible = victory;
+            if (!victory)
+                _screen.HideReadout();
             if (_confirmEditingExit)
             {
                 _screen.Status.text = "离开捉鬼布置？";
                 _hint.text = "退出时退还已布置机关的费用，道具费用不退还。";
-                ShowChoice(Caption("退出并退款", "退出并退款 · A"), Caption("继续布置", "继续布置 · B"));
+                ShowChoice("退出并退款", "继续布置");
                 return;
             }
             _screen.Status.text = _won ? $"第 {_level + 1} 档获胜" : "捉鬼失败";
+            if (victory)
+            {
+                _decision?.Hide();
+                _screen.ShowReadout(new Rect(150, 175, 500, 50), 25);
+            }
             string next = Caption("点按继续。", "按任意键继续。");
             _hint.text = _result.Stage switch
             {
@@ -931,24 +1003,25 @@ namespace Pal3.Game.MiniGames
                 _ => "",
             };
             if (_result.Stage == GhostHuntResultStage.ContinueChoice)
-                ShowChoice(Caption("继续下一档", "继续下一档 · A"), Caption("离开", "离开 · B"));
+                ShowChoice("继续下一档", "离开");
             else if (_result.Stage == GhostHuntResultStage.RetryChoice)
-                ShowChoice(Caption("重试", "重试 · A"), Caption("离开", "离开 · B"));
+                ShowChoice("重试", "离开");
             else if (_result.Stage == GhostHuntResultStage.CashOverflow)
-                _forfeit.GetComponentInChildren<TextMeshProUGUI>().text = Caption("放弃本次现金", "放弃本次现金 · Y");
+            {
+                var prompts = new MenuPrompts(ActiveDevice, InputPromptStyle.Automatic);
+                string discard = ActionText("放弃本次现金", prompts.Mode == MenuDevice.Gamepad ? prompts.Shortcut : "F");
+                _decision.Show(_screen.Status.text, _hint.text, discard);
+            }
             else if (_result.Stage != GhostHuntResultStage.VictoryCamera)
             {
-                _use.gameObject.SetActive(true);
-                _useLabel.text = Caption("确定", "确定 · A");
+                _decision?.Show(_screen.Status.text, _hint.text, "确定");
             }
         }
 
         private void ShowChoice(string yes, string no)
         {
-            _use.gameObject.SetActive(true);
-            _start.gameObject.SetActive(true);
-            _useLabel.text = yes;
-            _startLabel.text = no;
+            var prompts = new MenuPrompts(ActiveDevice, InputPromptStyle.Automatic);
+            _decision.Show(_screen.Status.text, _hint.text, ActionText(yes, prompts.Confirm), ActionText(no, prompts.Back));
         }
 
         private void RefundEditing()
@@ -965,6 +1038,11 @@ namespace Pal3.Game.MiniGames
         {
             if (!AcceptsCallbacks || ConsumedResultInput)
                 return;
+            if (_editing && !_confirmEditingExit && !_finished && MiniGameInput.StickUpCancel)
+            {
+                Next();
+                return;
+            }
             if (_editing && CancelPendingPlacement())
                 return;
             if (_finished || _confirmEditingExit)

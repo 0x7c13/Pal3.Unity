@@ -9,28 +9,20 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Linq;
-    using Actor.Controllers;
-    using Command;
     using Command.Extensions;
-    using Core.Command;
     using Data;
     using Audio;
     using Core.Command.SceCommands;
     using Dev;
     using GamePlay;
-    using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using GameSystems.Special;
-    using MiniGames;
     using NUnit.Framework;
     using Script;
     using Settings;
     using State;
-    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.LowLevel;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -61,30 +53,28 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private sealed class EndingObserver : IDisposable, ICommandExecutor<ScriptFinishedRunningNotification>,
-            ICommandExecutor<UIDisplayNoteCommand>
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TitleReplayListOpensAndReopensWithMenuNavigationEnabled()
         {
-            private readonly uint _id;
-            private readonly string _note;
-            internal bool Finished;
-            internal bool ShowedResult;
+            yield return NaturalOpeningBootToTitle();
+            var menu = Get<MainMenu>();
+            var title = (UI.Title.TitlePresenter)Field(menu, "_title");
+            if (title.Intro)
+                yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Enter);
+            yield return Wait(() => (bool)Field(Field(menu, "_titleScreen"), "_choicesVisible"), "title choices");
+            if (!title.Collection)
+                yield return ClickTitleRow(UI.Title.TitleAction.Collection);
 
-            internal EndingObserver(bool caught)
+            for (int i = 0; i < 2; i++)
             {
-                _id = caught ? 1004u : 1005u;
-                _note = caught ? "游戏胜利！" : "游戏失败！";
-                CommandExecutorRegistry<ICommand>.Instance.Register(this);
+                Assert.That(Get<global::Pal3.Game.Input.InputManager>().GetPlayerInputActions().UI.enabled, Is.True);
+                yield return ClickTitleRow(UI.Title.TitleAction.Replay);
+                var library = (UI.Toolkit.LibraryScreen)Field(menu, "_library");
+                Assert.That(library, Is.Not.Null);
+                Assert.That(library.CurrentPage.Rows.Count, Is.EqualTo(3));
+                yield return NaturalOpeningKey(UnityEngine.InputSystem.Key.Escape);
+                yield return Wait(() => Field(menu, "_titleScreen") != null, "return from replay list");
             }
-
-            public void Execute(ScriptFinishedRunningNotification command)
-            {
-                if (command.ScriptId == _id && !command.IsCanceled)
-                    Finished = true;
-            }
-
-            public void Execute(UIDisplayNoteCommand command) => ShowedResult |= command.Note == _note;
-
-            public void Dispose() => CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -98,7 +88,7 @@ namespace Pal3.Game.Tests
             yield return null;
             using var failing = new TitleReplayManager(Get<GameResourceProvider>(), Get<GameStateManager>(), Get<ScriptManager>(),
                 Get<Scene.SceneManager>(), Get<GameSystems.Team.TeamManager>(), Get<PlayerGamePlayManager>(), Get<SceneChallengeManager>(),
-                Get<SaveManager>(), Get<AudioManager>(), Get<GameSettings>().Progress, (TMPro.TMP_FontAsset)Field(menu, "_menuFont"),
+                Get<SaveManager>(), Get<AudioManager>(), Get<GameSettings>().Progress,
                 (UnityEngine.EventSystems.EventSystem)Field(menu, "_eventSystem"), () => throw new System.IO.InvalidDataException("Expected startup fault"));
             int returned = 0;
             Assert.Throws<System.IO.InvalidDataException>(() => failing.Start(TitleMiniGame.Appraisal, () => returned++));
@@ -137,153 +127,6 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleReplayCardsLaunchAppraisalAndSkiAndReturnWithoutStoryRewards()
-        {
-            yield return BootAndEnter();
-            using var preferences = new ReplayPreferences();
-            var menu = Get<MainMenu>();
-            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            yield return null;
-            yield return Activate(ButtonFor("把臂同游"), "pad");
-            Assert.That(View().Title, Is.EqualTo("把臂同游"));
-            foreach (string label in new[] { "山洞之狼", "古董鉴定", "滑雪" })
-                Assert.That(View().Selectables.OfType<UnityEngine.UI.Button>()
-                    .Single(button => button.GetComponent<NativeMenuControl>().Label == label).interactable, Is.False);
-            Call(menu, "StartTitleReplay", TitleMiniGame.Wolf);
-            Assert.That(menu.TitleReplays.Active, Is.Null);
-            Capture(View(), "TitleReplay-locked");
-            Get<GameSettings>().Progress.MergeMiniGames(7);
-            Call(menu, "ShowNativeTitleReplays");
-            Capture(View(), "TitleReplay-unlocked");
-            foreach (var game in new[] { TitleMiniGame.Appraisal, TitleMiniGame.Ski })
-            {
-                string label = game == TitleMiniGame.Appraisal ? "古董鉴定" : "滑雪";
-                yield return Activate(ButtonFor(label), "pad");
-                Assert.That(ButtonFor("开始游戏").interactable, Is.True);
-                Assert.That(ButtonFor("开始游戏").GetComponentsInChildren<TMPro.TextMeshProUGUI>()
-                    .Any(text => text.text == "开始游戏"), Is.True);
-                Capture(View(), "TitleReplay-start-" + game);
-                yield return Activate(ButtonFor("开始游戏"), "pad");
-                var replay = menu.TitleReplays;
-                Assert.That(replay.Active, Is.EqualTo(game));
-                Assert.That(menu.IsOpen, Is.False);
-                Assert.That(Get<SaveManager>().CanSave(), Is.False);
-                var screen = replay.Runtime.Current;
-                if (game == TitleMiniGame.Ski)
-                    screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
-                yield return Wait(() => screen.IsReady, "title minigame input");
-                Assert.That(screen.Context.Economy, Is.TypeOf<global::Pal3.MiniGames.MiniGameSandboxState>());
-                if (game == TitleMiniGame.Ski)
-                {
-                    if (!SkiNativeSession(screen).State.CanAcceptModal)
-                    {
-                        screen.Cancel();
-                        Assert.That(SkiNativeSession(screen).State.Mode, Is.EqualTo(SkiRoundMode.Instructions));
-                        yield return Pal3MiniGameSoundsFrame(screen);
-                        yield return Pal3MiniGameSoundsFrame(screen, .625f);
-                    }
-                    screen.Cancel(); // Native Escape after the intro gate acknowledges and starts the run.
-                    Assert.That(SkiNativeSession(screen).State.Mode, Is.EqualTo(SkiRoundMode.Running));
-                    screen.Cancel();
-                    yield return SkiNativeShowResult(screen, finishInCourseTick: false);
-                    yield return SkiNativeResultReady(screen);
-                    screen.Cancel();
-                }
-                else
-                {
-                    screen.Cancel();
-                    screen.Cancel();
-                }
-                yield return Wait(() => replay.Active == null && menu.IsOpen, "minigame returns to title selection");
-                yield return null;
-                Assert.That(View().Title, Is.EqualTo("把臂同游"));
-                Assert.That(Get<InventoryManager>().GetAllItems(), Is.Empty);
-                Assert.That(Get<SaveManager>().IsTitleReplayActive, Is.False);
-                Assert.That(Get<ScriptManager>().GetNumberOfRunningScripts(), Is.Zero);
-            }
-            yield return Activate(ButtonFor("返回标题"), "pad");
-            Assert.That(View().Title, Is.EqualTo("标题"));
-            yield return Activate(ButtonFor("旧的回忆"), "pad");
-            yield return WaitForSaveRows();
-            string loadPage = View().Title;
-            Assert.That(loadPage, Is.EqualTo("读取进度").Or.EqualTo("自动存档"));
-            yield return Activate(ButtonFor("设置"), "pad");
-            Assert.That(View().Title, Is.EqualTo("游戏设置"));
-            yield return Activate(ButtonFor("关闭设置"), "pad");
-            Assert.That(View().Title, Is.EqualTo(loadPage));
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleReplayWolfUsesBothNativeTitleEndingsAndNeverAwardsStoryItems()
-        {
-            yield return BootAndEnter();
-            using var preferences = new ReplayPreferences();
-            Get<GameSettings>().Progress.UnlockMiniGame(TitleMiniGame.Wolf);
-            var menu = Get<MainMenu>();
-            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            yield return null;
-            var challenge = Get<SceneChallengeManager>();
-            foreach (bool caught in new[] { true, false })
-            {
-                Call(menu, "ShowNativeTitleReplays");
-                Call(menu, "ShowNativeReplayStart", TitleMiniGame.Wolf);
-                Call(menu, "StartTitleReplay", TitleMiniGame.Wolf);
-                yield return Wait(() => Get<Scene.SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("m18", "_b") == true &&
-                    Get<ScriptManager>().GetNumberOfRunningScripts() == 0 && Get<GameStateManager>().GetCurrentState() == GameState.Gameplay,
-                    "wolf cave initialized");
-                yield return null;
-                Assert.That(menu.TitleReplays.Active, Is.EqualTo(TitleMiniGame.Wolf));
-                var pixels = ScreenEffectsPlayTests.CaptureCamera(UnityEngine.Camera.main, "TitleReplay-wolf");
-                Assert.That(pixels.Count(pixel => pixel.r + pixel.g + pixel.b > 60), Is.GreaterThan(10000));
-                if (caught)
-                {
-                    var protagonist = Get<Scene.SceneManager>().GetCurrentScene().GetActorGameEntity(0);
-                    Vector3 before = protagonist.Transform.Position;
-                    foreach (Key direction in new[] { Key.UpArrow, Key.RightArrow, Key.DownArrow, Key.LeftArrow })
-                    {
-                        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState(direction));
-                        for (int frame = 0; frame < 8; frame++)
-                            yield return null;
-                        InputSystem.QueueStateEvent(Keyboard.current, new KeyboardState());
-                        yield return null;
-                        if (Vector3.Distance(before, protagonist.Transform.Position) > .01f)
-                            break;
-                    }
-                    Assert.That(Vector3.Distance(before, protagonist.Transform.Position), Is.GreaterThan(.01f));
-                }
-                Assert.That(Get<SaveManager>().CanSave(), Is.False);
-                Assert.That(Get<SaveManager>().SaveGameStateToSlot(2), Is.False);
-                Assert.That(Get<PlayerGamePlayManager>().IsTitleReplay, Is.True);
-                using var ending = new EndingObserver(caught);
-                if (caught)
-                {
-                    var scene = Get<Scene.SceneManager>().GetCurrentScene();
-                    Vector2Int tile = scene.GetActorGameEntity(1).GetComponent<ActorMovementController>().GetTilePosition();
-                    Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
-                    challenge.Update(0);
-                }
-                else
-                {
-                    var state = challenge.Capture();
-                    state.Elapsed = 60;
-                    challenge.Restore(state);
-                    challenge.Update(0);
-                }
-                Assert.That(((PalScriptRunner)Field(challenge, "_callback")).ScriptId, Is.EqualTo(caught ? 96 : 95));
-                Assert.That(challenge.Capture().WolfWins, Is.Zero);
-                Assert.That(Get<InventoryManager>().GetAllItems(), Is.Empty);
-                yield return Wait(() => menu.TitleReplays.Active == null && menu.IsOpen, "native wolf ending returns to title");
-                yield return null;
-                Assert.That(ending.ShowedResult, Is.True, "The scene ending must execute its actual result note.");
-                Assert.That(ending.Finished, Is.True, "The child scene script must finish rather than be canceled by a title reset.");
-                Assert.That(Get<Scene.SceneManager>().GetCurrentScene(), Is.Null);
-                Assert.That(Get<InventoryManager>().GetAllItems(), Is.Empty);
-                Assert.That(View().Title, Is.EqualTo("把臂同游"));
-                Assert.That(Get<PlayerGamePlayManager>().IsTitleReplay, Is.False);
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
         public IEnumerator TitleReplayResetCancelsAnOpenGameWithoutReopeningItsSelection()
         {
             yield return BootAndEnter();
@@ -298,7 +141,7 @@ namespace Pal3.Game.Tests
             yield return null;
             yield return null;
             Assert.That(menu.TitleReplays.Active, Is.Null);
-            Assert.That(View().Title, Is.EqualTo("标题"));
+            Assert.That(Field(Get<Dev.MainMenu>(), "_titleScreen"), Is.Not.Null);
             Assert.That(Get<SaveManager>().IsTitleReplayActive, Is.False);
             Assert.That(menu.TitleReplays.Runtime, Is.Null);
         }

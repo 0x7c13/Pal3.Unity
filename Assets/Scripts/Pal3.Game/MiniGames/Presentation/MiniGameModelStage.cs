@@ -16,14 +16,15 @@ namespace Pal3.Game.MiniGames
     using ResourceBrowser;
     using UnityEngine;
     using UnityEngine.Pool;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
 
     internal sealed partial class MiniGameModelStage : IDisposable
     {
         private readonly MiniGameData _resources;
         private readonly ResourceCatalog _catalog;
         private readonly ResourceModelPreview _preview;
-        private readonly RawImage _image;
+        private readonly Image _image;
+        private Vector2 _viewSize, _offset;
         private readonly bool _fullViewport;
         private readonly MiniGameScreen _resolutionSource;
 
@@ -36,9 +37,10 @@ namespace Pal3.Game.MiniGames
             try
             {
                 _preview = ResourceModelPreview.CreateUnscaledPreview(_catalog);
-                _image = MiniGameScreen.Rect("Game view", fullViewport ? screen.Root : screen.Board,
-                    fullViewport ? new Vector2(800, 600) : screen.Board.sizeDelta, Vector2.zero).gameObject.AddComponent<RawImage>();
-                _image.raycastTarget = false;
+                _image = UI.Toolkit.MenuPage.Add(fullViewport ? screen.Root : screen.Board,
+                    new Image { scaleMode = ScaleMode.StretchToFill }, default);
+                _image.SendToBack();
+                ResizeView(fullViewport ? new Vector2(800, 600) : screen.BoardSize);
             }
             catch
             {
@@ -51,24 +53,21 @@ namespace Pal3.Game.MiniGames
 
         internal void ResizeView(Vector2 size, Vector2 offset = default)
         {
-            _image.rectTransform.sizeDelta = size;
-            _image.rectTransform.anchoredPosition = offset;
+            if (_viewSize == size && _offset == offset)
+                return;
+            _viewSize = size;
+            _offset = offset;
+            MiniGameScreen.Center(_image, offset, size);
         }
 
         internal bool GroundPoint(Vector2 point, out Vector3 world, float height = 0)
         {
-            return _preview.GroundPoint(point / _image.rectTransform.sizeDelta + Vector2.one * .5f, out world, height);
+            return _preview.GroundPoint(point / _viewSize + Vector2.one * .5f, out world, height);
         }
 
         internal Vector2 ProjectionNdc(Vector2 boardLocalPoint)
         {
-            RectTransform image = _image.rectTransform;
-            // The image is a direct child of Board. Include its local transform
-            // and pivot instead of assuming a centered sizeDelta rectangle.
-            Vector3 point = image.InverseTransformPoint(image.parent.TransformPoint(boardLocalPoint));
-            Rect rect = image.rect;
-            return new Vector2((point.x - rect.xMin) / rect.width * 2f - 1f,
-                (point.y - rect.yMin) / rect.height * 2f - 1f);
+            return (boardLocalPoint - _offset) * 2 / _viewSize;
         }
 
         internal void ProjectionRay(Vector2 ndc, out Vector3 eye, out Vector3 origin, out Vector3 direction)
@@ -127,8 +126,8 @@ namespace Pal3.Game.MiniGames
 
         private void RenderImage(Vector2Int size, Color? background = null)
         {
-            _image.texture = _preview.RenderIsolated(size.x, size.y, background);
-            _image.enabled = _image.texture != null;
+            _image.image = _preview.RenderIsolated(size.x, size.y, background);
+            _image.visible = _image.image != null;
         }
 
         internal void Render(Vector3 position, Vector3 target, float fov)
@@ -177,7 +176,7 @@ namespace Pal3.Game.MiniGames
             ClearNativeFrameShadow();
 #endif
             _preview.Dispose();
-            MiniGameScreen.DestroyOwned(_image.gameObject);
+            _image.RemoveFromHierarchy();
         }
 
         internal sealed class Character
@@ -195,6 +194,7 @@ namespace Pal3.Game.MiniGames
             private readonly HashSet<string> _messages = new(StringComparer.OrdinalIgnoreCase);
             private int _nextEvent;
             private bool _loop = true;
+            private bool? _visible;
 
             internal float Duration => _duration;
 
@@ -239,6 +239,7 @@ namespace Pal3.Game.MiniGames
                 Mv3File model = _stage._resources.GetGameResourceFile<Mv3File>(path);
                 _renderer = _stage._preview.SetVertexModel(Root, path, model, _weapon,
                     _weapon == null ? null : _stage._resources.GetGameResourceFile<PolFile>(_weapon));
+                _visible = null; // The new action owns different renderers.
                 _renderer.SetOpacity(_opacity);
                 _model = model;
                 _events = model.AnimationEvents.OrderBy(evt => evt.GameBoxTick).ToArray();
@@ -249,6 +250,14 @@ namespace Pal3.Game.MiniGames
                 _loop = loop;
                 _action = action;
                 _stage._preview.HideFromRuntimeCameras();
+            }
+
+            internal void SetVisible(bool visible)
+            {
+                if (_visible == visible)
+                    return;
+                MiniGameModelStage.SetVisible(Root, visible);
+                _visible = visible;
             }
 
             internal void SetOpacity(float opacity)

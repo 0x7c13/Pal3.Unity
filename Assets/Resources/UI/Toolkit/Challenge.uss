@@ -1,0 +1,32 @@
+.challenge {
+    --ink: rgba(10, 29, 49, 0.91);
+    --edge: rgba(168, 221, 255, 0.58);
+    --focus: rgba(36, 80, 108, 0.95);
+}
+.challenge.rose {
+    --ink: rgba(44, 20, 38, 0.92);
+    --edge: rgba(250, 188, 212, 0.62);
+    --focus: rgba(104, 49, 74, 0.95);
+}
+.challenge GameLabel { color: #fff6e6; padding: 0; margin: 0; }
+.challenge .control, .challenge .plaque {
+    background-color: var(--ink);
+    border-color: var(--edge);
+    border-width: 1px;
+    border-radius: 5px;
+}
+.challenge .control {
+    transition-property: scale, border-color, background-color;
+    transition-duration: 120ms;
+}
+.challenge .control:hover { background-color: var(--focus); }
+.challenge .control.selected, .challenge .control.pressed {
+    background-color: var(--focus);
+    border-color: #ffe0a1;
+    scale: 1.035 1.035;
+}
+.challenge .control.selected GameLabel, .challenge .control.pressed GameLabel, .challenge .gold { color: #ffe0a1; }
+.challenge .control.pressed { scale: 0.96 0.96; }
+.challenge .rule { background-color: var(--edge); }
+.challenge .message { color: #ffe0a1; white-space: normal; }
+.challenge .control.relic { background-color: rgba(10, 24, 39, 0.16); border-color: rgba(193, 224, 248, 0.21); border-radius: 16px; }

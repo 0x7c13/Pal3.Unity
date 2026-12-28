@@ -14,7 +14,6 @@ namespace Pal3.Game.GameSystems.MiniGames
     using Script;
     using Script.Waiter;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
 
@@ -44,14 +43,14 @@ namespace Pal3.Game.GameSystems.MiniGames
         internal MiniGameScreen Current => Runtime.Current;
 
         internal MiniGameHost(GameResourceProvider resources, GameStateManager states, ScriptManager scripts,
-            TMP_FontAsset font, EventSystem events, MiniGameContext context, GlobalProgress progress = null)
+            EventSystem events, MiniGameContext context, GlobalProgress progress = null)
         {
             Progress = progress;
             _states = states;
             _scripts = scripts;
             _events = events;
             _data = new MiniGameData(resources.DataRoot, resources.Codepage);
-            Runtime = new MiniGameRuntimeHost(_data, font, events, context);
+            Runtime = new MiniGameRuntimeHost(_data, events, context);
             Runtime.IsInputBlocked = () => _states.IsDebugging;
             Runtime.CanOpen = () => states.GetCurrentState() is GameState.Gameplay or GameState.Cutscene;
             Runtime.CaptureOpenFailure = screen =>

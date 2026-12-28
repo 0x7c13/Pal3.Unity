@@ -10,25 +10,18 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using Command.Extensions;
-    using Core.Command.SceCommands;
     using Core.DataReader.Gdb;
-    using Core.DataReader.Scn;
     using Engine.Extensions;
     using global::Pal3.Game.MiniGames;
-    using global::Pal3.MiniGames;
     using GameSystems.MiniGames;
     using GamePlay;
     using NUnit.Framework;
     using Scene;
     using Scene.SceneObjects;
-    using Script;
-    using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using V = Core.Primitives.GameBoxVector3;
     using Preview = global::Pal3.ResourceBrowser.ResourceModelPreview;
     using Camera = UnityEngine.Camera;
@@ -699,11 +692,10 @@ namespace Pal3.Game.Tests
 
         private static Vector2 GhostAiPointerForNdc(GhostHuntRound round, Vector2 ndc)
         {
-            var image = (RawImage)Field(GhostMechanicsStage(round), "_image");
-            Vector2 local = image.rectTransform.rect.center + Vector2.Scale(ndc * .5f, image.rectTransform.rect.size);
-            var screen = GhostScreen(round);
-            Camera eventCamera = screen.Canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : screen.Canvas.worldCamera;
-            return RectTransformUtility.WorldToScreenPoint(eventCamera, image.rectTransform.TransformPoint(local));
+            var image = (UnityEngine.UIElements.Image)Field(GhostMechanicsStage(round), "_image");
+            Rect rect = image.worldBound;
+            Vector2 point = (rect.center + Vector2.Scale(new Vector2(ndc.x, -ndc.y) * .5f, rect.size)) * GhostScreen(round).Hud.Scale;
+            return new Vector2(point.x, Screen.height - point.y);
         }
 
         private static V GhostAiFindActualRoute(GhostHuntRound round, AiActor ai, GhostHuntAiDriver driver)

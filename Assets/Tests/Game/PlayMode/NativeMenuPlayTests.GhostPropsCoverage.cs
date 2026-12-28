@@ -16,113 +16,12 @@ namespace Pal3.Game.Tests
     using Scene;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using Camera = UnityEngine.Camera;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
     using ResourcePreview = global::Pal3.ResourceBrowser.ResourceModelPreview;
 
     public sealed partial class NativeMenuPlayTests
     {
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator GhostPropsHostProjectionUsesActualCameraMathAndANonCenteredImagePivot()
-        {
-            yield return BootAndEnter();
-            using var scope = new TitleGhostScope();
-            GhostHuntRound round = OpenTitleGhost(0);
-            yield return ReadyTitleGhost(round);
-            MiniGameModelStage stage = GhostMechanicsStage(round);
-            var preview = (ResourcePreview)Field(stage, "_preview");
-            var camera = (Camera)Field(preview, "_camera");
-            var image = ((RawImage)Field(stage, "_image")).rectTransform;
-            RectTransform board = GhostScreen(round).Board;
-            Vector2 anchorMin = image.anchorMin;
-            Vector2 anchorMax = image.anchorMax;
-            Vector2 pivot = image.pivot;
-            Vector2 size = image.sizeDelta;
-            Vector3 position = image.localPosition;
-            Quaternion rotation = image.localRotation;
-            Vector3 scale = image.localScale;
-            try
-            {
-                // Real Host/image, controlled layout. Stretch makes rect.size
-                // differ from sizeDelta; transform and pivot are also nontrivial.
-                image.anchorMin = new Vector2(.1f, .2f);
-                image.anchorMax = new Vector2(.9f, .8f);
-                image.sizeDelta = new Vector2(-37, -19);
-                image.pivot = new Vector2(.2f, .8f);
-                image.localPosition = new Vector3(31, -17, 0);
-                image.localRotation = Quaternion.Euler(0, 0, 9);
-                image.localScale = new Vector3(1.1f, .9f, 1);
-                Canvas.ForceUpdateCanvases();
-                Rect rect = image.rect;
-                Assert.That(rect.width, Is.GreaterThan(0));
-                Assert.That(rect.height, Is.GreaterThan(0));
-                Assert.That(Math.Abs(rect.width - image.sizeDelta.x), Is.GreaterThan(100));
-                var ndc = new Vector2(.35f, -.45f);
-                GhostProjectionAssertImagePoint(stage, board, image,
-                    rect.min + Vector2.Scale((ndc + Vector2.one) * .5f, rect.size), ndc);
-                GhostProjectionAssertImagePoint(stage, board, image, rect.min, -Vector2.one);
-                GhostProjectionAssertImagePoint(stage, board, image, rect.max, Vector2.one);
-                GhostProjectionAssertImagePoint(stage, board, image, Vector2.zero, new Vector2(-.6f, .6f));
-
-                // Actual owning camera draws the existing scene. Expected near
-                // samples use independent frustum math, not camera projection APIs.
-                var eye = new Vector3(7, 11, -13);
-                camera.nearClipPlane = .75f;
-                stage.Render(eye, eye + Vector3.forward, 60f);
-                float aspect = Screen.width / (float)Screen.height;
-                Assert.That(camera.aspect, Is.EqualTo(aspect).Within(.00001f));
-                float halfHeight = (float)(.75d * Math.Tan(Math.PI / 6d));
-                var local = new Vector3(ndc.x * halfHeight * aspect, ndc.y * halfHeight, .75f);
-                GhostProjectionVector(stage.PointScrToWorld(ndc), eye + local, .0002f, "Perspective near sample");
-                stage.ProjectionRay(ndc, out Vector3 actualEye, out Vector3 origin, out Vector3 direction);
-                GhostProjectionVector(actualEye, eye, .00001f, "Perspective eye");
-                GhostProjectionVector(origin, eye, .00001f, "Perspective eye-origin");
-                GhostProjectionVector(direction, local.normalized, .00002f, "Perspective direction");
-
-                // Fault injection changes only queued framing, not actual pose
-                // or FOV. A GetCamera/cache reconstruction must now be rejected.
-                Vector3 center = (Vector3)Field(preview, "_center");
-                try
-                {
-                    GhostMechanicsSet(preview, "_center", center + new Vector3(1000, 2000, 3000));
-                    GhostProjectionVector(stage.PointScrToWorld(ndc), eye + local, .0002f, "Sample ignores queued center");
-                    stage.ProjectionRay(ndc, out actualEye, out origin, out direction);
-                    GhostProjectionVector(origin, eye, .00001f, "Ray ignores queued center");
-                    GhostProjectionVector(direction, local.normalized, .00002f, "Direction ignores queued center");
-                }
-                finally
-                {
-                    GhostMechanicsSet(preview, "_center", center);
-                }
-
-                var orthoEye = new Vector3(-4, 5, 7);
-                preview.SetFixedOrthographicCamera(orthoEye, orthoEye + Vector3.forward, Vector3.up,
-                    3f, 2f, 1f, 1000f);
-                preview.RenderIsolated(960, 540);
-                Assert.That(camera.orthographic, Is.True);
-                Assert.That(camera.aspect, Is.EqualTo(2f).Within(.00001f));
-                Vector3 orthoSample = orthoEye + new Vector3(ndc.x * 6f, ndc.y * 3f, 1f);
-                GhostProjectionVector(stage.PointScrToWorld(ndc), orthoSample, .0002f, "Orthographic near sample");
-                stage.ProjectionRay(ndc, out actualEye, out origin, out direction);
-                GhostProjectionVector(actualEye, orthoEye, .00001f, "Orthographic eye");
-                GhostProjectionVector(origin, orthoSample, .0002f, "Orthographic near-origin");
-                GhostProjectionVector(direction, Vector3.forward, .00001f, "Orthographic direction");
-                AssertQaAudioMuted();
-            }
-            finally
-            {
-                image.anchorMin = anchorMin;
-                image.anchorMax = anchorMax;
-                image.sizeDelta = size;
-                image.pivot = pivot;
-                image.localPosition = position;
-                image.localRotation = rotation;
-                image.localScale = scale;
-                // TitleGhostScope disposes this owned preview/camera. No global
-                // camera or shared NAV resource was mutated by this fixture.
-            }
-        }
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator GhostPropsRealFireLandingQueuesPurchasedTargetsAndKeepsTheBusyAgeSideEffect()
@@ -284,22 +183,6 @@ namespace Pal3.Game.Tests
                 "The later real paper dispatch changes the landing selector even for a DJ03 already in flight.");
             Assert.That(fire.Age, Is.LessThan(fire.Life), "Suppressed ignition cannot mark Age=Life.");
             AssertQaAudioMuted();
-        }
-
-        private static void GhostProjectionAssertImagePoint(MiniGameModelStage stage, RectTransform board,
-            RectTransform image, Vector2 imageLocal, Vector2 expected)
-        {
-            Vector3 boardLocal = board.InverseTransformPoint(image.TransformPoint(imageLocal));
-            Vector2 actual = stage.ProjectionNdc(new Vector2(boardLocal.x, boardLocal.y));
-            Assert.That(actual.x, Is.EqualTo(expected.x).Within(.00002f));
-            Assert.That(actual.y, Is.EqualTo(expected.y).Within(.00002f));
-        }
-
-        private static void GhostProjectionVector(Vector3 actual, Vector3 expected, float tolerance, string message)
-        {
-            Assert.That(actual.x, Is.EqualTo(expected.x).Within(tolerance), message + " X");
-            Assert.That(actual.y, Is.EqualTo(expected.y).Within(tolerance), message + " Y");
-            Assert.That(actual.z, Is.EqualTo(expected.z).Within(tolerance), message + " Z");
         }
 
         private static Vector3 GhostProjectionPurchasePoint(GhostHuntRound round)

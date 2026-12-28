@@ -10,7 +10,9 @@ namespace Pal3.Game.MiniGames
     using Core.Primitives;
     using Engine.Extensions;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using Engine.Core.Abstraction;
+    using Data;
 
     // All five installed GH04 actions have no tag_headpos and use the native
     // current-model raw-box fallback. This owner serves the CG Boss only.
@@ -21,7 +23,8 @@ namespace Pal3.Game.MiniGames
         private const int FrameHeight = 42;
         private readonly MiniGameScreen _screen;
         private readonly MiniGameModelStage _stage;
-        private readonly RectTransform _layer;
+        private readonly VisualElement _layer;
+        private readonly ITexture2D _texture;
         private readonly Slot[] _slots = new Slot[SlotCount];
         private MiniGameModelStage.Character _boss;
         private Func<GameBoxVector3> _renderPosition;
@@ -36,7 +39,7 @@ namespace Pal3.Game.MiniGames
             {
                 foreach (Slot slot in _slots)
                 {
-                    if (slot.Visible && slot.Image.enabled)
+                    if (slot.Visible && slot.Image.visible)
                         return true;
                 }
                 return false;
@@ -52,28 +55,15 @@ namespace Pal3.Game.MiniGames
                 // The current game view occupies Board rather than the whole
                 // client. Clip only emotes to its viewport, preserving partial
                 // edge quads without covering the surrounding HUD controls.
-                _layer = MiniGameScreen.Rect("Boss emotes", screen.Board, Vector2.zero, Vector2.zero);
-                _layer.anchorMin = Vector2.zero;
-                _layer.anchorMax = Vector2.one;
-                _layer.gameObject.AddComponent<RectMask2D>();
-                // Picture registers exactly one ITexture2D with screen ownership.
-                RawImage first = screen.Picture(@"ui\EMOTE\EM_11.tga", _layer,
-                    new Vector2(FrameWidth, FrameHeight), Vector2.zero);
-                if (first.texture == null || first.texture.width < FrameWidth * 6 ||
-                    first.texture.height < FrameHeight)
-                {
+                _layer = UI.Toolkit.MenuPage.Box(screen.Board, default);
+                _layer.style.width = _layer.style.height = Length.Percent(100);
+                _layer.style.overflow = Overflow.Hidden;
+                var provider = screen.Resources.CreateTextureResourceProvider(@"basedata.cpk\", useCache: false, usage: TextureUsage.Sprite);
+                _texture = provider.GetTexture(@"ui\EMOTE\EM_11.tga");
+                if (_texture?.NativeObject is not Texture strip || strip.width < FrameWidth * 6 || strip.height < FrameHeight)
                     throw new InvalidOperationException("The native EM_11 strip is incomplete.");
-                }
-                _slots[0] = new Slot(first);
-                for (int index = 1; index < SlotCount; index++)
-                {
-                    RectTransform rect = MiniGameScreen.Rect("Boss emote11 " + index,
-                        _layer, new Vector2(FrameWidth, FrameHeight), Vector2.zero);
-                    RawImage image = rect.gameObject.AddComponent<RawImage>();
-                    image.raycastTarget = false;
-                    image.texture = first.texture;
-                    _slots[index] = new Slot(image);
-                }
+                for (int i = 0; i < SlotCount; i++)
+                    _slots[i] = new Slot(UI.Toolkit.MenuPage.Add(_layer, new Image { image = strip, scaleMode = ScaleMode.StretchToFill }, default));
             }
             catch
             {
@@ -153,7 +143,7 @@ namespace Pal3.Game.MiniGames
                 if (slot.Clock.LoopsPassed >= 3)
                 {
                     slot.Visible = false;
-                    slot.Image.enabled = false;
+                    slot.Image.visible = false;
                     // Shared native actor flag, deliberately not a refcount.
                     _headRequest = 0;
                     continue;
@@ -194,7 +184,7 @@ namespace Pal3.Game.MiniGames
             // image drawing here, leaving slot.Visible and its clock running.
             if (_headRequest < 2)
             {
-                slot.Image.enabled = false;
+                slot.Image.visible = false;
                 return;
             }
             GameBoxVector3 point = _cachedHead;
@@ -203,23 +193,19 @@ namespace Pal3.Game.MiniGames
             // exceed the view: the emote layer clips a partially visible quad.
             if (!_stage.ProjectInsideDepth(point.ToUnityPosition(), out Vector2 projected))
             {
-                slot.Image.enabled = false;
+                slot.Image.visible = false;
                 return;
             }
-            Vector2 size = _screen.Board.sizeDelta;
-            int x = (int)((projected.x + .5f) * size.x);
-            int y = (int)((.5f - projected.y) * size.y);
-            slot.Image.rectTransform.anchoredPosition = new Vector2(
-                x - size.x * .5f, size.y * .5f - y + FrameHeight * .5f);
-            slot.Image.enabled = true;
+            MiniGameScreen.Center(slot.Image, projected * _screen.BoardSize + Vector2.up * (FrameHeight / 2), new Vector2(FrameWidth, FrameHeight));
+            slot.Image.visible = true;
         }
 
         private static void PublishFrame(Slot slot)
         {
             // Current TGA loader uploads raw rows without a vertical transform;
             // native strip uses its first 42 rows, not a full-height or /6 slice.
-            Texture texture = slot.Image.texture;
-            slot.Image.uvRect = new Rect(slot.Clock.Frame * FrameWidth / (float)texture.width,
+            Texture texture = slot.Image.image;
+            slot.Image.uv = new Rect(slot.Clock.Frame * FrameWidth / (float)texture.width,
                 0f, FrameWidth / (float)texture.width, FrameHeight / (float)texture.height);
         }
 
@@ -247,20 +233,21 @@ namespace Pal3.Game.MiniGames
                 }
             }
             if (_layer != null)
-                MiniGameScreen.DestroyOwned(_layer.gameObject);
+                _layer.RemoveFromHierarchy();
+            _texture?.Destroy();
             // Texture is released by MiniGameScreen, exactly once.
         }
 
         private sealed class Slot
         {
-            internal readonly RawImage Image;
+            internal readonly Image Image;
             internal readonly GhostHuntEmoteClock Clock = new GhostHuntEmoteClock();
             internal bool Visible;
 
-            internal Slot(RawImage image)
+            internal Slot(Image image)
             {
                 Image = image;
-                Image.enabled = false;
+                Image.visible = false;
             }
         }
     }

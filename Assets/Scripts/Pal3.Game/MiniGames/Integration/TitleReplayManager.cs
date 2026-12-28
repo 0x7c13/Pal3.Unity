@@ -23,7 +23,6 @@ namespace Pal3.Game.GameSystems.MiniGames
     using Special;
     using State;
     using Team;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
 
@@ -41,11 +40,9 @@ namespace Pal3.Game.GameSystems.MiniGames
         private readonly SaveManager _saves;
         private readonly AudioManager _audio;
         private readonly GlobalProgress _progress;
-        private readonly TMP_FontAsset _font;
         private readonly EventSystem _events;
         private MiniGameData _data;
         private Action _returned;
-        private bool _waitingForWolf;
         private bool _disposed;
 
         internal TitleMiniGame? Active
@@ -60,7 +57,7 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         internal TitleReplayManager(GameResourceProvider resources, GameStateManager states, ScriptManager scripts,
             SceneManager scenes, TeamManager team, PlayerGamePlayManager gameplay, SceneChallengeManager challenge,
-            SaveManager saves, AudioManager audio, GlobalProgress progress, TMP_FontAsset font, EventSystem events, Func<MiniGameData> createData = null)
+            SaveManager saves, AudioManager audio, GlobalProgress progress, EventSystem events, Func<MiniGameData> createData = null)
         {
             _createData = createData ?? (() => new MiniGameData(resources.DataRoot, resources.Codepage));
             _states = states;
@@ -72,7 +69,6 @@ namespace Pal3.Game.GameSystems.MiniGames
             _saves = saves;
             _audio = audio;
             _progress = progress;
-            _font = font;
             _events = events;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -91,10 +87,10 @@ namespace Pal3.Game.GameSystems.MiniGames
                 var sandbox = new MiniGameSandboxState(_data.GetGameItemInfos().Keys,
                     new[] { "景天", "雪见", "龙葵", "紫萱", "长卿" });
                 var context = new MiniGameContext(sandbox, sandbox, new MiniGameOptions(), appraisalRewardsAllowed: false, skiRewardsAllowed: false);
-                context.PlaySound = name => _audio.Execute(new PlaySfxCommand(name, 1));
+                context.PlaySound = _audio.PlayMiniGameSound;
                 context.LoopSound = _audio.BeginMiniGameSound;
                 context.Music = _audio.BeginMiniGameMusic;
-                Runtime = new MiniGameRuntimeHost(_data, _font, _events, context);
+                Runtime = new MiniGameRuntimeHost(_data, _events, context);
                 Runtime.IsInputBlocked = () => _states.IsDebugging;
                 switch (game)
                 {
@@ -107,17 +103,15 @@ namespace Pal3.Game.GameSystems.MiniGames
                     case TitleMiniGame.Wolf:
                         _team.AddActor((PlayerActorId)0);
                         _gameplay.IsTitleReplay = true;
-                        _waitingForWolf = true;
                         Runtime.Open("山洞之狼", screen =>
                         {
                             screen.UseWorldView();
-                            // Keep Wolf's world-view return button above TouchControlCanvas (1000)
-                            // so right-half FieldTouchInteractionArea does not swallow taps.
-                            screen.Canvas.sortingOrder = WolfOverlaySortingOrder;
+                            screen.Hud.Panel.sortingOrder = WolfOverlaySortingOrder;
+                            screen.ShowReadout(new Rect(180, 24, 440, 46), 18, true);
                             screen.Status.text = "六十秒内追上同伴 · 方向键 / 摇杆移动";
                             screen.Button("返回标题", new Vector2(285, -260), () => Cancel());
                             screen.Cancel = () => Cancel();
-                            screen.Tick = _ => CompleteWolfSetup();
+                            screen.Tick = _ => CompleteWolfSetup(screen);
                         });
                         _states.TryGoToState(GameState.Cutscene);
                         _challenge.StartWolf(() => Cancel());
@@ -134,11 +128,13 @@ namespace Pal3.Game.GameSystems.MiniGames
             }
         }
 
-        private void CompleteWolfSetup()
+        private void CompleteWolfSetup(MiniGameScreen screen)
         {
-            if (!_waitingForWolf || _scripts.GetNumberOfRunningScripts() != 0)
+            if (_scripts.GetNumberOfRunningScripts() != 0)
                 return;
-            _waitingForWolf = false;
+            // The field challenge timer takes over the same area during play.
+            screen.Tick = null;
+            screen.HideReadout();
             if (_scenes.GetCurrentScene()?.GetSceneInfo().Is("m18", "_b") != true)
             {
                 Cancel();
@@ -161,7 +157,6 @@ namespace Pal3.Game.GameSystems.MiniGames
             Action returned = _returned;
             Active = null;
             _returned = null;
-            _waitingForWolf = false;
             MiniGameRuntimeHost host = Runtime;
             Runtime = null;
             try

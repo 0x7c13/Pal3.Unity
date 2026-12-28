@@ -287,7 +287,7 @@ namespace Pal3.Game.Tests
                 Assert.That(globals.Store.Get(tail), Is.EqualTo(99));
                 MiniGameScreen screen = Get<MiniGameHost>().Current;
                 Assert.That(screen, Is.Not.Null);
-                screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+                ((GameObject)Field(screen, "_owner")).GetComponent<MiniGameDriver>().enabled = false;
                 GhostHuntRound round = GhostAiFrameRound(screen);
                 yield return ReadyTitleGhost(round);
                 Assert.That((int)Field(Pal3.Instance, "_ghostNativeFrameRoleId"), Is.EqualTo(2));

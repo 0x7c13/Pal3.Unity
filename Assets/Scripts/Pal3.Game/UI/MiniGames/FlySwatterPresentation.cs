@@ -9,7 +9,8 @@ namespace Pal3.Game.MiniGames
     using System;
     using System.IO;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using UI.Toolkit;
 
     internal sealed class FlySwatterPresentation : IDisposable
     {
@@ -33,24 +34,8 @@ namespace Pal3.Game.MiniGames
             // standalone128x128 POT fallback is not the native64x57 artwork.
             _normal = RequireAtlasFrame(NormalPath);
             _pressed = RequireAtlasFrame(PressedPath);
-            RectTransform root = null;
-            try
-            {
-                root = MiniGameScreen.Rect("Native fly swatter", screen.Board,
-                    new Vector2(64.5f, 57.5f), new Vector2(.25f, .75f));
-                _image = root.gameObject.AddComponent<Image>();
-                _image.type = Image.Type.Simple;
-                _image.preserveAspect = false;
-                _image.color = Color.white;
-                _image.raycastTarget = false;
-                Render();
-            }
-            catch
-            {
-                if (root != null)
-                    MiniGameScreen.DestroyOwned(root.gameObject);
-                throw;
-            }
+            _image = MenuPage.Add(screen.Board, new Image(), new Rect(0, 0, 64.5f, 57.5f));
+            Render();
         }
 
         private Sprite RequireAtlasFrame(string path)
@@ -104,7 +89,7 @@ namespace Pal3.Game.MiniGames
         {
             State = new FlySwatterState();
             _pressedFrame = int.MinValue;
-            _image.transform.SetAsLastSibling();
+            _image.BringToFront();
             Render();
         }
 
@@ -118,8 +103,8 @@ namespace Pal3.Game.MiniGames
         {
             if (_disposed || _image == null)
                 return;
-            _image.enabled = _screen.IsOpen && State.IsVisible && !State.IsFinished;
-            _image.rectTransform.anchoredPosition = State.Aim + new Vector2(.25f, .75f);
+            _image.visible = _screen.IsOpen && State.IsVisible && !State.IsFinished;
+            MiniGameScreen.Center(_image, State.Aim + new Vector2(.25f, .75f), new Vector2(64.5f, 57.5f));
             _image.sprite = State.IsPressed ? _pressed : _normal;
         }
 
@@ -131,9 +116,9 @@ namespace Pal3.Game.MiniGames
             _disposed = true;
             if (_image != null)
             {
-                _image.enabled = false;
+                _image.visible = false;
                 _image.sprite = null;
-                MiniGameScreen.DestroyOwned(_image.gameObject);
+                _image.RemoveFromHierarchy();
             }
         }
     }

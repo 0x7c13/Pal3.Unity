@@ -154,7 +154,7 @@ namespace Pal3.Game.MiniGames
             };
             _ghosts.Add(ghost);
             PublishNativeSpawnPosition(ghost, position);
-            MiniGameModelStage.SetVisible(actor.Root, true);
+            actor.SetVisible(true);
             BindNativeAi(ghost);
         }
 

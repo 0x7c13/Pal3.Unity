@@ -33,11 +33,8 @@ namespace Pal3.Game.Tests
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using global::Pal3.Game.MiniGames;
-    using global::Pal3.MiniGames;
     using Scene.SceneObjects;
     using Settings;
-    using TMPro;
-    using UnityEngine.UI;
 #endif
 
     public sealed partial class NativeMenuPlayTests
@@ -389,10 +386,10 @@ namespace Pal3.Game.Tests
             }
             var inventory = Get<InventoryManager>();
             int money = inventory.GetTotalMoney(), quantity = inventory.GetQuantity(6702);
-            ((Button)Field(round, "_mode")).onClick.Invoke();
-            ((Button)Field(round, "_next")).onClick.Invoke();
+            Call(round, "ToggleEditingMode");
+            Call(round, "Select", 1);
             Assert.That((int)Field(round, "_prop"), Is.EqualTo(1));
-            ((Button)Field(round, "_use")).onClick.Invoke();
+            Call(round, "PrimaryFromButton");
             Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money - 200));
             Assert.That(inventory.GetQuantity(6702), Is.EqualTo(quantity + 1));
             yield return LegacyCheckpointCloseEditing(round);
@@ -652,26 +649,20 @@ namespace Pal3.Game.Tests
             using var probe = new GhostAiFrameProbe(3012u);
             Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(51));
             var dialogue = Get<DialogueManager>();
-            var choices = (Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas");
-            yield return Wait(() => choices.enabled && choices.GetComponentsInChildren<Button>()
-                .Count(button => button.gameObject.activeInHierarchy) >= 2, "actual3012 entering-Yongan choices");
-            var buttons = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).ToArray();
-            Assert.That(buttons.Length, Is.EqualTo(2));
-            Button enterButton = buttons[0].GetComponentInChildren<Button>();
-            Assert.That(enterButton, Is.Not.Null, "The selection root wraps its actual child Button.");
-            var enterLabel = enterButton.GetComponentInChildren<TextMeshProUGUI>();
-            Assert.That(enterLabel, Is.Not.Null, "Read the same label used by DialogueManager's choice layout.");
-            string label = enterLabel.text;
+            yield return Wait(() => DialogueRows(dialogue).Count >= 2, "actual3012 entering-Yongan choices");
+            var buttons = DialogueRows(dialogue);
+            Assert.That(buttons.Count, Is.EqualTo(2));
+            string label = ((UnityEngine.UIElements.Label)Field(buttons[0], "Body")).text;
             Assert.That(label, Does.Contain("永安"));
             Assert.That(label, Does.Not.Contain("不"));
-            enterButton.onClick.Invoke();
+            yield return TapDialogueChoice(dialogue, 0);
             Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.Zero);
             float deadline = Time.realtimeSinceStartup + 30f;
             while (Get<MiniGameHost>().Current == null && Time.realtimeSinceStartup < deadline)
                 yield return mouse.ContinueDialogue();
             Assert.That(Get<MiniGameHost>().Current, Is.Not.Null);
             MiniGameScreen screen = Get<MiniGameHost>().Current;
-            screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+            ((GameObject)Field(screen, "_owner")).GetComponent<MiniGameDriver>().enabled = false;
             GhostHuntRound round = GhostAiFrameRound(screen);
             yield return ReadyTitleGhost(round);
             Assert.That(probe.EntryRunner, Is.Not.Null);

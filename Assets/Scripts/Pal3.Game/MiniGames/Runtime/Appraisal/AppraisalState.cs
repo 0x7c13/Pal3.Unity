@@ -27,6 +27,8 @@ namespace Pal3.Game.MiniGames
             get; private set;
         }
 
+        internal bool CanManipulateModel => Mode == AppraisalMode.Magnified || Mode == AppraisalMode.Study && StudyZoomed;
+
         internal int StudyItem
         {
             get; private set;
@@ -135,9 +137,12 @@ namespace Pal3.Game.MiniGames
             return true;
         }
 
+        internal bool CanSelectQueue(int index) =>
+            Mode == AppraisalMode.Comparing && SelectedSide < 0 && index != CurrentItem && IsItem(index) && !IsCompleted(index);
+
         internal bool SelectQueue(int index)
         {
-            if (Mode != AppraisalMode.Comparing || SelectedSide >= 0 || index == CurrentItem || !IsItem(index) || IsCompleted(index))
+            if (!CanSelectQueue(index))
                 return false;
             EnterComparison(index);
             return true;

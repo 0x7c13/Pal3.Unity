@@ -379,9 +379,9 @@ namespace Pal3.Game
             miniGameContext.PlaySound = name => _audioManager.Execute(new PlaySfxCommand(name, 1));
             miniGameContext.LoopSound = _audioManager.BeginMiniGameSound;
             miniGameContext.Music = _audioManager.BeginMiniGameMusic;
+            miniGameContext.ActiveInputDevice = _inputManager.GetLastActiveInputDevice;
 #if PAL3
             miniGameContext.CaptureFlyBackground = () => MiniGames.MiniGameWorldSnapshot.Capture(mainCamera);
-            miniGameContext.EncampInputDevice = _inputManager.GetLastActiveInputDevice;
             miniGameContext.EncampSeed = Scene.SceneObjects.NativeType17Random.Seed;
             miniGameContext.EncampNext = Scene.SceneObjects.NativeType17Random.Next;
             miniGameContext.EncampUiMilliseconds = () => unchecked((uint)Environment.TickCount);
@@ -455,7 +455,7 @@ namespace Pal3.Game
                 return poses.Read(0);
             };
 #endif
-            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, menuFont, eventSystem, miniGameContext, _gameSettings.Progress);
+            var miniGames = _miniGameHost = new MiniGameHost(_gameResourceProvider, _gameStateManager, _scriptManager, eventSystem, miniGameContext, _gameSettings.Progress);
             ServiceLocator.Instance.Register(miniGames);
 #endif
 
@@ -465,7 +465,7 @@ namespace Pal3.Game
             );
             ServiceLocator.Instance.Register(_sailingMiniGame =
                 new SailingMiniGame(_gameResourceProvider, _sceneManager, _gameStateManager, _scriptManager,
-                    _playerActorManager, menuFont)
+                    _playerActorManager, _touchControlUIManager.Hud.Messages)
             );
             ServiceLocator.Instance.Register(_hideFightMiniGame =
                 new HideFightMiniGame(_userVariableManager)
@@ -649,7 +649,7 @@ namespace Pal3.Game
                 _gameSettings.Progress, _touchControlUIManager.Hud.Messages));
             ServiceLocator.Instance.Register(_mainMenu.TitleReplays = new TitleReplayManager(
                 _gameResourceProvider, _gameStateManager, _scriptManager, _sceneManager, _teamManager,
-                _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, menuFont, eventSystem));
+                _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, eventSystem));
             ServiceLocator.Instance.Register(new GameSystems.Special.PawnshopManager(_gameResourceProvider, _inventoryManager,
                 _userVariableManager, () => _mainMenu));
 #endif

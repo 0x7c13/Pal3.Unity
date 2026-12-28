@@ -31,7 +31,7 @@ namespace Pal3.Game.MiniGames
         private bool _acknowledgementReady;
         private bool _exitRequested;
         private bool _exitSelected;
-        private int _exitDecisionFrame = -1;
+        private int _modalFrame = -1;
 
         internal AppraisalState State => _state;
 
@@ -84,7 +84,7 @@ namespace Pal3.Game.MiniGames
             _view.Refresh();
         }
 
-        private bool AcceptsActions => _screen.IsReady && _screen.IsOpen;
+        private bool AcceptsActions => _screen.CanAcceptInput && _modalFrame != _screen.InputFrame;
 
         private void Sound(string name) => _screen.Context.PlaySound?.Invoke(name);
 
@@ -154,6 +154,7 @@ namespace Pal3.Game.MiniGames
         {
             if (!AcceptsActions || !_acknowledgementReady || !_state.Acknowledge())
                 return;
+            _modalFrame = _screen.InputFrame;
             _acknowledgementReady = _acknowledgementTimerArmed = false;
             _models.ResetView();
             if (_state.Success)
@@ -185,18 +186,15 @@ namespace Pal3.Game.MiniGames
             _view.Refresh();
         }
 
-        private bool CanManipulateModel => _state.Mode == AppraisalMode.Magnified ||
-            _state.Mode == AppraisalMode.Study && _state.StudyZoomed;
-
-        private void AdjustZoom(int direction)
+        private void AdjustZoom(float factor)
         {
-            if (AcceptsActions && CanManipulateModel)
-                _models.AdjustZoom(direction);
+            if (AcceptsActions && _state.CanManipulateModel)
+                _models.AdjustZoom(factor);
         }
 
         private void Drag(Vector2 delta)
         {
-            if (AcceptsActions && CanManipulateModel)
+            if (AcceptsActions && _state.CanManipulateModel)
                 _models.Drag(delta);
         }
 
@@ -221,6 +219,7 @@ namespace Pal3.Game.MiniGames
                 .ToDictionary(index => Rewards[index], _ => 1L);
             if (!_screen.Context.Economy.TryApplyInventoryChanges(changes))
             {
+                _modalFrame = _screen.InputFrame;
                 _overflow = true;
                 _view.Refresh(overflow: true);
                 return false;
@@ -276,16 +275,16 @@ namespace Pal3.Game.MiniGames
         {
             _exitRequested = true;
             _exitSelected = false;
-            _exitDecisionFrame = _screen.InputFrame;
+            _modalFrame = _screen.InputFrame;
             _view.Refresh(_overflow, confirmExit: true);
         }
 
         private void ExitDecision(bool exit)
         {
-            if (!AcceptsActions || !_exitRequested || exit && _exitDecisionFrame == _screen.InputFrame)
+            if (!AcceptsActions || !_exitRequested)
                 return;
             _exitRequested = false;
-            _exitDecisionFrame = _screen.InputFrame;
+            _modalFrame = _screen.InputFrame;
             if (exit && _state.Mode == AppraisalMode.Study)
             {
                 _screen.Close();
@@ -304,7 +303,7 @@ namespace Pal3.Game.MiniGames
             int vertical = input.Direction.y < -.5f ? -1 : input.Direction.y > .5f ? 1 : 0;
             if (_exitRequested)
             {
-                if (axis != 0 && axis != _previousChoiceAxis)
+                if (AcceptsActions && axis != 0 && axis != _previousChoiceAxis)
                     _exitSelected = axis > 0;
                 _previousChoiceAxis = axis;
                 _previousVerticalAxis = vertical;
@@ -373,7 +372,7 @@ namespace Pal3.Game.MiniGames
 
         private void Primary()
         {
-            if (!AcceptsActions || _suppressPrimary || _exitDecisionFrame == _screen.InputFrame)
+            if (!AcceptsActions || _suppressPrimary)
                 return;
             if (_exitRequested)
             {
@@ -433,8 +432,13 @@ namespace Pal3.Game.MiniGames
                 else if (now - _acknowledgementStarted > 600)
                     _acknowledgementReady = true;
             }
-            if (CanManipulateModel)
+            if (_state.CanManipulateModel)
+            {
                 _models.Rotate(_screen.Direction + _screen.Input.Aim, delta);
+                float zoom = _screen.Input.Zoom;
+                if (Mathf.Abs(zoom) > .05f)
+                    AdjustZoom(Mathf.Exp(zoom * delta));
+            }
             _models.Render(_view, _state, delta);
             _view.Refresh(_overflow);
             _view.Animate(delta);

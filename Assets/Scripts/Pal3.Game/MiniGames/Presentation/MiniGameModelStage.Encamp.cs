@@ -96,7 +96,7 @@ namespace Pal3.Game.MiniGames
                     _encampFireTextures[frame] = texture;
                 }
                 CreateEncampFire();
-                _image.rectTransform.SetAsFirstSibling();
+                _image.SendToBack();
                 _encampInitialized = true;
             }
             catch
@@ -292,14 +292,7 @@ namespace Pal3.Game.MiniGames
             _preview.SetClipPlanes(50f.ToUnityDistance(), 6000f.ToUnityDistance());
             RenderImage(pixels, Color.black);
 
-            // The board is fitted to the safe area, but the scene extends behind the insets.
-            RectTransform root = _resolutionSource.Root;
-            float scale = root.localScale.x;
-            if (!_resolutionSource.IsManual && scale > 0)
-            {
-                var canvas = (RectTransform)_resolutionSource.Canvas.transform;
-                ResizeView(canvas.rect.size / scale, -root.anchoredPosition / scale);
-            }
+            ResizeView((Vector2)pixels / _resolutionSource.Hud.Scale);
         }
 
         internal static void ComputeEncampCamera(out Vector3 eye, out Vector3 forward, out Vector3 up)

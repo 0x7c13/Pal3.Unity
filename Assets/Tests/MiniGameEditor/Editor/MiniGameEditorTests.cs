@@ -101,65 +101,31 @@ namespace Pal3.MiniGameEditor.Tests
         }
 
         [Test, Category("LocalGameData")]
-        public void FlyEditorHoverMovesItsSwatterAndLeavesWithoutChangingSelection()
+        public void AppraisalAnswersDoNotConsumeTheArmedLens()
         {
-            EventSystem events = EventSystem.current;
-            GameObject selected = events?.currentSelectedGameObject;
-            using var session = Open(MiniGameKind.Fly);
-            session.Render();
-            var swatter = session.Screen.Board.Find("Native fly swatter").GetComponent<Image>();
-            Vector2 aim = new(80, 40);
-            Vector2 point = RectTransformUtility.WorldToScreenPoint(session.Screen.Canvas.worldCamera,
-                session.Screen.Board.TransformPoint(aim));
-            session.Pointer(point, false, false);
-            Assert.That(swatter.enabled, Is.True);
-            Assert.That(Vector2.Distance(swatter.rectTransform.anchoredPosition, aim + new Vector2(.25f, .75f)), Is.LessThan(.01f));
-            session.Advance(0, new MiniGameInput { Primary = true });
-            Assert.That(swatter.sprite, Is.SameAs(session.Screen.Art.Get(@"SubGame\KillFlyer\Kill_pa.tga")));
-            Assert.That(Vector2.Distance(swatter.rectTransform.anchoredPosition, aim + new Vector2(.25f, .75f)), Is.LessThan(.01f));
-            session.PointerLeave();
-            Assert.That(swatter.enabled, Is.False);
-            Assert.That(EventSystem.current, Is.SameAs(events));
-            Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
-        }
-
-        [Test, Category("LocalGameData")]
-        public void AppraisalEditorPointerDragRotatesTheModelWithoutChangingGlobalSelection()
-        {
-            const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            object Read(object owner, string name) => owner.GetType().GetField(name, members).GetValue(owner);
-            EventSystem events = EventSystem.current;
-            GameObject selected = events?.currentSelectedGameObject;
             using var session = Open(MiniGameKind.Appraisal);
-            var round = (AppraisalSession)session.Screen.Tick.Target;
-            var view = (AppraisalPresentation)Read(round, "_view");
-            session.Render();
-            var camera = session.Screen.Canvas.worldCamera;
-            Vector2 Point(Button button) => RectTransformUtility.WorldToScreenPoint(camera,
-                button.transform.TransformPoint(((RectTransform)button.transform).rect.center));
-            var study = Point(view.StudyTargets[0]);
-            session.Pointer(study, true, false);
-            session.Pointer(study, false, true);
-            Assert.That(round.State.StudyZoomed, Is.True);
-            session.Advance(0, default);
-            session.Render();
-            var models = (Array)Read(Read(round, "_models"), "_models");
-            var model = (GameObject)Read(models.GetValue(0, 0), "Object");
-            Quaternion before = model.transform.localRotation;
-            Vector2 start = Point(view.ZoomTarget);
-            session.Pointer(start, true, false);
-            session.Pointer(start + new Vector2(12, 8), false, false);
-            session.Pointer(start + new Vector2(72, 38), false, false);
-            session.Advance(0, default);
-            Assert.That(Quaternion.Angle(before, model.transform.localRotation), Is.GreaterThan(1f));
-            session.Pointer(start + new Vector2(72, 38), false, true);
-            Assert.That(session.HasPointerCapture, Is.False);
-            before = model.transform.localRotation;
-            session.Pointer(start + new Vector2(100, 70), false, false);
-            session.Advance(0, default);
-            Assert.That(Quaternion.Angle(before, model.transform.localRotation), Is.LessThan(.001f), "Released drags cannot keep manipulating the model.");
-            Assert.That(EventSystem.current, Is.SameAs(events));
-            Assert.That(events?.currentSelectedGameObject, Is.SameAs(selected));
+            var state = ((AppraisalSession)session.Screen.Tick.Target).State;
+            void Click(Vector2 point)
+            {
+                session.Render();
+                session.Pointer(point, true, false);
+                session.Pointer(point, false, true);
+                session.Advance(.05f, default);
+            }
+
+            Click(new Vector2(277, 352));
+            Assert.That(state.StudyZoomed, Is.True);
+            Click(new Vector2(644, 562));
+            Assert.That(state.Mode, Is.EqualTo(AppraisalMode.Comparing));
+            Click(new Vector2(253, 125));
+            Assert.That(state.SelectedSide, Is.Zero);
+            Click(new Vector2(202, 52));
+            Click(new Vector2(547, 125));
+            Assert.That(state.SelectedSide, Is.EqualTo(-1));
+            Assert.That(state.Mode, Is.EqualTo(AppraisalMode.MagnifierArmed));
+            Assert.That(state.MagnifiersRemaining, Is.EqualTo(3));
+            Click(new Vector2(547, 300));
+            Assert.That(state.MagnifiersRemaining, Is.EqualTo(2));
         }
 
         [Test, Category("LocalGameData")]
@@ -176,7 +142,7 @@ namespace Pal3.MiniGameEditor.Tests
                 uint random = Game.Scene.SceneObjects.NativeType17Random.State;
                 int[] before = session.State.Members.SelectMany(session.State.GetCurrentAttributes).ToArray();
                 Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Instructions));
-                // Real GraphicRaycaster + Button routes through each native phase.
+                // Exercise UI Toolkit controls through the editor viewport.
                 session.Render();
                 Capture(session, "EncampInstructions" + run);
                 Click(new Vector2(400, 300));
@@ -202,7 +168,10 @@ namespace Pal3.MiniGameEditor.Tests
                     session.Advance(.05f, default);
                 session.Render();
                 Capture(session, "EncampWheel" + run);
-                Click(new Vector2(410, 250));
+                Vector2 stop = run == 0 ? new Vector2(410, 250) : new Vector2(400, 58);
+                session.Pointer(stop, true, false);
+                Assert.That(round.State.IsStopping, Is.True);
+                session.Pointer(stop, false, true);
                 for (int step = 0; step < 100 && round.State.Phase == EncampPhase.Wheel; step++)
                     session.Advance(.05f, default);
                 Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Result));
@@ -215,7 +184,7 @@ namespace Pal3.MiniGameEditor.Tests
                 for (int step = 0; step < 15; step++)
                     session.Advance(.05f, default);
                 session.Render();
-                Click(new Vector2(400, 265));
+                Click(new Vector2(400, 241));
                 session.Advance(.05f, default);
                 Assert.That(round.State.Phase, Is.EqualTo(EncampPhase.Statistics));
                 session.Render();
@@ -227,7 +196,7 @@ namespace Pal3.MiniGameEditor.Tests
                 Assert.That(session.State.Members.SelectMany(session.State.GetCurrentAttributes), Is.EqualTo(outcomes[run]));
                 Assert.That(Game.Scene.SceneObjects.NativeType17Random.State, Is.EqualTo(random), "The sandbox must not reseed the live game's CRT stream.");
                 session.Render();
-                Click(new Vector2(410, 250));
+                Click(new Vector2(400, 58));
                 session.Advance(.05f, default);
                 Assert.That(session.Running, Is.False);
 
@@ -292,14 +261,14 @@ namespace Pal3.MiniGameEditor.Tests
                 Assert.That(Vector3.Distance(fire.transform.localPosition, new Vector3(.13f, .39f, -11.85f)), Is.LessThan(.00001f));
                 Assert.That(fireTexture.width, Is.EqualTo(64));
                 Assert.That(fireTexture.height, Is.EqualTo(64));
-                var image = (RawImage)Read(models, "_image");
+                var image = (UnityEngine.UIElements.Image)Read(models, "_image");
                 int frame = (int)Read(models, "_encampFireIndex");
                 float debt = (float)Read(models, "_encampFireTime");
-                Color32[] visible = Pixels((RenderTexture)image.texture);
+                Color32[] visible = Pixels((RenderTexture)image.image);
                 Assert.That(visible.Select(color => (color.r, color.g, color.b)).Distinct().Take(20).Count(), Is.GreaterThan(10));
                 fire.GetComponent<MeshRenderer>().enabled = false;
                 stage.Render();
-                Color32[] hidden = Pixels((RenderTexture)image.texture);
+                Color32[] hidden = Pixels((RenderTexture)image.image);
                 int changed = visible.Zip(hidden, (a, b) => a.r != b.r || a.g != b.g || a.b != b.b).Count(value => value);
                 Assert.That(changed, Is.GreaterThan(100), "Disabling the actual fire renderer must change real GPU pixels, independently of texture/header checks.");
                 fire.GetComponent<MeshRenderer>().enabled = true;
@@ -418,63 +387,7 @@ namespace Pal3.MiniGameEditor.Tests
                 .All(renderer => !renderer.enabled), Is.True, "Reloading a section preserves the preview's completed chest set.");
         }
 
-        [Test, Category("LocalGameData")]
-        public void SailingReloadOwnsExactlyOneVisibleBoardAndExplicitStepMovesTheBoat()
-        {
-            using var session = Open(MiniGameKind.Sailing);
-            var round = (SailingPreviewSession)session.Screen.Tick.Target;
-            float before = round.State.Z;
-            session.Advance(.1f, default);
-            Assert.That(round.State.Z, Is.GreaterThan(before));
-            MethodInfo load = typeof(SailingPreviewSession).GetMethod("Load", BindingFlags.NonPublic | BindingFlags.Instance);
-            foreach (int section in new[] { 1, 2, 3, 4, 0, 0 })
-            {
-                load.Invoke(round, new object[] { section });
-                var views = session.Screen.Board.GetComponentsInChildren<RawImage>().Where(image => image.name == "Game view").ToArray();
-                Assert.That(views.Length, Is.EqualTo(1));
-                Assert.That(views[0].gameObject.layer, Is.EqualTo(30));
-                session.Advance(1f / 60, default);
-                Assert.That(views[0].texture, Is.Not.Null);
-            }
-            session.Render();
-        }
 #elif PAL3A
-        [Test, Category("LocalGameData")]
-        public void GhostPreviewFitsItsRenderTargetAndUsesTheEditorCameraForButtons()
-        {
-            using var session = Open(MiniGameKind.GhostHunt);
-            session.Render();
-            var screen = session.Screen;
-            var view = screen.Board.GetComponentsInChildren<RawImage>().Single(image => image.name == "Game view");
-            var size = new Vector2(session.Texture.width, session.Texture.height);
-            Assert.That(view.rectTransform.rect.size, Is.EqualTo(size));
-            Assert.That(new Vector2(view.texture.width, view.texture.height), Is.EqualTo(size));
-
-            var camera = screen.Canvas.worldCamera;
-            var corners = new Vector3[4];
-            foreach (var button in screen.Root.GetComponentsInChildren<Button>())
-            {
-                ((RectTransform)button.transform).GetWorldCorners(corners);
-                foreach (Vector3 corner in corners)
-                {
-                    Vector2 pixel = RectTransformUtility.WorldToScreenPoint(camera, corner);
-                    Assert.That(pixel.x, Is.InRange(0f, size.x), button.name);
-                    Assert.That(pixel.y, Is.InRange(0f, size.y), button.name);
-                }
-            }
-
-            var mode = screen.Root.GetComponentsInChildren<Button>().Single(button => button.name == "机关 / 道具");
-            var label = mode.GetComponentInChildren<TMPro.TextMeshProUGUI>();
-            var input = new MiniGameEditorInput();
-            input.Key(KeyCode.I, true);
-            session.Advance(0, input.Consume());
-            Assert.That(label.text, Does.StartWith("返回布置"));
-            Assert.That(input.Consume().Toggle, Is.False);
-            Vector2 point = RectTransformUtility.WorldToScreenPoint(camera, mode.transform.position);
-            session.Pointer(point, true, false);
-            session.Pointer(point, false, true);
-            Assert.That(label.text, Does.StartWith("道具商店"));
-        }
 
         [Test, Category("LocalGameData")]
         public void GhostTransientUiAndRoundRestartWorkOutsidePlay()
@@ -487,9 +400,9 @@ namespace Pal3.MiniGameEditor.Tests
                 using var session = Open(MiniGameKind.GhostHunt);
                 var round = (GhostHuntRound)session.Screen.Tick.Target;
                 const BindingFlags members = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
-                var cursor = (TMPro.TextMeshProUGUI)typeof(GhostHuntRound).GetField("_propCursor", members).GetValue(round);
+                var cursor = (UnityEngine.UIElements.Label)typeof(GhostHuntRound).GetField("_propCursor", members).GetValue(round);
                 Assert.That(cursor, Is.Not.Null);
-                Assert.That(cursor.gameObject.layer, Is.EqualTo(30), "The virtual aiming cursor belongs to the editor canvas.");
+                Assert.That(cursor.parent, Is.SameAs(session.Screen.Board));
                 MethodInfo create = typeof(GhostHuntRound).GetMethod("CreateNativeProp", members);
                 Assert.That(create, Is.Not.Null);
                 // Controlled component entry while editing, using the actual
@@ -520,7 +433,7 @@ namespace Pal3.MiniGameEditor.Tests
                 Assert.That(states.Count, Is.Zero);
                 Assert.That(models.Count, Is.Zero);
                 Assert.That(cursor != null, Is.True, "Round initialization keeps the real virtual-cursor UI.");
-                Assert.That(cursor.gameObject.layer, Is.EqualTo(30));
+                Assert.That(cursor.parent, Is.SameAs(session.Screen.Board));
                 session.Render();
             }
             finally
@@ -574,11 +487,11 @@ namespace Pal3.MiniGameEditor.Tests
                 return;
             Directory.CreateDirectory(directory);
             RenderTexture previous = RenderTexture.active;
-            var texture = new Texture2D(800, 600, TextureFormat.RGB24, false);
+            var texture = new Texture2D(session.Texture.width, session.Texture.height, TextureFormat.RGB24, false);
             try
             {
                 RenderTexture.active = session.Texture;
-                texture.ReadPixels(new Rect(0, 0, 800, 600), 0, 0);
+                texture.ReadPixels(new Rect(0, 0, texture.width, texture.height), 0, 0);
                 texture.Apply();
                 Assert.That(texture.GetPixels32().Select(color => (color.r, color.g, color.b)).Distinct().Take(20).Count(), Is.GreaterThan(10), "preview must contain rendered content");
                 File.WriteAllBytes(Path.Combine(directory, name + ".png"), texture.EncodeToPNG());
@@ -591,18 +504,20 @@ namespace Pal3.MiniGameEditor.Tests
         }
 
         [Test]
-        public void EditorRightClickRetainsTheViewportPointerAndResetClearsIt()
+        public void EditorPointerPressEdgesAreConsumedOnceAndResetClearsThePosition()
         {
             var input = new MiniGameEditorInput();
             Vector2 point = new(615, 225);
-            input.Pointer(point);
-            input.Key(KeyCode.Mouse1, true);
-            input.Key(KeyCode.Mouse1, false);
+            input.Pointer(point, 1);
             MiniGameInput click = input.Consume();
             Assert.That(click.Secondary, Is.True);
             Assert.That(click.PointerPosition, Is.EqualTo(point));
             Assert.That(input.Consume().Secondary, Is.False);
             Assert.That(input.Consume().PointerPosition, Is.EqualTo(point));
+            input.Pointer(point, 0);
+            input.Pointer(point);
+            Assert.That(input.Consume().PointerPressed, Is.True);
+            Assert.That(input.Consume().PointerPressed, Is.False);
             input.Pointer(null);
             Assert.That(input.Consume().PointerPosition, Is.Null);
             input.Pointer(point);

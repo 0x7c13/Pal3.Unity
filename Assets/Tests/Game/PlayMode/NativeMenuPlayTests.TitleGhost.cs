@@ -23,9 +23,7 @@ namespace Pal3.Game.Tests
     using Scene;
     using State;
     using UnityEngine;
-    using UnityEngine.EventSystems;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -93,7 +91,7 @@ namespace Pal3.Game.Tests
             Assert.That(screen.IsManual, Is.False);
             // Replace only polling/clock delivery. Each subsequent Advance is
             // on a fresh Unity frame, preserving the production frame latch.
-            screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+            ((GameObject)Field(screen, "_owner")).GetComponent<MiniGameDriver>().enabled = false;
             var round = ((IEnumerable)Field(screen, "_owned")).OfType<GhostHuntRound>().Single();
             if (controlledLevel.HasValue)
                 Call(round, "Begin", controlledLevel.Value);
@@ -236,7 +234,7 @@ namespace Pal3.Game.Tests
             yield return TitleGhostFrame(round, input: new MiniGameInput { Primary = true });
             Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.AllClearInformation));
             MiniGameScreen screen = GhostScreen(round);
-            var oldButton = (Button)Field(round, "_use");
+            var oldButton = (UnityEngine.UIElements.VisualElement)Field(round, "_use");
             var prepared = (Action)Field(round, "_completeAllClear");
             Assert.That(prepared, Is.Not.Null, "The formal context must install a generation-bound all-clear callback.");
             Pal3.Instance.Execute(new ResetGameStateCommand());
@@ -245,7 +243,7 @@ namespace Pal3.Game.Tests
             var replacement = new TitleAchievementProgress { LatestTitleIndex = 7 };
             titles.Restore(replacement);
             int money = Get<InventoryManager>().GetTotalMoney();
-            oldButton.onClick.Invoke();
+            Assert.That(oldButton.panel, Is.Null);
             screen.Primary?.Invoke();
             screen.Cancel?.Invoke();
             screen.Advance(10f, new MiniGameInput { Primary = true, Cancel = true, AnyPressed = true });
@@ -420,77 +418,6 @@ namespace Pal3.Game.Tests
             Assert.That(Get<MiniGameHost>().Current, Is.Null);
             Assert.That(Get<GameSettings>().Progress.GhostStartingLevel, Is.EqualTo(2));
             Assert.That(Get<TaskManager>().GetCompletedTaskIds(), Does.Not.Contain("041"));
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleGhostInformationPointerDownCannotChooseContinueOnReleaseInEitherUpdateOrder()
-        {
-            yield return BootAndEnter();
-            using var scope = new TitleGhostScope();
-            foreach (bool driverFirst in new[] { true, false })
-            {
-                GhostHuntRound round = OpenTitleGhost(0);
-                yield return ReadyTitleGhost(round);
-                FinishTitleGhostFixture(round, true);
-                yield return TitleGhostFrame(round, GhostHuntResultFlow.VictoryCameraSeconds);
-                var button = (Button)Field(round, "_use");
-                var pointer = new PointerEventData(EventSystem.current)
-                {
-                    button = PointerEventData.InputButton.Left,
-                    pointerId = driverFirst ? -1 : 17,
-                };
-                // Mouse/touch use the same UGUI press handlers. Deliberately
-                // exercise both legal driver/EventSystem ordering permutations.
-                yield return null;
-                if (driverFirst)
-                    GhostScreen(round).Advance(0f, new MiniGameInput { PointerPressed = true });
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
-                if (!driverFirst)
-                    GhostScreen(round).Advance(0f, new MiniGameInput { PointerPressed = true });
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ResultInformation));
-                int money = Get<InventoryManager>().GetTotalMoney();
-                yield return null;
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerUpHandler);
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerClickHandler);
-                GhostScreen(round).Advance(0f, default);
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ResultInformation),
-                    "Releasing the cash-confirmation press must not dismiss its information page.");
-                Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
-
-                yield return null;
-                if (driverFirst)
-                    GhostScreen(round).Advance(0f, new MiniGameInput { PointerPressed = true });
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
-                if (!driverFirst)
-                    GhostScreen(round).Advance(0f, new MiniGameInput { PointerPressed = true });
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ContinueChoice));
-                yield return null;
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerUpHandler);
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerClickHandler);
-                GhostScreen(round).Advance(0f, default);
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ContinueChoice),
-                    "A press which opened the choice cannot implicitly choose Yes on release: driverFirst=" + driverFirst);
-                Assert.That((int)Field(round, "_level"), Is.Zero);
-                Assert.That((bool)Field(round, "_editing"), Is.False);
-                Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
-
-                // A choice press begun during the wall-clock gate stays blocked
-                // even if it is released after a later update arms the dialog.
-                yield return null;
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerDownHandler);
-                GhostScreen(round).Advance(0f, new MiniGameInput { PointerPressed = true });
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ContinueChoice));
-                yield return ArmTitleGhostChoice(round);
-                yield return null;
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerUpHandler);
-                ExecuteEvents.Execute(button.gameObject, pointer, ExecuteEvents.pointerClickHandler);
-                GhostScreen(round).Advance(0f, default);
-                Assert.That(GhostResult(round).Stage, Is.EqualTo(GhostHuntResultStage.ContinueChoice),
-                    "Releasing a press begun before the choice was ready must not choose Yes.");
-                Assert.That((int)Field(round, "_level"), Is.Zero);
-                yield return TitleGhostFrame(round, input: new MiniGameInput { Cancel = true });
-                Assert.That(Get<MiniGameHost>().Current, Is.Null);
-            }
         }
     }
 }

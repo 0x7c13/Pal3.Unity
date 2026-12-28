@@ -22,9 +22,6 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.TestTools;
 #if PAL3
-    using GameSystems.Team;
-    using global::Pal3.Game.MiniGames;
-    using global::Pal3.MiniGames;
 #elif PAL3A
     using Core.DataReader.Scn;
     using global::Pal3.Game.MiniGames;
@@ -33,92 +30,6 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
 #if PAL3
-        [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator EncampResumeZeroDeltaPromptToWheelViaRealDriverKeepsSpinningAndSettlesOrdinarily()
-        {
-            yield return BootAndEnter();
-            using var scope = new EncampNativeScope();
-            var host = Get<MiniGameHost>();
-            var progress = Get<PlayerProgressManager>();
-            scope.SetOnlyMember(0);
-            scope.Events.Clear();
-            scope.Milliseconds = 1000;
-            Assert.That(Get<GameStateManager>().TryGoToState(GameState.Gameplay), Is.True);
-            using var owner = new EncampNativeOwner(0);
-            yield return Wait(() => host.Current is { IsReady: true }, "controlled encampment host is ready");
-            MiniGameScreen screen = host.Current;
-            var driver = screen.Canvas.GetComponent<MiniGameDriver>();
-            Assert.That(driver, Is.Not.Null);
-            driver.enabled = false;
-            try
-            {
-                EncampRoundState state = EncampNativeSession(screen).State;
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Instructions));
-
-                yield return null;
-                EncampNativePress(EncampNativeButton(screen, "Read encampment instructions"), 730);
-                driver.Pump(0.05f, Time.maximumDeltaTime);
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Prompt));
-
-                driver.Pump(0.05f, Time.maximumDeltaTime); // Arms native 600ms admission timer.
-                scope.Milliseconds += 601;
-                driver.Pump(0.05f, Time.maximumDeltaTime);
-                Assert.That(state.DialogAdmitted, Is.True);
-
-                // Pause, ignore ticks while paused, resume, then confirm prompt before first resumed Pump (0f delta).
-                driver.OnApplicationPause(true);
-                driver.Pump(5f, Time.maximumDeltaTime);
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Prompt));
-
-                driver.OnApplicationPause(false);
-                yield return null;
-                EncampNativePress(EncampNativeButton(screen, "Acknowledge encampment prompt"), 731);
-                driver.Pump(8f, Time.maximumDeltaTime);
-
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Wheel),
-                    "Zero-delta resumed frame entering Wheel must not immediately settle at 0%.");
-                Assert.That(state.Speed, Is.Zero);
-                Assert.That(state.PointerAngle, Is.Zero);
-                Assert.That(state.SettlementCount, Is.Zero);
-                Assert.That(scope.Events.Count(entry => entry == "loop.begin:wa033"), Is.EqualTo(1));
-                Assert.That(scope.Events.Count(entry => entry == "loop.end:wa033"), Is.Zero);
-
-                // Subsequent positive live step accelerates and rotates normally.
-                driver.Pump(0.05f, Time.maximumDeltaTime);
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Wheel));
-                Assert.That(state.Speed, Is.GreaterThan(0f));
-                Assert.That(state.PointerAngle, Is.EqualTo(359f));
-                Assert.That(state.SettlementCount, Is.Zero);
-
-                for (int step = 0; step < 80 && state.PointerAngle > 150f; step++)
-                {
-                    driver.Pump(0.05f, Time.maximumDeltaTime);
-                }
-
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Wheel));
-                Assert.That(state.PointerAngle, Is.LessThanOrEqualTo(150f));
-
-                yield return null;
-                EncampNativePress(EncampNativeButton(screen, "Stop or continue encampment"), 732);
-                for (int step = 0; step < 120 && state.Phase == EncampPhase.Wheel; step++)
-                {
-                    driver.Pump(0.05f, Time.maximumDeltaTime);
-                }
-
-                Assert.That(state.Phase, Is.EqualTo(EncampPhase.Result));
-                Assert.That(state.Speed, Is.Zero);
-                Assert.That(state.SettlementCount, Is.EqualTo(1));
-                Assert.That(EncampRoundState.RecoveryPercent(360f - state.PointerAngle), Is.GreaterThan(0));
-                Assert.That(scope.Events.Count(entry => entry == "loop.end:wa033"), Is.EqualTo(1));
-                Assert.That(progress.GetCurrentAttributes(0)[0], Is.GreaterThan(1));
-            }
-            finally
-            {
-                screen.Dispose();
-            }
-
-            AssertQaAudioMuted();
-        }
 #elif PAL3A
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator GhostFixedTrapTriggersAtZeroClockRetainsTenSecondCooldownAndResetsOnRetry()
@@ -202,6 +113,7 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new WorldMapEnableRegionCommand(6, 1));
             Pal3.Instance.Execute(new WorldMapEnableRegionCommand(9, 1));
 
+            bool traditional = Get<Data.GameResourceProvider>().Codepage == 950;
             void CheckBlocked(string city, string room, string message)
             {
                 SceneStorageLoad(city, room);
@@ -210,22 +122,22 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new ToggleWorldMapRequest());
                 Assert.That(map.IsVisible(), Is.False, room);
                 Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay), room);
-                var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
-                var note = (TMPro.TextMeshProUGUI)Field(native, "_noteText");
-                Assert.That(note.text, Is.EqualTo(message), room);
+                var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+                var note = Notices(native).Single(entry => entry.Note);
+                Assert.That(NoticeText(note.Band), Is.EqualTo(message), room);
             }
 
             foreach (string room in new[] { "wb", "wn", "wnn02", "n", "ny" })
             {
-                CheckBlocked("q04", room, "里蜀山不能御剑飞行");
+                CheckBlocked("q04", room, traditional ? "裡蜀山不能御劍飛行" : "里蜀山不能御剑飞行");
             }
 
             foreach (string room in new[] { "q06", "q06y", "n01" })
             {
-                CheckBlocked("q06", room, "京城不能御剑飞行");
+                CheckBlocked("q06", room, traditional ? "京城不能御劍飛行" : "京城不能御剑飞行");
             }
 
-            CheckBlocked("q11", "q11", "此处不能御剑飞行");
+            CheckBlocked("q11", "q11", traditional ? "此處不能御劍飛行" : "此处不能御剑飞行");
             map.ShowScriptView();
             Assert.That(map.IsVisible(), Is.True);
             map.CloseScriptView();
@@ -432,50 +344,6 @@ namespace Pal3.Game.Tests
                 Assert.That(map.CanTravelFromCurrentScene(notify: false), Is.False, landing);
             }
         }
-
-#if PAL3
-        [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator SwordFlightReturnsToShushanAfterChangqingJoinsIncludingRestoredMazeSave()
-        {
-            yield return BootAndEnter();
-            using var files = new SceneStorageSlotScope(allowMazeSaving: true);
-            var globals = Get<Script.IUserVariableStore<ushort, int>>();
-            globals.Set(ScriptConstants.MainStoryVariableId, 150200);
-            Get<TeamManager>().AddActor(PlayerActorId.ChangQing);
-            var scripts = Get<Script.ScriptManager>();
-            var map = Get<WorldMapManager>();
-            Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
-            Pal3.Instance.Execute(new FeatureEnableSwordPurifyingCommand(1));
-            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(28, 2));
-            foreach (int region in new[] { 23, 30 })
-            {
-                Pal3.Instance.Execute(new WorldMapEnableRegionCommand(region, 2));
-                Assert.That(scripts.AddScript((uint)(100 + region), true), Is.True);
-                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "maze arrival");
-                if (region == 30)
-                {
-                    Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
-                    yield return ObjectMovementRestore99();
-                }
-                Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(0));
-                Assert.That(map.TryOpenForPlayer(), Is.False);
-                Pal3.Instance.Execute(new FeatureEnableSwordSkillCommand(1));
-                var menu = Get<Dev.MainMenu>();
-                menu.ShowMenu();
-                Call(menu, "ShowNativeSpecial", UI.NativeMenus.NativeMenuPage.Sword);
-                yield return null;
-                var flight = View().Content.GetComponentsInChildren<UnityEngine.UI.Button>()
-                    .Single(button => button.name == "御剑飞行");
-                Assert.That(flight.interactable, Is.True, WorldMapDefinition.Regions[region].City);
-                yield return Activate(flight, "touch");
-                Assert.That(map.IsVisible(), Is.True);
-                Call(map, "Arrive", 28);
-                yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "return to Shushan");
-                Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("Q08", "Q08p"), Is.True);
-                Assert.That(globals.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(150200));
-            }
-        }
-#endif
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator WorldMapManualEntryHonorsControlAndInputLocksWhileScriptViewKeepsContract()

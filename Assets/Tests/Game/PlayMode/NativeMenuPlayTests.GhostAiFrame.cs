@@ -19,7 +19,6 @@ namespace Pal3.Game.Tests
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.DataReader.Sce;
-    using Data;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using GamePlay;
@@ -34,12 +33,10 @@ namespace Pal3.Game.Tests
     using Script;
     using Script.Waiter;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using Model = global::Pal3.Battle;
     using V = Core.Primitives.GameBoxVector3;
 
@@ -80,8 +77,7 @@ namespace Pal3.Game.Tests
             using var probe = new GhostAiFrameProbe(3012u);
             Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(51)); // real type0->registered own script
             var dialogue = Get<DialogueManager>();
-            var choices = (Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas");
-            yield return Wait(() => choices.enabled && choices.GetComponentsInChildren<Button>().Count(b => b.gameObject.activeInHierarchy) >= 2,
+            yield return Wait(() => DialogueRows(dialogue).Count >= 2,
                 "actual3012 reaches its original entering-Yongan choices");
             Assert.That(Get<PlayerActorManager>().GetPlayerActorId(), Is.EqualTo(2));
             // Real178 AFTER the actual path20 has completed. The path may have
@@ -90,19 +86,19 @@ namespace Pal3.Game.Tests
             IGameEntity oldRole2 = original.GetActorGameEntity(2);
             Vector3 frozenPosition = oldRole2.Transform.Position;
             Quaternion frozenRotation = oldRole2.Transform.Rotation;
-            var buttons = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).ToArray();
-            Assert.That(buttons.Length, Is.EqualTo(2));
-            string enter = buttons[0].GetComponentInChildren<TextMeshProUGUI>().text;
+            var buttons = DialogueRows(dialogue);
+            Assert.That(buttons.Count, Is.EqualTo(2));
+            string enter = ((UnityEngine.UIElements.Label)Field(buttons[0], "Body")).text;
             Assert.That(enter, Does.Contain("永安"));
             Assert.That(enter, Does.Not.Contain("不"));
-            buttons[0].GetComponentInChildren<Button>().onClick.Invoke(); // real original choice0 listener
+            yield return TapDialogueChoice(dialogue, 0);
             Assert.That(dialogue.GetDialogueSelectionButtonIndex(), Is.Zero);
             float timeout = Time.realtimeSinceStartup + 30f;
             while (Get<MiniGameHost>().Current == null && Time.realtimeSinceStartup < timeout)
                 yield return mouse.ContinueDialogue(); // actual mapped Cutscene left-click, outside the future game Board
             Assert.That(Get<MiniGameHost>().Current, Is.Not.Null, "Actual3012 instructions138 continue into160; do not call OpenTitleGhost here.");
             MiniGameScreen screen = Get<MiniGameHost>().Current;
-            screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+            ((GameObject)Field(screen, "_owner")).GetComponent<MiniGameDriver>().enabled = false;
             GhostHuntRound round = GhostAiFrameRound(screen);
             yield return ReadyTitleGhost(round);
             Assert.That(probe.EntryRunner, Is.Not.Null);
@@ -247,7 +243,7 @@ namespace Pal3.Game.Tests
             Assert.That(scripts.TryAddScript(unregisteredId, false, out var unregistered), Is.True);
             yield return Wait(() => Get<MiniGameHost>().Current != null, "real registered source reaches160 then its actual30-second waiter");
             MiniGameScreen screen = Get<MiniGameHost>().Current;
-            screen.Canvas.GetComponent<MiniGameDriver>().enabled = false;
+            ((GameObject)Field(screen, "_owner")).GetComponent<MiniGameDriver>().enabled = false;
             GhostHuntRound round = GhostAiFrameRound(screen);
             yield return ReadyTitleGhost(round);
             Assert.That(scripts.IsRunnerActive(registered), Is.True);
