@@ -59,7 +59,7 @@ namespace Pal3.Game.GameSystems.Team
 
 #if PAL3
         // Original PAL3 StateUI / MainPropUI / MainEquipUI / MagicUI / DealUI iterate m_inteam[0..4] by fixed identity.
-        private static readonly PlayerActorId[] NativeMenuActorOrder =
+        private static readonly PlayerActorId[] MenuActorOrder =
         {
             PlayerActorId.JingTian,
             PlayerActorId.XueJian,
@@ -69,7 +69,7 @@ namespace Pal3.Game.GameSystems.Team
         };
 #elif PAL3A
         // Original PAL3A StateUI::SwitchUIRender (0x0049ec1e..0x0049ed6a) iterates m_inteam[0..4] by fixed identity.
-        private static readonly PlayerActorId[] NativeMenuActorOrder =
+        private static readonly PlayerActorId[] MenuActorOrder =
         {
             PlayerActorId.NanGongHuang,
             PlayerActorId.WenHui,
@@ -109,9 +109,9 @@ namespace Pal3.Game.GameSystems.Team
             }
 
             var ordered = new List<PlayerActorId>(_formation.Count);
-            for (int i = 0; i < NativeMenuActorOrder.Length; i++)
+            for (int i = 0; i < MenuActorOrder.Length; i++)
             {
-                PlayerActorId actor = NativeMenuActorOrder[i];
+                PlayerActorId actor = MenuActorOrder[i];
                 if (_formation.ContainsKey(actor))
                 {
                     ordered.Add(actor);
