@@ -8,7 +8,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Threading;
     using NUnit.Framework;
-    using TMPro;
+    using UnityEngine.UIElements;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
@@ -20,42 +20,44 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private sealed class NoticeRunner : MonoBehaviour
+        {
+        }
+
         private sealed class StartupNoticeScope : System.IDisposable
         {
             private readonly InputSettings.BackgroundBehavior _background = InputSystem.settings.backgroundBehavior;
             private readonly InputSettings.EditorInputBehaviorInPlayMode _editorInput = InputSystem.settings.editorInputBehaviorInPlayMode;
-            private readonly Canvas _canvas;
-            private readonly TextMeshProUGUI _body;
+            private readonly GameObject _host;
+            private readonly Label _body;
 
             internal StartupNoticeScope()
             {
-                var prefab = Resources.Load<GameObject>("Prefabs/Resource Initializer");
-                _canvas = Object.Instantiate(prefab.GetComponentInChildren<Canvas>());
-                var template = _canvas.GetComponentInChildren<TextMeshProUGUI>();
-                template.StartCoroutine(UI.StartupNotice.Show(template, CancellationToken.None));
-                _body = _canvas.transform.Find("Startup Notice/Notice Text").GetComponent<TextMeshProUGUI>();
+                _host = new GameObject("Notice host");
+                var runner = _host.AddComponent<NoticeRunner>();
+                runner.StartCoroutine(UI.StartupNotice.Show(_host.transform, CancellationToken.None));
+                _body = _host.transform.Find("Startup Notice").GetComponent<UIDocument>().rootVisualElement.Q<Label>("Notice Text");
                 InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
                 InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
             }
 
             internal void AssertPage(string text)
             {
-                Assert.That(_body != null && _body.isActiveAndEnabled, Is.True, "Notice closed before the next press.");
+                Assert.That(_body != null && (_body.panel != null), Is.True, "Notice closed before the next press.");
                 Assert.That(_body.text, Does.Contain(text));
-                Assert.That(_body.fontStyle, Is.EqualTo(FontStyles.Normal));
                 Assert.That(_body.text, Does.Not.Contain("<b>"));
             }
 
             internal void AssertClosed()
             {
-                Assert.That(_body == null || !_body.isActiveAndEnabled, Is.True);
+                Assert.That(_body == null || _body.panel == null, Is.True);
             }
 
             public void Dispose()
             {
                 InputSystem.settings.backgroundBehavior = _background;
                 InputSystem.settings.editorInputBehaviorInPlayMode = _editorInput;
-                Object.Destroy(_canvas.gameObject);
+                Object.Destroy(_host);
             }
         }
 
@@ -76,19 +78,22 @@ namespace Pal3.Game.Tests
             var touch = CreateTestDevice<Touchscreen>();
             // Guard against reintroducing 25 s and 6 s page timeouts.
             yield return new WaitForSecondsRealtime(26f);
-            notice.AssertPage("用户须知");
-            yield return SendNoticeInput(mouse, new MouseState().WithButton(MouseButton.Left));
+            notice.AssertPage("本项目");
+            yield return SendNoticeInput(mouse, new MouseState().WithButton(UnityEngine.InputSystem.LowLevel.MouseButton.Left));
             notice.AssertPage("抵制不良游戏");
             yield return SendNoticeInput(mouse, new MouseState());
             yield return new WaitForSecondsRealtime(7f);
             notice.AssertPage("抵制不良游戏");
-            yield return SendNoticeInput(touch, new TouchState
+            var contact = new TouchState
             {
                 touchId = 1,
                 phase = UnityEngine.InputSystem.TouchPhase.Began,
                 position = new Vector2(100, 100)
-            });
+            };
+            yield return SendNoticeInput(touch, contact);
             notice.AssertClosed();
+            contact.phase = UnityEngine.InputSystem.TouchPhase.Ended;
+            yield return SendNoticeInput(touch, contact);
         }
 
         [UnityTest]
@@ -99,7 +104,7 @@ namespace Pal3.Game.Tests
             {
                 using var notice = new StartupNoticeScope();
                 yield return SendNoticeInput(pad, new GamepadState { leftStick = Vector2.right });
-                notice.AssertPage("用户须知");
+                notice.AssertPage("本项目");
                 var pressed = new GamepadState().WithButton(button);
                 yield return SendNoticeInput(pad, pressed);
                 notice.AssertPage("抵制不良游戏");
