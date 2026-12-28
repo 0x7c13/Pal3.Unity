@@ -27,11 +27,18 @@ namespace Pal3.Game.State
         [JsonProperty(Required = Required.Always)] public int Money;
         [JsonProperty(Required = Required.Always)] public double PlayTimeSeconds;
         [JsonProperty(Required = Required.Always)] public List<int> DefeatedMonsters = new();
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<int> CollectedCorpses;
+        public List<int> StolenFrom = new();
         public TitleAchievementProgress Titles;
+
+        [Preserve]
+        public bool ShouldSerializeStolenFrom() => StolenFrom?.Count != 0;
 
         internal bool IsValid() => Money >= 0 && PlayTimeTracker.IsValid(PlayTimeSeconds) &&
             Items != null && Items.All(item => item.Key > 0 && item.Value > 0) &&
             SavedBattleProgress.IsValidCatalogue(DefeatedMonsters) &&
+            (CollectedCorpses == null || SavedBattleProgress.IsValidCatalogue(CollectedCorpses)) &&
+            SavedBattleProgress.IsValidCatalogue(StolenFrom) &&
             (Titles == null || Titles.IsValid());
 
         internal static NewGameInheritance FromSnapshot(GameSaveSnapshot snapshot) => new()
@@ -41,6 +48,8 @@ namespace Pal3.Game.State
             PlayTimeSeconds = snapshot.PlayTimeSeconds,
             DefeatedMonsters = snapshot.Battle?.DefeatedMonsters == null
                 ? new List<int>() : new List<int>(snapshot.Battle.DefeatedMonsters),
+            CollectedCorpses = snapshot.Battle?.CollectedCorpses?.ToList(),
+            StolenFrom = snapshot.Battle == null ? new() : snapshot.Battle.StolenFrom?.ToList(),
             Titles = snapshot.Titles?.Copy(),
         };
 
@@ -67,12 +76,23 @@ namespace Pal3.Game.State
     [Preserve]
     internal sealed class OriginalCompletionRecord
     {
-        [JsonProperty(Required = Required.Always)] public int Version = GameSaveSnapshot.CurrentVersion;
+        private int _version = GameSaveSnapshot.CurrentVersion;
+
+        [JsonProperty(Required = Required.Always)]
+        public int Version
+        {
+            get => _version == GameSaveSnapshot.CurrentVersion &&
+                (Inheritance?.CollectedCorpses != null || Inheritance?.ShouldSerializeStolenFrom() == true)
+                    ? GameSaveSnapshot.CatalogueVersion : _version;
+            set => _version = value;
+        }
+
         [JsonProperty(Required = Required.Always)] public string Game = "PAL3A";
         [JsonProperty(Required = Required.Always)] public string Kind = "OriginalCompletion";
         [JsonProperty(Required = Required.Always)] public NewGameInheritance Inheritance;
 
-        internal bool IsValid() => Version == GameSaveSnapshot.CurrentVersion && Game == "PAL3A" &&
+        internal bool IsValid() => Version is GameSaveSnapshot.CurrentVersion or GameSaveSnapshot.CatalogueVersion &&
+            Game == "PAL3A" &&
             Kind == "OriginalCompletion" && Inheritance?.IsValid() == true;
     }
 }

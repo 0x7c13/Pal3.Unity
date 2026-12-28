@@ -123,8 +123,18 @@ namespace Pal3.Game.GameSystems.Team
 
         public ElementPosition GetFormationPosition(PlayerActorId actor) => _formation[actor];
 
+#if PAL3A
+        internal int? ProtectionTarget
+        {
+            get; set;
+        }
+#endif
+
         internal void InitializeNewGameFormation()
         {
+#if PAL3A
+            ProtectionTarget = null;
+#endif
             _formation.Clear();
             _formation.Add(0, ElementPosition.AllyWind);
             _inactiveFormation.Clear();
@@ -555,6 +565,9 @@ namespace Pal3.Game.GameSystems.Team
         public void Execute(ResetGameStateCommand command)
         {
             EndSceneTransition(cancel: true);
+#if PAL3A
+            ProtectionTarget = null;
+#endif
             _formation.Clear();
             _inactiveFormation.Clear();
         }

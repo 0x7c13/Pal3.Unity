@@ -30,6 +30,10 @@ namespace Pal3.Game.State
 
     public sealed partial class SaveManager
     {
+        // Deletion includes legacy ordinary saves in PAL3A slot 98. Validate the contents before deleting.
+        internal Task<int[]> ListManualSlotsAsync() => Task.Run(() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
+            .Where(slot => _slots.GetVisibleSlotPath(slot) != null).ToArray());
+
         internal Task<int[]> ListEditorSlotsAsync()
         {
             // Finish pending writes on Unity's thread before the worker reads previews.

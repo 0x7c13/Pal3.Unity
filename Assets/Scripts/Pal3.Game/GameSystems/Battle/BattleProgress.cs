@@ -23,7 +23,7 @@ namespace Pal3.Game.GameSystems.Battle
         private readonly PlayerProgressManager _actors;
         private readonly InventoryManager _inventory;
         private readonly FavorManager _favor;
-        private SavedBattleProgress _state = new();
+        private SavedBattleProgress _state = new() { CollectedCorpses = new() };
         private Dictionary<int, BattleModel.BattleRepeatCommand> _repeatCommands = new();
         private BattleModel.Presentation.BattleHudMenuMemory _menuMemory = new();
 
@@ -51,6 +51,42 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal IReadOnlyList<int> RecordedMonsters => _state.DefeatedMonsters;
 
+        internal CatalogueUpdates MonsterUpdates => _state.MonsterUpdates;
+
+        internal CatalogueUpdates CorpseUpdates => _state.CorpseUpdates;
+
+        internal CatalogueUpdates TheftUpdates => _state.TheftUpdates;
+
+        internal bool HasCollectedCorpse(int id) => _state.CollectedCorpses.Contains(id);
+
+        internal bool HasStolenFrom(int id) => _state.StolenFrom.Contains(id);
+
+        internal void RecordThefts(IEnumerable<int> sources, IDictionary<int, Core.DataReader.Gdb.CombatActorInfo> actors)
+        {
+            // Keep each source for the detail page, but celebrate an item only once.
+            foreach (int source in sources)
+            {
+                if (HasStolenFrom(source))
+                    continue;
+                if (actors.TryGetValue(source, out var actor) && actor.StealableItemId > 0 &&
+                    !_state.StolenFrom.Any(id => actors.TryGetValue(id, out var prior) && prior.StealableItemId == actor.StealableItemId))
+                    TheftUpdates.Unread.Add((int)actor.StealableItemId);
+                _state.StolenFrom.Add(source);
+            }
+        }
+
+        private bool IsCorpse(int id) => _inventory.TryGetItemInfo(id, out var item) && item.Type == ItemType.Corpse;
+
+        private void RecordCorpse(int id, bool notify = true)
+        {
+            if (IsCorpse(id) && !HasCollectedCorpse(id))
+            {
+                _state.CollectedCorpses.Add(id);
+                if (notify)
+                    CorpseUpdates.Unread.Add(id);
+            }
+        }
+
         internal bool IsMonsterRecorded(int id) => _state.DefeatedMonsters.Contains(id);
 
 #if PAL3A
@@ -59,10 +95,18 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal uint GetContactEncounterCount(uint authoredCount) => _actors.GetContactEncounterCount(authoredCount);
 
+#if PAL3
+        internal BattleModel.BattleMagicSword CaptureMagicSword() => _state.MagicSword.Copy();
+#endif
+
         internal SavedBattleProgress Capture()
         {
             _state.PlayerMemory = BattlePlayerMemoryStorage.Capture(_repeatCommands, _menuMemory, _state.PlayerMemory);
-            return _state.Copy();
+            var snapshot = _state.Copy();
+            // Omit an empty history only when restoring from the bag would give the same result.
+            if (snapshot.CollectedCorpses.Count == 0 && _inventory?.GetItemsInBagOrder().Any(item => IsCorpse(item.Key)) != true)
+                snapshot.CollectedCorpses = null;
+            return snapshot;
         }
 
         internal void Restore(SavedBattleProgress snapshot, bool recalculateAttributes = true)
@@ -77,7 +121,13 @@ namespace Pal3.Game.GameSystems.Battle
 #endif
             // Publish complete replacements only after validation and construction.
             // Missing old-v2 memory therefore clears both caches, never merges slots.
+            replacement.CollectedCorpses ??= new();
             _state = replacement;
+            // Original and older saves retain only the corpses still in the bag.
+            if (snapshot is { CollectedCorpses: null } && _inventory != null)
+                foreach (var item in _inventory.GetItemsInBagOrder())
+                    if (item.Value > 0)
+                        RecordCorpse(item.Key, notify: false);
             _repeatCommands = commands;
             _menuMemory = menu;
         }
@@ -127,6 +177,7 @@ namespace Pal3.Game.GameSystems.Battle
                 {
                     SpiritWheel = new BattleModel.BattleSpiritWheel { Charges = (int[])_state.SpiritCharges.Clone() },
                     SpiritWheelUseCount = _state.SpiritWheelUseCount,
+                    ProtectionTarget = _team.ProtectionTarget ?? -1,
                     NangongAbilitiesEnabled = context.NanGongHuangAbilitiesEnabled,
                     PengxuTransformEnabled = context.WangPengXuTransformEnabled,
                     NangongStartsTransformed = context.NanGongHuangStartsTransformed,
@@ -292,7 +343,25 @@ namespace Pal3.Game.GameSystems.Battle
             }
             if (writeActorProgress)
                 _state.RecordMonsters(result.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Enemy && actor.Hp <= 0)
-                    .Select(actor => actor.ActorId));
+                    .OrderBy(actor => actor.NativeIndex).Select(actor => actor.ActorId));
+
+            // Keep the catalogue in acquisition order. Result.Loot is grouped and sorted by item ID.
+            for (int i = result.SettlementEventStart; i < session.Events.Count; i++)
+            {
+                var entry = session.Events[i];
+                if (entry.Kind == BattleModel.BattleEventKind.ItemChanged && entry.ActualDelta > 0)
+                    RecordCorpse(entry.AbilityId);
+            }
+#if PAL3A
+            // Only a participating pair can lose its selection. Keep absent roles and legacy 0/null intact.
+            if (formation.ContainsKey(0))
+            {
+                if (session.ProtectionTarget is { } target)
+                    _team.ProtectionTarget = result.Actors.First(actor => actor.Id == target).NativeIndex;
+                else if (_team.ProtectionTarget is 1 or 2 && formation.ContainsKey(_team.ProtectionTarget.Value))
+                    _team.ProtectionTarget = -1;
+            }
+#endif
             _team.RestoreFormation(formation);
             _inventory.RestoreInventory(writeActorProgress ? result.MoneyAfter : result.MoneyBefore, items);
             inventoryCommitted?.Invoke();

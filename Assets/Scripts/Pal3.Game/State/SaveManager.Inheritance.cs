@@ -61,6 +61,8 @@ namespace Pal3.Game.State
                 Money = data.Money,
                 PlayTimeSeconds = data.PlayTimeSeconds,
                 DefeatedMonsters = new List<int>(data.DefeatedMonsters),
+                CollectedCorpses = data.CollectedCorpses?.ToList(),
+                StolenFrom = new List<int>(data.StolenFrom),
                 Titles = data.Titles?.Copy(),
             };
             return true;
@@ -75,6 +77,8 @@ namespace Pal3.Game.State
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(new SavedBattleProgress
             {
                 DefeatedMonsters = new List<int>(prepared.DefeatedMonsters),
+                CollectedCorpses = prepared.CollectedCorpses?.ToList(),
+                StolenFrom = new List<int>(prepared.StolenFrom),
             }, recalculateAttributes: false);
             ServiceLocator.Instance.Get<TitleAchievementManager>().Restore(prepared.Titles);
         }
