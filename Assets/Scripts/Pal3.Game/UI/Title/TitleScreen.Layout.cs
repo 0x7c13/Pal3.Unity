@@ -14,12 +14,11 @@ namespace Pal3.Game.UI.Title
     {
         private Func<int, int, RenderTexture> _resize;
         private Image _landscape;
-        private Image _ink;
-        private Image _mist;
-        private Image _haze;
+        private TitleLogo _logo;
         private VisualElement _leftRule;
         private VisualElement _rightRule;
         private VisualElement _brand;
+        private VisualElement _introCover;
         private VisualElement _shade;
         private int _width;
         private int _height;
@@ -36,7 +35,7 @@ namespace Pal3.Game.UI.Title
         private void InitArt()
         {
             _landscape = Root.Q<Image>("landscape");
-            _landscape.scaleMode = ScaleMode.StretchToFill;
+            _landscape.scaleMode = ScaleMode.ScaleAndCrop;
             _shade = Root.Q("shade");
             var vignette = Root.Q("vignette");
             vignette.userData = _expansion;
@@ -48,21 +47,31 @@ namespace Pal3.Game.UI.Title
             _shade.userData = _expansion;
             _shade.generateVisualContent += TitleArt.DrawShade;
             _brand = Root.Q("brand");
-            _ink = Root.Q<Image>("ink");
-            _ink.image = Load<Texture2D>(_expansion ? "UI/Title/InkPal3A" : "UI/Title/InkPal3");
-            _mist = Root.Q<Image>("mist");
-            _haze = Root.Q<Image>("haze");
-            _mist.image = _haze.image = Load<Texture2D>("UI/Title/cloud");
-            _mist.scaleMode = _haze.scaleMode = _ink.scaleMode = ScaleMode.StretchToFill;
-            _haze.style.rotate = new Rotate(Angle.Degrees(180));
-            _mist.tintColor = _expansion ? new Color(1, .93f, .96f) : new Color(.92f, .97f, 1);
+            _brand.pickingMode = PickingMode.Ignore;
+            _brand.style.transformOrigin = new TransformOrigin(0, 0);
+            _logo = new TitleLogo(_brand, _expansion);
         }
 
         internal void ShowLandscape(Func<int, int, RenderTexture> resize)
         {
             _resize = resize;
-            _landscape.image = resize(_width, _height);
+            RefreshBackdrop();
             _started = Time.unscaledTime;
+        }
+
+        protected override void RefreshBackdrop()
+        {
+            var image = _resize?.Invoke(_width, _height);
+            if (image == null)
+            {
+                // Keep the menu usable if optional scene assets are missing.
+                _resize = null;
+                _landscape.image = null;
+                _landscape.userData = _expansion ? MenuPalette.Rose : MenuPalette.Blue;
+                _landscape.generateVisualContent += ShushanSilhouette.Draw;
+                return;
+            }
+            _landscape.image = image;
         }
 
         private void Layout()
@@ -70,14 +79,9 @@ namespace Pal3.Game.UI.Title
             bool resized = _width != Screen.width || _height != Screen.height;
             _width = Math.Max(1, Screen.width);
             _height = Math.Max(1, Screen.height);
-            _safe = Screen.safeArea;
-            if (_resize != null && (resized || _landscape.image is RenderTexture texture && !texture.IsCreated()))
-            {
-                var image = _resize(_width, _height);
-                if (image == null)
-                    return;
-                _landscape.image = image;
-            }
+            _safe = GameViewport.Bounds;
+            if (_resize != null && resized)
+                RequestBackdropRefresh(immediate: false);
 
             Rect safe = SafeArea(_safe, _width, _height);
             float x = safe.x;
@@ -87,7 +91,7 @@ namespace Pal3.Game.UI.Title
             bool portrait = w <= h;
             float left = x + Mathf.Max(w * (portrait ? .115f : .104f), w * .5f - .99f * h);
             float right = x + w - Mathf.Max(w * .04f, w * .5f - 1.64f * h);
-            float ratio = _expansion ? 692f / 1848 : 560f / 2108;
+            float ratio = TitleLogo.Aspect(_expansion);
             float big = portrait ? w * .88f : Mathf.Min(w * .68f, h * 1.25f);
             _opening = new Rect(x + (w - big) / 2, y + (h - big * ratio) / 2, big, big * ratio);
 
@@ -106,9 +110,9 @@ namespace Pal3.Game.UI.Title
             float dockLeft = left - .035f * Mathf.Min(w, h);
             float gap = h * .025f;
             float dockBottom = bottom - capacity * _rowHeight - gap;
-            float dockWidth = Mathf.Min(w * (portrait ? .66f : .4f), h * .58f, (dockBottom - y - gap) / ratio);
+            float dockWidth = Mathf.Min(w * (portrait ? .66f : .4f), h * .58f, (dockBottom - y - gap) / (ratio + .13f));
             float dockHeight = dockWidth * ratio;
-            float dockTop = Mathf.Min(y + .265f * h - dockHeight / 2, dockBottom - dockHeight);
+            float dockTop = Mathf.Min(y + .265f * h - dockHeight / 2, dockBottom - dockHeight - dockWidth * .045f);
             _dock = new Rect(dockLeft, dockTop, dockWidth, dockHeight);
             Place(_choices, left, bottom - _rows.Count * _rowHeight, column, _rowHeight * _rows.Count);
             foreach (var row in _rows.Values)
@@ -129,9 +133,9 @@ namespace Pal3.Game.UI.Title
             _leftRule.style.height = _rightRule.style.height = Mathf.Max(1, Mathf.Round(prompt / 21));
 
             LayoutFooter(left, right, x + w / 2, y + h, h, compact);
-            _brand.pickingMode = _model.Intro ? PickingMode.Ignore : PickingMode.Position;
             _choices.style.display = _model.Intro ? DisplayStyle.None : DisplayStyle.Flex;
             _enter.style.display = _model.Intro ? DisplayStyle.Flex : DisplayStyle.None;
+            Place(_brand, _opening.x, _opening.y, _opening.width, _opening.height);
             _previousProgress = -1;
             Animate();
         }
@@ -147,11 +151,11 @@ namespace Pal3.Game.UI.Title
             float foot = Mathf.Max(12, height * .0172f);
             float width = right - left;
             float center = bottom - height * (height <= 610 ? .045f : .068f);
-            // Keep the group number together, even when the credits need a second line.
-            float lineWidth = foot * 20;
+            // Keep the group number together, even when the footer needs a second line.
+            float lineWidth = foot * 15;
             bool wrap = width < lineWidth;
-            string separator = wrap ? "\n" : " ";
-            _version.text = $"v{Application.version}   柒才 @ B站{separator}Q群: 252315306";
+            string separator = wrap ? "\n" : "   ";
+            _version.text = $"v{Application.version}{separator}Q群: 252315306";
             _version.style.fontSize = Mathf.Min(foot * .94f, width / 12);
             _version.style.letterSpacing = 8;
             float versionWidth = Mathf.Min(width, lineWidth);
@@ -161,7 +165,7 @@ namespace Pal3.Game.UI.Title
             float hintStart = left + versionWidth;
             if (right - hintStart < 21 * 11)
             {
-                // On narrow screens keep controller hints below the credits when space permits.
+                // On narrow screens keep controller hints below the version when space permits.
                 hintStart = left;
                 center += versionHeight / 2 + foot;
             }
@@ -183,20 +187,17 @@ namespace Pal3.Game.UI.Title
             float progress = _model.Intro ? 0 : _flight < 0 ? 1 : Mathf.Clamp01((now - _flight) / .68f);
             float t = 1 - Mathf.Pow(1 - progress, 4);
             float w = Mathf.Lerp(_opening.width, _dock.width, t);
-            float h = Mathf.Lerp(_opening.height, _dock.height, t);
             if (_previousProgress != progress)
             {
                 _previousProgress = progress;
-                Place(_brand, Mathf.Lerp(_opening.x, _dock.x, t), Mathf.Lerp(_opening.y, _dock.y, t), w, h);
-                if (_expansion)
-                    Place(_ink, -w * .02165f, -h * .078f, w * 1.05087f, h * 1.16908f);
-                else
-                    Place(_ink, -w * .01091f, -h * .11429f, w * 1.03036f, h * 1.29286f);
-                Place(_mist, -w * .085f, -h * (_expansion ? .10f : .14f), w * 1.17f, h * (_expansion ? .94f : 1.28f));
-                Place(_haze, w * (_expansion ? .15f : -.04f), h * (_expansion ? .31f : 0), w * (_expansion ? .74f : 1.15f), h * (_expansion ? .76f : 1.28f));
+                Vector2 offset = (_dock.position - _opening.position) * t;
+                _brand.style.translate = new Translate(offset.x, offset.y);
+                _brand.style.scale = new Scale(Vector2.one * (w / _opening.width));
                 _shade.style.opacity = t;
                 float unveil = Mathf.SmoothStep(0, 1, progress * 2.1f);
                 // A second tap on the entrance prompt can overlap a menu row on small screens.
+                if (!_choicesVisible && unveil >= .5f)
+                    Highlight();
                 _choicesVisible = unveil >= .5f;
                 _choices.style.opacity = _version.style.opacity = _hints.style.opacity = unveil;
                 _choices.style.translate = new Translate(0, _rowHeight * .14f * (1 - unveil));
@@ -204,9 +205,24 @@ namespace Pal3.Game.UI.Title
             if (_model.Intro)
                 _initialOpacity = Mathf.SmoothStep(0, 1, (since - .34f) / 1.65f);
             float ink = Mathf.Lerp(_initialOpacity, 1, t);
-            _brand.style.opacity = _model.Intro ? 1 : Mathf.Max(ink, t);
-            _ink.style.opacity = _model.Intro ? ink : 1;
-            _ink.style.scale = new Scale(Vector3.one * (1 + .025f * (1 - ink)));
+            if (ink < 1 && _introCover == null)
+            {
+                _introCover = new VisualElement { pickingMode = PickingMode.Ignore };
+                _introCover.AddToClassList("fill");
+                _introCover.style.backgroundColor = StartupNotice.BackgroundColor;
+                Root.Insert(Root.IndexOf(_brand), _introCover);
+            }
+            if (_introCover != null)
+            {
+                _introCover.style.opacity = 1 - ink;
+                if (ink >= 1)
+                {
+                    _introCover.RemoveFromHierarchy();
+                    _introCover = null;
+                }
+            }
+            _brand.style.opacity = ink;
+            _logo.Animate(since);
             if (_model.Intro)
             {
                 float appear = Mathf.SmoothStep(0, 1, (since - 1.48f) / .84f);
@@ -214,11 +230,6 @@ namespace Pal3.Game.UI.Title
                 _enter.style.translate = new Translate(0, _height * .01f * (1 - appear));
                 _prompt.style.opacity = .86f + .14f * Mathf.Cos(since * (2 * Mathf.PI / 3.8f));
             }
-            float fog = Mathf.Lerp(.51f, .42f, t) * (_model.Intro ? Mathf.SmoothStep(0, 1, (since - .18f) / 1.7f) : 1);
-            _mist.style.opacity = fog * .75f;
-            _haze.style.opacity = fog * .53f;
-            _mist.style.translate = new Translate(w * .018f * Mathf.Sin(since * Mathf.PI / 9), 0);
-            _haze.style.translate = new Translate(-w * .016f * Mathf.Sin((since + 4) * Mathf.PI / 13), 0);
         }
     }
 }

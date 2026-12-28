@@ -21,7 +21,6 @@ namespace Pal3.Game.UI.Title
         private bool _traditional;
         private VisualElement _choices;
         private readonly Dictionary<TitleAction, MenuRow<TitleAction>> _rows = new();
-        private readonly SaveEditorGesture _editor = new();
         private Label _shortcut;
         private VisualElement _enter;
         private Label _prompt;
@@ -30,9 +29,9 @@ namespace Pal3.Game.UI.Title
         private string _detail;
         private int _resolvedFocusFrame = -1;
 
-        protected override bool HasShortcut => true;
+        protected override bool HasShortcut => _model.Intro || _choicesVisible;
 
-        protected override bool AcceptsNavigation => !_model.Intro;
+        protected override bool AcceptsNavigation => !_model.Intro && _choicesVisible;
 
         internal static TitleScreen Create(Transform owner, TitlePresenter presenter, bool expansion, bool traditional,
             InputManager input, InputPromptStyle prompts, Func<bool> canUse, Action<TitleAction> run)
@@ -51,7 +50,7 @@ namespace Pal3.Game.UI.Title
         {
             _choices = Root.Q("choices");
             Root.EnableInClassList("rose", _expansion);
-            _shortcut = new Label { pickingMode = PickingMode.Ignore };
+            _shortcut = new GameLabel { pickingMode = PickingMode.Ignore };
             _shortcut.AddToClassList("key");
             _enter = Root.Q("enter");
             _prompt = _enter.Q<Label>("prompt");
@@ -92,7 +91,7 @@ namespace Pal3.Game.UI.Title
             TitleAction.NewGame => "新的故事",
             TitleAction.Collection => "典藏",
             TitleAction.Settings => Text("游戏设置", "遊戲設定"),
-            TitleAction.Quit => Text("离开游戏", "離開遊戲"),
+            TitleAction.Quit => Text("退出游戏", "退出遊戲"),
             TitleAction.Gallery => _expansion ? Text("前尘听梦", "前塵聽夢") : Text("前尘忆梦", "前塵憶夢"),
             TitleAction.Replay => Text("把臂同游", "把臂同遊"),
             TitleAction.Artbook => Text("仙剑图目", "仙劍圖目"),
@@ -124,10 +123,11 @@ namespace Pal3.Game.UI.Title
 
         private void Highlight()
         {
+            string pending = Text("正在加载存档…", "正在載入存檔…");
             if (_rows.TryGetValue(TitleAction.Continue, out var resume))
-                resume.SetDetail(_model.PendingAction == TitleAction.Continue ? "…" : _detail);
+                resume.SetDetail(_model.PendingAction == TitleAction.Continue ? pending : _detail);
             if (_rows.TryGetValue(TitleAction.NewGame, out var start))
-                start.SetDetail(_model.PendingAction == TitleAction.NewGame ? "…" : null);
+                start.SetDetail(_model.PendingAction == TitleAction.NewGame ? pending : null);
             foreach (var row in _rows)
                 row.Value.Highlight(!_model.Intro && row.Key == _model.Selected, Feedback);
         }
@@ -150,11 +150,8 @@ namespace Pal3.Game.UI.Title
         {
             if (_model.Intro)
                 return true;
-            if (!_choicesVisible)
-                return false;
-            if (target is MenuRow<TitleAction> row)
-                return row.Id != TitleAction.Continue || _model.PendingAction != TitleAction.Continue;
-            return target == _brand && !_model.Collection;
+            return _choicesVisible && target is MenuRow<TitleAction> row &&
+                (row.Id != TitleAction.Continue || _model.PendingAction != TitleAction.Continue);
         }
 
         protected override void OnCommand(MenuCommand command, VisualElement target)
@@ -172,18 +169,18 @@ namespace Pal3.Game.UI.Title
                     break;
                 case MenuCommand.Confirm:
                     if (!_model.Intro && (!_choicesVisible || target == null && _resolvedFocusFrame == Time.frameCount))
-                        return;
-                    if (target == _brand)
                     {
-                        if (_editor.Tap())
-                            Run(TitleAction.SaveEditor);
+                        SuppressDefaultSound();
                         return;
                     }
                     Confirm();
                     break;
                 case MenuCommand.Back:
                     if (_model.Intro)
+                    {
+                        SuppressDefaultSound();
                         return;
+                    }
                     _model.Back();
                     if (_model.Intro)
                     {
@@ -222,22 +219,24 @@ namespace Pal3.Game.UI.Title
                 _flight = Time.unscaledTime;
             }
             if (collection != _model.Collection)
+            {
+                UiSound.Play(_model.Collection ? UiCue.Open : UiCue.Back);
                 Rebuild();
+            }
             else if (intro)
                 Layout();
+            else
+                SuppressDefaultSound();
         }
-
-        protected override void OnInputReset() => _editor.Reset();
 
         protected override void OnFrame()
         {
-            if (Screen.width != _width || Screen.height != _height || Screen.safeArea != _safe ||
-                _landscape.image is RenderTexture texture && !texture.IsCreated())
+            if (Screen.width != _width || Screen.height != _height || GameViewport.Bounds != _safe)
                 Layout();
             else
                 Animate();
-            if (Ready && !_model.Intro && !_model.Collection && _editor.Held())
-                Run(TitleAction.SaveEditor);
+            if (Interactive && _landscape.image is RenderTexture texture && !texture.IsCreated())
+                RequestBackdropRefresh(immediate: true);
         }
     }
 }

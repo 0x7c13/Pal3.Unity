@@ -1,4 +1,4 @@
-#brand, #brand > Image, #choices, #version, #hints, #enter {
+#brand, #choices, #version, #hints, #enter {
     position: absolute;
 }
 #choices { align-items: stretch; }
@@ -10,7 +10,7 @@
     color: #fffefa;
 }
 #prompt { color: white; }
-#hints Label { flex-shrink: 0; }
+#hints GameLabel { flex-shrink: 0; }
 #title #prompt {
     flex-shrink: 0;
     -unity-font-style: bold;

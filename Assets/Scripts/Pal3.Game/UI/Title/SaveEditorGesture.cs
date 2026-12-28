@@ -8,7 +8,7 @@ namespace Pal3.Game.UI.Title
     using UnityEngine;
     using UnityEngine.InputSystem;
 
-    // This shortcut belongs to the title, never to the normal navigation model.
+    // This shortcut belongs to the credits, never to the normal navigation model.
     internal sealed class SaveEditorGesture
     {
         internal const int RequiredTaps = 13;
