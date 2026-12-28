@@ -31,7 +31,8 @@ namespace Pal3.Game.Actor.Controllers
     using Script.Waiter;
     using State;
     using UnityEngine;
-    using UnityEngine.UI;
+    using UI.Toolkit;
+    using Image = UnityEngine.UIElements.Image;
 
     public abstract class ActorActionController : GameEntityScript,
         ICommandExecutor<ActorStopActionAndStandCommand>,
@@ -688,13 +689,7 @@ namespace Pal3.Game.Actor.Controllers
             _emojiWaiter?.CancelWait();
             _emojiWaiter = null;
             // Include a destroyed Unity image that still owns an event subscription.
-            if (!ReferenceEquals(_emoji, null))
-                Canvas.preWillRenderCanvases -= PositionEmoji;
-            if (_emoji != null)
-            {
-                _emoji.gameObject.SetActive(false);
-                Destroy(_emoji.gameObject);
-            }
+            _emoji?.RemoveFromHierarchy();
             _emoji = null;
         }
 
@@ -709,6 +704,8 @@ namespace Pal3.Game.Actor.Controllers
 
         private void PositionEmoji()
         {
+            if (_emoji?.sprite == null)
+                return;
             var camera = ServiceLocator.Instance.Get<CameraManager>();
             Vector3 head = transform.TransformPoint(GetEmojiAnchor());
 #if PAL3A
@@ -718,28 +715,23 @@ namespace Pal3.Game.Actor.Controllers
                 head.y -= 20f.ToUnityDistance();
 
             // UIEmote::ComputePos aligns the bottom centre of a fixed-size frame to the head.
-            _emoji.enabled = camera.TryProjectToScreen(head, out Vector2 point);
-            if (!_emoji.enabled)
+            _emoji.visible = camera.TryProjectToScreen(head, out Vector2 point);
+            if (!_emoji.visible)
                 return;
 
-            Rect screen = camera.SceneOverlay.rect;
-            _emoji.rectTransform.sizeDelta = _emoji.sprite.rect.size * Mathf.Min(screen.width / 800f, screen.height / 600f);
-            _emoji.rectTransform.anchoredPosition = point;
+            Vector2 size = _emoji.sprite.rect.size * Mathf.Min(Screen.width / 800f, Screen.height / 600f);
+            MenuScreen.PlaceMoving(_emoji, point.x - size.x / 2, Screen.height - point.y - size.y, size.x, size.y);
         }
 
         private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
             ISprite[] sprites = _resourceProvider.GetEmojiSprites(emojiType);
             var overlay = ServiceLocator.Instance.Get<CameraManager>().SceneOverlay;
-            var image = new GameObject($"Emoji_{emojiType}", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-            image.rectTransform.SetParent(overlay, false);
-            image.rectTransform.SetAsFirstSibling();
-            image.rectTransform.anchorMin = image.rectTransform.anchorMax = Vector2.zero;
-            image.rectTransform.pivot = new Vector2(.5f, 0f);
-            image.raycastTarget = false;
+            var image = MenuPage.Add(overlay, new Image(), default);
+            image.SendToBack();
+            image.schedule.Execute(PositionEmoji).Every(0);
             _emoji = image;
             _emojiType = emojiType;
-            Canvas.preWillRenderCanvases += PositionEmoji;
 
             if (waitForAnimation)
             {

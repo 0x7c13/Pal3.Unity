@@ -1848,13 +1848,14 @@ namespace Pal3.Game.Tests
             Bounds bounds = actor.GetMeshBounds();
             Assert.That(bounds.min.y, Is.GreaterThan(0f));
             actor.Execute(new ActorShowEmojiCommand(11, 6));
-            Canvas.ForceUpdateCanvases();
+            yield return null;
+            yield return null;
             var overlay = Get<global::Pal3.Game.Camera.CameraManager>().SceneOverlay;
-            var heart = overlay.Find("Emoji_Heart").GetComponent<UnityEngine.UI.Image>();
+            var heart = (UnityEngine.UIElements.Image)overlay[0];
             var camera = UnityEngine.Camera.main;
             Vector2 expected = camera.WorldToScreenPoint(actor.transform.TransformPoint(Vector3.up * bounds.max.y));
-            Assert.That(heart.enabled, Is.True);
-            Assert.That(Vector2.Distance(heart.rectTransform.position, expected), Is.LessThan(1f));
+            Assert.That(heart.visible, Is.True);
+            Assert.That(Vector2.Distance(new Vector2(heart.worldBound.center.x, Screen.height - heart.worldBound.yMax), expected), Is.LessThan(1f));
         }
 
         [UnityTest, Category("LocalGameData")]

@@ -158,6 +158,11 @@ namespace Pal3.Game.Effect.PostProcessing
         }
 #endif
 
+        internal void SetStoryBlur(bool visible)
+        {
+            _screenEffects.StoryBlur = Mathf.MoveTowards(_screenEffects.StoryBlur, visible ? 1f : 0f, Time.unscaledDeltaTime / .24f);
+        }
+
         internal bool RequiresPostProcessing => _gradingEnabled;
 
         private void UpdateCameraPostProcessing()
@@ -231,7 +236,10 @@ namespace Pal3.Game.Effect.PostProcessing
 #endif
                 bool ownsDepthOfField = ReferenceEquals(_screenEffects.DepthOfField, _depthOfField);
                 if (ownsDepthOfField)
+                {
+                    _screenEffects.StoryBlur = 0;
                     _screenEffects.DepthOfField = _originalDepthOfField;
+                }
                 if (ownsSnow)
                 {
                     _screenEffects.ParticleSnow = _originalParticleSnow;

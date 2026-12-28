@@ -507,7 +507,6 @@ namespace Pal3.Game
                     mainCamera,
                     cameraEntity.Transform,
                     _touchControlUIManager,
-                    curtainImage,
                     _scriptManager,
                     _gameSettings,
                     _inputManager,

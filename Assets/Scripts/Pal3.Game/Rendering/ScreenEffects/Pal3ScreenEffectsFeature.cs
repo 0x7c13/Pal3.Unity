@@ -6,7 +6,6 @@
 namespace Pal3.Game.Rendering.ScreenEffects
 {
     using Engine.Services;
-    using Engine.UI;
     using Settings;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -63,17 +62,18 @@ namespace Pal3.Game.Rendering.ScreenEffects
             var cameraData = renderingData.cameraData;
             if (!WorldSnapshotRenderer.SceneCamera(cameraData.camera).TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                 return;
-            if (effects.DepthOfField != null && depthOfFieldShader != null && !cameraData.camera.orthographic)
+            if (depthOfFieldShader != null && depthOfFieldShader.isSupported)
             {
-                var (mode, focus) = effects.DepthOfField();
-                if (mode != DepthOfFieldQuality.Off && depthOfFieldShader.isSupported)
+                float blur = effects.StoryBlur;
+                var (mode, focus) = blur >= 1 || cameraData.camera.orthographic ? default : effects.DepthOfField?.Invoke() ?? default;
+                if (blur > 0 || mode != DepthOfFieldQuality.Off)
                 {
                     if (_depthOfFieldPass == null)
                     {
                         _depthOfFieldMaterial = CoreUtils.CreateEngineMaterial(depthOfFieldShader);
                         _depthOfFieldPass = new DepthOfFieldPass(_depthOfFieldMaterial);
                     }
-                    _depthOfFieldPass.Setup(mode, focus);
+                    _depthOfFieldPass.Setup(mode, focus, Mathf.SmoothStep(0, 1, blur));
                     renderer.EnqueuePass(_depthOfFieldPass);
                 }
             }
@@ -89,8 +89,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
 #if PAL3
                 && effects.NativeUnderwater == null
 #endif
-                ||
-                (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay)))
+                )
                 renderer.EnqueuePass(_pass);
         }
 
@@ -221,7 +220,6 @@ namespace Pal3.Game.Rendering.ScreenEffects
 
         private sealed class ScreenEffectsPass : ScriptableRenderPass
         {
-            private static readonly int SceneColorId = Shader.PropertyToID("_Pal3SceneColor");
             private static readonly int GameTimeId = Shader.PropertyToID("_Pal3GameTime");
             private readonly Material _distortion;
 
@@ -250,24 +248,6 @@ namespace Pal3.Game.Rendering.ScreenEffects
                     resources.cameraColor = Apply(graph, resources.cameraColor, _distortion, "Pal3 Distortion");
                 }
 
-                if (cameraData.rendersOverlayUI && RoundedFrostedGlassImage.HasVisibleOverlay(cameraData.camera.targetDisplay))
-                {
-                    // The overlay canvas samples the finished scene, including transparent objects.
-                    TextureHandle source = resources.cameraColor;
-                    TextureDesc descriptor = source.GetDescriptor(graph);
-                    descriptor.name = "Pal3 Frosted Glass Backdrop";
-                    descriptor.sizeMode = TextureSizeMode.Explicit;
-                    descriptor.width = Mathf.Max(1, cameraData.cameraTargetDescriptor.width / 2);
-                    descriptor.height = Mathf.Max(1, cameraData.cameraTargetDescriptor.height / 2);
-                    descriptor.msaaSamples = MSAASamples.None;
-                    descriptor.bindTextureMS = false;
-                    descriptor.clearBuffer = false;
-                    TextureHandle copy = graph.CreateTexture(descriptor);
-                    using var builder = graph.AddBlitPass(source, copy, Vector2.one, Vector2.zero,
-                        filterMode: RenderGraphUtils.BlitFilterMode.ClampBilinear,
-                        passName: descriptor.name, returnBuilder: true);
-                    builder.SetGlobalTextureAfterPass(copy, SceneColorId);
-                }
             }
 
             private static TextureHandle Apply(RenderGraph graph, TextureHandle source, Material material, string name)

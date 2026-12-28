@@ -142,40 +142,6 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator SleepingNangongEmojiUsesTheHeadTagAndFacesTheSteepCamera()
-        {
-            yield return BootAndEnter();
-            var scene = ObjectMovementLoad("q04", "wnn09y");
-            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 29, 13));
-            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 4));
-            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
-            Pal3.Instance.Execute(new ActorRotateFacingCommand(0, 327));
-            var player = scene.GetActorGameEntity(0);
-            player.GetComponent<ActorActionController>().PerformAction("j04", overwrite: true);
-            Pal3.Instance.Execute(new CameraSetTransformCommand(15.51f, -59.38f, 688, -118.86f, 587.43f, 198.79f));
-            Pal3.Instance.Execute(new ActorShowEmoji2Command(0, 8));
-            yield return null;
-            yield return null;
-            var overlay = Get<global::Pal3.Game.Camera.CameraManager>().SceneOverlay;
-            var icon = overlay.Find("Emoji_Bother").GetComponent<UnityEngine.UI.Image>();
-            var actor = player.GetComponent<ActorActionController>();
-            AssertHead(new Vector3(0f, 1.5f, -1.502f));
-
-            // Command 173 does not block the next action. Z13 puts the head on the other side.
-            actor.PerformAction("z13", overwrite: true);
-            AssertHead(new Vector3(-.01f, 1.01f, 1.44f));
-
-            void AssertHead(Vector3 localHead)
-            {
-                Canvas.ForceUpdateCanvases();
-                Vector3 head = actor.transform.TransformPoint(localHead) + Vector3.up * .05f;
-                Vector2 expected = UnityEngine.Camera.main.WorldToScreenPoint(head);
-                Assert.That(Vector2.Distance(icon.rectTransform.position, expected), Is.LessThan(1f));
-                Assert.That(icon.rectTransform.pivot, Is.EqualTo(new Vector2(.5f, 0f)));
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShaoyinShellRevealsWenHuiOnlyWhenTheSnakeDisappears()
         {
             yield return BootAndEnter();

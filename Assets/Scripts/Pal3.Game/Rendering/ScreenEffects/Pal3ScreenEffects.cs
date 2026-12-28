@@ -17,6 +17,11 @@ namespace Pal3.Game.Rendering.ScreenEffects
             get; set;
         }
 
+        internal float StoryBlur
+        {
+            get; set;
+        }
+
         public bool Distortion { get; set; }
 
         public bool Snow { get; set; }

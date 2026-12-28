@@ -23,6 +23,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private const int Aperture = 5;
         private const int Foreground = 6;
         private const int Enhanced = 7;
+        private const int Frost = 8;
 
         private static readonly int NearId = Shader.PropertyToID("_PalLensNear");
         private static readonly int BlurId = Shader.PropertyToID("_PalLensBlur");
@@ -31,19 +32,21 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private readonly Material _material;
         private DepthOfFieldQuality _mode;
         private Vector3 _focus;
+        private float _storyBlur;
 
         internal DepthOfFieldPass(Material material)
         {
             _material = material;
             renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing;
             requiresIntermediateTexture = true;
-            ConfigureInput(ScriptableRenderPassInput.Depth);
         }
 
-        internal void Setup(DepthOfFieldQuality mode, Vector3 focus)
+        internal void Setup(DepthOfFieldQuality mode, Vector3 focus, float storyBlur)
         {
             _mode = mode;
             _focus = focus;
+            _storyBlur = storyBlur;
+            ConfigureInput(mode == DepthOfFieldQuality.Off ? ScriptableRenderPassInput.None : ScriptableRenderPassInput.Depth);
         }
 
         public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -51,20 +54,28 @@ namespace Pal3.Game.Rendering.ScreenEffects
             var camera = frameData.Get<UniversalCameraData>();
             var resources = frameData.Get<UniversalResourceData>();
             TextureHandle source = resources.activeColorTexture;
-            TextureHandle depth = resources.cameraDepthTexture;
-            if (!source.IsValid() || !depth.IsValid() || resources.isActiveTargetBackBuffer)
+            if (!source.IsValid() || resources.isActiveTargetBackBuffer)
                 return;
 
             // Scripted world rotations override the view matrix without moving the camera transform.
             float distance = -camera.GetViewMatrix().MultiplyPoint3x4(_focus).z;
-            if (!float.IsFinite(distance) || distance <= camera.camera.nearClipPlane)
-                return;
-
-            // Scale the focus range with the visible world height at the subject.
-            // The filter offsets were tuned at an internal resolution of 635 lines.
             float height = 2 * distance * Mathf.Tan(camera.camera.fieldOfView * Mathf.Deg2Rad * .5f);
             float range = Mathf.Max(1.1f, height * .118f);
-            _material.SetVector(ParamsId, new Vector4(distance, 1f / range, camera.cameraTargetDescriptor.height / 635f, 0f));
+            _material.SetVector(ParamsId, new Vector4(distance, 1f / range, camera.cameraTargetDescriptor.height / 635f, _storyBlur));
+
+            // Both filters sample the original scene. Only the crossfade needs both composites.
+            TextureHandle result = source;
+            if (_mode != DepthOfFieldQuality.Off && float.IsFinite(distance) &&
+                distance > camera.camera.nearClipPlane && resources.cameraDepthTexture.IsValid())
+                result = Composite(graph, camera, source, source, resources.cameraDepthTexture);
+            if (_storyBlur > 0)
+                result = Composite(graph, camera, source, result, default);
+            resources.cameraColor = result;
+        }
+
+        private TextureHandle Composite(RenderGraph graph, UniversalCameraData camera, TextureHandle source, TextureHandle background, TextureHandle depth)
+        {
+            bool story = !depth.IsValid();
             TextureDesc color = source.GetDescriptor(graph);
             color.msaaSamples = MSAASamples.None;
             color.bindTextureMS = false;
@@ -84,7 +95,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 return graph.CreateTexture(desc);
             }
 
-            bool enhanced = _mode == DepthOfFieldQuality.Enhanced;
+            bool enhanced = !story && _mode == DepthOfFieldQuality.Enhanced;
             TextureHandle first = Small(enhanced ? 2 : 4, "Pal3 Depth of Field prefilter");
             using (var pass = graph.AddBlitPass(
                        new RenderGraphUtils.BlitMaterialParameters(source, first, _material, enhanced ? Fine : Low),
@@ -124,10 +135,11 @@ namespace Pal3.Game.Rendering.ScreenEffects
             }
 
             using (var pass = graph.AddBlitPass(
-                       new RenderGraphUtils.BlitMaterialParameters(source, output, _material, enhanced ? Enhanced : Simple),
+                       new RenderGraphUtils.BlitMaterialParameters(background, output, _material, story ? Frost : enhanced ? Enhanced : Simple),
                        "Pal3 Depth of Field composite", true))
             {
-                pass.UseTexture(depth);
+                if (!story)
+                    pass.UseTexture(depth);
                 pass.UseTexture(blurred);
                 if (enhanced)
                 {
@@ -135,7 +147,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
                     pass.UseTexture(foreground);
                 }
             }
-            resources.cameraColor = output;
+            return output;
         }
     }
 }

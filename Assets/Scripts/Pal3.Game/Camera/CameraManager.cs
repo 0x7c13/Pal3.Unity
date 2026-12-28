@@ -39,7 +39,9 @@ namespace Pal3.Game.Camera
     using UI;
     using UnityEngine.InputSystem;
     using UnityEngine.Rendering;
-    using UnityEngine.UI;
+    using UI.Toolkit;
+    using VisualElement = UnityEngine.UIElements.VisualElement;
+    using Length = UnityEngine.UIElements.Length;
     using Color = UnityEngine.Color;
 
     public sealed partial class CameraManager : IDisposable,
@@ -102,14 +104,14 @@ namespace Pal3.Game.Camera
 
         private readonly Camera _camera;
         private readonly ITransform _cameraTransform;
-        private readonly Image _curtainImage;
+        private readonly VisualOverlay _sceneOverlay;
+        private readonly VisualElement _curtainImage;
         private bool _isScreenFadedOut;
 
         internal bool IsScreenFadedOut => _isScreenFadedOut;
 
         // The fade command changes its logical flag before the animation runs.
-        internal bool IsCurtainOpaque => _curtainImage != null && _curtainImage.isActiveAndEnabled &&
-            _curtainImage.color.a >= 1f;
+        internal bool IsCurtainOpaque => _curtainImage.style.backgroundColor.value.a >= 1f;
 
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
@@ -235,7 +237,6 @@ namespace Pal3.Game.Camera
             Camera mainCamera,
             ITransform cameraTransform,
             TouchControlUIManager touchControls,
-            Image curtainImage,
             ScriptManager scripts = null,
             GameSettings settings = null,
             InputManager inputManager = null,
@@ -259,7 +260,10 @@ namespace Pal3.Game.Camera
 
             _camera.fieldOfView = HorizontalToVerticalFov(24.05f, 4f / 3f);
 
-            _curtainImage = curtainImage;
+            _sceneOverlay = VisualOverlay.Create(mainCamera.transform, "Scene overlay", 0);
+            _curtainImage = MenuPage.Box(_sceneOverlay.Root, default);
+            _curtainImage.style.width = _curtainImage.style.height = Length.Percent(100);
+            _curtainImage.style.backgroundColor = Color.clear;
 
 #if UNITY_EDITOR
             _isTouchEnabled = true;
@@ -279,6 +283,7 @@ namespace Pal3.Game.Camera
 
         public void Dispose()
         {
+            _sceneOverlay.Close();
             ClearClimbCameraLease();
             RenderPipelineManager.beginCameraRendering -= BeginRotatedView;
             RenderPipelineManager.endCameraRendering -= EndRotatedView;
@@ -877,7 +882,7 @@ namespace Pal3.Game.Camera
                 yield break;
             }
 
-            _curtainImage.color = color;
+            _curtainImage.style.backgroundColor = color;
 
             float from = 1f, to = 0f;
             if (!fadeIn)
@@ -889,12 +894,12 @@ namespace Pal3.Game.Camera
             yield return CoreAnimation.EnumerateValueAsync(from, to, duration, AnimationCurveType.Linear,
                 alpha =>
             {
-                _curtainImage.color = new Color(color.r, color.g, color.b, alpha);
+                _curtainImage.style.backgroundColor = new Color(color.r, color.g, color.b, alpha);
             }, cancellationToken);
 
             if (!cancellationToken.IsCancellationRequested)
             {
-                _curtainImage.color = new Color(color.r, color.g, color.b, to);
+                _curtainImage.style.backgroundColor = new Color(color.r, color.g, color.b, to);
             }
 
             onFinished?.Invoke();
@@ -906,7 +911,7 @@ namespace Pal3.Game.Camera
         }
 
         // Scene overlays belong under the fade curtain and the dialogue UI.
-        internal RectTransform SceneOverlay => (RectTransform)_curtainImage.transform.parent;
+        internal VisualElement SceneOverlay => _sceneOverlay.Root;
 
         internal bool TryProjectToScreen(Vector3 position, out Vector2 point)
         {
@@ -1620,7 +1625,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts = new CancellationTokenSource();
             _scriptFadeOwner = null;
             _isScreenFadedOut = true;
-            _curtainImage.color = Color.black;
+            _curtainImage.style.backgroundColor = Color.black;
             Pal3.Instance.StartCoroutine(ReleaseInterruptedCover(_sceneVersion, _cameraFadeAnimationCts.Token));
         }
 
@@ -1634,7 +1639,7 @@ namespace Pal3.Game.Camera
             if (!token.IsCancellationRequested)
             {
                 _isScreenFadedOut = false;
-                _curtainImage.color = Color.clear;
+                _curtainImage.style.backgroundColor = Color.clear;
             }
         }
 #endif
@@ -1658,7 +1663,7 @@ namespace Pal3.Game.Camera
                 _restFadeAnimation.Cancel();
                 _isScreenFadedOut = false;
                 if (_curtainImage != null)
-                    _curtainImage.color = Color.clear;
+                    _curtainImage.style.backgroundColor = Color.clear;
             }
             _restFadeAnimation = null;
         }
@@ -1695,7 +1700,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts.Cancel();
             _isScreenFadedOut = false;
             if (_curtainImage != null)
-                _curtainImage.color = Color.clear;
+                _curtainImage.style.backgroundColor = Color.clear;
         }
 
         public void Execute(CameraPushCommand command)
@@ -1859,7 +1864,7 @@ namespace Pal3.Game.Camera
             _scriptStates.Clear();
             ResetSceneRotation();
             _scriptAngles = null;
-            _curtainImage.color = Color.black;
+            _curtainImage.style.backgroundColor = Color.black;
             _isScreenFadedOut = true;
             _currentAppliedDefaultTransformOption = 0;
             _initTransformOptionOnSceneLoad = null;
