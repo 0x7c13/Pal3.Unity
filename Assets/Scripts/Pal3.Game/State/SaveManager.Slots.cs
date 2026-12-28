@@ -43,7 +43,6 @@ namespace Pal3.Game.State
         private byte[] _nativeStarData;
         private int[] _nativePal3Favor;
         private int? _nativeSwordAttackBonus;
-        private int? _nativeProtectionTarget;
 #endif
         private int _loadGeneration;
         private bool _isRestoring;
@@ -624,7 +623,7 @@ namespace Pal3.Game.State
             try
             {
                 GameSaveSnapshot snapshot = CaptureSlotState(out var publication);
-                var preview = new SaveScreenshot.AutoSavePreview(UnityEngine.Camera.main);
+                var preview = new SaveScreenshot.AutoSavePreview(Pal3.WorldCamera);
 
                 _autoSaveStarted = GameTimeProvider.Instance.RealTimeSinceStartup;
                 _autoSave = new SaveSlotStore.AutoSaveWrite(_slots, snapshot, SaveSlotStore.AutoSaveSlots, preview.Finish);
@@ -711,7 +710,7 @@ namespace Pal3.Game.State
         private GameSaveSnapshot CaptureSlotSnapshot(out NativeArchiveQueryLedger.PreparedPublication publication, RenderTexture currentView = null)
         {
             GameSaveSnapshot snapshot = CaptureSlotState(out publication);
-            SaveScreenshot.CaptureSave(UnityEngine.Camera.main, snapshot, currentView);
+            SaveScreenshot.CaptureSave(Pal3.WorldCamera, snapshot, currentView);
             return snapshot;
         }
 
@@ -942,7 +941,7 @@ namespace Pal3.Game.State
             scene?.CaptureNativeWaterStates();
             // Cutscene exit can capture a snapshot before this frame's LateUpdate.
             if (scene != null)
-                _taskManager.CapturePendingPictures(UnityEngine.Camera.main);
+                _taskManager.CapturePendingPictures(Pal3.WorldCamera);
 #endif
             (string city, string room) = _sceneManager.CurrentSceneAddress;
             var result = new GameSaveSnapshot
@@ -991,7 +990,7 @@ namespace Pal3.Game.State
                 NativeStarData = (byte[])_nativeStarData?.Clone(),
                 NativePal3Favor = (int[])_nativePal3Favor?.Clone(),
                 NativeSwordAttackBonus = _nativeSwordAttackBonus,
-                NativeProtectionTarget = _nativeProtectionTarget,
+                NativeProtectionTarget = _teamManager.ProtectionTarget,
                 NativeTaskSeek = _taskManager.NativeTaskSeek,
                 SelectedTaskId = _taskManager.SelectedTaskId,
                 TaskOrder = _taskManager.GetTaskOrder(),
@@ -1807,11 +1806,11 @@ namespace Pal3.Game.State
             _nativeStarData = (byte[])snapshot.NativeStarData?.Clone();
             _nativePal3Favor = (int[])snapshot.NativePal3Favor?.Clone();
             _nativeSwordAttackBonus = snapshot.NativeSwordAttackBonus;
-            _nativeProtectionTarget = snapshot.NativeProtectionTarget;
+            _teamManager.ProtectionTarget = snapshot.NativeProtectionTarget;
 #endif
             _playerProgress.RestoreProgress(snapshot.Progress);
             _inventoryManager.RestoreInventory(snapshot.Money, snapshot.Items);
-            ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle, recalculateAttributes: false);
+            ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(snapshot.Battle ?? new SavedBattleProgress(), recalculateAttributes: false);
             ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().Restore(ResolveSpecialState(snapshot));
             _favorManager.RestoreFavor(snapshot.Favor);
             _postProcessManager.Execute(new SceneEnableRainCommand(snapshot.RainActive ? 1 : 0));
@@ -2215,7 +2214,6 @@ namespace Pal3.Game.State
             _nativeStarData = null;
             _nativePal3Favor = null;
             _nativeSwordAttackBonus = null;
-            _nativeProtectionTarget = null;
 #endif
         }
     }

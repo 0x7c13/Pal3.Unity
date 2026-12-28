@@ -10,6 +10,7 @@ namespace Pal3.Game.State
     using System.Globalization;
     using System.IO;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
     using Engine.Logging;
     using UnityEngine;
@@ -74,7 +75,17 @@ namespace Pal3.Game.State
         internal static byte[] CaptureScene(Camera camera) => Capture(camera, Size, Size);
 
 #if PAL3A
-        internal static byte[] CaptureTaskPicture(Camera camera) => Capture(camera, 160, 120);
+        internal const int MaximumTaskPictureBytes = 32 * 1024;
+
+        internal static byte[] CaptureTaskPicture(Camera camera, bool remember = true) =>
+            Capture(camera, 320, 240, budget: MaximumTaskPictureBytes, taskPreview: remember);
+
+        private static async Task<byte[]> FinishTaskPreview(PendingImage pending)
+        {
+            while (!pending.Finish(false))
+                await Task.Yield();
+            return pending.Bytes;
+        }
 #endif
 
         // Bound the render target itself, before readback and JPEG encoding.
@@ -91,7 +102,7 @@ namespace Pal3.Game.State
                 Mathf.Max(1, Mathf.RoundToInt(height * scale)));
         }
 
-        internal static RenderTexture CurrentView(Camera camera)
+        internal static RenderTexture CurrentView(Camera camera, int downsample = 1)
         {
             if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
@@ -99,7 +110,7 @@ namespace Pal3.Game.State
             try
             {
                 var size = PreviewSize();
-                target = new RenderTexture(size.x, size.y, 24, RenderTextureFormat.ARGB32);
+                target = new RenderTexture(Mathf.Max(1, size.x / downsample), Mathf.Max(1, size.y / downsample), 24, RenderTextureFormat.ARGB32);
                 WorldSnapshotRenderer.Capture(camera, target);
                 return target;
             }
@@ -291,7 +302,7 @@ namespace Pal3.Game.State
             return new Rect((Vector2.one - scale) * .5f, scale);
         }
 
-        private static byte[] ReadThumbnail(RenderTexture thumbnail, bool display = false)
+        private static byte[] ReadThumbnail(RenderTexture thumbnail, bool display = false, int budget = MaximumBytes)
         {
             // Binding a lost target would allocate a new, empty image.
             if (!thumbnail.IsCreated())
@@ -303,7 +314,9 @@ namespace Pal3.Game.State
                 RenderTexture.active = thumbnail;
                 image = new Texture2D(thumbnail.width, thumbnail.height, TextureFormat.RGB24, false);
                 image.ReadPixels(new Rect(0, 0, thumbnail.width, thumbnail.height), 0, 0);
-                byte[] bytes = image.EncodeToJPG(display ? PreviewJpegQuality : ThumbnailJpegQuality);
+                byte[] bytes = image.EncodeToJPG(display || budget < MaximumBytes ? PreviewJpegQuality : ThumbnailJpegQuality);
+                if (!display && bytes.Length > budget)
+                    bytes = image.EncodeToJPG(45);
                 return IsValid(bytes, display) ? bytes : null;
             }
             finally
@@ -315,7 +328,7 @@ namespace Pal3.Game.State
         }
 
         private static byte[] Capture(Camera camera, int width, int height, AutoSavePreview pending = null,
-            GameSaveSnapshot snapshot = null, RenderTexture currentView = null)
+            GameSaveSnapshot snapshot = null, RenderTexture currentView = null, int budget = MaximumBytes, bool taskPreview = false)
         {
             if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
@@ -328,7 +341,7 @@ namespace Pal3.Game.State
                 scene = currentView;
                 if (scene == null)
                 {
-                    var size = pending != null || snapshot != null ? PreviewSize() :
+                    var size = pending != null || snapshot != null || taskPreview ? PreviewSize() :
                         new Vector2Int(Mathf.Clamp(Mathf.RoundToInt(height * camera.aspect), 16, height * 4), height);
                     scene = RenderTexture.GetTemporary(size.x, size.y, 24, RenderTextureFormat.ARGB32);
                     WorldSnapshotRenderer.Capture(camera, scene);
@@ -342,12 +355,29 @@ namespace Pal3.Game.State
                     pending.CaptureBoth(ref thumbnail, ref scene);
                     return null;
                 }
-                byte[] small = ReadThumbnail(thumbnail);
+                byte[] small = ReadThumbnail(thumbnail, budget: budget);
                 if (snapshot != null)
                 {
                     snapshot.Screenshot = small;
                     snapshot.FullPreview = ReadThumbnail(scene, true);
                 }
+#if PAL3A
+                // Only the small, portable JPEG counts against the save file limit. The large image
+                // uses the same render, async readback and JPEG quality as the auto-save preview.
+                if (taskPreview && small is { Length: <= MaximumTaskPictureBytes })
+                {
+                    var preview = new PendingImage(true);
+                    try
+                    {
+                        preview.Capture(ref scene);
+                        _ = SaveSlotStore.StoreTaskPreview(small, FinishTaskPreview(preview));
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        EngineLogger.LogWarning($"Unable to capture task preview: {error.Message}");
+                    }
+                }
+#endif
                 return small;
             }
             catch (Exception exception) when (IsGraphicsError(exception))
@@ -441,7 +471,7 @@ namespace Pal3.Game.State
         }
 
         internal static bool SelectOriginalDocumentBatch(string[] paths, Func<string, string> filename,
-            out SelectedOriginalArchive[] archives)
+            out SelectedOriginalArchive[] archives, CancellationToken token = default)
         {
             archives = null;
             if (paths == null || paths.Length == 0 || filename == null)
@@ -455,39 +485,60 @@ namespace Pal3.Game.State
                 string name = filename(path);
                 if (string.IsNullOrEmpty(name))
                     return false;
-                string extension = Path.GetExtension(name);
-                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(extension, ".save", StringComparison.OrdinalIgnoreCase))
+                if (IsArchiveName(name))
+                {
+                    if (archiveEntries.Count >= OriginalSaveFolder.MaximumArchives)
+                        return false;
                     archiveEntries.Add((path, name));
+                }
                 else if (IsPictureName(name))
                     pictureEntries.Add((path, name));
                 else
                     return false;
             }
-            if (archiveEntries.Count == 0)
+            if (archiveEntries.Count == 0 || pictureEntries.Count > archiveEntries.Count)
                 return false;
+            // Resolve both native and renamed sidecars without parsing every archive for each picture.
+            var byStem = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            void Index(string name, int index)
+            {
+                string stem = Path.GetFileNameWithoutExtension(name);
+                if (!byStem.TryGetValue(stem, out var indices))
+                    byStem.Add(stem, indices = new List<int>(1));
+                indices.Add(index);
+            }
+
+            if (pictureEntries.Count > 0)
+            {
+                for (int i = 0; i < archiveEntries.Count; i++)
+                {
+                    string name = archiveEntries[i].Name;
+                    Index(name, i);
+                    if (OriginalSidecarName(name) is { } native)
+                        Index(native, i);
+                }
+            }
+
             var matchedPictures = new string[archiveEntries.Count];
             foreach ((string picPath, string picName) in pictureEntries)
             {
-                int matchedIndex = -1;
-                int matchCount = 0;
-                int sameDirIndex = -1;
-                int sameDirCount = 0;
-                string picDirectory = TryGetParentDirectory(picPath);
-                for (int index = 0; index < archiveEntries.Count; index++)
+                token.ThrowIfCancellationRequested();
+                if (!byStem.TryGetValue(Path.GetFileNameWithoutExtension(picName), out var candidates))
+                    return false;
+                int targetIndex = candidates[0];
+                if (candidates.Count > 1)
                 {
-                    if (!MatchesOriginalArchive(archiveEntries[index].Name, picName))
-                        continue;
-                    matchedIndex = index;
-                    matchCount++;
-                    if (picDirectory != null && string.Equals(picDirectory,
-                        TryGetParentDirectory(archiveEntries[index].Path), StringComparison.Ordinal))
+                    string directory = TryGetParentDirectory(picPath);
+                    targetIndex = -1;
+                    foreach (int index in candidates)
                     {
-                        sameDirIndex = index;
-                        sameDirCount++;
+                        if (directory == null || directory != TryGetParentDirectory(archiveEntries[index].Path))
+                            continue;
+                        if (targetIndex >= 0)
+                            return false;
+                        targetIndex = index;
                     }
                 }
-                int targetIndex = matchCount == 1 ? matchedIndex : (sameDirCount == 1 ? sameDirIndex : -1);
                 if (targetIndex < 0 || matchedPictures[targetIndex] != null)
                     return false;
                 matchedPictures[targetIndex] = picPath;
@@ -509,6 +560,9 @@ namespace Pal3.Game.State
                 return null;
             }
         }
+
+        internal static bool IsArchiveName(string name) =>
+            name.EndsWith(".arc", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".save", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsPictureName(string name)
         {

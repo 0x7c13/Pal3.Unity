@@ -101,22 +101,39 @@ namespace Pal3.Game.Tests
         {
             var paths = new[] { "content://photo", "content://save" };
             string Name(string path) => path.EndsWith("photo") ? "PAL3_0002.JPG" : archiveName;
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(paths, Name, out string archive, out string picture), Is.True);
-            Assert.That(archive, Is.EqualTo(paths[1]));
-            Assert.That(picture, Is.EqualTo(paths[0]));
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { paths[1], paths[0] }, Name, out _, out _), Is.True);
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { archiveName, "PAL3_0003.JPG" }, Path.GetFileName, out _, out _), Is.False);
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { "renamed.arc", "renamed.jpeg" }, Path.GetFileName, out _, out _), Is.True);
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { "one.arc", "two.arc" }, Path.GetFileName, out _, out _), Is.False);
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { "pal02.arc" }, Path.GetFileName, out _, out _), Is.True);
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(paths, Name, out var selected), Is.True);
+            Assert.That(selected[0].ArchivePath, Is.EqualTo(paths[1]));
+            Assert.That(selected[0].ScreenshotPath, Is.EqualTo(paths[0]));
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { paths[1], paths[0] }, Name, out _), Is.True);
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { archiveName, "PAL3_0003.JPG" }, Path.GetFileName, out _), Is.False);
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { "renamed.arc", "renamed.jpeg" }, Path.GetFileName, out _), Is.True);
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { "one.arc", "two.arc" }, Path.GetFileName, out var batch), Is.True);
+            Assert.That(batch, Has.Length.EqualTo(2));
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { "pal02.arc" }, Path.GetFileName, out _), Is.True);
             int queries = 0;
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(paths, path =>
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(paths, path =>
             {
                 queries++;
                 return Name(path);
-            }, out _, out _), Is.True);
+            }, out _), Is.True);
             Assert.That(queries, Is.EqualTo(2), "Resolve each provider display name only once.");
-            Assert.That(SaveScreenshot.SelectOriginalDocuments(new[] { "pal02.arc", "PAL3_0002.jpeg" }, Path.GetFileName, out _, out _), Is.True);
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(new[] { "pal02.arc", "PAL3_0002.jpeg" }, Path.GetFileName, out _), Is.True);
+        }
+
+        [Test]
+        public void DuplicateSlotNamesRequireAnUnambiguousScreenshotInTheSameDirectory()
+        {
+            string[] paths = { "A/pal02.arc", "B/pal02.arc", "B/pal3_0002.jpg", "A/PAL02.jpeg" };
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out var selected), Is.True);
+            Assert.That(selected[0].ScreenshotPath, Is.EqualTo(paths[3]));
+            Assert.That(selected[1].ScreenshotPath, Is.EqualTo(paths[2]));
+            paths[3] = "C/PAL02.jpeg";
+            Assert.That(SaveScreenshot.SelectOriginalDocumentBatch(paths, Path.GetFileName, out _), Is.False);
+        }
+
+        [Test]
+        public void RenamedArchiveFindsItsJpegSidecar()
+        {
             string renamed = System.IO.Path.Combine(_folder, "renamed.arc");
             byte[] jpeg = Picture(Color.blue);
             File.WriteAllBytes(System.IO.Path.Combine(_folder, "renamed.jpeg"), jpeg);
