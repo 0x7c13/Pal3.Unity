@@ -18,10 +18,60 @@ namespace Pal3.Game.UI.Toolkit
         internal static Color32 Accent(MenuPalette palette) =>
             palette == MenuPalette.Rose ? new Color32(245, 181, 204, 255) : new Color32(154, 204, 243, 255);
 
+        internal static VectorImage Shushan => MenuScreen.Load<VectorImage>("UI/Toolkit/Shushan");
+
+        internal static void SetShushan(Image image, MenuPalette palette, byte alpha = 130)
+        {
+            image.vectorImage = Shushan;
+            image.scaleMode = ScaleMode.ScaleToFit;
+            image.tintColor = palette == MenuPalette.Rose
+                ? new Color32(218, 159, 158, alpha)
+                : new Color32(156, 201, 232, alpha);
+        }
+
+        // Top inset in the original 256 × 512 dialogue portraits.
+        private static readonly int[] BlueHairline = { 233, 264, 263, 240, 241 };
+        private static readonly int[] RoseHairline = { 251, 202, 226, 218, 219 };
+
+        internal static int Hairline(bool rose, int index) => (rose ? RoseHairline : BlueHairline)[index];
+
+        // Taper just the bottom of the portrait into the live backdrop.
+        internal static void DrawPortrait(MeshGenerationContext context, Texture texture, Rect? crop = null, Color? tint = null)
+        {
+            if (texture == null)
+                return;
+            Rect uv = crop ?? new Rect(0, 0, 1, 1);
+            Rect rect = context.visualElement.contentRect;
+            var mesh = context.Allocate(6, 12, texture);
+            Row(0, tint ?? Color.white);
+            Row(.88f, tint ?? Color.white);
+            Row(1, new Color(1, 1, 1, 0));
+            for (ushort i = 0; i < 4; i += 2)
+            {
+                mesh.SetNextIndex(i);
+                mesh.SetNextIndex((ushort)(i + 1));
+                mesh.SetNextIndex((ushort)(i + 2));
+                mesh.SetNextIndex((ushort)(i + 2));
+                mesh.SetNextIndex((ushort)(i + 1));
+                mesh.SetNextIndex((ushort)(i + 3));
+            }
+
+            void Row(float y, Color tint)
+            {
+                for (int x = 0; x <= 1; x++)
+                    mesh.SetNextVertex(new Vertex
+                    {
+                        position = new Vector3(x * rect.width, y * rect.height, Vertex.nearZ),
+                        uv = new Vector2(uv.x + x * uv.width, uv.yMax - y * uv.height),
+                        tint = tint
+                    });
+            }
+        }
+
         internal static void DrawWash(MeshGenerationContext context)
         {
             var r = context.visualElement.contentRect;
-            Color ink = (MenuPalette)context.visualElement.userData == MenuPalette.Rose ? new Color32(93, 34, 64, 127) : new Color32(17, 55, 87, 125);
+            Color ink = (MenuPalette)context.visualElement.userData == MenuPalette.Rose ? new Color32(92, 30, 60, 184) : new Color32(12, 43, 76, 185);
             float peak = r.width * .21f;
             Gradient(context, new Rect(0, 0, peak, r.height), Color.clear, ink);
             Gradient(context, new Rect(peak, 0, r.width - peak, r.height), ink, Color.clear);
@@ -87,32 +137,66 @@ namespace Pal3.Game.UI.Toolkit
         internal static void DrawGlints(MeshGenerationContext context)
         {
             var r = context.visualElement.contentRect;
-            var mesh = context.Allocate(Motes.Length * 18, Motes.Length * 48);
+            var lights = new Lights(context, Motes.Length * 2);
             float radius = Mathf.Clamp(r.height * .0015f, .75f, 2);
             float time = Time.unscaledTime;
-            ushort index = 0;
             foreach (Vector4 mote in Motes)
             {
                 float age = Mathf.Repeat((time + mote.w) / mote.z, 1);
                 float alpha = Mathf.Clamp01(Mathf.Min(age, 1 - age) * 3);
-                var center = new Vector3(mote.x * r.width + age * .05f * r.height,
-                    (mote.y + .02f - age * .16f) * r.height, Vertex.nearZ);
-                Glow(center, radius * 6, alpha * .18f);
-                Glow(center, radius * 1.4f, alpha);
+                var center = new Vector2(mote.x * r.width + age * .05f * r.height,
+                    (mote.y + .02f - age * .16f) * r.height);
+                lights.Add(center, radius * 6, radius * 6, alpha * .18f);
+                lights.Add(center, radius * 1.4f, radius * 1.4f, alpha);
+            }
+        }
+
+        internal struct Lights
+        {
+            private readonly MeshWriteData _mesh;
+            private ushort _index;
+
+            internal Lights(MeshGenerationContext context, int count)
+            {
+                _mesh = context.Allocate(count * 9, count * 24);
+                _index = 0;
             }
 
-            void Glow(Vector3 center, float size, float opacity)
+            // One soft halo and two fine rays.
+            internal void Star(Vector2 point, float size, float alpha)
             {
-                mesh.SetNextVertex(new Vertex { position = center, tint = new Color(1, .94f, .74f, opacity) });
+                Add(point, size * 1.6f, size * 1.6f, alpha * .4f, true);
+                Add(point, size, size * .23f, alpha);
+                Add(point, size * .23f, size * 1.18f, alpha);
+            }
+
+            internal void Butterfly(Vector2 body, float size, float phase, float alpha)
+            {
+                float wing = size * (.32f + .17f * Mathf.Sin(phase));
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    Add(body + new Vector2(sign * wing, -size * .2f), wing * 1.18f, size * .24f,
+                        alpha, tilt: -sign * size * .22f);
+                    Add(body + new Vector2(sign * wing * .72f, size * .14f), wing * .9f, size * .18f,
+                        alpha, true, sign * size * .14f);
+                }
+            }
+
+            internal void Add(Vector2 point, float rx, float ry, float alpha, bool gold = false, float tilt = 0)
+            {
+                var center = new Vector3(point.x, point.y, Vertex.nearZ);
+                var tint = gold ? new Color(1, .74f, .3f, alpha) : new Color(1, .94f, .74f, alpha);
+                _mesh.SetNextVertex(new Vertex { position = center, tint = tint });
+                tint.a = 0;
                 for (int i = 0; i < GlowRim.Length; i++)
                 {
-                    Vector3 offset = GlowRim[i] * size;
-                    mesh.SetNextVertex(new Vertex { position = center + offset, tint = new Color(1, .94f, .74f, 0) });
-                    mesh.SetNextIndex(index);
-                    mesh.SetNextIndex((ushort)(index + 1 + i));
-                    mesh.SetNextIndex((ushort)(index + 1 + (i + 1) % GlowRim.Length));
+                    var rim = GlowRim[i];
+                    _mesh.SetNextVertex(new Vertex { position = center + new Vector3(rim.x * rx, rim.y * ry + rim.x * tilt), tint = tint });
+                    _mesh.SetNextIndex(_index);
+                    _mesh.SetNextIndex((ushort)(_index + 1 + i));
+                    _mesh.SetNextIndex((ushort)(_index + 1 + (i + 1) % GlowRim.Length));
                 }
-                index += 9;
+                _index += 9;
             }
         }
 

@@ -12,7 +12,7 @@
     top: 0;
     bottom: 0;
 }
-.menu Label {
+.menu GameLabel {
     margin: 0;
     padding: 0;
     white-space: nowrap;
@@ -75,23 +75,58 @@
     flex-shrink: 1;
 }
 
-#saves, #options { background-color: #0b1a2b; }
-#saves.rose, #options.rose { background-color: #21121f; }
-#saves Label, #options Label {
+#saves, #options, #library, #party { background-color: #0b1a2b; }
+#saves.rose, #options.rose, #library.rose, #party.rose { background-color: #21121f; }
+#saves GameLabel, #options GameLabel, #library GameLabel, #party GameLabel {
     -unity-text-align: middle-left;
     overflow: hidden;
     text-overflow: ellipsis;
     -unity-font-style: bold;
     text-shadow: 0 1px 3px rgba(5,12,22,.65);
 }
-#saves .muted, #options .muted { color: #c2d5e1; -unity-font-style: normal; }
-#saves.rose .muted, #options.rose .muted { color: #e4ced9; }
-#saves .gold, #options .gold { color: #ffe0a1; }
-#saves .action, #options .action { transition-property: background-color, scale; transition-duration: 140ms, 85ms; }
-#saves .action:hover, #options .action:hover { background-color: rgba(255,233,178,.07); }
-#saves .action.pressed, #options .action.pressed { scale: 0.987 0.987; }
-#saves .action:disabled, #options .action:disabled { opacity: .43; }
-#saves .underline, #options .underline { background-color: #ffe0a1; border-radius: 2px; }
-#saves .frame, #options .frame { background-color: rgba(3,12,23,.46); border-width: 1px; border-color: rgba(250,228,185,.57); }
-#saves .line, #options .line { background-color: rgba(202,224,239,.29); }
-#saves .key, #options .key { -unity-text-align: middle-center; }
+#saves .muted, #options .muted, #library .muted, #party .muted { color: #c2d5e1; -unity-font-style: normal; }
+#saves.rose .muted, #options.rose .muted, #library.rose .muted, #party.rose .muted { color: #e4ced9; }
+#saves .gold, #options .gold, #library .gold, #party .gold { color: #ffe0a1; }
+#saves .action, #options .action, #library .action, #party .action { transition-property: background-color, scale; transition-duration: 140ms, 85ms; }
+#saves .action:hover, #options .action:hover, #library .action:hover, #party .action:hover { background-color: rgba(255,233,178,.07); }
+#saves .action.pressed, #options .action.pressed, #library .action.pressed, #party .action.pressed { scale: 0.987 0.987; }
+#saves .action:disabled, #options .action:disabled, #library .action:disabled, #party .action:disabled { opacity: .43; }
+
+#options .value, #party .toggle-value { color: #aedff6; -unity-font-style: normal; }
+#options.rose .value, #party.rose .toggle-value { color: #ffc8da; }
+#options .selected .value, #party .selected .toggle-value { color: #ffdf9d; }
+.menu .toggle {
+    border-width: 1px;
+    border-color: #bfd5df;
+    background-color: rgba(3,18,30,.48);
+}
+.menu .knob { border-radius: 999px; background-color: #aedff6; transition-property: translate; transition-duration: 125ms; }
+.menu.rose .knob { background-color: #ffc8da; }
+.menu .on .knob { translate: 168% 0; }
+.menu .on .toggle { background-color: rgba(114,200,224,.25); }
+.menu.rose .on .toggle { background-color: rgba(235,132,174,.24); }
+.menu .selected .toggle { border-color: #ffdf9d; }
+.menu .selected.on .toggle { background-color: rgba(255,218,156,.25); }
+.menu .selected .knob { background-color: #ffdf9d; }
+
+#saves .menu-back:hover, #options .menu-back:hover, #library .menu-back:hover, #party .menu-back:hover { background-color: transparent; }
+.menu .back-face { transition-property: background-color; transition-duration: 140ms; }
+.menu .menu-back:hover .back-face { background-color: rgba(255,233,178,.07); }
+
+/* The selected tab owns the gold edge. Hover stays inside the tab. */
+#library .menu-tab:hover, #party .menu-tab:hover, #options .menu-tab:hover, #saves .menu-tab:hover { background-color: transparent; }
+.menu .tab-hover {
+    background-color: rgba(152,218,255,.14);
+    border-radius: 6px;
+    opacity: 0;
+    scale: 0.92 0.92;
+    transition-property: opacity, scale;
+    transition-duration: 110ms, 150ms;
+}
+.menu.rose .tab-hover { background-color: rgba(255,167,208,.15); }
+.menu .menu-tab:hover .tab-hover { opacity: 1; scale: 1 1; }
+.menu .menu-tab:disabled .tab-hover { display: none; }
+#saves .underline, #options .underline, #library .underline, #party .underline { background-color: #ffe0a1; border-radius: 2px; }
+#saves .frame, #options .frame, #library .frame, #party .frame { background-color: rgba(3,12,23,.46); border-width: 1px; border-color: rgba(250,228,185,.57); }
+#saves .line, #options .line, #library .line, #party .line { background-color: rgba(202,224,239,.29); }
+#saves .key, #options .key, #library .key, #party .key { -unity-text-align: middle-center; }

@@ -8,9 +8,7 @@ namespace Pal3.Game.Input
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using Command;
     using Command.Extensions;
-    using Core.Command;
     using Core.Utilities;
     using State;
     using UnityEngine;
@@ -57,7 +55,7 @@ namespace Pal3.Game.Input
         private readonly InputActionMap _climbCameraActionMap;
         private readonly CameraOrbitInputActions _climbCameraOrbitActions;
         internal readonly PointerTimeline Pointers = new();
-        private readonly HashSet<(int Device, int Touch)> _draggedTouches = new();
+        private readonly Dictionary<(int Device, int Touch), float> _draggedTouches = new();
         private readonly Dictionary<int, (uint Update, Vector2 Position)> _mousePositions = new();
         private InputSettings _unmergedSettings;
         private InputDevice _lastActiveInputDevice;
@@ -215,17 +213,41 @@ namespace Pal3.Game.Input
         // Unity tags the joystick synthesized by the on-screen controls.
         private static readonly InternedString OnScreenUsage = new("OnScreen");
 
+        internal static ButtonControl JoystickBackButton(Joystick stick)
+        {
+            var back = stick.TryGetChildControl("{Cancel}") ?? stick.TryGetChildControl("{SecondaryAction}");
+            return back is ButtonControl button && button != stick.trigger ? button : null;
+        }
+
+        internal static bool JoystickPressed(Joystick stick, InternedString usage)
+        {
+            if (stick is not { enabled: true, wasUpdatedThisFrame: true } || IsTouchDevice(stick))
+                return false;
+            // Generic HID sticks report the first two buttons as actions, without Submit/Cancel.
+            var alternate = usage == CommonUsages.Submit ? CommonUsages.PrimaryAction : CommonUsages.SecondaryAction;
+            foreach (var control in stick.allControls)
+            {
+                if (control is ButtonControl button && (button.usages.Contains(usage) || button.usages.Contains(alternate)) &&
+                    button.wasPressedThisFrame)
+                    return true;
+            }
+            return false;
+        }
+
         internal static bool HasEnabledTouchscreen => InputSystem.devices.Any(device => device is Touchscreen && device.enabled);
 
         internal static bool IsTouchDevice(InputDevice device) =>
             device is Touchscreen || device is Joystick && device.usages.Contains(OnScreenUsage);
+
+        internal static bool IsNavigationDevice(InputDevice device) =>
+            device is Keyboard or Gamepad || device is Joystick && !IsTouchDevice(device);
 
         public InputDevice GetLastActiveInputDevice()
         {
             return _lastActiveInputDevice;
         }
 
-        internal bool HasDraggedTouch((int Device, int Touch) contact) => _draggedTouches.Contains(contact);
+        internal bool HasDraggedTouch((int Device, int Touch) contact) => _draggedTouches.ContainsKey(contact);
 
         private void RecordTouch(TouchControl touch, TouchPhase phase)
         {
@@ -235,12 +257,14 @@ namespace Pal3.Game.Input
             if (phase == TouchPhase.Began)
                 _draggedTouches.Remove(key);
 
-            // uGUI may see only the last position, even after a trip outside
-            // the button and back. Retain the excursion until this contact ends.
+            // Keep the furthest drag across frames, even if the finger returns before release.
+            // Menu rows use a larger, resolution-dependent tap tolerance than field controls.
             float threshold = EventSystem.current != null ? EventSystem.current.pixelDragThreshold : 10;
-            float distanceSquared = (position - start).sqrMagnitude;
-            if (distanceSquared > 0f && distanceSquared >= threshold * threshold)
-                _draggedTouches.Add(key);
+            bool dragged = _draggedTouches.TryGetValue(key, out float previous);
+            float distanceSquared = Mathf.Max(previous, (position - start).sqrMagnitude);
+            dragged |= distanceSquared > 0f && distanceSquared >= threshold * threshold;
+            if (dragged && distanceSquared > previous)
+                _draggedTouches[key] = distanceSquared;
 
             var edge = phase switch
             {
@@ -249,7 +273,7 @@ namespace Pal3.Game.Input
                 TouchPhase.Ended => PointerPhase.Ended,
                 _ => PointerPhase.Canceled
             };
-            Pointers.Record(Time.frameCount, key, edge, position, _draggedTouches.Contains(key), distanceSquared);
+            Pointers.Record(Time.frameCount, key, edge, position, dragged, distanceSquared);
             if (phase is TouchPhase.Ended or TouchPhase.Canceled)
                 _draggedTouches.Remove(key);
         }
@@ -306,12 +330,6 @@ namespace Pal3.Game.Input
             if (control.device is Mouse pointer && control == pointer.position && !MouseMoved(pointer))
                 return;
 
-            // A real mouse move can retire a held touch even without a button.
-            // Record it only after filtering binding replays and stationary updates.
-            if (control.device is Mouse hover && control == hover.position && !hover.leftButton.isPressed &&
-                _activeActionMapState == GameState.UI)
-                Pointers.Record(Time.frameCount, (hover.deviceId, 0), PointerPhase.Hover, hover.position.ReadValue());
-
             // The battle HUD records accepted inputs itself. Hover reveals the pointer without taking rumble away.
             if (_activeActionMapState == GameState.Combat)
             {
@@ -332,18 +350,23 @@ namespace Pal3.Game.Input
             if (_isDisposed)
                 return;
 
-            if (_lastActiveInputDevice == device)
+            // Dragging the on-screen stick alternates between two devices with the same touch prompts.
+            var previous = _lastActiveInputDevice;
+            _lastActiveInputDevice = device;
+            if (previous == device || IsTouchDevice(previous) && IsTouchDevice(device))
             {
                 // After battle hover the same controller can resume without a device change.
-                if (device is Gamepad or Joystick or Touchscreen && Cursor.visible)
+                if (_activeActionMapState == GameState.Combat && device is Gamepad or Joystick or Touchscreen && Cursor.visible)
                 {
                     Cursor.visible = false;
                 }
                 return;
             }
 
-            _lastActiveInputDevice = device;
-            Pal3.Instance.Execute(new ActiveInputDeviceChangedNotification(device));
+            // The startup folder picker runs before game services are registered.
+            var game = Pal3.Current;
+            if (game != null)
+                game.Execute(new ActiveInputDeviceChangedNotification(device));
         }
 
         internal static bool InterruptsPress(InputDeviceChange change) =>
@@ -362,14 +385,17 @@ namespace Pal3.Game.Input
                 if (device is Mouse)
                     _mousePositions.Remove(device.deviceId);
                 if (device is Touchscreen)
-                    _draggedTouches.RemoveWhere(key => key.Device == device.deviceId);
+                {
+                    foreach (var key in _draggedTouches.Keys.Where(key => key.Device == device.deviceId).ToArray())
+                        _draggedTouches.Remove(key);
+                }
             }
             if (device is Touchscreen && change is InputDeviceChange.Added or InputDeviceChange.Removed or
                 InputDeviceChange.Enabled or InputDeviceChange.Disabled)
                 RefreshPointerSampling();
 
             if (device == _lastActiveInputDevice &&
-                (device is Gamepad && InterruptsPress(change) ||
+                (device is Gamepad or Joystick && InterruptsPress(change) ||
                     device is Pointer && change is InputDeviceChange.Removed or InputDeviceChange.Disconnected or InputDeviceChange.Disabled))
             {
                 RecordActiveDevice(null);

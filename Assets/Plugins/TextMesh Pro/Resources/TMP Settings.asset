@@ -21,7 +21,8 @@ MonoBehaviour:
   m_enableParseEscapeCharacters: 1
   m_EnableRaycastTarget: 1
   m_GetFontFeaturesAtRuntime: 1
-  m_missingGlyphCharacter: 0
+  m_missingGlyphCharacter: 9633
+  m_UseOSFontFallbacks: 0
   m_ClearDynamicDataOnBuild: 1
   m_warningsDisabled: 0
   m_defaultFontAsset: {fileID: 11400000, guid: 9e1d886e63529bb4ca3c95ece3e3189c, type: 2}

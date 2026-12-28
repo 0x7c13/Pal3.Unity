@@ -33,8 +33,19 @@ namespace Pal3.Game.Tests
             Assert.That(missing, Is.Empty, new string(missing));
         }
 
+        [Test]
+        public void MissingGlyphsUseTheBundledSquareWithoutSystemFonts()
+        {
+            Assert.That(TMP_Settings.useOSFontFallbacks, Is.False);
+            Assert.That(TMP_Settings.missingGlyphCharacter, Is.EqualTo((int)'□'));
+            Assert.That(TMP_Settings.defaultFontAsset.characterTable.Any(c => c.unicode == '□'), Is.True);
+            var label = new UI.Toolkit.GameLabel { text = "景天↩雪见" };
+            Assert.That(label.text, Is.EqualTo("景天□雪见"));
+            label.text = "丕\U0001F642\n<color=red>龍</color>";
+            Assert.That(label.text, Is.EqualTo("丕□\n<color=red>龍</color>"));
+        }
+
         [TestCase("IngameDebugConsole")]
-        [TestCase("SimpleFileBrowser")]
         public void PluginTextUsesTheBundledFont(string plugin)
         {
             string[] paths = { "Assets/Plugins/" + plugin };
@@ -47,13 +58,5 @@ namespace Pal3.Game.Tests
                 Assert.That(label.font, Is.SameAs(BattleGui.GameFont), label.name);
         }
 
-        [TestCase("LightSkin")]
-        [TestCase("DarkSkin")]
-        public void FileBrowserSkinKeepsTheBundledFont(string skin)
-        {
-            string path = $"Assets/Plugins/SimpleFileBrowser/Skins/{skin}.asset";
-            using var serialized = new SerializedObject(AssetDatabase.LoadMainAssetAtPath(path));
-            Assert.That(serialized.FindProperty("m_font").objectReferenceValue, Is.SameAs(BattleGui.GameFont));
-        }
     }
 }

@@ -215,19 +215,20 @@ namespace Pal3.Game.UI.Toolkit
 
         private void Tower()
         {
-            // The square cap, four flared roofs and broad stone plinth carry the silhouette.
+            // The square cap, five flared roofs and broad stone plinth carry the silhouette.
             Shape(_ink, 206, 15, 214, 15, 215, 20, 213, 24, 207, 24, 205, 20);
             Shape(_ink, 178, 91, 242, 91, 245, 95, 242, 99, 178, 99, 175, 95);
-            Roof(78, 33, 15);
-            Roof(63, 26, 11);
-            Roof(50, 22, 10);
+            Roof(78, 33, 8);
+            Roof(68, 26, 7);
+            Roof(58, 23, 7);
+            Roof(48, 21, 8);
             Roof(37, 18, 14);
             if (_small)
                 return;
             Shape(Gold, 206, 17, 214, 17, 210, 18);
             Shape(Shade(.34f), 210, 25, 211, 34, 209, 34);
-            Shape(Shade(.39f), 208, 39, 212, 39, 212, 46, 210, 48, 208, 46);
-            Shape(Gold, 210, 40, 211, 43, 210, 46, 209, 43);
+            Shape(Shade(.39f), 208, 39, 212, 39, 212, 44, 210, 46, 208, 44);
+            Shape(Gold, 210, 40, 211, 42, 210, 45, 209, 42);
             Shape(Shade(.65f), 176, 95, 244, 95, 237, 96, 183, 96);
             Shape(Gold, 208, 92, 208, 85, 210, 83, 212, 85, 212, 92);
             Shape(_ink, 210, 84, 210.45f, 92, 209.55f, 92);

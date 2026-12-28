@@ -17,6 +17,15 @@ namespace Pal3.Game.UI.Toolkit
         protected Label _right;
         private MenuPalette _palette;
 
+        protected static ScrollView SmoothScroll(ScrollView view)
+        {
+            // Let the panel update inertia every rendered frame, including on high-refresh displays.
+            view.elasticAnimationIntervalMs = 1;
+            view.touchScrollBehavior = ScrollView.TouchScrollBehavior.Clamped;
+            view.contentContainer.usageHints |= UsageHints.DynamicTransform;
+            return view;
+        }
+
         protected void InitPage(bool rose)
         {
             _palette = rose ? MenuPalette.Rose : MenuPalette.Blue;
@@ -25,7 +34,7 @@ namespace Pal3.Game.UI.Toolkit
             Root.Q("veil").generateVisualContent += DrawVeil;
         }
 
-        protected static TElement Add<TElement>(VisualElement parent, TElement element, Rect rect, string style = null)
+        protected internal static TElement Add<TElement>(VisualElement parent, TElement element, Rect rect, string style = null)
             where TElement : VisualElement
         {
             element.style.position = Position.Absolute;
@@ -37,40 +46,101 @@ namespace Pal3.Game.UI.Toolkit
             return element;
         }
 
-        protected static VisualElement Box(VisualElement parent, Rect rect, string style = null) =>
+        protected internal static VisualElement Box(VisualElement parent, Rect rect, string style = null) =>
             Add(parent, new VisualElement(), rect, style);
 
-        protected VisualElement Landscape(VisualElement parent, Rect bounds)
+        protected Image Landscape(VisualElement parent, Rect bounds, byte alpha = 130)
         {
-            var art = Box(parent, bounds);
-            art.style.overflow = Overflow.Hidden;
-            art.userData = _palette;
-            art.generateVisualContent += ShushanSilhouette.Draw;
+            var art = Add(parent, new Image(), bounds);
+            MenuArt.SetShushan(art, _palette, alpha);
             return art;
+        }
+
+        protected void Emblem(VisualElement parent, Rect area, Texture2D icon, Rect? uv = null)
+        {
+            float size = Mathf.Min(area.width, area.height) * .84f;
+            var center = area.center;
+            var ring = Box(parent, new Rect(center.x - size / 2, center.y - size / 2, size, size));
+            var accent = MenuArt.Accent(_palette);
+            Add(ring, new Image { image = Load<Texture2D>("UI/Party/CatalogueGlow"), tintColor = accent },
+                new Rect(0, 0, size, size)).style.opacity = .34f;
+            Add(ring, new Image { image = Load<Texture2D>("UI/Party/CatalogueHalo"), tintColor = accent },
+                new Rect(0, 0, size, size)).style.opacity = .58f;
+            Add(ring, new Image { image = icon, uv = uv ?? new Rect(0, 0, 1, 1), tintColor = new Color32(255, 224, 163, 245) },
+                new Rect(.32f * size, .32f * size, .36f * size, .36f * size));
         }
 
         protected Label Text(VisualElement parent, string text, Rect r, float size = 1, string style = null,
             TextAnchor align = TextAnchor.MiddleLeft)
         {
-            var label = Add(parent, new Label(text) { enableRichText = false }, r, style);
+            var label = Add(parent, new GameLabel(text) { enableRichText = false }, r, style);
             label.style.fontSize = Mathf.Round(_unit * size);
             label.style.unityTextAlign = align;
             return label;
         }
 
-        protected VisualElement HitBox(VisualElement parent, Rect rect, object action)
+        protected static void AddToggleTrack(VisualElement row, float right, float centerY, float width)
         {
-            var target = Box(parent, rect, "action");
+            float unit = width / 2.5f;
+            float radius = 1.17f * unit / 2;
+            var track = Box(row, new Rect(right - width, centerY - radius, width, 2 * radius), "toggle");
+            track.style.borderTopLeftRadius = track.style.borderBottomLeftRadius =
+                track.style.borderTopRightRadius = track.style.borderBottomRightRadius = radius;
+            Box(track, new Rect(.16f * unit - 1, .19f * unit - 1, .79f * unit, .79f * unit), "knob");
+        }
+
+        // The row selects the preview. Only a press and release on the value can change it.
+        protected static VisualElement ValueTarget(VisualElement row, Rect bounds)
+        {
+            var hit = Box(row, bounds, "value-target");
+            hit.userData = row.userData;
+            hit.pickingMode = PickingMode.Position;
+            return hit;
+        }
+
+        protected static bool IsValueTarget(VisualElement target) => target.ClassListContains("value-target");
+
+        protected VisualElement HitBox(VisualElement parent, Rect rect, object action, string style = "action")
+        {
+            var target = Box(parent, rect, style);
             target.userData = action;
             target.pickingMode = PickingMode.Position;
             return target;
         }
 
-        protected void BackButton(Rect r, float size, float cy, object action)
+        protected VisualElement TabButton(VisualElement parent, Rect rect, object action, bool selected)
+        {
+            var tab = HitBox(parent, rect, action);
+            tab.AddToClassList("menu-tab");
+            if (selected)
+            {
+                tab.AddToClassList("selected");
+                tab.generateVisualContent += c =>
+                {
+                    var r = c.visualElement.contentRect;
+                    MenuArt.Gradient(c, r, Color.clear, new Color32(255, 215, 139, 49), true);
+                    var light = new MenuArt.Lights(c, 1);
+                    light.Add(new Vector2(r.center.x, r.height * .91f), r.width * .42f, r.height * .09f, .49f, true);
+                };
+            }
+            else
+            {
+                var hover = new Rect(.06f * rect.width, .17f * rect.height, .88f * rect.width, .66f * rect.height);
+                Box(tab, hover, "tab-hover");
+            }
+            return tab;
+        }
+
+        protected void BackButton(Rect r, float size, float cy, object action, VisualElement parent = null)
         {
             float u = _unit;
-            var back = HitBox(_page, new Rect(r.x, cy - size / 2, size, size), action);
-            float dial = Mathf.Min(size, 3 * u);
+            // Keep the dial and its rollover at their original size inside the larger target.
+            float pad = size * .25f;
+            float side = size + 2 * pad;
+            var hit = HitBox(parent ?? _page, new Rect(r.x - pad, cy - side / 2, side, side), action);
+            hit.AddToClassList("menu-back");
+            var back = Box(hit, new Rect(pad, pad, size, size), "back-face");
+            float dial = Mathf.Min(size * .76f, 2.36f * u);
             Box(back, new Rect((size - dial) / 2, (size - dial) / 2, dial, dial)).generateVisualContent += MenuArt.DrawDial;
             back.generateVisualContent += c =>
             {

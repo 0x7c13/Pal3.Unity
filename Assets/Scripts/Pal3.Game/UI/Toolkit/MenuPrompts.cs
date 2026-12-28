@@ -21,28 +21,49 @@ namespace Pal3.Game.UI.Toolkit
     internal readonly struct MenuPrompts
     {
         internal readonly MenuDevice Mode;
+        internal readonly bool JoystickHints;
+        internal readonly bool JoystickChords;
         internal readonly string Confirm;
         internal readonly string Back;
         internal readonly string Shortcut;
         internal readonly string Compare;
         internal readonly string LeftShoulder;
         internal readonly string RightShoulder;
+        internal readonly string LeftTrigger;
+        internal readonly string RightTrigger;
+        internal readonly string View;
+        internal readonly string LeftStickButton;
+        internal readonly string RightStickButton;
+
+        internal string Triggers => string.IsNullOrEmpty(LeftTrigger) ? "← →" : LeftTrigger + " " + RightTrigger;
 
         internal MenuPrompts(Device device, InputPromptStyle preference)
         {
             Mode = ResolveMode(device, preference);
             var pad = device as Gamepad ?? Gamepad.current;
             bool controller = Mode == MenuDevice.Gamepad;
-            Confirm = controller ? Button(pad?.buttonSouth.shortDisplayName, "A") : "Enter";
-            Back = controller ? Button(pad?.buttonEast.shortDisplayName, "B") : "Esc";
-            bool joystick = controller && device is Joystick;
-            LeftShoulder = joystick ? "" : Button(pad?.leftShoulder.shortDisplayName, "LB");
-            RightShoulder = joystick ? "" : Button(pad?.rightShoulder.shortDisplayName, "RB");
-            Compare = !controller ? "空格" : joystick ? "" : Button(pad?.buttonWest.shortDisplayName, "X");
+            JoystickHints = controller && device is Joystick && !InputManager.IsTouchDevice(device);
+            JoystickChords = JoystickHints && InputManager.JoystickBackButton((Joystick)device) != null;
+            Confirm = JoystickHints ? "1" : controller ? Button(pad?.buttonSouth.shortDisplayName, "A") : "Enter";
+            Back = JoystickHints
+                ? JoystickChords ? "2" : "Esc"
+                : controller ? Button(pad?.buttonEast.shortDisplayName, "B") : "Esc";
+            LeftShoulder = JoystickHints ? "" : Button(pad?.leftShoulder.shortDisplayName, "LB");
+            RightShoulder = JoystickHints ? "" : Button(pad?.rightShoulder.shortDisplayName, "RB");
+            (LeftTrigger, RightTrigger, LeftStickButton, RightStickButton) = !controller || JoystickHints
+                ? ("", "", "", "")
+                : pad is UnityEngine.InputSystem.DualShock.DualShockGamepad
+                    ? ("L2", "R2", "L3", "R3")
+                    : pad is UnityEngine.InputSystem.Switch.SwitchProController
+                        ? ("ZL", "ZR", "LS", "RS")
+                        : ("LT", "RT", "LS", "RS");
+            View = !controller || JoystickHints ? "" : pad is UnityEngine.InputSystem.DualShock.DualShockGamepad ? "Share" :
+                pad is UnityEngine.InputSystem.Switch.SwitchProController ? "−" : "View";
+            Compare = !controller ? "空格" : JoystickHints ? "" : Button(pad?.buttonWest.shortDisplayName, "X");
             Shortcut = Mode switch
             {
                 MenuDevice.Keyboard => "F2",
-                MenuDevice.Gamepad when device is not Joystick => Button(pad?.buttonNorth.shortDisplayName, "Y"),
+                MenuDevice.Gamepad when !JoystickHints => Button(pad?.buttonNorth.shortDisplayName, "Y"),
                 _ => ""
             };
         }
@@ -62,7 +83,7 @@ namespace Pal3.Game.UI.Toolkit
         internal void Apply(VisualElement hints, string dpad)
         {
             hints.style.visibility = Mode is MenuDevice.Gamepad or MenuDevice.Keyboard ? Visibility.Visible : Visibility.Hidden;
-            hints.Q<Label>("move-key").text = Mode == MenuDevice.Gamepad ? dpad : "↑ ↓";
+            hints.Q<Label>("move-key").text = JoystickHints ? "↕" : Mode == MenuDevice.Gamepad ? dpad : "↑ ↓";
             hints.Q<Label>("confirm-key").text = Confirm;
             hints.Q<Label>("back-key").text = Back;
         }
@@ -90,7 +111,7 @@ namespace Pal3.Game.UI.Toolkit
             }
         }
 
-        private static string Button(string label, string fallback) => label switch
+        internal static string Button(string label, string fallback) => label switch
         {
             "Cross" => "×",
             "Circle" => "○",
