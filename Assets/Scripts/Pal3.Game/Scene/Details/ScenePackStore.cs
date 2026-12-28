@@ -685,20 +685,39 @@ namespace Pal3.Game.Scene.Details
                 loaded.Add(id, pack);
             }
 
+            var ready = ResolveDependencies(loaded.Select(pair => (pair.Key, pair.Value.Requires)));
+            if (preview != null && !ready.Contains(preview.Target.Id))
+            {
+                throw new InvalidDataException("预览包依赖缺失、禁用或循环 " + preview.Target.Id);
+            }
+            foreach (var (id, _) in rows)
+            {
+                if (ready.Contains(id))
+                {
+                    yield return loaded[id];
+                }
+                else if (loaded.ContainsKey(id))
+                {
+                    Debug.LogWarning("插件依赖缺失、禁用或循环 " + id);
+                }
+            }
+        }
+
+        internal static HashSet<string> ResolveDependencies(IEnumerable<(string Id, string[] Requires)> dependencies)
+        {
             // Resolve dependencies separately from the player's precedence order.
             var queue = new Queue<string>();
             var ready = new HashSet<string>();
             var pending = new Dictionary<string, int>();
             var dependents = new Dictionary<string, List<string>>();
-            foreach (var pack in loaded.Values)
+            foreach (var (id, requires) in dependencies)
             {
-                string id = pack.Target.Id;
-                if (pack.Requires.Length == 0)
+                if (requires.Length == 0)
                 {
                     queue.Enqueue(id);
                 }
-                pending[id] = pack.Requires.Length;
-                foreach (var dependency in pack.Requires)
+                pending[id] = requires.Length;
+                foreach (var dependency in requires)
                 {
                     if (!dependents.TryGetValue(dependency, out var list))
                     {
@@ -723,21 +742,7 @@ namespace Pal3.Game.Scene.Details
                     }
                 }
             }
-            if (preview != null && !ready.Contains(preview.Target.Id))
-            {
-                throw new InvalidDataException("预览包依赖缺失、禁用或循环 " + preview.Target.Id);
-            }
-            foreach (var (id, _) in rows)
-            {
-                if (ready.Contains(id))
-                {
-                    yield return loaded[id];
-                }
-                else if (loaded.ContainsKey(id))
-                {
-                    Debug.LogWarning("插件依赖缺失、禁用或循环 " + id);
-                }
-            }
+            return ready;
         }
 
         internal bool Exists(ScenePackTarget target) => IsBuiltIn(target) || File.Exists(Index(target));

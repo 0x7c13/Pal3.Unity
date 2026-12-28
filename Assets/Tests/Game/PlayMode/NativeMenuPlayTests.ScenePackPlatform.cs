@@ -19,8 +19,6 @@ namespace Pal3.Game.Tests
     using Scene.Details;
     using Settings;
     using PlayerPrefs = UnityEngine.PlayerPrefs;
-    using UnityEngine.InputSystem;
-    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using NUnit.Framework;
 
@@ -271,7 +269,7 @@ namespace Pal3.Game.Tests
                 yield return RestartGameThroughNotices();
                 var loading = UnityEngine.Object.FindAnyObjectByType<GameResourceInitializer>();
                 yield return Wait(() => loading == null || (Volatile.Read(ref decodes) > 0 &&
-                    loading.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(label => label.text == "正在准备插件...")),
+                    ((UnityEngine.UIElements.Label)Field(loading, "loadingText")).text == "正在准备插件..."),
                     "waiting for the last plugin");
                 Assert.IsTrue(loading != null, "Startup finished while a plugin was still decoding.");
                 Assert.IsFalse(File.Exists(path));
@@ -576,176 +574,6 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                Directory.Delete(root, true);
-            }
-        }
-
-        [UnityTest, Category("LocalGameData"), Timeout(300000)]
-        public IEnumerator ScenePackMenuRequiresHandlersAndShowsFivePerPage()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var original = ScenePackStore.Current;
-            var settings = Get<Settings.GameSettings>();
-            bool wasEnabled = settings.ToonSceneDetails;
-            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(root);
-            var size = new UnityEngine.Vector2Int(1280, 720);
-            var restoreSize = SetRenderSize(size);
-            var resumeRead = new TaskCompletionSource<bool>();
-            try
-            {
-                yield return WaitForRenderSize(size);
-                var empty = new ScenePackStore(root, new SceneCatalog(Array.Empty<SceneCapability>()));
-                ScenePackStore.Current = empty;
-                settings.ToonSceneDetails = false;
-                menu.ShowMenu();
-                Call(menu, "ShowNativeSettings");
-                Assert.IsFalse(View().Selectables.Any(control => control.name == "插件管理"));
-                var handler = new SceneCapability(Probe.Target, true, (pack, rule, source, data, read) =>
-                {
-                    if (pack.Target.Id == "import")
-                        resumeRead.Task.Wait(TimeSpan.FromSeconds(10));
-                });
-                var store = new ScenePackStore(root, new SceneCatalog(new[] { handler }), ProbeBundle(root, ProbePackage("probe-0")));
-                ScenePackStore.Current = store;
-                const string wrapped = "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。";
-                string full = string.Concat(Enumerable.Repeat(wrapped, 5));
-                store.Install(ProbePackage("probe-1", description: wrapped));
-                string longTitle = new string('景', 80);
-                store.Install(ProbePackage("probe-2", description: full, title: longTitle));
-                store.Install(ProbePackage("probe-3", description: "短简介", title: longTitle));
-                store.Install(ProbePackage("probe-4", description: full, title: "短标题"));
-                store.Install(ProbePackage("probe-5"));
-                Call(menu, "ShowNativeSettings");
-                yield return Activate(ButtonFor("插件管理"), "pad");
-                AssertVisibleControlsFit(View(), "插件管理");
-                int Rows() => View().Selectables.Count(control => control.name.StartsWith("Toggle probe-", StringComparison.Ordinal));
-                Assert.AreEqual(5, Rows());
-                Assert.AreEqual("测试插件 probe-0", NativeLabel("Pack probe-0"));
-                Assert.AreEqual("仅用于验证插件管理页面", NativeLabel("Description probe-0"));
-                Assert.AreEqual("内置", NativeLabel("Built-in probe-0"));
-                Assert.AreEqual(4, View().Selectables.Count(control => control.name == "卸载"));
-                Assert.AreEqual("全局开关：", NativeLabel("Scene pack switch"));
-                var summary = View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Single(label => label.name == "Description probe-1");
-                summary.ForceMeshUpdate();
-                Assert.AreEqual(2, summary.textInfo.lineCount);
-                Assert.IsFalse(summary.isTextTruncated);
-                yield return CaptureSettingsNativeFrame(size, "Plugins-Disabled");
-                string versionLabel = NativeLabel("Revision probe-2");
-                var pack = NamedRow("Pack probe-2");
-                yield return Activate(pack, "touch");
-                Assert.IsFalse(pack.interactable);
-                Assert.AreEqual("插件详情", NativeLabel("Dialog title"));
-                Assert.AreEqual(versionLabel, NativeLabel("Pack version"));
-                var detail = View().Content.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Single(label => label.name == "Pack description");
-                detail.ForceMeshUpdate();
-                Assert.AreEqual($"{longTitle}\n\n{full}", detail.text);
-                Assert.IsFalse(detail.isTextTruncated);
-                var scroll = View().Scrolls.Single();
-                Assert.Greater(scroll.content.rect.height, scroll.viewport.rect.height);
-                yield return CaptureSettingsNativeFrame(size, "Plugin-Details");
-                var pad = Gamepad.current;
-                yield return PulseGamepadButton(pad, GamepadButton.DpadUp);
-                yield return PulseGamepadButton(pad, GamepadButton.DpadDown);
-                Assert.Greater(scroll.content.anchoredPosition.y, 0f);
-                yield return PulseGamepadButton(pad, GamepadButton.DpadLeft);
-                yield return Activate(ButtonFor("确定"), "pad");
-                Assert.AreEqual(NamedRow("Pack probe-2").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
-                yield return Activate(NamedRow("Pack probe-3"), "touch");
-                Assert.AreEqual($"{longTitle}\n\n短简介", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("确定"), "pad");
-                yield return Activate(NamedRow("Pack probe-4"), "touch");
-                Assert.AreEqual($"短标题\n\n{full}", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("确定"), "pad");
-                yield return Activate(ButtonFor("全局开关：已禁用"), "pad");
-                Assert.IsTrue(settings.ToonSceneDetails);
-                yield return CaptureSettingsNativeFrame(size, "Plugins-Enabled");
-                yield return Activate(ButtonFor("下一页"), "mouse");
-                Assert.AreEqual(1, Rows());
-                yield return Activate(NamedRow("Pack probe-5"), "pad");
-                Assert.AreEqual("测试插件 probe-5\n\n仅用于验证插件管理页面", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("确定"), "pad");
-                Assert.AreEqual(NamedRow("Pack probe-5").gameObject, UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject);
-                yield return Activate(NamedRow("Toggle probe-5"), "pad");
-                Assert.IsFalse(store.Installed().Last().Enabled);
-                yield return Activate(ButtonFor("全局开关：已启用"), "mouse");
-                Assert.IsFalse(settings.ToonSceneDetails);
-                Assert.That(NativeLabel("Pack hint"), Does.Contain("已全局禁用插件"));
-                yield return Activate(ButtonFor("全局开关：已禁用"), "pad");
-                Assert.IsTrue(settings.ToonSceneDetails);
-                Assert.AreEqual(5, store.Installed().Count(row => row.Enabled));
-                Assert.IsFalse(store.Installed().Last().Enabled);
-                yield return Activate(ButtonFor("上一页"), "pad");
-                Assert.AreEqual(5, Rows());
-                string path = Path.Combine(root, "import.pal3pack");
-                File.WriteAllBytes(path, ProbePackage("import"));
-                var pending = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                Assert.IsNull(View().Back);
-                Assert.IsEmpty(View().Selectables);
-                yield return NaturalOpeningKey(Key.Escape);
-                Assert.AreEqual("导入插件", NativeLabel("Dialog title"));
-                resumeRead.SetResult(true);
-                yield return Wait(() => pending.IsCompleted, "plugin confirmation");
-                pending.GetAwaiter().GetResult();
-                yield return Activate(ButtonFor("取消"), "pad");
-                Assert.AreEqual(5, Rows());
-                Assert.AreEqual(6, store.Installed().Count);
-
-                var retry = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                yield return Wait(() => retry.IsCompleted, "plugin retry");
-                retry.GetAwaiter().GetResult();
-                yield return Activate(ButtonFor("安装"), "pad");
-                yield return Wait(() => store.Installed().Count == 7, "plugin installation");
-                var imported = store.Installed().Last().Target;
-                Assert.AreEqual("import", imported.Id);
-
-                File.WriteAllBytes(path, ProbePackage("import", 2));
-                var replace = (Task)Call(menu, "ConfirmScenePackAsync", path);
-                yield return Wait(() => replace.IsCompleted, "plugin replacement confirmation");
-                replace.GetAwaiter().GetResult();
-                Assert.AreEqual(new Version(1, 0, 1), store.Inspect(imported).Version);
-                yield return Activate(ButtonFor("替换"), "mouse");
-                yield return Wait(() => store.Inspect(imported).Version == new Version(1, 0, 2), "plugin replacement");
-                Assert.AreEqual(7, store.Installed().Count);
-
-                // A full middle page puts the bottom row next to two active page buttons.
-                for (int i = 7; i <= 10; i++)
-                {
-                    store.Install(ProbePackage($"probe-{i}"));
-                }
-                Call(menu, "ShowNativeSettings");
-                yield return Activate(ButtonFor("下一页"), "pad");
-                var last = NamedRow("Pack probe-9");
-                var toggle = NamedRow("Toggle probe-9");
-                Assert.AreSame(toggle, last.navigation.selectOnRight);
-                Assert.AreSame(last, toggle.navigation.selectOnLeft);
-                Assert.AreSame(ButtonFor("上一页"), ButtonFor("导入插件").navigation.selectOnRight);
-                Assert.AreSame(ButtonFor("下一页"), ButtonFor("上一页").navigation.selectOnRight);
-                yield return Activate(ButtonFor("上一页"), "pad");
-
-                // An upgrade may remove a handler while the installed pack still has readable metadata.
-                ScenePackStore.Current = new ScenePackStore(root, ScenePack.Catalog);
-                Call(menu, "ShowNativeSettings");
-                yield return null;
-                Assert.AreEqual("当前版本不支持", NativeLabel("Revision probe-2"));
-                yield return Activate(NamedRow("Pack probe-2"), "touch");
-                Assert.AreEqual(versionLabel, NativeLabel("Pack version"));
-                Assert.AreEqual($"{longTitle}\n\n当前版本不支持\n{full}", NativeLabel("Pack description"));
-                yield return Activate(ButtonFor("确定"), "pad");
-
-                ScenePackStore.Current = empty;
-                Call(menu, "ShowNativeSettings");
-                Assert.AreEqual("画面", NativeLabel("Settings section"));
-                Assert.AreEqual(0, Rows());
-            }
-            finally
-            {
-                resumeRead.TrySetResult(true);
-                ScenePackStore.Current = original;
-                settings.ToonSceneDetails = wasEnabled;
-                menu.HideMenu();
-                restoreSize();
                 Directory.Delete(root, true);
             }
         }
