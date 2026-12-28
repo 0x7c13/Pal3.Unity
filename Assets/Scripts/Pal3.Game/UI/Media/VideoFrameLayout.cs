@@ -10,12 +10,13 @@ namespace Pal3.Game.Video
     using UnityEngine;
     using UnityEngine.Experimental.Rendering;
     using UnityEngine.Rendering;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using UI.Toolkit;
     using UnityEngine.Video;
     using Object = UnityEngine.Object;
 
     // VideoPlayer owns a GPU texture, unlike Bink's CPU planes. Reduce each new
-    // frame to four edge distances and consume them in the same canvas draw.
+    // frame to four edge distances and consume them in the same frame.
     internal sealed class VideoFrameLayout : IDisposable
     {
         private static readonly int History = Shader.PropertyToID("_History");
@@ -24,7 +25,6 @@ namespace Pal3.Game.Video
 
         private readonly Material _scan;
         private readonly Material _display;
-        private readonly AspectRatioFitter _fitter;
         private RenderTextureFormat _format;
         private Vector2Int _size;
         private RenderTexture _pending;
@@ -33,28 +33,39 @@ namespace Pal3.Game.Video
         private bool _readbackFailed;
         private int _generation;
         private readonly VideoPlayer _player;
-        private readonly RawImage _image;
-        private readonly Material _original;
+        private readonly Image _image;
+        private RenderTexture _fitted;
+        private Vector2Int _screen;
+
+        internal Texture Source
+        {
+            get; private set;
+        }
+
+        internal float Aspect
+        {
+            get; private set;
+        }
+
+        internal Material ActiveMaterial => _history == null ? null : _display;
+
         private RenderTexture _history;
         private long _frame = -1;
         private int _samples;
 
-        private VideoFrameLayout(VideoPlayer player, RawImage image, Shader scan, Shader display)
+        private VideoFrameLayout(VideoPlayer player, Image image, Shader scan, Shader display)
         {
             _player = player;
             _image = image;
-            _original = image.material;
-            _fitter = image.GetComponent<AspectRatioFitter>();
             _scanDisabled = scan == null || display == null || !scan.isSupported || !display.isSupported;
             if (!_scanDisabled)
             {
                 _scan = new Material(scan) { hideFlags = HideFlags.HideAndDontSave };
                 _display = new Material(display) { hideFlags = HideFlags.HideAndDontSave };
             }
-            Canvas.preWillRenderCanvases += BeforeRender;
         }
 
-        internal static VideoFrameLayout Create(VideoPlayer player, RawImage image)
+        internal static VideoFrameLayout Create(VideoPlayer player, Image image)
         {
             var scan = Resources.Load<Shader>("Shaders/Pal3VideoMargins");
             var display = Resources.Load<Shader>("Shaders/Pal3VideoDisplay");
@@ -69,7 +80,7 @@ namespace Pal3.Game.Video
             return numerator == 0 || denominator == 0 ? aspect : aspect * numerator / denominator;
         }
 
-        private void BeforeRender()
+        internal void UpdateFrame()
         {
             if (_player == null || _image == null)
                 return;
@@ -87,7 +98,7 @@ namespace Pal3.Game.Video
         }
 
         // Decoder surfaces can still rotate or resize after a GPU failure.
-        // Keep the canvas callback until the owning playback is disposed.
+        // Keep the frame update until the owning playback is disposed.
         internal void DisableScanning()
         {
             _scanDisabled = true;
@@ -108,19 +119,23 @@ namespace Pal3.Game.Video
             bool resized = size != _size;
             bool lost = _history != null && !_history.IsCreated();
             bool newFrame = resized || lost || frame < 0 || frame != _frame;
-            if (!newFrame && texture == _image.texture)
+            var screen = new Vector2Int(Screen.width, Screen.height);
+            if (!newFrame && texture == Source && screen == _screen && (_fitted == null || _fitted.IsCreated()))
                 return;
+            _screen = screen;
             _frame = frame;
-            _image.texture = texture;
+            Source = texture;
             if (resized)
             {
                 _size = size;
-                if (_fitter != null)
-                    _fitter.aspectRatio = _player == null ? (float)size.x / size.y :
-                        DisplayAspect(size, _player.pixelAspectRatioNumerator, _player.pixelAspectRatioDenominator);
+                Aspect = _player == null ? (float)size.x / size.y :
+                    DisplayAspect(size, _player.pixelAspectRatioNumerator, _player.pixelAspectRatioDenominator);
             }
             if (_scanDisabled)
+            {
+                Fit(_image, texture, Aspect);
                 return;
+            }
             if (resized || lost)
             {
                 _generation++;
@@ -166,7 +181,20 @@ namespace Pal3.Game.Video
                 ReleaseHistory();
                 _history = state;
                 _display.SetTexture(History, state);
-                _image.material = _display;
+                // Bink goes straight to the UI. Only replacement movies need the GPU margin pass.
+                float scale = Mathf.Min(1f, Mathf.Max((float)size.x / screen.x, (float)size.y / screen.y));
+                int width = Mathf.Max(1, Mathf.RoundToInt(screen.x * scale));
+                int height = Mathf.Max(1, Mathf.RoundToInt(screen.y * scale));
+                if (_fitted == null || _fitted.width != width || _fitted.height != height || !_fitted.IsCreated())
+                {
+                    if (_fitted != null)
+                        RenderTexture.ReleaseTemporary(_fitted);
+                    _fitted = RenderTexture.GetTemporary(width, height, 0);
+                    _fitted.filterMode = FilterMode.Bilinear;
+                }
+                Draw(_fitted);
+                Fit(_image, _fitted, (float)screen.x / screen.y);
+
                 if (newFrame && (_samples is 1 or 6 or 30 or 90 || _samples % 120 == 0))
                     CheckForFullFrame();
             }
@@ -252,16 +280,63 @@ namespace Pal3.Game.Video
             _history = null;
         }
 
+        internal static void Fit(Image image, Texture source, float aspect)
+        {
+            float height = Mathf.Min(Screen.height, Screen.width / aspect);
+            float width = height * aspect;
+            image.image = source;
+            image.scaleMode = ScaleMode.StretchToFill;
+            MenuScreen.Place(image, (Screen.width - width) / 2, (Screen.height - height) / 2, width, height);
+        }
+
+        internal void Draw(RenderTexture target)
+        {
+            var active = RenderTexture.active;
+            GL.PushMatrix();
+            try
+            {
+                RenderTexture.active = target;
+                GL.Clear(false, true, Color.black);
+                GL.LoadOrtho();
+                float fit = Aspect * target.height / target.width;
+                float dx = .5f * Mathf.Min(1, fit);
+                float dy = .5f * Mathf.Min(1, 1 / fit);
+                _display.mainTexture = Source;
+                if (!_display.SetPass(0))
+                    throw new InvalidOperationException("Movie display pass unavailable");
+                GL.Begin(GL.QUADS);
+                GL.Color(Color.white);
+                GL.TexCoord2(0, 0);
+                GL.Vertex3(.5f - dx, .5f - dy, 0);
+                GL.TexCoord2(0, 1);
+                GL.Vertex3(.5f - dx, .5f + dy, 0);
+                GL.TexCoord2(1, 1);
+                GL.Vertex3(.5f + dx, .5f + dy, 0);
+                GL.TexCoord2(1, 0);
+                GL.Vertex3(.5f + dx, .5f - dy, 0);
+                GL.End();
+            }
+            finally
+            {
+                GL.PopMatrix();
+                RenderTexture.active = active;
+            }
+        }
+
         private void RestoreImage()
         {
-            if (_image != null && _display != null && _image.material == _display)
-                _image.material = _original;
+            if (Source != null)
+                Fit(_image, Source, Aspect);
+            if (_fitted != null)
+            {
+                RenderTexture.ReleaseTemporary(_fitted);
+                _fitted = null;
+            }
             ReleaseHistory();
         }
 
         public void Dispose()
         {
-            Canvas.preWillRenderCanvases -= BeforeRender;
             _generation++;
             RestoreImage();
             Object.Destroy(_scan);

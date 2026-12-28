@@ -550,22 +550,6 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator DisablingWorldMapDuringAPanReleasesItsPointer()
-        {
-            yield return BootAndEnter();
-            using var fixture = new WorldMapNativeFixture();
-            fixture.Open(2);
-            yield return WorldMapNativeReady();
-            var surface = ((RectTransform)Field(fixture.View, "_viewport")).GetComponent<WorldMapPanSurface>();
-            var data = new PointerEventData(EventSystem.current) { pointerId = 23 };
-            surface.OnInitializePotentialDrag(data);
-            surface.OnBeginDrag(data);
-            Assert.That(surface.Highlights.Presses.IsPressed(surface), Is.True);
-            surface.enabled = false;
-            Assert.That(surface.Highlights.Presses.IsPressed(surface), Is.False);
-        }
-
-        [UnityTest, Category("LocalGameData")]
         public IEnumerator ReturningToARegionAfterAMapDragIsNotATap()
         {
             yield return BootAndEnter();

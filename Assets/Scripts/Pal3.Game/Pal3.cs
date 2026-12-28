@@ -31,7 +31,7 @@ namespace Pal3.Game
     using Engine.Services;
     using Engine.Utilities;
     using GamePlay;
-    using GameSystems.Caption;
+    using UI.Media;
     using GameSystems.Battle;
     using GameSystems.Dialogue;
     using GameSystems.Favor;
@@ -321,10 +321,8 @@ namespace Pal3.Game
                 new VideoManager(_gameResourceProvider,
                     _gameStateManager,
                     _inputActions,
-                    videoPlayerCanvas,
                     videoPlayer,
                     _gameSettings.Progress.MarkMovie,
-                    menuFont,
                     _gameSettings)
             );
 
@@ -338,8 +336,7 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_captionRenderer =
                 new CaptionRenderer(_gameResourceProvider,
-                    _inputActions,
-                    captionImage)
+                    _inputActions)
             );
 
             ServiceLocator.Instance.Register(_worldMapManager =
@@ -348,10 +345,7 @@ namespace Pal3.Game
                    _sceneManager,
                    _inputManager,
                    _scriptManager,
-                   _gameResourceProvider,
-                   worldMapCanvasGroup,
-                   worldMapRegionButtonPrefab,
-                   worldMapBackground)
+                   _gameResourceProvider)
             );
 
             ServiceLocator.Instance.Register(_postProcessManager =

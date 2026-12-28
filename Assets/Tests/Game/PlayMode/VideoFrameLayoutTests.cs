@@ -9,7 +9,7 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
     using Video;
 
     public sealed class VideoFrameLayoutTests
@@ -17,22 +17,17 @@ namespace Pal3.Game.Tests
         private const int Width = 163;
         private const int Height = 103;
 
-        private GameObject _host;
-        private RawImage _image;
+        private Image _image;
         private Texture2D _frame;
         private Texture2D _readback;
         private VideoFrameLayout _layout;
-        private Material _original;
 
         [SetUp]
         public void SetUp()
         {
-            _host = new GameObject("Movie layout test", typeof(RectTransform), typeof(RawImage));
-            _image = _host.GetComponent<RawImage>();
-            _host.AddComponent<AspectRatioFitter>();
-            _original = _image.material;
+            _image = new Image();
             _frame = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
-            _image.texture = _frame;
+            _image.image = _frame;
             _readback = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
             _layout = VideoFrameLayout.Create(null, _image);
             Assert.That(_layout, Is.Not.Null);
@@ -42,7 +37,6 @@ namespace Pal3.Game.Tests
         public void TearDown()
         {
             _layout?.Dispose();
-            Object.Destroy(_host);
             Object.Destroy(_frame);
             Object.Destroy(_readback);
         }
@@ -66,12 +60,12 @@ namespace Pal3.Game.Tests
 
         private Vector2 ReadInsets()
         {
-            if (_image.material == _original)
+            if (_layout.ActiveMaterial == null)
                 return Vector2.zero;
             RenderTexture active = RenderTexture.active;
             try
             {
-                RenderTexture.active = (RenderTexture)_image.material.GetTexture("_History");
+                RenderTexture.active = (RenderTexture)_layout.ActiveMaterial.GetTexture("_History");
                 _readback.ReadPixels(new Rect(0, 0, 1, 1), 0, 0, false);
                 Color state = _readback.GetPixel(0, 0);
                 return state.b < 0 ? new Vector2(state.r, state.g) : Vector2.zero;
@@ -96,8 +90,7 @@ namespace Pal3.Game.Tests
             Assert.That(Present(8), Is.EqualTo(Vector2.zero));
             _layout.Dispose();
             _layout = null;
-            Assert.That(_image.material, Is.SameAs(_original));
-            Assert.That(_image.texture, Is.SameAs(_frame));
+            Assert.That(_image.image, Is.SameAs(_frame));
         }
 
         [TestCase(0, 0, 0, 0)]
@@ -125,28 +118,10 @@ namespace Pal3.Game.Tests
             var target = RenderTexture.GetTemporary(width, height, 0);
             var active = RenderTexture.active;
             var result = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            GL.PushMatrix();
             try
             {
+                _layout.Draw(target);
                 RenderTexture.active = target;
-                GL.Clear(false, true, Color.black);
-                GL.LoadOrtho();
-                float scale = Mathf.Min((float)width / Width, (float)height / Height);
-                float dx = Width * scale / width * .5f;
-                float dy = Height * scale / height * .5f;
-                _image.material.mainTexture = _frame;
-                Assert.That(_image.material.SetPass(0), Is.True);
-                GL.Begin(GL.QUADS);
-                GL.Color(Color.white);
-                GL.TexCoord2(0, 0);
-                GL.Vertex3(.5f - dx, .5f - dy, 0);
-                GL.TexCoord2(0, 1);
-                GL.Vertex3(.5f - dx, .5f + dy, 0);
-                GL.TexCoord2(1, 1);
-                GL.Vertex3(.5f + dx, .5f + dy, 0);
-                GL.TexCoord2(1, 0);
-                GL.Vertex3(.5f + dx, .5f - dy, 0);
-                GL.End();
                 result.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
 
                 int marginX = width / 2 - (Width - 2 * x);
@@ -161,7 +136,6 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                GL.PopMatrix();
                 RenderTexture.active = active;
                 RenderTexture.ReleaseTemporary(target);
                 Object.Destroy(result);
@@ -178,7 +152,7 @@ namespace Pal3.Game.Tests
             {
                 for (int i = 0; i < 10; i++)
                     _layout.Present(i % 2 == 0 ? _frame : other, 0);
-                Assert.That(_image.texture, Is.SameAs(other));
+                Assert.That(_layout.Source, Is.SameAs(other));
                 Assert.That(ReadInsets(), Is.EqualTo(Vector2.zero));
                 for (int i = 1; i <= 5; i++)
                     _layout.Present(_frame, i);
@@ -210,10 +184,9 @@ namespace Pal3.Game.Tests
                 _frame.Apply();
                 _layout.Present(_frame, 5);
                 Assert.That(ReadInsets(), Is.EqualTo(Vector2.zero));
-                var fitter = _image.GetComponent<AspectRatioFitter>();
-                Assert.That(fitter.aspectRatio, Is.EqualTo(160f / 90f).Within(.001f));
+                Assert.That(_layout.Aspect, Is.EqualTo(160f / 90f).Within(.001f));
                 _layout.Present(other, 5);
-                Assert.That(fitter.aspectRatio, Is.EqualTo((float)Width / Height).Within(.001f));
+                Assert.That(_layout.Aspect, Is.EqualTo((float)Width / Height).Within(.001f));
                 Assert.That(ReadInsets(), Is.EqualTo(Vector2.zero));
             }
             finally
@@ -254,7 +227,7 @@ namespace Pal3.Game.Tests
                     pixels[y * width + x] = new Color32(130, 140, 150, 255);
             _frame.SetPixels32(pixels);
             Assert.That(Present(6), Is.EqualTo(new Vector2(0, 6)));
-            var history = (RenderTexture)_image.material.GetTexture("_History");
+            var history = (RenderTexture)_layout.ActiveMaterial.GetTexture("_History");
             Assert.That(history.format, Is.EqualTo(RenderTextureFormat.ARGBFloat));
             history.Release();
             Assert.That(Present(), Is.EqualTo(Vector2.zero));
@@ -273,12 +246,12 @@ namespace Pal3.Game.Tests
             try
             {
                 _layout.Present(other, 7);
-                Assert.That(_image.texture, Is.SameAs(other));
-                Assert.That(_image.material, Is.SameAs(_original));
-                Assert.That(_image.GetComponent<AspectRatioFitter>().aspectRatio, Is.EqualTo(160f / 90f).Within(.001f));
+                Assert.That(_layout.Source, Is.SameAs(other));
+                Assert.That(_layout.ActiveMaterial, Is.Null);
+                Assert.That(_layout.Aspect, Is.EqualTo(160f / 90f).Within(.001f));
                 Assert.That(Present(8), Is.EqualTo(Vector2.zero));
-                Assert.That(_image.texture, Is.SameAs(_frame));
-                Assert.That(_image.material, Is.SameAs(_original));
+                Assert.That(_layout.Source, Is.SameAs(_frame));
+                Assert.That(_layout.ActiveMaterial, Is.Null);
             }
             finally
             {
@@ -292,19 +265,19 @@ namespace Pal3.Game.Tests
             Fill(0, 0, 0, 0);
             _frame.Apply();
             _layout.Present(_frame, 0);
-            if (!VideoFrameLayout.CanReadBack((RenderTexture)_image.material.GetTexture("_History")))
+            if (!VideoFrameLayout.CanReadBack((RenderTexture)_layout.ActiveMaterial.GetTexture("_History")))
                 Assert.Ignore("GPU readback unavailable.");
-            for (int i = 1; i <= 30 && _image.material != _original; i++)
+            for (int i = 1; i <= 30 && _layout.ActiveMaterial != null; i++)
             {
                 yield return null;
                 _layout.Present(_frame, i);
             }
-            Assert.That(_image.material, Is.SameAs(_original));
+            Assert.That(_layout.ActiveMaterial, Is.Null);
             Assert.That(_frame.Reinitialize(160, 90), Is.True);
             _frame.SetPixels32(new Color32[160 * 90]);
             _frame.Apply();
             _layout.Present(_frame, 31);
-            Assert.That(_image.material, Is.Not.SameAs(_original));
+            Assert.That(_layout.ActiveMaterial, Is.Not.Null);
         }
 
         [Test]

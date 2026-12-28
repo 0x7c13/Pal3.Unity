@@ -3,7 +3,7 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-namespace Pal3.Game.GameSystems.Caption
+namespace Pal3.Game.UI.Media
 {
     using System;
     using System.Collections;
@@ -21,7 +21,8 @@ namespace Pal3.Game.GameSystems.Caption
     using Script.Waiter;
     using UnityEngine;
     using UnityEngine.InputSystem;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using UI.Toolkit;
 
     public sealed class CaptionRenderer : IDisposable,
 #if PAL3A
@@ -36,8 +37,7 @@ namespace Pal3.Game.GameSystems.Caption
         private const float COLUMN_SECONDS = 2f;
 #if PAL3A
         private const float HOLD_SECONDS = 3f;
-        private const float FIRST_ROW_TOP = 50f;
-        private const float SECOND_ROW_TOP = FIRST_ROW_TOP + 262f;
+        private const float SECOND_ROW_TOP = 312f;
 #elif PAL3
         private const float HOLD_SECONDS = 5f;
 #endif
@@ -45,28 +45,23 @@ namespace Pal3.Game.GameSystems.Caption
 
         private readonly GameResourceProvider _gameResourceProvider;
         private readonly PlayerInputActions _playerInputActions;
-        private readonly Image _captionImage;
 
         private Coroutine _playback;
         private WaitUntilCanceled _waiter;
-        private GameObject _page;
+        private VisualOverlay _page;
         private ITexture2D _texture;
         private bool _skipRequested;
 #if PAL3A
         private bool _expectsNextRow;
-        private RawImage[] _nextColumns;
+        private Image[] _nextColumns;
         private ITexture2D _nextTexture;
 #endif
 
         public CaptionRenderer(GameResourceProvider gameResourceProvider,
-            PlayerInputActions playerInputActions,
-            Image captionImage)
+            PlayerInputActions playerInputActions)
         {
             _gameResourceProvider = Requires.IsNotNull(gameResourceProvider, nameof(gameResourceProvider));
             _playerInputActions = Requires.IsNotNull(playerInputActions, nameof(playerInputActions));
-            _captionImage = Requires.IsNotNull(captionImage, nameof(captionImage));
-            _captionImage.color = Color.clear;
-            _captionImage.raycastTarget = false;
             _playerInputActions.Cutscene.Continue.performed += CutsceneContinueOnPerformed;
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
@@ -85,8 +80,14 @@ namespace Pal3.Game.GameSystems.Caption
                 _skipRequested = true;
         }
 
+        internal bool ShowingPoem
+        {
+            get; private set;
+        }
+
         private void ClearPage()
         {
+            ShowingPoem = false;
             if (_playback != null)
             {
                 Pal3.Instance.StopCoroutine(_playback);
@@ -95,8 +96,7 @@ namespace Pal3.Game.GameSystems.Caption
 
             if (_page != null)
             {
-                _page.SetActive(false);
-                UnityEngine.Object.Destroy(_page);
+                _page.Close();
                 _page = null;
             }
 
@@ -128,24 +128,10 @@ namespace Pal3.Game.GameSystems.Caption
                     return;
                 }
 
-                _page = new GameObject("Caption", typeof(RectTransform), typeof(CanvasGroup));
-                var parent = (RectTransform)_page.transform;
-                parent.SetParent(_captionImage.rectTransform, false);
-                SetRowBounds(parent, 0f, 1f);
-
-                RawImage[] columns = BuildRow(parent, texture, numberOfLines, out RectTransform row, fitColumns: !hasNextPage);
+                _page = VisualOverlay.Create(Pal3.Instance.transform, "Caption", 2);
+                var columns = BuildRow(texture, numberOfLines, hasNextPage ? 50f : null);
 #if PAL3A
                 _expectsNextRow = hasNextPage;
-                if (hasNextPage)
-                {
-                    // Paired captions use the full original frame, outside CaptionImage's padding.
-                    _page.AddComponent<LayoutElement>().ignoreLayout = true;
-                    parent.SetParent(_captionImage.canvas.transform, false);
-                    var frame = _page.AddComponent<AspectRatioFitter>();
-                    frame.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-                    frame.aspectRatio = 800f / 600f;
-                    PositionCaptionRow(row, texture, FIRST_ROW_TOP);
-                }
 #endif
 
                 if (!hasNextPage)
@@ -155,7 +141,7 @@ namespace Pal3.Game.GameSystems.Caption
                 }
 
                 _skipRequested = false;
-                _playback = Pal3.Instance.StartCoroutine(PlayPage(columns, _page.GetComponent<CanvasGroup>(),
+                _playback = Pal3.Instance.StartCoroutine(PlayPage(columns, _page.Root,
                     holdForNextPage: hasNextPage));
             }
             catch (Exception exception)
@@ -165,58 +151,43 @@ namespace Pal3.Game.GameSystems.Caption
             }
         }
 
-        private static void SetRowBounds(RectTransform row, float bottom, float top)
+        private Image[] BuildRow(Texture texture, int numberOfLines, float? top)
         {
-            row.anchorMin = new Vector2(0f, bottom);
-            row.anchorMax = new Vector2(1f, top);
-            row.offsetMin = Vector2.zero;
-            row.offsetMax = Vector2.zero;
-        }
-
-        private static RawImage[] BuildRow(RectTransform parent, Texture texture, int numberOfLines,
-            out RectTransform row, bool fitColumns = false)
-        {
-            var section = new GameObject("Caption row", typeof(RectTransform));
-            row = (RectTransform)section.transform;
-            row.SetParent(parent, false);
-            SetRowBounds(row, 0f, 1f);
-
-            var artwork = new GameObject("Caption artwork", typeof(RectTransform), typeof(AspectRatioFitter));
-            artwork.transform.SetParent(row, false);
-            var aspect = artwork.GetComponent<AspectRatioFitter>();
-            aspect.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-            float width = (float)COLUMN_PIXELS / texture.width;
-            int count = Mathf.Min(numberOfLines, Mathf.CeilToInt(1f / width) - 1) + 1;
-            // Both 10D and S5 have unused space on the left. Fit the scripted
-            // columns while keeping the common sheet scale for paired rows.
-            float displayWidth = fitColumns
-                ? Mathf.Min(texture.width, Mathf.Max(512f, count * COLUMN_PIXELS))
-                : texture.width;
-            aspect.aspectRatio = displayWidth / texture.height;
-            float columnWidth = COLUMN_PIXELS / displayWidth;
-            var columns = new RawImage[count];
+            var row = MenuPage.Box(_page.Root, default);
+            int count = Mathf.Min(numberOfLines + 1, Mathf.CeilToInt((float)texture.width / COLUMN_PIXELS));
+            float width = top.HasValue ? texture.width : Mathf.Min(texture.width, Mathf.Max(512f, count * COLUMN_PIXELS));
+            var columns = new Image[count];
             for (int index = 0; index < count; index++)
             {
-                float right = 1f - index * width;
-                float left = Mathf.Max(0f, right - width);
-                var column = new GameObject("Caption column", typeof(RectTransform), typeof(RawImage));
-                column.transform.SetParent(artwork.transform, false);
-                var image = column.GetComponent<RawImage>();
-                image.rectTransform.anchorMin = new Vector2(Mathf.Max(0f, 1f - (index + 1) * columnWidth), 0f);
-                image.rectTransform.anchorMax = new Vector2(1f - index * columnWidth, 1f);
-                image.rectTransform.offsetMin = Vector2.zero;
-                image.rectTransform.offsetMax = Vector2.zero;
-                image.texture = texture;
-                image.uvRect = new Rect(left, 0f, right - left, 1f);
-                image.raycastTarget = false;
-                image.color = Color.clear;
+                int right = texture.width - index * COLUMN_PIXELS;
+                int pixels = Mathf.Min(COLUMN_PIXELS, right);
+                var image = MenuPage.Add(row, new Image { image = texture, scaleMode = ScaleMode.StretchToFill }, default);
+                image.uv = new Rect((float)(right - pixels) / texture.width, 0, (float)pixels / texture.width, 1);
+                image.style.opacity = 0;
                 columns[index] = image;
             }
 
+            // Paired poems share the original 800 by 600 frame and right edge.
+            _page.Layout += safe =>
+            {
+                float scale = top.HasValue ? Mathf.Min(safe.width / 800, safe.height / 600) :
+                    Mathf.Min(safe.width * .86f / width, safe.height * .78f / texture.height);
+                float x = safe.center.x + (top.HasValue ? 360 - width : -width * .5f) * scale;
+                float y = safe.center.y + (top.HasValue ? top.Value - 300 : -texture.height * .5f) * scale;
+                MenuScreen.Place(row, x, y, width * scale, texture.height * scale);
+                float right = Mathf.Round(width * scale);
+                for (int i = 0; i < count; i++)
+                {
+                    float left = Mathf.Max(0, Mathf.Round((width - (i + 1) * COLUMN_PIXELS) * scale));
+                    MenuScreen.Place(columns[i], left, 0, right - left, texture.height * scale);
+                    right = left;
+                }
+            };
+            _page.Resize();
             return columns;
         }
 
-        private IEnumerator RevealRow(RawImage[] columns)
+        private IEnumerator RevealRow(Image[] columns)
         {
             float elapsed = 0f;
             float duration = COLUMN_SECONDS * columns.Length;
@@ -225,18 +196,19 @@ namespace Pal3.Game.GameSystems.Caption
                 for (int i = 0; i < columns.Length; i++)
                 {
                     float alpha = Mathf.Clamp01(elapsed / COLUMN_SECONDS - i);
-                    columns[i].color = new Color(1f, 1f, 1f, alpha);
+                    columns[i].style.opacity = alpha;
                 }
                 yield return null;
                 elapsed += GameTimeProvider.Instance.DeltaTime;
             }
 
-            foreach (RawImage column in columns)
-                column.color = Color.white;
+            foreach (Image column in columns)
+                column.style.opacity = 1;
         }
 
-        private IEnumerator PlayPage(RawImage[] columns, CanvasGroup group, bool holdForNextPage)
+        private IEnumerator PlayPage(Image[] columns, VisualElement group, bool holdForNextPage)
         {
+            ShowingPoem = true;
             yield return RevealRow(columns);
 #if PAL3A
             if (holdForNextPage)
@@ -252,7 +224,7 @@ namespace Pal3.Game.GameSystems.Caption
             float elapsed = 0f;
             while (elapsed < HOLD_SECONDS + FADE_SECONDS && !_skipRequested)
             {
-                group.alpha = 1f - Mathf.Clamp01((elapsed - HOLD_SECONDS) / FADE_SECONDS);
+                group.style.opacity = 1f - Mathf.Clamp01((elapsed - HOLD_SECONDS) / FADE_SECONDS);
                 yield return null;
                 elapsed += GameTimeProvider.Instance.DeltaTime;
             }
@@ -272,14 +244,6 @@ namespace Pal3.Game.GameSystems.Caption
         }
 
 #if PAL3A
-        private static void PositionCaptionRow(RectTransform row, Texture texture, float top)
-        {
-            // UICaption draws 42-pixel strips leftwards from x=760. The unused
-            // part of the 1024-wide sheet may extend beyond the left frame edge.
-            row.anchorMin = new Vector2((760f - texture.width) / 800f, 1f - (top + texture.height) / 600f);
-            row.anchorMax = new Vector2(760f / 800f, 1f - top / 600f);
-        }
-
         public void Execute(UIDisplayNextCaptionCommand command)
         {
             if (!_expectsNextRow)
@@ -298,9 +262,7 @@ namespace Pal3.Game.GameSystems.Caption
                 if (_nextTexture?.NativeObject is not Texture texture)
                     return;
 
-                _nextColumns = BuildRow((RectTransform)_page.transform, texture, command.NumberOfLines,
-                    out RectTransform row);
-                PositionCaptionRow(row, texture, SECOND_ROW_TOP);
+                _nextColumns = BuildRow(texture, command.NumberOfLines, SECOND_ROW_TOP);
                 _waiter = new WaitUntilCanceled();
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_waiter));
             }
@@ -326,12 +288,14 @@ namespace Pal3.Game.GameSystems.Caption
                     return;
                 }
 
-                _page = new GameObject("Xuejian portrait", typeof(RectTransform), typeof(RawImage));
-                _page.transform.SetParent(_captionImage.rectTransform, false);
-                var image = _page.GetComponent<RawImage>();
-                image.texture = texture;
-                image.raycastTarget = false;
-                image.rectTransform.sizeDelta = new Vector2(256f, 256f);
+                _page = VisualOverlay.Create(Pal3.Instance.transform, "Xuejian portrait", 2);
+                var image = MenuPage.Add(_page.Root, new Image { image = texture, scaleMode = ScaleMode.ScaleToFit }, default);
+                _page.Layout = safe =>
+                {
+                    float size = 256 * Mathf.Min(safe.height / 600, safe.width / 800);
+                    MenuScreen.Place(image, safe.center.x - size / 2, safe.center.y - size / 2, size, size);
+                };
+                _page.Resize();
 
                 _waiter = new WaitUntilCanceled();
                 Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_waiter));
@@ -344,14 +308,14 @@ namespace Pal3.Game.GameSystems.Caption
             }
         }
 
-        private IEnumerator PlayPortrait(RawImage portrait)
+        private IEnumerator PlayPortrait(Image portrait)
         {
             const float duration = 4f;
             float elapsed = 0f;
             while (elapsed < duration)
             {
                 float opacity = 160f / 255f * Mathf.Sin(Mathf.PI * elapsed / duration);
-                portrait.color = new Color(1f, 1f, 1f, opacity);
+                portrait.style.opacity = opacity;
                 yield return null;
                 elapsed += GameTimeProvider.Instance.DeltaTime;
             }

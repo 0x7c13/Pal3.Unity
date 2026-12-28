@@ -6,19 +6,19 @@
 namespace Pal3.Game.Video
 {
     using System.Collections.Generic;
-    using TMPro;
+    using UI.Toolkit;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.Controls;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
 
     public sealed partial class VideoManager
     {
-        private const double SkipHoldSeconds = 3;
+        private const double SkipHoldSeconds = 2;
         // Keep presses in chronological order. The oldest held button drives the hint.
         private readonly List<(ButtonControl Button, double Started)> _skipHolds = new(8);
-        private TextMeshProUGUI _skipHint;
-        private RectTransform _skipProgress;
+        private Label _skipHint;
+        private VisualElement _skipProgress;
         private Rect _skipSafeArea;
         private Vector2Int _skipScreenSize;
 
@@ -67,10 +67,10 @@ namespace Pal3.Game.Video
         internal void CancelSkipHold()
         {
             _skipHolds.Clear();
-            if (_skipHint != null && _skipHint.gameObject.activeSelf)
+            if (_skipHint != null && _skipHint.visible)
             {
-                _skipProgress.anchorMax = Vector2.zero;
-                _skipHint.gameObject.SetActive(false);
+                _skipProgress.style.width = 0;
+                _skipHint.visible = false;
             }
         }
 
@@ -78,6 +78,7 @@ namespace Pal3.Game.Video
         {
             if (!Owns(_playback))
                 return;
+            _playback.Layout?.UpdateFrame();
             if (!_inputActions.VideoPlaying.SkipVideo.enabled)
                 CancelSkipHold();
             for (int i = _skipHolds.Count - 1; i >= 0; i--)
@@ -101,61 +102,33 @@ namespace Pal3.Game.Video
             }
             if (_skipHint == null)
                 return;
-            string label = _skipHolds[0].Button.device switch
-            {
-                Gamepad => "长按 A/B/X/Y 任一键 3 秒跳过",
-                Touchscreen => "长按屏幕 3 秒跳过",
-                _ => "长按空格 3 秒跳过"
-            };
-            Rect safe = Screen.safeArea;
+            Rect safe = GameViewport.Bounds;
             var size = new Vector2Int(Screen.width, Screen.height);
-            if (!_skipHint.gameObject.activeSelf || _skipHint.text != label || safe != _skipSafeArea || size != _skipScreenSize)
+            if (!_skipHint.visible || safe != _skipSafeArea || size != _skipScreenSize)
             {
-                _skipHint.gameObject.SetActive(true);
-                _skipHint.text = label;
+                _skipHint.visible = true;
                 _skipSafeArea = safe;
                 _skipScreenSize = size;
-                float scale = Mathf.Max(.6f, Mathf.Min(size.x / 800f, size.y / 600f));
-                float fontSize = 18f * scale;
-                _skipHint.fontSize = fontSize;
-                var rect = _skipHint.rectTransform;
-                rect.sizeDelta = new Vector2(Mathf.Min(safe.width - 24 * scale, _skipHint.preferredWidth + 8 * scale), 30 * scale);
-                rect.anchoredPosition = new Vector2(safe.xMax - size.x - 20 * scale, safe.yMin + 14 * scale);
-                _skipProgress.sizeDelta = new Vector2(0, 2 * scale);
+                float u = Mathf.Max(14, Mathf.Min(safe.width / 36, safe.height / 34));
+                _skipHint.style.fontSize = u;
+                float width = Mathf.Min(safe.width - 2 * u, 7 * u);
+                MenuScreen.Place(_skipHint, safe.xMax - width - u, size.y - safe.yMin - 3.8f * u, width, 2.55f * u);
+                _skipProgress.style.height = Mathf.Max(2, u * .13f);
             }
-            _skipProgress.anchorMax = new Vector2((float)(elapsed / SkipHoldSeconds), 0);
+            _skipProgress.style.width = Length.Percent((float)(100 * elapsed / SkipHoldSeconds));
         }
 
-        private void CreateSkipHint(TMP_FontAsset font)
+        private void CreateSkipHint(VisualElement root)
         {
-            if (font == null)
-                return;
-            var hint = new GameObject("Video skip hint", typeof(RectTransform), typeof(TextMeshProUGUI));
-            hint.layer = _videoPlayerUI.gameObject.layer;
-            hint.SetActive(false);
-            _skipHint = hint.GetComponent<TextMeshProUGUI>();
-            var rect = _skipHint.rectTransform;
-            rect.SetParent(_videoPlayerUI.transform, false);
-            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.right;
-            _skipHint.font = font;
-            _skipHint.alignment = TextAlignmentOptions.MidlineRight;
-            _skipHint.raycastTarget = false;
-            _skipHint.color = Color.white;
-            _skipHint.faceColor = Color.white;
-            _skipHint.outlineColor = Color.black;
-            _skipHint.outlineWidth = .12f;
-            // Expand outwards so the outline does not swallow thin strokes at small sizes.
-            _skipHint.fontMaterial.SetFloat(ShaderUtilities.ID_FaceDilate, .22f);
-
-            var bar = new GameObject("Hold progress", typeof(RectTransform), typeof(Image));
-            bar.layer = hint.layer;
-            var image = bar.GetComponent<Image>();
-            image.raycastTarget = false;
-            image.color = new Color32(255, 214, 124, 255);
-            _skipProgress = image.rectTransform;
-            _skipProgress.SetParent(rect, false);
-            _skipProgress.anchorMin = _skipProgress.anchorMax = _skipProgress.pivot = Vector2.zero;
-            _skipProgress.anchoredPosition = Vector2.zero;
+            _skipHint = MenuPage.Add(root, new GameLabel(_resourceProvider.Codepage == 950 ? "長按跳過" : "长按跳过") { name = "Video skip hint" }, default);
+            _skipHint.style.backgroundColor = new Color(.03f, .07f, .12f, .86f);
+            _skipHint.style.unityTextAlign = TextAnchor.MiddleCenter;
+            _skipHint.style.color = Color.white;
+            _skipHint.visible = false;
+            _skipProgress = MenuPage.Box(_skipHint, default);
+            _skipProgress.style.top = StyleKeyword.Auto;
+            _skipProgress.style.bottom = 0;
+            _skipProgress.style.backgroundColor = (Color)new Color32(255, 214, 124, 255);
         }
     }
 }
