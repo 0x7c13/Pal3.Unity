@@ -35,6 +35,8 @@ jobs:
             NuGet-v1-${{ runner.os }}-${{ runner.arch }}-csharp-format-${{ hashFiles('global.json') }}-
       - name: Start checks timing
         run: python3 Tools/CI/cache_metrics.py mark '.NET checks and cache save'
+      - name: Check game text against the bundled font atlas
+        run: dotnet run --project Tools/CI/FontCoverage
       - name: Test formatter enforcement
         run: dotnet test Tools/CodeStyle.Tests
       - name: Verify .NET tool source formatting
