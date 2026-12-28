@@ -138,7 +138,7 @@ namespace Pal3.Game.Settings
             }
         }
 
-        public void Update(float deltaTime)
+        public void Update(float frameSeconds)
         {
             // A window can resize independently of the display, including in split screen.
             var size = ReadDisplaySize();
@@ -151,7 +151,7 @@ namespace Pal3.Game.Settings
             if (_focused && !_paused)
             {
                 ApplyFrameRateLimit();
-                Upscaling.SampleFrame(_display);
+                Upscaling.SampleFrame(_display, frameSeconds);
             }
             Upscaling.Update();
         }

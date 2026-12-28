@@ -746,6 +746,11 @@ namespace Pal3.Game
             }
         }
 
+        internal static Pal3 Current => ExistingInstance;
+
+        // Camera.main excludes disabled cameras. Snapshots still need the original view while a menu covers it.
+        internal static UnityEngine.Camera WorldCamera => Current != null ? Current.mainCamera : UnityEngine.Camera.main;
+
         internal static bool IsReloading
         {
             get; private set;
@@ -814,7 +819,7 @@ namespace Pal3.Game
         private void Update()
         {
             var deltaTime = Time.deltaTime;
-            _gameTimeProvider.Tick(deltaTime);
+            _gameTimeProvider.Tick(deltaTime, Time.unscaledDeltaTime);
             // Unity has processed the previous frame's Destroy calls. Collect before
             // scene scripts and fade coroutines can uncover the new scene.
             if (_sceneManager.CollectionPending)
@@ -880,7 +885,8 @@ namespace Pal3.Game
             _sailingMiniGame.Update(_gameTimeProvider.DeltaTime);
 #endif
             _informationManager.Update(deltaTime);
-            _renderingSettingsManager.Update(deltaTime);
+            // Covered frames should reset the adaptive sampling window without raising the quality tier.
+            _renderingSettingsManager.Update(_sceneManager.IsCameraSuspendedByMenu ? 0f : Time.unscaledDeltaTime);
             _touchControlUIManager.Update();
         }
 

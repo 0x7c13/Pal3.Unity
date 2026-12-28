@@ -56,6 +56,29 @@ namespace Pal3.Game.Scene
         private GameScene _currentGameScene;
         private BattleScene _currentBattleScene;
         private UnityEngine.Camera _battleSuspendedCamera;
+        private UnityEngine.Camera _menuSuspendedCamera;
+
+        internal bool IsCameraSuspendedByMenu => _menuSuspendedCamera != null;
+
+        internal void SetMenuCameraSuspended(bool covered)
+        {
+            if (covered == IsCameraSuspendedByMenu)
+                return;
+
+            if (covered)
+            {
+                if (_currentGameScene == null || IsOverworldSuspendedForBattle ||
+                    _cameraEntity.GetComponent<UnityEngine.Camera>() is not { enabled: true } camera)
+                    return;
+                _menuSuspendedCamera = camera;
+                camera.enabled = false;
+            }
+            else
+            {
+                _menuSuspendedCamera.enabled = true;
+                _menuSuspendedCamera = null;
+            }
+        }
 
         internal bool IsOverworldSuspendedForBattle
         {
@@ -390,6 +413,7 @@ namespace Pal3.Game.Scene
         {
             if (scene == null || !ReferenceEquals(_currentGameScene, scene))
                 return;
+            SetMenuCameraSuspended(false);
             if (_cameraEntity.GetComponent<UnityEngine.Camera>() is { enabled: true } camera)
             {
                 _battleSuspendedCamera = camera;
@@ -517,6 +541,7 @@ namespace Pal3.Game.Scene
 
         private void DisposeCurrentScene(ScnSceneInfo? next = null)
         {
+            SetMenuCameraSuspended(false);
             if (next == null)
                 _resourceProvider.RoomCache.Clear();
 

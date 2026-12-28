@@ -101,6 +101,8 @@ Shader "Pal3/Scene Details"
             half fog : TEXCOORD2;
         };
 
+        #include "DetailLighting.hlsl"
+
         #if defined(PAL3_DETAIL_INSTANCED)
         #include "Assets/Rendering/Toon/Pal3DetailInstance.hlsl"
         float4 _DetailLodEye;
@@ -145,7 +147,7 @@ Shader "Pal3/Scene Details"
         #endif
             BendPlant(p, float3(motion.x, rootY, motion.y), mode, pigment.a, motion.z);
             // Combine a traveling breeze with slower gusts and a small transverse ripple.
-            float t = _Time.y;
+            float t = DetailWindTime();
             float along = dot(motion.xy, float2(.85, .52));
             float across = dot(motion.xy, float2(-.52, .85));
             float wave = along * .89 - t * 1.98 + .42 * sin(across * .71 + t * .75);
@@ -161,7 +163,6 @@ Shader "Pal3/Scene Details"
             return output;
         }
 
-        #include "DetailLighting.hlsl"
         ENDHLSL
 
         Pass

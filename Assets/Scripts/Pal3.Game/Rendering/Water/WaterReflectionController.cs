@@ -188,10 +188,12 @@ namespace Pal3.Game.Rendering.Water
             _renderer.MarkProxySceneDirty();
         }
 
+        private float WaterTime => _sceneManager != null ? (float)GameTimeProvider.Instance.UnscaledTimeSinceStartup : Time.unscaledTime;
+
         internal void RefreshNow(float? explicitTime = null, float? explicitDeltaTime = null, bool forceImmediateSelection = false)
         {
             UpdateWater(
-                explicitTime ?? Time.unscaledTime,
+                explicitTime ?? WaterTime,
                 explicitDeltaTime ?? Time.unscaledDeltaTime,
                 forceImmediateSelection);
         }
@@ -212,7 +214,15 @@ namespace Pal3.Game.Rendering.Water
                 return;
             }
 
-            UpdateWater(Time.unscaledTime, Time.unscaledDeltaTime, forceImmediateSelection: false);
+            // Keep the last reflection for menu snapshots. Preview cameras have their own clock.
+            if (_sceneManager?.IsCameraSuspendedByMenu == true)
+                return;
+
+            bool paused = _sceneManager != null && GameTimeProvider.Instance.IsPaused;
+            if (paused && _hasRenderedReflection)
+                return;
+
+            UpdateWater(WaterTime, paused ? 0f : Time.unscaledDeltaTime, forceImmediateSelection: false);
         }
 
         private void UpdateWater(float now, float deltaTime, bool forceImmediateSelection)

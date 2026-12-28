@@ -186,12 +186,12 @@ namespace Pal3.Game.Settings
         }
 
         // Only the frame loop samples load. Menu refreshes can call Update again in the same frame.
-        internal void SampleFrame(IDisplaySettings display)
+        internal void SampleFrame(IDisplaySettings display, float frameSeconds)
         {
             if (_settings.UpscalingQuality == UpscalingQuality.Adaptive &&
                 display.Capabilities.Platform == DisplayPlatformKind.Android &&
                 UpscalingPolicy.SupportsAdaptive(EffectiveMethod))
-                _dirty |= _adaptive.Sample(Time.unscaledDeltaTime, display);
+                _dirty |= _adaptive.Sample(frameSeconds, display);
         }
 
         public void Update()

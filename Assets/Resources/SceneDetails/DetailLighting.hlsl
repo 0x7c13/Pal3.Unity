@@ -7,6 +7,12 @@
 float4 _Pal3ToonSceneLighting;
 float _Pal3FogReduction;
 
+float DetailWindTime()
+{
+    // Gameplay and its snapshots share the pausable clock. Previews use Unity time.
+    return _Pal3ToonSceneLighting.w > 0.0 ? _Pal3ToonSceneLighting.w : _Time.y;
+}
+
 half3 DetailAmbient(half3 day)
 {
     return lerp(day, half3(.25, .29, .42), _Pal3ToonSceneLighting.x);

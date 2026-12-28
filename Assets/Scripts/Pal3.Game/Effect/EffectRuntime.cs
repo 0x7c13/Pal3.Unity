@@ -164,8 +164,9 @@ namespace Pal3.Game.Effect
             _failures.Clear();
             if (_disposed)
                 return;
-            if (Application.isPlaying && Pal3.Instance != null)
-                Pal3.Instance.StartCoroutine(TrimSceneRenderAssetsAfterFrame());
+            var host = Pal3.Current;
+            if (Application.isPlaying && host != null && host.isActiveAndEnabled)
+                host.StartCoroutine(TrimSceneRenderAssetsAfterFrame());
             else
                 _resources.TrimUnusedRenderAssets(LiveRoots());
         }

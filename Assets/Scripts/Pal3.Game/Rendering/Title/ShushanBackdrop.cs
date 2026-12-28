@@ -72,7 +72,7 @@ namespace Pal3.Game.Rendering.Title
             }
             // Placement data and wildlife use authored world coordinates. Only the title camera
             // should see the presentation layer, including when a script opens the title.
-            _fieldCamera = UnityEngine.Camera.main;
+            _fieldCamera = Pal3.WorldCamera;
             _restoreLayer = _fieldCamera != null && (_fieldCamera.cullingMask & (1 << PreviewLayer)) != 0;
             if (_restoreLayer)
                 _fieldCamera.cullingMask &= ~(1 << PreviewLayer);

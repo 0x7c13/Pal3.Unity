@@ -17,13 +17,15 @@ namespace Engine.Renderer
             get; set;
         }
 
-        protected override void OnEnableGameEntity()
-        {
-            _camera = Camera.main;
-        }
-
         protected override void OnLateUpdateGameEntity(float deltaTime)
         {
+            // A leader change can create the jump marker while the world camera is disabled.
+            if (_camera == null)
+            {
+                _camera = Camera.main;
+                if (_camera == null)
+                    return;
+            }
             Quaternion rotation = _camera.transform.rotation;
             Transform.Rotation = FollowCameraPitch ? rotation : Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
         }

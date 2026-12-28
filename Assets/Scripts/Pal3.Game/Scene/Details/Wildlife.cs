@@ -648,7 +648,7 @@ namespace Pal3.Game.Scene.Details
             }
             int frame = Time.frameCount;
             // Don't catch up an entire background stall in one visible frame.
-            Refresh(frame == _lastFrame ? 0 : Mathf.Min(.1f, Time.deltaTime));
+            Refresh(frame == _lastFrame || _state != null && GameTimeProvider.Instance.IsPaused ? 0 : Mathf.Min(.1f, Time.deltaTime));
             _lastFrame = frame;
         }
 

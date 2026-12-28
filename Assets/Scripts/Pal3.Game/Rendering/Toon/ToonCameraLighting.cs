@@ -5,6 +5,8 @@
 
 namespace Pal3.Game.Rendering.Toon
 {
+    using Engine.Services;
+    using Scene;
     using Settings;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -139,7 +141,7 @@ namespace Pal3.Game.Rendering.Toon
                     _scene != null && _night ? 1f : 0f,
                     _scene != null && _indoors ? 1f : 0f,
                     _scene != null ? contrast : 0f,
-                    0f));
+                    _scene is GameScene ? (float)GameTimeProvider.Instance.TimeSinceStartup : 0f));
                 Shader.SetGlobalVector(EffectStrengthsId, new Vector4(
                     ContactStrength, baked, 0f, 0f));
             }
