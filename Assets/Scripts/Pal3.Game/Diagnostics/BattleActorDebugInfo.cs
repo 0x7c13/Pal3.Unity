@@ -3,16 +3,15 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-namespace Pal3.Game.Dev.Presenters
+#if UNITY_EDITOR
+namespace Pal3.Game.Diagnostics
 {
-    using Core.DataReader.Scn;
+    using Core.DataReader.Gdb;
     using Engine.Core.Implementation;
 
-    /// <summary>
-    /// ScnNpcInfo holder component to present ScnNpcInfo in the Unity inspector.
-    /// </summary>
-    public sealed class NpcInfoPresenter : GameEntityScript
+    public sealed class BattleActorDebugInfo : GameEntityScript
     {
-        [UnityEngine.SerializeField] public ScnNpcInfo npcInfo;
+        [UnityEngine.SerializeField] public CombatActorInfo combatActorInfo;
     }
 }
+#endif

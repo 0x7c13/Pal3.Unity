@@ -3,16 +3,16 @@
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
 
-namespace Pal3.Game.Dev.Presenters
+#if UNITY_EDITOR
+namespace Pal3.Game.Diagnostics
 {
-    using Core.DataReader.Lgt;
+    using Core.Primitives;
     using Engine.Core.Implementation;
 
-    /// <summary>
-    /// LightNode holder component to present LightNode in the Unity inspector.
-    /// </summary>
-    public sealed class LightSourceInfoPresenter : GameEntityScript
+    public sealed class MaterialDebugInfo : GameEntityScript
     {
-        [UnityEngine.SerializeField] public LightNode lightNode;
+        [UnityEngine.SerializeField] public GameBoxBlendFlag blendFlag;
+        [UnityEngine.SerializeField] public GameBoxMaterial material;
     }
 }
+#endif

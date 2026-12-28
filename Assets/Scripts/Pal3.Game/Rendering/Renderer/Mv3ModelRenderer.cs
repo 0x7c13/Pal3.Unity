@@ -12,7 +12,6 @@ namespace Pal3.Game.Rendering.Renderer
     using Core.DataReader.Pol;
     using Core.Primitives;
     using Core.Utilities;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -339,13 +338,12 @@ namespace Pal3.Game.Rendering.Renderer
             _meshEntities[index] = GameEntityFactory.Create(mv3Mesh.Name,
                 GameEntity, worldPositionStays: false);
 
-            // Attach BlendFlag and GameBoxMaterial to the GameEntity for better debuggability
 #if UNITY_EDITOR
-            MaterialInfoPresenter materialInfoPresenter = _meshEntities[index].AddComponent<MaterialInfoPresenter>();
-            materialInfoPresenter.blendFlag = _textureHasAlphaChannel[index] ?
+            var debugInfo = _meshEntities[index].AddComponent<Diagnostics.MaterialDebugInfo>();
+            debugInfo.blendFlag = _textureHasAlphaChannel[index] ?
                 GameBoxBlendFlag.AlphaBlend :
                 GameBoxBlendFlag.Opaque;
-            materialInfoPresenter.material = _gbMaterials[index];
+            debugInfo.material = _gbMaterials[index];
 #endif
 
             StaticMeshRenderer meshRenderer = _meshEntities[index].AddComponent<StaticMeshRenderer>();

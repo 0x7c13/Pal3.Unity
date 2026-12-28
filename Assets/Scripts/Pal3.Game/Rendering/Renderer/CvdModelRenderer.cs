@@ -11,7 +11,6 @@ namespace Pal3.Game.Rendering.Renderer
     using System.Threading;
     using Core.DataReader.Cvd;
     using Core.Utilities;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -379,11 +378,10 @@ namespace Pal3.Game.Rendering.Renderer
                     IGameEntity meshSectionEntity = GameEntityFactory.Create($"{sectionHashKey}",
                         meshEntity, worldPositionStays: false);
 
-                    // Attach BlendFlag and GameBoxMaterial to the GameEntity for better debuggability.
 #if UNITY_EDITOR
-                    MaterialInfoPresenter materialInfoPresenter = meshEntity.AddComponent<MaterialInfoPresenter>();
-                    materialInfoPresenter.blendFlag = meshSection.BlendFlag;
-                    materialInfoPresenter.material = meshSection.Material;
+                    var debugInfo = meshEntity.AddComponent<Diagnostics.MaterialDebugInfo>();
+                    debugInfo.blendFlag = meshSection.BlendFlag;
+                    debugInfo.material = meshSection.Material;
 #endif
 
                     IMaterial[] materials = _materialManager.CreateStandardMaterials(

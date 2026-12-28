@@ -4,14 +4,14 @@
 // ------------------------------------------------------------------------
 
 #if UNITY_EDITOR
-namespace Pal3.Game.Dev.Presenters
+namespace Pal3.Game.Diagnostics
 {
     using System;
     using Core.Primitives;
     using Engine.Core.Implementation;
 
     /// <summary>Editor-only provenance for the source groups in one POL render mesh.</summary>
-    public sealed class PolMeshBatchInfoPresenter : GameEntityScript
+    public sealed class PolMeshBatchDebugInfo : GameEntityScript
     {
         [Serializable]
         public sealed class SourceGroup

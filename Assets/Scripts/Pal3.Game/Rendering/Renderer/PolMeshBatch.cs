@@ -25,7 +25,7 @@ namespace Pal3.Game.Rendering.Renderer
         internal readonly List<Vector2> LightmapUvs;
         internal readonly List<int> Triangles;
 #if UNITY_EDITOR
-        internal readonly List<Dev.Presenters.PolMeshBatchInfoPresenter.SourceGroup> Sources = new();
+        internal readonly List<Diagnostics.PolMeshBatchDebugInfo.SourceGroup> Sources = new();
 #endif
 
         // The first group is often the entire batch, especially for tiles with

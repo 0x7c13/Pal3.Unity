@@ -120,7 +120,7 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water));
             scenario.Participants.Add(data.CreateParticipant(data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(data, id)), BattleSide.Enemy, BattleSlot.Water));
             using var preview = new BattlePreview(data, new BattleSetup(scenario));
-            var group = preview.View.Root.GetComponentsInChildren<Game.Dev.Presenters.PolMeshBatchInfoPresenter>().Single(presenter =>
+            var group = preview.View.Root.GetComponentsInChildren<Game.Diagnostics.PolMeshBatchDebugInfo>().Single(presenter =>
                 presenter.sources.Any(source => source.nodeName == "Plane02" && source.material.TextureFileNames.Contains("w0001.tga", StringComparer.OrdinalIgnoreCase)));
             MeshRenderer water = group.GetComponent<MeshRenderer>();
             Assert.That(water.sharedMaterial.shader.name, Is.EqualTo("Pal3/ToonOpaque"), "The source POL group is Opaque, despite its water-texture filename.");
@@ -169,7 +169,7 @@ namespace Pal3.BattleEditor.Tests
             Vector3[] authoredNormals = sourceMesh.VertexInfo.GameBoxNormals.Select(normal => new Vector3(-normal.X, normal.Y, normal.Z)).ToArray();
             var selected = new List<Vector3>();
             var adjacent = new List<Vector3>();
-            foreach (var presenter in preview.View.Root.GetComponentsInChildren<Game.Dev.Presenters.PolMeshBatchInfoPresenter>())
+            foreach (var presenter in preview.View.Root.GetComponentsInChildren<Game.Diagnostics.PolMeshBatchDebugInfo>())
                 foreach (var source in presenter.sources.Where(source => source.nodeName == "Cylinder02"))
                 {
                     Vector3[] normals = presenter.GetComponent<MeshFilter>().sharedMesh.normals.Skip(source.vertexStart).Take(source.vertexCount).ToArray();

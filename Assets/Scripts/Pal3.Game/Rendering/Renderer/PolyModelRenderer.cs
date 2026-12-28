@@ -10,7 +10,6 @@ namespace Pal3.Game.Rendering.Renderer
     using System.Collections.Generic;
     using Core.DataReader.Pol;
     using Core.Primitives;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Coroutine;
@@ -419,7 +418,7 @@ namespace Pal3.Game.Rendering.Renderer
                 }
 
 #if UNITY_EDITOR
-                geometry.Sources.Add(new PolMeshBatchInfoPresenter.SourceGroup
+                geometry.Sources.Add(new Diagnostics.PolMeshBatchDebugInfo.SourceGroup
                 {
                     nodeName = meshNode.Name,
                     materialGroupIndex = i,
@@ -437,9 +436,9 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance, lightweightWaterTexture, waterSurfaceIndex);
 #if UNITY_EDITOR
-                    MaterialInfoPresenter presenter = entity.AddComponent<MaterialInfoPresenter>();
-                    presenter.blendFlag = blendFlag;
-                    presenter.material = mesh.Textures[i].Material;
+                    var debugInfo = entity.AddComponent<Diagnostics.MaterialDebugInfo>();
+                    debugInfo.blendFlag = blendFlag;
+                    debugInfo.material = mesh.Textures[i].Material;
 #endif
                 }
             }
@@ -505,8 +504,7 @@ namespace Pal3.Game.Rendering.Renderer
                 meshRenderer.receiveShadows = false;
             }
 #if UNITY_EDITOR
-            PolMeshBatchInfoPresenter presenter = entity.AddComponent<PolMeshBatchInfoPresenter>();
-            presenter.sources = geometry.Sources.ToArray();
+            entity.AddComponent<Diagnostics.PolMeshBatchDebugInfo>().sources = geometry.Sources.ToArray();
 #endif
             return entity;
         }
