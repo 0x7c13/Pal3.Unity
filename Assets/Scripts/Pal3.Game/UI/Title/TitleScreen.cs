@@ -129,7 +129,7 @@ namespace Pal3.Game.UI.Title
             if (_rows.TryGetValue(TitleAction.NewGame, out var start))
                 start.SetDetail(_model.PendingAction == TitleAction.NewGame ? "…" : null);
             foreach (var row in _rows)
-                row.Value.Highlight(row.Key == _model.Selected);
+                row.Value.Highlight(!_model.Intro && row.Key == _model.Selected, Feedback);
         }
 
         protected override void OnPrompts(MenuPrompts prompts)

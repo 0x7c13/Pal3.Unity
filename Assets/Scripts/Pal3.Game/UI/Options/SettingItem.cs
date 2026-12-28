@@ -19,7 +19,7 @@ namespace Pal3.Game.UI.Options
         Music, Sound, Camera, FrameRate, Vibration,
         Upscaling, Quality, Scale, Sync, Information,
         Style, Spell, Ambient, Water, Snow, Fire, Depth,
-        Prompts, Language, Recovery, Plugins, Saves, Data
+        Prompts, Bindings, Language, Recovery, Plugins, Saves, Data
     }
 
     // A snapshot of one control. The owner supplies only the choices available in this session.

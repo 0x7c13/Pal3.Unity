@@ -18,7 +18,7 @@ namespace Pal3.Game.UI.Options
 
         private void Layout()
         {
-            _safe = SafeArea(Screen.safeArea, Screen.width, Screen.height);
+            _safe = SafeArea(GameViewport.Bounds, Screen.width, Screen.height);
             _portrait = _safe.width <= _safe.height;
             _compact = !_portrait && _safe.height <= 500;
             float h = _safe.height;
@@ -56,14 +56,13 @@ namespace Pal3.Game.UI.Options
 
         private static ScrollView Scroll(VisualElement parent, Rect area, float step)
         {
-            var scroll = Add(parent, new ScrollView(ScrollViewMode.Vertical)
+            var scroll = Add(parent, SmoothScroll(new ScrollView(ScrollViewMode.Vertical)
             {
                 horizontalScrollerVisibility = ScrollerVisibility.Hidden,
                 verticalScrollerVisibility = ScrollerVisibility.Hidden,
-                touchScrollBehavior = ScrollView.TouchScrollBehavior.Clamped,
                 mouseWheelScrollSize = step,
                 focusable = false
-            }, area);
+            }), area);
             scroll.pickingMode = PickingMode.Position;
             return scroll;
         }
@@ -78,19 +77,20 @@ namespace Pal3.Game.UI.Options
             if (_portrait)
                 r.y += r.height;
             else
-                r.xMin += r.width * .27f;
+                r.xMin += Mathf.Max(r.width * .27f, size + 8.1f * u);
             Box(_page, rule, "line");
             float key = _portrait ? 0 : 2.1f * u;
             _left = Text(_page, "", new Rect(r.x, r.center.y - .7f * u, key, 1.4f * u), .84f, "key", TextAnchor.MiddleCenter);
             _right = Text(_page, "", new Rect(r.xMax - key, r.center.y - .7f * u, key, 1.4f * u), .84f, "key", TextAnchor.MiddleCenter);
-            float step = (r.width - 2 * key) / (Tabs.Length + .6f);
-            float x = r.x + key;
+            float inset = key * 1.36f;
+            float step = (r.width - 2 * inset) / (Tabs.Length + .6f);
+            float x = r.x + inset;
             for (int i = 0; i < Tabs.Length; i++)
             {
                 bool active = i == (int)Tab;
                 string name = (_traditional ? TraditionalTabs : Tabs)[i];
                 float width = name.Length > 2 ? step * 1.6f : step;
-                var tab = HitBox(_page, new Rect(x, r.y, width, r.height), (SettingsTab)i);
+                var tab = TabButton(_page, new Rect(x, r.y, width, r.height), (SettingsTab)i, active);
                 float font = _portrait ? 1 : 1.1f;
                 float icon = !_portrait && step > 4.25f * u ? 1.45f * u : 0;
                 if (icon > 0)
@@ -102,7 +102,6 @@ namespace Pal3.Game.UI.Options
                 Text(tab, name, new Rect(icon, 0, width - icon, r.height), font, active ? "gold" : "muted", TextAnchor.MiddleCenter);
                 if (active)
                 {
-                    tab.AddToClassList("selected");
                     float thickness = Mathf.Max(2, u * .11f);
                     Box(tab, new Rect(.1f * width, r.height - thickness, .8f * width, thickness), "underline");
                     Box(tab, new Rect(width / 2 - .2f * u, r.height - .35f * u, .4f * u, .4f * u), "gem");
@@ -140,7 +139,8 @@ namespace Pal3.Game.UI.Options
             row.style.width = width;
             row.Layout(height, font, width);
             Box(row, new Rect(0, height - 1, width, 1), "line").AddToClassList("divider");
-            float arrow = Mathf.Max(32, 2.1f * u);
+            float arrow = Mathf.Min(width * .115f, Mathf.Max(32, 2.1f * u));
+            VisualElement activationTarget = row;
             var value = new Rect(width * .53f, 0, width * .47f - u, height);
             if (item.Slider)
             {
@@ -149,13 +149,10 @@ namespace Pal3.Game.UI.Options
             }
             else if (item.Toggle)
             {
-                float size = 1.17f * u;
-                var track = Box(row, new Rect(value.xMax - 2.5f * u, (height - size) / 2, 2.5f * u, size), "toggle");
-                float radius = size * .5f;
-                track.style.borderTopLeftRadius = track.style.borderBottomLeftRadius =
-                    track.style.borderTopRightRadius = track.style.borderBottomRightRadius = radius;
-                Box(track, new Rect(.16f * u - 1, .19f * u - 1, .79f * u, .79f * u), "knob");
+                AddToggleTrack(row, value.xMax, height / 2, 2.5f * u);
                 value.width -= u * 3.25f;
+                value.xMin = value.xMax - 2.5f * u;
+                activationTarget = ValueTarget(row, Rect.MinMaxRect(value.xMin - .25f * u, 0, width - .5f * u, height));
             }
             else
             {
@@ -163,6 +160,7 @@ namespace Pal3.Game.UI.Options
                 if (item.Choices != null)
                 {
                     value.xMin = width * .485f + arrow;
+                    activationTarget = ValueTarget(row, Rect.MinMaxRect(value.x - arrow, 0, width, height));
                     Text(row, "〈", new Rect(value.x - arrow, 0, arrow, height), 1.05f, "muted", TextAnchor.MiddleCenter);
                 }
                 Text(row, "〉", new Rect(width - arrow, 0, arrow, height), 1.05f, "muted", TextAnchor.MiddleCenter);
@@ -176,10 +174,13 @@ namespace Pal3.Game.UI.Options
             });
             row.RegisterCallback<ClickEvent>(e =>
             {
-                if (!Ready || _overlay != null || e.button != 0 || e.target != row)
+                if (_overlay != null || (e.target != row && e.target != activationTarget) || !TryAcceptClick(e))
                     return;
                 if (index != FocusIndex)
                     Focus(index, false);
+                if (e.target != activationTarget || !Current.Enabled)
+                    return;
+                Feedback.Play(row, e.localPosition);
                 float x = e.localPosition.x;
                 if (Current.Choices != null && x >= width - arrow)
                     Adjust(1);
@@ -230,7 +231,11 @@ namespace Pal3.Game.UI.Options
             slider.RegisterCallback<PointerDownEvent>(e =>
             {
                 if (Ready && _overlay == null && e.button == 0 && e.isPrimary)
+                {
                     Focus(row.Id, false);
+                    if (Current.Enabled)
+                        UiSound.Play();
+                }
             }, TrickleDown.TrickleDown);
             slider.RegisterValueChangedCallback(e =>
             {
@@ -263,7 +268,7 @@ namespace Pal3.Game.UI.Options
             {
                 if (_pendingScale != row.Id)
                     return;
-                if (!Ready || FocusIndex != row.Id || !IsPointerRelease(e))
+                if (!PointerReady || FocusIndex != row.Id || !IsPointerRelease(e))
                 {
                     OnInputReset();
                     return;

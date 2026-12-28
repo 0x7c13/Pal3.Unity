@@ -32,11 +32,17 @@ namespace Pal3.Game.UI.Toolkit
             _accent = Ornament("accent", MenuArt.DrawAccent);
             _glyph = Ornament("glyph", drawGlyph);
             _glyph.userData = palette;
-            _dial = Ornament("dial", MenuArt.DrawDial);
-            _word = new Label(caption) { pickingMode = PickingMode.Ignore };
+            _dial = Ornament("dial", context =>
+            {
+                var r = context.visualElement.contentRect;
+                var halo = new MenuArt.Lights(context, 1);
+                halo.Add(r.center, r.width * .5f, r.height * .5f, .32f, true);
+                MenuArt.DrawDial(context);
+            });
+            _word = new GameLabel(caption) { pickingMode = PickingMode.Ignore };
             _word.AddToClassList("word");
             Add(_word);
-            _detail = new Label { pickingMode = PickingMode.Ignore };
+            _detail = new GameLabel { pickingMode = PickingMode.Ignore };
             _detail.AddToClassList("detail");
             Add(_detail);
             SetDetail(null);
@@ -66,11 +72,11 @@ namespace Pal3.Game.UI.Toolkit
             return element;
         }
 
-        internal void Highlight(bool selected)
+        internal void Highlight(bool selected, MenuLight light)
         {
             if (selected == ClassListContains("selected"))
                 return;
-            EnableInClassList("selected", selected);
+            light.Select(this, selected, "selected");
             _glyph.MarkDirtyRepaint();
         }
 
@@ -82,8 +88,9 @@ namespace Pal3.Game.UI.Toolkit
             style.paddingLeft = inset;
             _wash.style.left = width > 0 ? 0 : -1.48f * font;
             _wash.style.width = width > 0 ? width : 15.3f * font;
-            _accent.style.left = 1.7f * font;
-            _accent.style.width = 8.5f * font;
+            float start = inset + 1.7f * font;
+            _accent.style.left = start;
+            _accent.style.width = width > 0 ? Mathf.Clamp(width - start - inset, 0, 8.5f * font) : 8.5f * font;
             _accent.style.height = Mathf.Max(1, Mathf.Round(font / 25));
             _glyph.style.width = _glyph.style.height = font * 1.16f;
             _glyph.style.marginRight = font * .86f;

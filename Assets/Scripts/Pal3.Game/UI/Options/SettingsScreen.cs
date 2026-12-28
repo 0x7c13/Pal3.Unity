@@ -18,7 +18,7 @@ namespace Pal3.Game.UI.Options
     {
         private enum Command
         {
-            Back, Dismiss
+            Back, Dismiss, PreviousDevice, NextDevice
         }
 
         private static readonly string[] Tabs = { "常用", "显示", "视觉效果", "操作", "高级" };
@@ -62,11 +62,11 @@ namespace Pal3.Game.UI.Options
         protected override float HorizontalRepeatInterval =>
             Current.Preview is SettingPreview.Music or SettingPreview.Sound ? .04f : base.HorizontalRepeatInterval;
 
-        protected override bool TabNavigation => _overlay == null;
+        protected override bool TabNavigation => _overlay == null || _map != null;
 
         protected override bool HasShortcut => _overlay == null && _compare != null;
 
-        protected override bool UseWestShortcut => true;
+        protected override ShortcutBinding Shortcut => ShortcutBinding.SpaceWest;
 
         internal static SettingsScreen Create(Transform owner, InputManager input, InputPromptStyle prompts,
             Func<bool> canUse, bool rose, bool traditional, SettingsTab tab, int index,
@@ -89,29 +89,33 @@ namespace Pal3.Game.UI.Options
 
         protected override void OnFrame()
         {
-            if (_safe != SafeArea(Screen.safeArea, Screen.width, Screen.height))
+            if (_safe != SafeArea(GameViewport.Bounds, Screen.width, Screen.height))
                 Rebuild();
             else if (_refresh && _pendingScale == null)
                 Refresh();
-            if (_overlay == null)
+            if (_overlay == null && Interactive)
                 _animatePreview?.Invoke();
         }
 
         private void Rebuild(List<SettingItem> items = null)
         {
             ResetInput();
-            var picker = _overlay != null && _onChoice == null ? Current : null;
+            var picker = _overlay != null && _map == null && _onChoice == null ? Current : null;
             _items = items ?? _build(Tab);
             _refresh = false;
             FocusIndex = Mathf.Clamp(FocusIndex, 0, _items.Count - 1);
             _rows.Clear();
+            if (_map != null)
+                _overlay.RemoveFromHierarchy();
             _overlay = _choices = null;
             _page.Clear();
             Layout();
             Focus(FocusIndex);
 
             // Reflow must not expose the setting behind a modal to the next submit.
-            if (_onChoice != null)
+            if (_map != null)
+                LayoutButtonMap();
+            else if (_onChoice != null)
                 ShowReloadChoices(_onChoice);
             else if (picker != null && SameChoices(picker))
                 OpenChoices(Current.Title, Current.Choices, _choice);
@@ -158,13 +162,13 @@ namespace Pal3.Game.UI.Options
         private void Focus(int index, bool scroll = true)
         {
             index = Mathf.Clamp(index, 0, _items.Count - 1);
-            if (FocusIndex == index && _rows[index].ClassListContains("selected"))
-                return;
-            _rows[FocusIndex].Highlight(false);
-            FocusIndex = index;
-            _rows[index].Highlight(true);
             if (scroll)
                 Reveal(_list, _rows[index]);
+            if (FocusIndex == index && _rows[index].ClassListContains("selected"))
+                return;
+            _rows[FocusIndex].Highlight(false, Feedback);
+            FocusIndex = index;
+            _rows[index].Highlight(true, Feedback);
             Preview();
             UpdateHints();
         }
@@ -177,10 +181,24 @@ namespace Pal3.Game.UI.Options
                 list.ScrollTo(target);
         }
 
+        // A wheel or touch scroll can leave the keyboard selection off screen.
+        // The first action brings it back into view without changing the setting.
+        private static bool SelectionVisible(ScrollView list, VisualElement row)
+        {
+            float y = row.worldBound.center.y;
+            Rect viewport = list.contentViewport.worldBound;
+            if (y < viewport.yMin || y > viewport.yMax)
+            {
+                Reveal(list, row);
+                return false;
+            }
+            return true;
+        }
+
         private void Apply(int value)
         {
             var item = Current;
-            if (item.Write == null || (value == item.Value && !item.IsFallback))
+            if (!item.Enabled || item.Write == null || (value == item.Value && !item.IsFallback))
                 return;
             item.Write(value);
             if (item.Slider)
@@ -190,7 +208,10 @@ namespace Pal3.Game.UI.Options
                 _updatePreview?.Invoke(value);
             }
             else
+            {
+                UiSound.Play(!item.Toggle ? UiCue.Tap : value != 0 ? UiCue.On : UiCue.Off);
                 Refresh();
+            }
         }
 
         private void Adjust(int step)
@@ -214,15 +235,21 @@ namespace Pal3.Game.UI.Options
             if (!Current.Enabled)
                 return;
             if (Current.Open != null)
+            {
+                UiSound.Play(UiCue.Open);
                 Current.Open();
+            }
             else if (Current.Toggle)
                 Apply(1 - Current.Value);
             else if (Current.Choices != null)
+            {
+                UiSound.Play(UiCue.Open);
                 OpenChoices(Current.Title, Current.Choices, Current.Value);
+            }
         }
 
         protected override bool AcceptsPointer(VisualElement target) =>
-            target.userData is Command or SettingsTab;
+            target.userData is Command or SettingsTab or GuidePage || _onChoice != null && target.userData is int;
 
         internal void Back()
         {
@@ -238,13 +265,29 @@ namespace Pal3.Game.UI.Options
                 return;
             if (command == MenuCommand.Back || target?.userData is Command.Back or Command.Dismiss)
             {
+                UiSound.Play(UiCue.Back);
                 Back();
+                return;
+            }
+            if (_map != null)
+            {
+                if (command == MenuCommand.Confirm && target == null)
+                    SuppressDefaultSound();
+                else
+                    NavigateMap(command, target?.userData);
                 return;
             }
             if (_overlay != null)
             {
                 if (command == MenuCommand.Confirm)
-                    Choose(_choice);
+                {
+                    if (target?.userData is int index)
+                        Choose(index);
+                    else if (SelectionVisible(_choices, _choices[_choice]))
+                        Choose(_choice);
+                    else
+                        SuppressDefaultSound();
+                }
                 else if (command is MenuCommand.Previous or MenuCommand.Left)
                     HighlightChoice(_choice - 1);
                 else if (command is MenuCommand.Next or MenuCommand.Right)
@@ -256,6 +299,12 @@ namespace Pal3.Game.UI.Options
                 SwitchTab((int)tab);
                 return;
             }
+            if (command is MenuCommand.Left or MenuCommand.Right or MenuCommand.Confirm &&
+                !SelectionVisible(_list, _rows[FocusIndex]))
+            {
+                SuppressDefaultSound();
+                return;
+            }
             switch (command)
             {
                 case MenuCommand.PreviousTab:
@@ -264,14 +313,28 @@ namespace Pal3.Game.UI.Options
                     break;
                 case MenuCommand.Previous:
                 case MenuCommand.Next:
-                    Focus(FocusIndex + (command == MenuCommand.Next ? 1 : -1));
+                    int step = command == MenuCommand.Next ? 1 : -1;
+                    int next = FocusIndex + step;
+                    // Generic joysticks have no standard shoulder bindings.
+                    if (UsingJoystick && (next < 0 || next >= _items.Count))
+                    {
+                        Tab = (SettingsTab)(((int)Tab + step + Tabs.Length) % Tabs.Length);
+                        var items = _build(Tab);
+                        FocusIndex = step > 0 ? 0 : items.Count - 1;
+                        Rebuild(items);
+                    }
+                    else
+                        Focus(next);
                     break;
                 case MenuCommand.Left:
                 case MenuCommand.Right:
                     Adjust(command == MenuCommand.Right ? 1 : -1);
                     break;
                 case MenuCommand.Confirm:
-                    Activate();
+                    if (!Current.Enabled || Current.Slider)
+                        SuppressDefaultSound();
+                    else
+                        Activate();
                     break;
                 case MenuCommand.Shortcut when _compare != null:
                     _compare.value = _compare.value >= 1 ? 0 : _compare.value <= 0 ? .41f : 1;
@@ -282,6 +345,7 @@ namespace Pal3.Game.UI.Options
         protected override void OnPrompts(MenuPrompts prompts)
         {
             _prompts = prompts;
+            FollowDevice();
             if (Current.Preview == SettingPreview.Prompts)
                 _updatePreview?.Invoke(Current.Value);
             UpdateHints();
@@ -289,10 +353,15 @@ namespace Pal3.Game.UI.Options
 
         private void UpdateHints()
         {
+            if (_map != null)
+            {
+                _hints.style.display = DisplayStyle.None;
+                return;
+            }
             bool pad = _prompts.Mode == MenuDevice.Gamepad;
             bool keys = pad || _prompts.Mode == MenuDevice.Keyboard;
-            _left.text = pad ? _prompts.LeftShoulder : "Q";
-            _right.text = pad ? _prompts.RightShoulder : "E";
+            _left.text = pad ? UsingJoystick ? "↑" : _prompts.LeftShoulder : "Q";
+            _right.text = pad ? UsingJoystick ? "↓" : _prompts.RightShoulder : "E";
             bool showTabs = keys && !_portrait && TabNavigation && !string.IsNullOrEmpty(_left.text);
             _left.style.display = _right.style.display = showTabs ? DisplayStyle.Flex : DisplayStyle.None;
             bool showHints = keys && !_portrait && !_compact;
@@ -334,12 +403,10 @@ namespace Pal3.Game.UI.Options
             float maxHeight = _safe.height * (_portrait || _compact ? .86f : .74f);
             float header = row + (warning == null ? 0 : 1.8f * u);
             float h = Mathf.Min(maxHeight, header + row * choices.Length + u * 1.6f);
-            _overlay = HitBox(_page, new Rect(0, 0, Screen.width, Screen.height), Command.Dismiss);
-            _overlay.RemoveFromClassList("action");
-            _overlay.AddToClassList("scrim");
+            _overlay = HitBox(_page, new Rect(0, 0, Screen.width, Screen.height), Command.Dismiss, style: "scrim");
             var panel = Box(_overlay, new Rect(_safe.center.x - w / 2, _safe.center.y - h / 2, w, h), "popup");
             panel.pickingMode = PickingMode.Position;
-            Text(panel, title, new Rect(u, .4f * u, w - 2 * u, row), 1.32f, "gold");
+            Text(panel, title, new Rect(u, .4f * u, w - row - 2 * u, row), 1.32f, "gold");
             if (warning != null)
                 Text(panel, warning, new Rect(u, row + .2f * u, w - 2 * u, 1.6f * u));
             Text(HitBox(panel, new Rect(w - row - .5f * u, .4f * u, row, row), Command.Dismiss),
@@ -348,41 +415,48 @@ namespace Pal3.Game.UI.Options
             for (int i = 0; i < choices.Length; i++)
             {
                 int index = i;
-                bool current = onChoice == null && !Current.IsFallback && i == selected;
-                var button = new Label((current ? "✓  " : "") + choices[i]);
+                bool current = onChoice == null && !Current.IsFallback && i == Current.Value;
+                var button = new GameLabel((current ? "✓  " : "") + choices[i]);
                 button.style.height = row;
                 button.style.fontSize = u * 1.14f;
                 button.AddToClassList("choice");
+                button.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (Ready && e.isPrimary && e.button == 0)
+                        Feedback.Play(button, e.localPosition);
+                });
                 button.RegisterCallback<PointerMoveEvent>(e =>
                 {
                     if (MouseMoved(e) && Ready && _choice != index)
                         HighlightChoice(index, false);
                 });
-                button.RegisterCallback<ClickEvent>(e =>
-                {
-                    if (e.button == 0 && Ready)
-                        Choose(index);
-                });
+                // The restart decision needs the same drag cancellation as other destructive actions.
+                if (onChoice != null)
+                    button.userData = index;
+                else
+                    button.RegisterCallback<ClickEvent>(e =>
+                    {
+                        if (TryAcceptClick(e))
+                            Choose(index);
+                    });
                 _choices.Add(button);
             }
             HighlightChoice(selected);
             UpdateHints();
         }
 
-        private static bool MouseMoved(PointerMoveEvent e) =>
-            e.pointerType == UnityEngine.UIElements.PointerType.mouse && e.pressedButtons == 0 && e.deltaPosition.sqrMagnitude > 0;
-
         private void HighlightChoice(int index, bool scroll = true)
         {
             _choice = Mathf.Clamp(index, 0, _choices.childCount - 1);
             for (int i = 0; i < _choices.childCount; i++)
-                _choices[i].EnableInClassList("selected", _choice == i);
+                Feedback.Select(_choices[i], _choice == i, "selected");
             if (scroll)
                 Reveal(_choices, _choices[_choice]);
         }
 
         private void Choose(int index)
         {
+            UiSound.Play(UiCue.Confirm);
             var select = _onChoice;
             Dismiss();
             if (select != null)
@@ -393,6 +467,9 @@ namespace Pal3.Game.UI.Options
 
         private void Dismiss()
         {
+            _page.style.display = DisplayStyle.Flex;
+            _map = null;
+            _deviceName = _pageKeys = null;
             _overlay.RemoveFromHierarchy();
             _overlay = _choices = null;
             _onChoice = null;

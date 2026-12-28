@@ -74,7 +74,7 @@ namespace Pal3.Game.UI.Options
         {
             if (Current.Preview is SettingPreview.Music or SettingPreview.Sound)
             {
-                Landscape(_preview, new Rect(0, picture.y, picture.width, picture.height * .83f));
+                Emblem(_preview, new Rect(picture.x, picture.y, picture.width, picture.height * .81f), Art(Current.Icon));
                 var waves = Box(_preview, picture);
                 waves.generateVisualContent += DrawWaves;
                 _updatePreview = _ => waves.MarkDirtyRepaint();
@@ -300,6 +300,13 @@ namespace Pal3.Game.UI.Options
                     var echoes = Text(frame, "（（", new Rect(w * .2f - diameter / 2, 0, w * .3f, h), 1.6f * u / _unit, "gold", TextAnchor.MiddleRight);
                     _updatePreview = value => pulses.style.display = echoes.style.display = value > 0 ? DisplayStyle.Flex : DisplayStyle.None;
                     break;
+                case SettingPreview.Bindings:
+                    _updatePreview = _ =>
+                    {
+                        frame.Clear();
+                        ButtonDiagram.Build(frame, rect, _activeLayout, GuidePage.Field, _traditional, JoystickHasBack, preview: true);
+                    };
+                    break;
                 case SettingPreview.Prompts:
                     Photo(frame, rect, path);
                     var hints = Strip(.73f, .27f);
@@ -323,24 +330,14 @@ namespace Pal3.Game.UI.Options
                     Strip(.75f, .25f).text = T("当前位置   →   附近可行走区域", "目前位置   →   附近可行走區域");
                     break;
                 case SettingPreview.Saves:
-                    Entry(0, path, T("手动存档", "手動存檔"));
-                    Entry(1, bridge, T("自动存档", "自動存檔"));
-                    Entry(2, town, T("导入原版存档", "匯入原版存檔"));
+                    Photo(frame, rect, path);
+                    Strip(.72f, .28f).text = T("＋  导入存档      −  删除存档", "＋  匯入存檔      −  刪除存檔");
                     break;
                 case SettingPreview.Data:
                     Photo(frame, rect, scene).style.opacity = .35f;
-                    Strip(.18f, .28f).text = _rose ? "PAL3A  /  basedata  /  basedata.cpk" : "PAL3  /  basedata  /  basedata.cpk";
+                    Strip(.18f, .28f).text = (_rose ? "PAL3A" : "PAL3") + "/basedata/basedata.cpk";
                     Strip(.54f, .28f).text = "scene   ·   music   ·   snd   ·   movie";
                     break;
-            }
-
-            void Entry(int index, string art, string title)
-            {
-                float y = h * (.05f + .31f * index);
-                Photo(frame, new Rect(w * .06f, y, w * .29f, h * .27f), art);
-                Text(frame, title, new Rect(w * .42f, y, .56f * w, h * .27f), 1.04f * u / _unit, index == 0 ? "gold" : "muted");
-                if (index < 2)
-                    Box(frame, new Rect(.4f * w, y + h * .29f, .52f * w, 1), "line");
             }
         }
 
