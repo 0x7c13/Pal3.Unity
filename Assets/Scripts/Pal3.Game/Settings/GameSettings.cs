@@ -104,7 +104,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<int>("Settings.TargetFrameRate",
                 "设置帧率上限（-1：跟随屏幕，正数：帧/秒；按当前设备能力适配）", _ => TargetFrameRate = _);
             DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
-                "设置视角转动速度（0.5–2倍）", value => CameraRotationSpeed = value);
+                "设置视角转动速度（0.5–3倍）", value => CameraRotationSpeed = value);
             DebugLogConsole.AddCommand<float>("Settings.ResolutionScale",
                 "切换至自定义渲染比例（0.1–1）。原生分辨率下缩小时切换为普通缩放。", SetCustomResolutionScale);
             DebugLogConsole.AddCommand<float>("Settings.MusicVolume",
@@ -281,7 +281,7 @@ namespace Pal3.Game.Settings
             ResolutionScale = SettingsStore.TryGet(nameof(ResolutionScale), out float resolutionScale) &&
                 resolutionScale is > 0 and <= 1 ? resolutionScale : .75f;
             CameraRotationSpeed = SettingsStore.TryGet(nameof(CameraRotationSpeed), out float rotationSpeed) &&
-                rotationSpeed is >= .5f and <= 2f ? rotationSpeed : 1f;
+                rotationSpeed is >= .5f and <= 3f ? rotationSpeed : 1f;
 
             if (SettingsStore.TryGet(nameof(MusicVolume), out float musicVolume))
             {
@@ -308,6 +308,7 @@ namespace Pal3.Game.Settings
             SpellEffects = SettingsStore.TryGet(nameof(SpellEffects), out EffectQuality quality) && quality == EffectQuality.Original
                 ? EffectQuality.Original : EffectQuality.Ultra;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
+            MinimapFollowsCamera = SettingsStore.TryGet(MinimapDirectionKey, out bool followCamera) && followCamera;
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             DepthOfField = SettingsStore.TryGet(nameof(DepthOfField), out DepthOfFieldQuality depthOfField) &&
                            Enum.IsDefined(typeof(DepthOfFieldQuality), depthOfField) ? depthOfField : DepthOfFieldQuality.Off;
@@ -910,6 +911,7 @@ namespace Pal3.Game.Settings
             SettingsStore.DeleteKey("ToonCharacterLighting");
             SettingsStore.DeleteKey("ToonNightFireLighting");
             SettingsStore.DeleteKey("BloomEnabled");
+            SettingsStore.DeleteKey(MinimapDirectionKey);
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
             SettingsStore.DeleteKey(nameof(AllowMazeSaving));

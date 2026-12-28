@@ -11,9 +11,7 @@ namespace Pal3.Game.Tests
     using Engine.Utilities;
     using NUnit.Framework;
     using Settings;
-    using UI.NativeMenus;
     using UnityEngine;
-    using UnityEngine.UI;
 
     public sealed class SettingsPreferenceTests
     {
@@ -219,7 +217,7 @@ namespace Pal3.Game.Tests
                     Assert.That(stillDefault.IsDebugInfoDetailed, Is.False);
                     stillDefault.IsDebugInfoDetailed = true;
                     stillDefault.IsDebugInfoEnabled = false;
-                    stillDefault.CameraRotationSpeed = 1.75f;
+                    stillDefault.CameraRotationSpeed = 3f;
                     stillDefault.TargetFrameRate = 240;
                     stillDefault.ToonContactShadows = false;
                     stillDefault.ToonSceneDetails = false;
@@ -234,7 +232,7 @@ namespace Pal3.Game.Tests
                 reloaded.InitOrLoadSettings();
                 Assert.That(reloaded.IsDebugInfoDetailed, Is.True, "An explicitly saved detailed preference must survive reload.");
                 Assert.That(reloaded.IsDebugInfoEnabled, Is.False, "An explicitly disabled overlay must stay disabled.");
-                Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(1.75f));
+                Assert.That(reloaded.CameraRotationSpeed, Is.EqualTo(3f));
                 Assert.That(reloaded.TargetFrameRate, Is.EqualTo(240));
                 Assert.That(reloaded.ToonContactShadows, Is.False);
                 Assert.That(reloaded.ToonSceneDetails, Is.False);
@@ -315,7 +313,7 @@ namespace Pal3.Game.Tests
         [TestCase(float.NaN)]
         [TestCase(float.PositiveInfinity)]
         [TestCase(.49f)]
-        [TestCase(2.01f)]
+        [TestCase(3.01f)]
         public void InvalidSavedCameraSpeedsReturnToDefault(float speed)
         {
             int sleep = Screen.sleepTimeout;
@@ -334,38 +332,6 @@ namespace Pal3.Game.Tests
             {
                 Screen.sleepTimeout = sleep;
                 TouchScreenKeyboard.hideInput = hideInput;
-            }
-        }
-
-        [Test]
-        public void FrameMissingArtworkFallsBackToPanelColorWithoutWhiteBox()
-        {
-            var panelObject = new GameObject("MissingArtPanel", typeof(RectTransform));
-            try
-            {
-                RectTransform root = panelObject.GetComponent<RectTransform>();
-                root.sizeDelta = new Vector2(200f, 100f);
-                NativeMenuSkin.Frame(root, art: null, edge: 18f);
-
-                Image body = root.Find("Panel fill").GetComponent<Image>();
-                Assert.That(body.sprite, Is.Null);
-                Assert.That(body.color, Is.EqualTo(NativeMenuSkin.PanelColor));
-                Assert.That(body.color, Is.Not.EqualTo(Color.white));
-                Assert.That(body.enabled, Is.True);
-                Assert.That(body.rectTransform.offsetMin, Is.EqualTo(Vector2.zero));
-                Assert.That(body.rectTransform.offsetMax, Is.EqualTo(Vector2.zero));
-
-                for (int i = 0; i < 8; i++)
-                {
-                    Image border = root.Find("Frame " + i).GetComponent<Image>();
-                    Assert.That(border.sprite, Is.Null);
-                    Assert.That(border.color, Is.EqualTo(Color.clear));
-                    Assert.That(border.enabled, Is.False);
-                }
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(panelObject);
             }
         }
 

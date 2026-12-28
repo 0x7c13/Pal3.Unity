@@ -322,12 +322,11 @@ namespace Pal3.Game.State
         internal void SetCurrentMapRevealed(bool reveal)
         {
             // Replace the map instead of mutating the layers shared with undo snapshots.
-            var map = new MinimapExplorationState
-            {
-                CurrentScene = MinimapExplorationState.SceneKey(Save.City, Save.Scene),
-            };
-            if (Save.Minimap != null)
-                map.VisitedScenes.UnionWith(Save.Minimap.VisitedScenes);
+            var map = Save.Minimap?.Copy() ?? new MinimapExplorationState();
+            map.CurrentScene = MinimapExplorationState.SceneKey(Save.City, Save.Scene);
+            map.MazeHistory.Remove(map.CurrentScene);
+            map.Layers.Clear();
+            map.RevealCurrent = reveal;
             if (reveal)
                 map.VisitedScenes.Add(map.CurrentScene);
             else

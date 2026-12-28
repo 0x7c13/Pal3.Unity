@@ -10,6 +10,7 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using System.Text;
+    using Core.Contract.Enums;
     using Core.DataReader.Nav;
     using GameSystems.Minimap;
     using Engine.Core.Implementation;
@@ -20,7 +21,7 @@ namespace Pal3.Game.Tests
     public sealed class MinimapExplorationTests
     {
         [Test]
-        public void NativeTextureSamplesAt256AndUsesBgraColorsAndLayerRanks()
+        public void MapDistinguishesContoursGroundAndElevatedPaths()
         {
             var layer = new NavLayer
             {
@@ -40,19 +41,19 @@ namespace Pal3.Game.Tests
                 Assert.That(ground.Height, Is.EqualTo(256));
                 var native = (UnityEngine.Texture2D)ground.NativeObject;
                 var other = (UnityEngine.Texture2D)upper.NativeObject;
-                Assert.That((UnityEngine.Color32)native.GetPixel(16, 200), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
-                Assert.That((UnityEngine.Color32)native.GetPixel(80, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
-                Assert.That((UnityEngine.Color32)native.GetPixel(144, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
-                Assert.That(native.GetPixel(208, 200).a, Is.Zero, "Primary layer draws only dist 1 and 2.");
+                Assert.That((UnityEngine.Color32)native.GetPixel(16, 200), Is.EqualTo(new UnityEngine.Color32(29, 57, 73, 229)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(80, 200), Is.EqualTo(new UnityEngine.Color32(218, 144, 69, 245)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(144, 200), Is.EqualTo(new UnityEngine.Color32(245, 199, 125, 248)));
+                Assert.That(native.GetPixel(208, 200).a, Is.GreaterThan(.9f), "Walkable interiors have a terrain fill.");
                 Assert.That(other.GetPixel(16, 200).a, Is.Zero);
-                Assert.That((UnityEngine.Color32)other.GetPixel(208, 200), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+                Assert.That((UnityEngine.Color32)other.GetPixel(208, 200), Is.EqualTo(new UnityEngine.Color32(232, 170, 99, 250)));
 #if PAL3
                 Assert.That(native.GetPixel(255, 200).a, Is.Zero, "PAL3 excludes the last column.");
                 Assert.That(native.GetPixel(80, 0).a, Is.Zero, "NAV is flipped into Unity texture coordinates.");
 #elif PAL3A
-                Assert.That((UnityEngine.Color32)native.GetPixel(255, 200), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)),
-                    "PAL3A includes all four borders and shades explored border pixels cyan.");
-                Assert.That((UnityEngine.Color32)native.GetPixel(80, 0), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(255, 200), Is.EqualTo(new UnityEngine.Color32(29, 57, 73, 229)),
+                    "PAL3A includes all four borders and shades explored border pixels.");
+                Assert.That((UnityEngine.Color32)native.GetPixel(80, 0), Is.EqualTo(new UnityEngine.Color32(29, 57, 73, 229)));
 #endif
             }
             finally
@@ -83,12 +84,12 @@ namespace Pal3.Game.Tests
 #if PAL3
                 Assert.That(native.GetPixel(255, 1).a, Is.Zero);
 #elif PAL3A
-                Assert.That((UnityEngine.Color32)native.GetPixel(255, 1), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)));
+                Assert.That((UnityEngine.Color32)native.GetPixel(255, 1), Is.EqualTo(new UnityEngine.Color32(29, 57, 73, 229)));
 #endif
                 Assert.That(mask.IsRevealed(63, 63), Is.True);
                 layer.Tiles[63 + 63 * 64].DistanceToNearestObstacle = 0;
                 creator.Reveal(texture, layer, mask, 63, 63);
-                Assert.That((UnityEngine.Color32)native.GetPixel(254, 1), Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)),
+                Assert.That(native.GetPixel(254, 1).r, Is.LessThan(.2f),
                     "Runtime mechanism changes must refresh even when the exploration mask is unchanged.");
             }
             finally
@@ -99,7 +100,7 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [Test]
-        public void RevealedEmptyUpperTerrainMatchesRebuiltExplorationWithoutLosingUnexploredBackground()
+        public void RevealedUpperVoidMatchesRebuiltExploration()
         {
             var layer = new NavLayer
             {
@@ -119,11 +120,11 @@ namespace Pal3.Game.Tests
                 var liveTexture = (UnityEngine.Texture2D)live.NativeObject;
                 var restoredTexture = (UnityEngine.Texture2D)rebuilt.NativeObject;
                 CollectionAssert.AreEqual(restoredTexture.GetPixels32(), liveTexture.GetPixels32(),
-                    "Restoring the same exploration must not clear a cyan veil that live movement left behind.");
+                    "Restoring the same exploration must preserve the visible terrain.");
                 Assert.That(liveTexture.GetPixel(100, 155).a, Is.Zero,
                     "Explored upper-layer void must let the lower map show through.");
                 Assert.That((UnityEngine.Color32)liveTexture.GetPixel(240, 15),
-                    Is.EqualTo(new UnityEngine.Color32(0, 128, 128, 200)), "Unexplored background remains native cyan.");
+                    Is.EqualTo(default(UnityEngine.Color32)), "Unexplored layers stay transparent.");
             }
             finally
             {
@@ -133,7 +134,7 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void UpperUnknownPixelsUseBackgroundWithoutRevealingThePrimaryMap()
+        public void UpperUnknownPixelsDoNotRevealOrCoverThePrimaryMap()
         {
             var layer = new NavLayer
             {
@@ -149,23 +150,23 @@ namespace Pal3.Game.Tests
             {
                 var ground = (UnityEngine.Texture2D)primary.NativeObject;
                 var upper = (UnityEngine.Texture2D)secondary.NativeObject;
-                var cyan = new UnityEngine.Color32(0, 128, 128, 200);
+                var unknown = default(UnityEngine.Color32);
                 Assert.That(ground.GetPixel(240, 15).a, Is.Zero);
-                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(cyan));
+                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(unknown));
                 creator.Reveal(primary, layer, mask, 20, 20);
                 creator.Reveal(secondary, layer, mask, 20, 20, 1);
                 Assert.That(ground.GetPixel(240, 15).a, Is.Zero);
-                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(cyan));
-                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
-                // PAL3A clears explored primary pixels when a bridge/moving
+                Assert.That((UnityEngine.Color32)upper.GetPixel(240, 15), Is.EqualTo(unknown));
+                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(245, 199, 125, 248)));
+                // PAL3A updates explored primary pixels when a bridge/moving
                 // object removes their old shading; upper dist0 preserves it.
                 int tile = 19 + 19 * layer.Width;
                 layer.Tiles[tile].DistanceToNearestObstacle = 3;
                 creator.Reveal(primary, layer, mask, 20, 20);
-                Assert.That(ground.GetPixel(50, 205).a, Is.Zero);
+                Assert.That(ground.GetPixel(50, 205).b, Is.GreaterThan(.6f));
                 layer.Tiles[tile].DistanceToNearestObstacle = 0;
                 creator.Reveal(secondary, layer, mask, 20, 20, 1);
-                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(255, 128, 0, 156)));
+                Assert.That((UnityEngine.Color32)upper.GetPixel(50, 205), Is.EqualTo(new UnityEngine.Color32(245, 199, 125, 248)));
             }
             finally
             {
@@ -176,12 +177,12 @@ namespace Pal3.Game.Tests
 #endif
 
         [Test]
-        public void WalkingRevealsTheOriginalInclusiveSquareAndPreservesEarlierAreas()
+        public void WalkingRevealsACircleAndPreservesEarlierAreas()
         {
             var layer = new MinimapLayerExploration(0, 100, 100);
             Assert.That(layer.Reveal(20, 20), Is.True);
-            Assert.That(layer.IsRevealed(4, 4), Is.True);
-            Assert.That(layer.IsRevealed(36, 36), Is.True);
+            Assert.That(layer.IsRevealed(4, 4), Is.False);
+            Assert.That(layer.IsRevealed(36, 20), Is.True);
             Assert.That(layer.IsRevealed(3, 20), Is.False);
             Assert.That(layer.IsRevealed(37, 20), Is.False);
             Assert.That(layer.Reveal(20, 20), Is.False);
@@ -192,18 +193,22 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void ReturningToAPastRoomRevealsAllButResumingACurrentRoomDoesNot()
+        public void OnlyTownsOpenInFullAndPastMazesKeepIndividualMasks()
         {
             var state = new MinimapExplorationState();
+            state.VisitedScenes.Add("m09/1");
             state.Enter("m09/1");
-            state.GetLayer(0, 100, 100, false).Reveal(20, 20);
+            var layer = state.GetMapLayer(0, 100, 100, SceneType.Maze).Mask;
+            Assert.That(layer.IsRevealed(99, 99), Is.False);
+            layer.Reveal(20, 20);
+            state.Enter("q01/q01");
+            Assert.That(state.GetMapLayer(0, 100, 100, SceneType.OutDoor).Mask.IsRevealed(99, 99), Is.True);
             var resumed = state.Copy();
+            layer.Reveal(90, 90);
             resumed.Enter("m09/1");
-            Assert.That(resumed.GetLayer(0, 100, 100, resumed.VisitedScenes.Contains("m09/1")).IsRevealed(99, 99), Is.False);
-            state.Leave();
-            state.Enter("m09/1");
-            Assert.That(state.GetLayer(0, 100, 100, state.VisitedScenes.Contains("m09/1")).IsRevealed(99, 99), Is.True);
-            Assert.That(resumed.Layers[0].IsRevealed(99, 99), Is.False, "Capture owns its bit arrays.");
+            var returned = resumed.GetMapLayer(0, 100, 100, SceneType.Maze).Mask;
+            Assert.That(returned.IsRevealed(20, 20), Is.True);
+            Assert.That(returned.IsRevealed(90, 90), Is.False);
         }
 
         [Test]
@@ -224,12 +229,30 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void OnlyExtendedMinimapDataRequiresVersionSix()
+        {
+            var snapshot = new GameSaveSnapshot { City = "m09", Scene = "1", Minimap = new MinimapExplorationState() };
+            var legacy = Newtonsoft.Json.Linq.JObject.FromObject(snapshot);
+            Assert.That((int)legacy["Version"], Is.EqualTo(GameSaveSnapshot.CurrentVersion));
+            Assert.That(legacy["Minimap"]["MazeHistory"], Is.Null);
+            Assert.That(legacy["Minimap"]["RevealCurrent"], Is.Null);
+
+            snapshot.Minimap.RevealCurrent = true;
+            Assert.That(snapshot.Version, Is.EqualTo(6));
+            snapshot.Minimap.RevealCurrent = false;
+            snapshot.Minimap.MazeHistory.Add("m03/1", new());
+            Assert.That(snapshot.Version, Is.EqualTo(6));
+        }
+
+        [Test]
         public void SlotRoundTripKeepsExplorationAndRejectsMalformedMasks()
         {
             string root = Path.Combine(Path.GetTempPath(), "pal3-minimap-" + Guid.NewGuid().ToString("N"));
             try
             {
                 var snapshot = new GameSaveSnapshot { City = "m09", Scene = "1", Minimap = new MinimapExplorationState() };
+                snapshot.Minimap.Enter("m03/1");
+                snapshot.Minimap.GetMapLayer(0, 100, 100, SceneType.Maze).Mask.Reveal(30, 30);
                 snapshot.Minimap.Enter("m09/1");
                 snapshot.Minimap.GetLayer(0, 100, 100, false).Reveal(10, 10);
                 snapshot.Minimap.VisitedScenes.Add("q01/q01");
@@ -240,6 +263,7 @@ namespace Pal3.Game.Tests
                 Assert.That(loaded.VisitedScenes, Does.Contain("q01/q01"));
                 Assert.That(loaded.Layers[0].IsRevealed(10, 10), Is.True);
                 Assert.That(loaded.Layers[0].IsRevealed(99, 99), Is.False);
+                Assert.That(loaded.MazeHistory["m03/1"][0].IsRevealed(30, 30), Is.True);
                 loaded.Layers[0].Bits = new byte[1];
                 Assert.That(loaded.IsValid(), Is.False);
             }

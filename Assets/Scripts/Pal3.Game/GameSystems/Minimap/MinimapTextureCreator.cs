@@ -10,6 +10,7 @@ namespace Pal3.Game.GameSystems.Minimap
     using System;
     using System.Runtime.CompilerServices;
 #endif
+    using Core.Contract.Enums;
     using Core.DataReader.Nav;
     using Engine.Core.Abstraction;
     using Color32 = UnityEngine.Color32;
@@ -37,7 +38,7 @@ namespace Pal3.Game.GameSystems.Minimap
             private uint _textureVersion;
 
             public bool Matches(NavLayer layer, MinimapLayerExploration exploration, int rank,
-                NativeMinimapObjectMap map, uint textureVersion)
+                NativeMinimapObjectMap map, uint textureVersion, bool checkTerrain = true)
             {
                 if (layer.Width != _width || layer.Height != _height || _exploration == null || _map != map || _version != (map?.PaintVersion ?? 0) ||
                     rank != _rank || textureVersion != _textureVersion ||
@@ -46,7 +47,9 @@ namespace Pal3.Game.GameSystems.Minimap
 
                 // NAV is mutable independently of the overlay. Compare exactly the
                 // samples used by NativePixel, including changes while standing still.
-                return SameTerrain(layer);
+                // While collapsed, keep exploration and mechanism changes live. The first
+                // visible frame checks the raw NAV samples again before showing the map.
+                return !checkTerrain || SameTerrain(layer);
             }
 
             private bool SameTerrain(NavLayer layer)
@@ -101,7 +104,7 @@ namespace Pal3.Game.GameSystems.Minimap
             }
         }
 
-        private static readonly Color32 BackgroundColor = new(0, 128, 128, 200);
+        private static readonly Color32 BackgroundColor = new(29, 57, 73, 229);
         private static readonly Color32 MechanismColor = new(0, 255, 255, 200);
         private static readonly Color32 ClimbableColor = new(255, 255, 0, 200);
 
@@ -113,18 +116,19 @@ namespace Pal3.Game.GameSystems.Minimap
             byte distance = layer.Tiles[navX + navY * layer.Width].DistanceToNearestObstacle;
             state?.Sample(x, y, navX, navY, distance);
             if (exploration != null && !exploration.IsRevealed(navX, navY))
-                return rank > 0 ? BackgroundColor : previous;
+                return default;
             if (x == 0 || y == 0 || x == NativeSize - 1 || y == NativeSize - 1)
                 return BackgroundColor;
             distance = ObjectMap?.GetDistance(rank, navX, navY, distance) ?? distance;
-            Color32 color = TileColor(distance, rank);
+            Color32 color = TileColor(layer.Tiles[navX + navY * layer.Width], distance, rank);
             if (rank > 0 && color.a == 0)
             {
-                // Revealed void must clear its initial fog just as rebuilding the same
-                // exploration does. Retain existing colored terrain/mechanism trails.
-                color = previous.Equals(BackgroundColor) ? default : previous;
+                // Keep discovered upper paths when a moving object leaves its cell.
+                return previous;
             }
-            return ObjectMap?.IsCyan(rank, navX, navY, distance) == true ? MechanismColor : color;
+            if (ObjectMap?.IsCyan(rank, navX, navY, distance) == true)
+                return MechanismColor;
+            return Shade(color, exploration, navX, navY);
         }
 #endif
 
@@ -133,61 +137,102 @@ namespace Pal3.Game.GameSystems.Minimap
             _textureFactory = textureFactory;
         }
 
-        internal static Color32 TileColor(byte distance, int rank)
+        private static Color32 TileColor(NavTile tile, byte distance, int rank)
         {
-            // Original Color4ub is BGRA, not RGBA.
-            if (rank == 0 && distance == 0)
-                return new Color32(0, 128, 128, 200);
-            if (rank == 0 ? distance is 1 or 2 : distance > 0)
-                return new Color32(255, 128, 0, 156);
-            return new Color32(0, 0, 0, 0);
+            if (distance == 0)
+                return rank == 0 ? new Color32(29, 57, 73, 229) : default;
+            // A gold contour separates the walkable floor from the obstacle margin.
+            if (distance == 1)
+                return new Color32(218, 144, 69, 245);
+            if (distance == 2)
+                return new Color32(245, 199, 125, 248);
+            if (rank > 0)
+                return new Color32(232, 170, 99, 250);
+            return tile.FloorType switch
+            {
+                FloorType.River or FloorType.Wet or FloorType.Water => new Color32(65, 151, 195, 245),
+                FloorType.Snow or FloorType.Ice => new Color32(183, 220, 230, 245),
+                FloorType.Plant or FloorType.Wetland or FloorType.Grass => new Color32(100, 184, 143, 245),
+                FloorType.Soil or FloorType.Mud or FloorType.Wood or FloorType.Sand => new Color32(202, 161, 114, 245),
+                FloorType.Rock1 or FloorType.Blood => new Color32(202, 98, 83, 245),
+                FloorType.DevilWorld1 or FloorType.DevilWorld2 or FloorType.DevilWorld3 => new Color32(156, 132, 193, 245),
+                _ => new Color32(101, 175, 179, 245)
+            };
+        }
+
+        // Only shade discovered tiles. The fringe softens inward so unexplored paths never bleed through.
+        private static Color32 Shade(Color32 color, MinimapLayerExploration mask, int x, int y)
+        {
+            if (mask == null || color.a == 0)
+                return color;
+            for (int r = 1; r <= 5; r++)
+            {
+                if (mask.IsRevealed(x - r, y) && mask.IsRevealed(x + r, y) &&
+                    mask.IsRevealed(x, y - r) && mask.IsRevealed(x, y + r))
+                    continue;
+                color.a = (byte)(color.a * (r * 2 - 1) / 10);
+                break;
+            }
+            return color;
         }
 
         internal void Reveal(ITexture2D texture, NavLayer layer, MinimapLayerExploration exploration, int x, int y,
-            int rank = 0, bool trackExploration = true)
+            int rank = 0, bool trackExploration = true, bool checkTerrain = true)
         {
+            if (texture == null)
+            {
+                if (trackExploration)
+                    exploration.Reveal(x, y);
+                return;
+            }
+
+            var native = (UnityEngine.Texture2D)texture.NativeObject;
+#if PAL3
             if (trackExploration)
                 exploration.Reveal(x, y);
-            var native = (UnityEngine.Texture2D)texture.NativeObject;
-#if PAL3A
+            const int limit = NativeSize - 1;
+#elif PAL3A
+            // Check the previous mask before revealing. Only a matching paint can use a local update.
             PaintState state = _paintStates.GetValue(texture, static _ => new PaintState());
-            if (state.Matches(layer, exploration, rank, ObjectMap, native.updateCount))
+            bool local = state.Matches(layer, exploration, rank, ObjectMap, native.updateCount, checkTerrain);
+            bool revealed = trackExploration && exploration.Reveal(x, y);
+            if (local && !revealed)
                 return;
             state.BeginPaint(layer);
+            const int limit = NativeSize;
+#endif
+            // The reveal radius is 16 tiles. A changed tile can affect another five tiles of fringe.
+            int left = System.Math.Max(0, x - 21) * NativeSize / layer.Width;
+            int right = System.Math.Min(limit, (x + 22) * NativeSize / layer.Width + 1);
+            int top = System.Math.Max(0, y - 21) * NativeSize / layer.Height;
+            int bottom = System.Math.Min(limit, (y + 22) * NativeSize / layer.Height + 1);
+#if PAL3A
+            if (!local)
+            {
+                left = top = 0;
+                right = bottom = NativeSize;
+            }
 #endif
             var pixels = native.GetRawTextureData<Color32>();
             bool changed = false;
-#if PAL3
-            int left = System.Math.Max(0, x - 16) * NativeSize / layer.Width;
-            int right = System.Math.Min(NativeSize - 1, (x + 16) * NativeSize / layer.Width);
-            int top = System.Math.Max(0, y - 16) * NativeSize / layer.Height;
-            int bottom = System.Math.Min(NativeSize - 1, (y + 16) * NativeSize / layer.Height);
-            if (right <= left || bottom <= top)
-                return;
             for (int row = top; row < bottom; row++)
             {
+#if PAL3
                 int navY = row * layer.Height / NativeSize;
+#endif
                 for (int column = left; column < right; column++)
                 {
+                    int index = column + (NativeSize - row - 1) * NativeSize;
+#if PAL3
                     int navX = column * layer.Width / NativeSize;
-                    Color32 color = TileColor(layer.Tiles[navX + navY * layer.Width].DistanceToNearestObstacle, rank);
-                    if (color.a == 0)
+                    if (trackExploration && !exploration.IsRevealed(navX, navY))
                         continue;
-                    int index = column + (NativeSize - row - 1) * NativeSize;
-                    if (!pixels[index].Equals(color))
-                    {
-                        pixels[index] = color;
-                        changed = true;
-                    }
-                }
-            }
+                    var tile = layer.Tiles[navX + navY * layer.Width];
+                    Color32 color = Shade(TileColor(tile, tile.DistanceToNearestObstacle, rank),
+                        trackExploration ? exploration : null, navX, navY);
 #elif PAL3A
-            for (int row = 0; row < NativeSize; row++)
-            {
-                for (int column = 0; column < NativeSize; column++)
-                {
-                    int index = column + (NativeSize - row - 1) * NativeSize;
-                    Color32 color = NativePixel(layer, exploration, rank, column, row, pixels[index], state);
+                    Color32 color = NativePixel(layer, trackExploration ? exploration : null, rank, column, row, pixels[index], state);
+#endif
                     if (!pixels[index].Equals(color))
                     {
                         pixels[index] = color;
@@ -195,6 +240,7 @@ namespace Pal3.Game.GameSystems.Minimap
                     }
                 }
             }
+#if PAL3A
             if (ObjectMap != null)
             {
                 foreach (var center in ObjectMap.GetClimbableMarkerCenters(rank, exploration))
@@ -241,7 +287,8 @@ namespace Pal3.Game.GameSystems.Minimap
 #if PAL3
                         if (exploration != null && !exploration.IsRevealed(navX, navY))
                             continue;
-                        Color32 color = TileColor(layer.Tiles[navX + navY * layer.Width].DistanceToNearestObstacle, rank);
+                        var tile = layer.Tiles[navX + navY * layer.Width];
+                        Color32 color = Shade(TileColor(tile, tile.DistanceToNearestObstacle, rank), exploration, navX, navY);
 #elif PAL3A
                         Color32 color = NativePixel(layer, exploration, rank, x, y, default);
 #endif
@@ -254,6 +301,7 @@ namespace Pal3.Game.GameSystems.Minimap
                 }
                 ITexture2D texture = _textureFactory.CreateTexture(NativeSize, NativeSize, pixels);
                 texture.SetWrapMode(WrapMode.Clamp);
+                ((UnityEngine.Texture2D)texture.NativeObject).filterMode = UnityEngine.FilterMode.Bilinear;
                 return texture;
             }
             finally

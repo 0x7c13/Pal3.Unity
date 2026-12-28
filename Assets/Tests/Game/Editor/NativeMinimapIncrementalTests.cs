@@ -41,6 +41,7 @@ namespace Pal3.Game.Tests
             Assert.That(state.Matches(layer, mask, 1, null, 1), Is.True);
             Assert.That(state.Matches(layer, mask, 1, null, 2), Is.False);
             layer.Tiles[width / 2 + height / 2 * width].DistanceToNearestObstacle = 1;
+            Assert.That(state.Matches(layer, mask, 1, null, 1, checkTerrain: false), Is.True);
             Assert.That(state.Matches(layer, mask, 1, null, 1), Is.False);
         }
 

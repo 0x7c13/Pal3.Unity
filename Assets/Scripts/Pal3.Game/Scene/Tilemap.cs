@@ -26,6 +26,8 @@ namespace Pal3.Game.Scene
         // GameBox Tile size to Unity unit size ratio
         private const float NAV_TILE_SIZE = 12f;
 
+        internal static float TileSize => NAV_TILE_SIZE.ToUnityDistance();
+
         private const int MOVE_COST_STRAIGHT = 10;
         private const int MOVE_COST_DIAGONAL = 14; // sqrt(200)
 
@@ -789,7 +791,7 @@ namespace Pal3.Game.Scene
             }
         }
 
-        private Vector2 ToGridPosition(Vector3 world, int layer)
+        internal Vector2 ToGridPosition(Vector3 world, int layer)
         {
             var minimum = _layers[layer].GameBoxMinWorldPosition;
             var point = world.ToGameBoxPosition();

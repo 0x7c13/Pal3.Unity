@@ -130,7 +130,7 @@ namespace Pal3.Game.Settings
             get => _cameraRotationSpeed;
             internal set
             {
-                if (value is >= .5f and <= 2f && _cameraRotationSpeed != value)
+                if (value is >= .5f and <= 3f && _cameraRotationSpeed != value)
                 {
                     _cameraRotationSpeed = value;
                     SettingsStore.Set(nameof(CameraRotationSpeed), value);
@@ -198,6 +198,16 @@ namespace Pal3.Game.Settings
                     NotifyPropertyChanged();
                 }
             }
+        }
+
+        internal const string MinimapDirectionKey = "MinimapFollowsPlayer";
+
+        private bool _minimapFollowsCamera;
+
+        public bool MinimapFollowsCamera
+        {
+            get => _minimapFollowsCamera;
+            internal set => SetBooleanOption(ref _minimapFollowsCamera, value, settingsKey: MinimapDirectionKey);
         }
 
         private bool _gamepadVibration;

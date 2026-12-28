@@ -45,7 +45,9 @@ namespace Pal3.Game.State
         {
             get
             {
-                if (_version >= CurrentVersion && _version < CatalogueVersion && Battle?.HasCatalogueHistory == true)
+                if (_version >= CurrentVersion && _version < CatalogueVersion &&
+                    (Battle?.HasCatalogueHistory == true || Minimap?.ShouldSerializeMazeHistory() == true ||
+                     Minimap?.RevealCurrent == true))
                     return CatalogueVersion;
                 if (_version >= CurrentVersion && _version < WanderCenterVersion && Actors != null)
                 {
