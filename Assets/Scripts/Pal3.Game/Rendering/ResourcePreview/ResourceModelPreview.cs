@@ -36,6 +36,9 @@ namespace Pal3.ResourceBrowser
     {
         private const int PreviewLayer = 31;
 
+        // A closing game has no next encounter and its home scene may already be unloading.
+        internal bool ReuseBattleObjects { get; set; } = true;
+
         internal PreparedEnvironment PreparedEnvironment
         {
             get; set;
@@ -110,9 +113,20 @@ namespace Pal3.ResourceBrowser
             get; private set;
         }
 
-        public string Statistics
+        internal Bounds InitialBounds
         {
             get; private set;
+        }
+
+        private string _statistics;
+
+        public string Statistics => _statistics ??= DescribeModel();
+
+        private string DescribeModel()
+        {
+            MeshFilter[] meshes = Root.GetComponentsInChildren<MeshFilter>();
+            return $"{meshes.Length} meshes · {meshes.Sum(m => m.sharedMesh != null ? m.sharedMesh.vertexCount : 0):N0} vertices · " +
+                $"{Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Distinct().Count()} materials";
         }
 
         public Dictionary<string, bool> Dependencies { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -555,10 +569,9 @@ namespace Pal3.ResourceBrowser
 
                 ApplyEditorPreviewHideFlags(go);
                 Sample(0);
-                Frame();
-                MeshFilter[] meshes = Root.GetComponentsInChildren<MeshFilter>();
-                Statistics = $"{meshes.Length} meshes · {meshes.Sum(m => m.sharedMesh != null ? m.sharedMesh.vertexCount : 0):N0} vertices · " +
-                    $"{Root.GetComponentsInChildren<Renderer>().SelectMany(r => r.sharedMaterials).Distinct().Count()} materials";
+                _statistics = null;
+                InitialBounds = ComputeRootBounds();
+                Frame(InitialBounds);
             }
             catch
             {
@@ -724,7 +737,7 @@ namespace Pal3.ResourceBrowser
                 sample(time);
         }
 
-        private Bounds ComputeRootBounds()
+        internal Bounds ComputeRootBounds()
         {
             Renderer[] renderers = Root.GetComponentsInChildren<Renderer>();
             Bounds bounds = renderers.Length > 0 ? renderers[0].bounds : (_fallbackBounds ?? new Bounds(Vector3.zero, Vector3.one));
@@ -736,15 +749,18 @@ namespace Pal3.ResourceBrowser
             return bounds;
         }
 
-        public void Frame()
+        public void Frame() => Frame(ComputeRootBounds());
+
+        private void Frame(Bounds bounds)
         {
             ClearFixedOrthographic();
             _cameraOrientation = null;
             _orthographicHalfExtents = null;
-            Bounds bounds = ComputeRootBounds();
             _center = bounds.center;
             _distance = Mathf.Max(0.5f, bounds.extents.magnitude / Mathf.Sin(_camera.fieldOfView * Mathf.Deg2Rad / 2) * 1.2f);
         }
+
+        internal Vector2 Orbit => _orbit;
 
         internal void SetOrbit(float yaw, float pitch)
         {
@@ -754,14 +770,14 @@ namespace Pal3.ResourceBrowser
             _orbit = new Vector2(yaw, pitch);
         }
 
-        internal void FramePerspective(float yaw, float pitch, float aspect, float padding = 1.2f)
+        internal void FrameInitialPerspective(float yaw, float pitch, float aspect, float padding = 1.2f)
         {
             ClearFixedOrthographic();
             _cameraOrientation = null;
             _orthographicHalfExtents = null;
             _horizontalFieldOfView = null;
             _orbit = new Vector2(yaw, pitch);
-            Bounds bounds = ComputeRootBounds();
+            var bounds = InitialBounds;
             _center = bounds.center;
             float radius = Mathf.Max(0.1f, bounds.extents.magnitude);
             float verticalHalfRadians = _camera.fieldOfView * Mathf.Deg2Rad * 0.5f;
@@ -1227,7 +1243,7 @@ namespace Pal3.ResourceBrowser
 
             _disposed = true;
             _water?.Dispose();
-            ReleaseField(keep: true);
+            ReleaseField(keep: ReuseBattleObjects);
             _water = null;
             _renderer.Dispose();
             _runtimeUpscaling?.ReleaseRuntimeCamera(_camera);
@@ -1269,7 +1285,7 @@ namespace Pal3.ResourceBrowser
             {
                 _camera.enabled = false;
                 _camera.targetTexture = null;
-                if (_cameraHome.IsValid() && _cameraHome.isLoaded)
+                if (ReuseBattleObjects && _cameraHome.IsValid() && _cameraHome.isLoaded)
                 {
                     if (_camera.TryGetComponent(out Game.Rendering.Toon.ToonCameraLighting lighting))
                         lighting.Detach();

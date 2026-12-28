@@ -146,7 +146,7 @@ namespace Pal3.Game.UI.NativeMenus
                 else if (!swordProjection.HasValue)
                 {
                     float aspect = targetSize.x / (float)Mathf.Max(1, targetSize.y);
-                    _preview.FramePerspective(_baseYaw, _pitch, aspect);
+                    _preview.FrameInitialPerspective(_baseYaw, _pitch, aspect);
                 }
 
                 _preview.HideFromRuntimeCameras();

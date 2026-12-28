@@ -15,12 +15,21 @@ namespace Pal3.Game.UI.NativeMenus
     // Owned by one menu's resource set, so variants and data directories never share thumbnails.
     internal sealed class NativeMenuItemThumbnails : IDisposable
     {
+        // Front-facing slight 3/4 view: MV3 actors face +Z in Unity, so yaw 180 looks straight at them.
+        private const float DefaultPreviewYaw = 160f;
+        private const float DefaultPreviewPitch = 12f;
+
         private const int ThumbnailSize = 128;
         private const int CacheCapacity = 256;
 
         private readonly Func<ResourceCatalog> _openCatalog;
         private ResourceCatalog _catalog;
         private Entry _catalogFailure;
+
+        internal bool CatalogUnavailable => _catalogFailure != null;
+
+        internal bool CanRetryCatalog => _catalogFailure == null || _catalogFailure.NeedsRender;
+
         private readonly int _codepage;
         private readonly Dictionary<Key, Entry> _entries = new();
         private readonly HashSet<Texture> _boundTextures = new();
@@ -65,7 +74,7 @@ namespace Pal3.Game.UI.NativeMenus
             internal void ScheduleRetry()
             {
                 Texture = null;
-                RetryAt = Time.unscaledTimeAsDouble + NativeMenuModelPreview.RetryDelay(_failures++);
+                RetryAt = Time.unscaledTimeAsDouble + RetryDelay(_failures++);
             }
 
             internal bool ResumeIfSuspended()
@@ -112,7 +121,7 @@ namespace Pal3.Game.UI.NativeMenus
         }
 
         // A null texture with no retry time is a known missing resource.
-        internal (Texture Texture, double RetryAt) Get(string modelPath, string textureOverride)
+        internal (Texture Texture, double RetryAt) Get(string modelPath, string textureOverride, ResourceModelPreview initialView = null)
         {
             if (string.IsNullOrEmpty(modelPath))
                 return default;
@@ -127,7 +136,7 @@ namespace Pal3.Game.UI.NativeMenus
                     Trim(CacheCapacity - 1);
                 else
                     _entries.Remove(key); // Render takes ownership, including on failure.
-                var rendered = Render(modelPath, textureOverride, entry?.Texture);
+                var rendered = Render(modelPath, textureOverride, entry?.Texture, initialView);
                 if (rendered == null)
                 {
                     // All visible copies share one retry schedule. Use the frame clock
@@ -221,29 +230,84 @@ namespace Pal3.Game.UI.NativeMenus
             }
         }
 
+        private static readonly float[] RetryDelays = { .125f, .25f, .5f, 1f, 2f };
+
+        private static double RetryDelay(int attempt) =>
+            attempt < RetryDelays.Length ? RetryDelays[attempt] : double.PositiveInfinity;
+
+        private static bool IsTransientFailure(Exception error) =>
+            error is UnityException or InvalidOperationException or UnauthorizedAccessException ||
+            error is IOException and not (EndOfStreamException or FileNotFoundException or DirectoryNotFoundException);
+
+        private static string ResolveTextureOverride(ResourceCatalog catalog, string modelPath, string textureOverride)
+        {
+            if (string.IsNullOrWhiteSpace(textureOverride))
+            {
+                return null;
+            }
+
+            string normalized = textureOverride.Replace('/', '\\');
+            string directory = ResourceModelPreview.DirectoryOf(modelPath);
+            string candidate = normalized.Contains('\\')
+                ? normalized
+                : ResourceModelPreview.CombinePath(directory, normalized);
+            string dds = Path.ChangeExtension(candidate, ".dds");
+            if (catalog.Find(dds) != null || catalog.Find(candidate) != null)
+            {
+                return normalized.Contains('\\') ? ResourceModelPreview.FileName(normalized) : normalized;
+            }
+
+            return null;
+        }
+
+        // The grid keeps only a thumbnail. A single live model belongs to the inspection view.
+        internal ResourceModelPreview OpenModel(string modelPath, string textureOverride)
+        {
+            if (string.IsNullOrEmpty(modelPath) || _catalog == null && !TryOpenCatalog())
+                return null;
+            ResourceEntry entry = _catalog.Find(modelPath);
+            if (entry == null)
+                return null;
+            object model = ResourceFormats.Read(entry, _catalog.Read(entry), _codepage);
+            var preview = CreatePreview(_catalog);
+            try
+            {
+                preview.Load(entry, model, ResolveTextureOverride(_catalog, entry.Path, textureOverride));
+                preview.FrameInitialPerspective(DefaultPreviewYaw,
+                    DefaultPreviewPitch, 1f, padding: 1.08f);
+                // Flat meshes such as throwing rings and folded robes lie in the XZ plane.
+                // Start above them so their icons and inspection view show the decorated face.
+                var size = preview.InitialBounds.size;
+                if (size.y < Mathf.Max(size.x, size.z) * .34f)
+                    preview.SetOrbit(size.z > 1.4f * size.x ? 170 : 95, 71);
+                preview.HideFromRuntimeCameras();
+                return preview;
+            }
+            catch
+            {
+                preview.Dispose();
+                throw;
+            }
+        }
+
         // A missing model is permanent. Transient read and drawing failures return null.
-        private Entry Render(string modelPath, string textureOverride, RenderTexture thumbnail)
+        private Entry Render(string modelPath, string textureOverride, RenderTexture thumbnail, ResourceModelPreview initialView)
         {
             bool completed = false;
             try
             {
-                ResourceEntry entry = _catalog.Find(modelPath);
-                if (entry == null)
-                    return new Entry();
-                object model = ResourceFormats.Read(entry, _catalog.Read(entry), _codepage);
-                using (var preview = CreatePreview(_catalog))
+                using (var owned = initialView == null ? OpenModel(modelPath, textureOverride) : null)
                 {
-                    preview.Load(entry, model, NativeMenuModelPreview.ResolveTextureOverride(_catalog, entry.Path, textureOverride));
-                    preview.FramePerspective(NativeMenuModelPreview.DefaultPreviewYaw,
-                        NativeMenuModelPreview.DefaultPreviewPitch, 1f, padding: 1.08f);
-                    preview.HideFromRuntimeCameras();
+                    var preview = initialView ?? owned;
+                    if (preview == null)
+                        return new Entry();
                     if (!Draw(preview, modelPath, textureOverride, ref thumbnail))
                         return null;
                 }
                 completed = true;
                 return new Entry { Texture = thumbnail };
             }
-            catch (Exception error) when (NativeMenuModelPreview.IsTransientFailure(error))
+            catch (Exception error) when (IsTransientFailure(error))
             {
                 // GPU resources can fail during preview creation or upload as well as drawing.
                 Debug.LogWarning($"Unable to draw item thumbnail '{modelPath}': {error.Message}");
