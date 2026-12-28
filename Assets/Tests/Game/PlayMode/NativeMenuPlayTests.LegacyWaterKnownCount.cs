@@ -55,7 +55,7 @@ namespace Pal3.Game.Tests
             Assert.That(historical.NativeWater53Count, Is.Null);
             Assert.That(historical.NativeArchiveQueries, Is.Null);
             Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
-                () => Get<Dev.MainMenu>().HideMenu(), out bool changed), Is.True);
+                () => Get<UI.MainMenu>().HideMenu(), out bool changed), Is.True);
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring && Get<SceneManager>().GetCurrentScene() != null,
                 "actual historical phone checkpoint completes its public restore");
@@ -85,9 +85,9 @@ namespace Pal3.Game.Tests
             Assert.That(saved.Items, Is.EquivalentTo(loaded.Items));
             Assert.That(saved.Money, Is.EqualTo(loaded.Money));
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            yield return Wait(() => Get<Dev.MainMenu>().IsOpen, "real title before reading the upgraded old checkpoint");
+            yield return Wait(() => Get<UI.MainMenu>().IsOpen, "real title before reading the upgraded old checkpoint");
             Assert.That(saves.TryLoadSlot(99, saves.GetSlotCardData(99).Revision,
-                () => Get<Dev.MainMenu>().HideMenu(), out changed), Is.True);
+                () => Get<UI.MainMenu>().HideMenu(), out changed), Is.True);
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring && Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("q09", "b") == true,
                 "actual resaved legacy policy survives title and public reload");

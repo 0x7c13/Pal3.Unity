@@ -367,7 +367,7 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new PlayVideoCommand(video.InstalledName));
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.VideoPlaying));
             yield return Wait(() => BinkHasFrame(video.Current), "installed BIK decodes before music ownership changes");
-            Assert.That(video.Canvas.enabled, Is.True);
+            Assert.That(video.Visible, Is.True);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.VideoPlaying));
             AssertQaAudioMuted();
         }
@@ -375,7 +375,7 @@ namespace Pal3.Game.Tests
         private static IEnumerator VideoMusicSkipToGameplay(VideoLifecycleHostScope video)
         {
             yield return NaturalOpeningKey(Key.Escape);
-            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay && !video.Canvas.enabled,
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay && !video.Visible,
                 "real Escape retires the movie and returns its gameplay owner");
         }
     }

@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using GamePlay;
@@ -127,10 +127,10 @@ namespace Pal3.Game.Tests
             Assert.That(SavingPointInteractionRules.IsWithinFinalDistance(player.Transform.Position,
                 point.GetGameEntity().Transform.Position), Is.True);
             Assert.That(player.Transform.Position, Is.Not.EqualTo(start));
-            Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.True);
+            Assert.That(Get<SaveManager>().SystemMenuAllowsSave, Is.True);
             Assert.That(Get<SaveManager>().CanSave(), Is.True);
             Get<MainMenu>().CloseServiceMenu();
-            Assert.That(Get<SaveManager>().NativeSystemSaveEnabled, Is.False, "The saving point's scoped permission ends with the menu.");
+            Assert.That(Get<SaveManager>().SystemMenuAllowsSave, Is.False, "The saving point's scoped permission ends with the menu.");
             Assert.That(Get<SaveManager>().CanSave(), Is.False, "Closing the save point must restore the default maze restriction.");
         }
 

@@ -9,11 +9,10 @@ namespace Pal3.Game.UI.Services
     using System.Collections.Generic;
     using System.Linq;
     using Core.Contract.Enums;
-    using NativeMenus;
 
     internal sealed class ServiceMenu
     {
-        internal NativeMenuPage Page;
+        internal MenuSection Page;
         internal string Title;
         internal string Message;
         internal string Summary;

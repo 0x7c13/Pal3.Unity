@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Party
     using System;
     using System.Collections.Generic;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -34,7 +33,7 @@ namespace Pal3.Game.UI.Party
 
         private Spell Selected => _rows.Count == 0 ? null : _rows[_index];
         private int Start => _index / PageSize * PageSize;
-        protected override NativeMenuPage Page => NativeMenuPage.Skills;
+        protected override MenuSection Page => MenuSection.Skills;
         protected override bool BlockTabs => _target >= 0 || _growth != null;
 
         internal static SpellScreen Create(Transform owner, InputManager input, InputPromptStyle prompts,

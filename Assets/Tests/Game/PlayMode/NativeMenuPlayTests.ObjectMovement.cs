@@ -18,7 +18,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Scn;
     using Core.Primitives;
     using Data;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Engine.Services;
     using GamePlay;

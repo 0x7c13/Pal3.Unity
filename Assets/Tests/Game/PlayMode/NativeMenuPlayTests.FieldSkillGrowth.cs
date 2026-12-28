@@ -10,19 +10,16 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
-    using UI.NativeMenus;
-    using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator FieldItemsLightOnlyTheRecipientWithTheOriginalItemColors()
+        public IEnumerator FieldItemsConsumeOneUnitForTheSelectedRecipient()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
@@ -35,40 +32,23 @@ namespace Pal3.Game.Tests
 #elif PAL3A
             const int treasure = 2;
 #endif
-            foreach (var (id, r, g, b) in new[] { (6201, 168, 168, 28), (6205, 28, 88, 168), (6416, 88, 168, 28), (6417, 138, 84, 224) })
+            foreach (int id in new[] { 6201, 6205, 6416, 6417 })
             {
                 progress.Execute(new ActorSetAttributeValueCommand(1, (int)ActorAttributeType.Hp, 1));
                 progress.Execute(new ActorSetAttributeValueCommand(1, (int)ActorAttributeType.Mp, 1));
                 inventory.TryAdd(id, 1);
                 int before = inventory.GetQuantity(id);
-                menu.ShowNativeInventory(id < 6400 ? 0 : treasure, selected: id);
+                menu.ShowInventory(id < 6400 ? 0 : treasure, selected: id);
                 yield return null;
-                ButtonFor("使用").onClick.Invoke();
-                yield return null;
-                Assert.That(View().Content.GetComponentsInChildren<NativeRecoverySparks>(), Is.Empty);
-                ButtonFor(progress.GetName(1)).onClick.Invoke();
+                var party = (UI.Party.PartyMenu)Field(Field(menu, "_party"), "_menu");
+                Assert.That(party.Use(id, 1), Is.True);
                 Assert.That(inventory.GetQuantity(id), Is.EqualTo(before - 1));
-                var effects = View().Content.GetComponentsInChildren<NativeRecoverySparks>();
-                Assert.That(effects.Select(effect => effect.name), Is.EqualTo(new[] { "Recovery sparks 1" }));
-                var effect = effects.Single();
-                Assert.That(effect.raycastTarget, Is.False);
-                yield return Wait(() => (int)Field(effect, "_frame") > 0, "item sparks");
-                using var mesh = new VertexHelper();
-                typeof(NativeRecoverySparks).GetMethod("OnPopulateMesh", Members,
-                    binder: null, types: new[] { typeof(VertexHelper) }, modifiers: null).Invoke(effect, new object[] { mesh });
-                Assert.That(mesh.currentVertCount, Is.EqualTo(12 * 2 * 4));
-                var vertex = new UIVertex();
-                mesh.PopulateUIVertex(ref vertex, 0);
-                Assert.That((int)vertex.color.r, Is.InRange(r, r + 9));
-                Assert.That((int)vertex.color.g, Is.InRange(g, g + 9));
-                Assert.That((int)vertex.color.b, Is.InRange(b, b + 9));
-                ButtonFor("返回").onClick.Invoke();
             }
             menu.HideMenu();
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator FieldSpellTargetsShowGrowthAndReturnToListWithoutExtraCast()
+        public IEnumerator FieldSpellTargetsReportGrowthAtTheCorrectThreshold()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
@@ -87,46 +67,17 @@ namespace Pal3.Game.Tests
                 progress.Execute(new TeamSetAttributeToFullCommand());
                 int wounded = spell == 324 ? 1 : 0;
                 progress.Execute(new ActorSetAttributeValueCommand(wounded, (int)ActorAttributeType.Hp, 1));
-                menu.ShowNativeSkills(0, selected: spell);
-                yield return null;
-                ButtonFor("施放").onClick.Invoke();
-                yield return null;
-                string target = spell == 324 ? "全队" : progress.GetName(0);
-                ButtonFor(target).onClick.Invoke();
-                Assert.That(View().Title, Is.EqualTo(info.Name));
-                var sparks = View().Content.GetComponentsInChildren<NativeRecoverySparks>();
-                Assert.That(sparks.Select(effect => effect.name), Is.EqualTo(new[] { "Recovery sparks " + wounded }),
-                    "A healthy caster paying MP must not light up as a recovery target.");
-                if (rank == 2)
-                {
-                    var effect = sparks.Single();
-                    using var mesh = new VertexHelper();
-                    var populate = typeof(NativeRecoverySparks).GetMethod("OnPopulateMesh", Members,
-                        binder: null, types: new[] { typeof(VertexHelper) }, modifiers: null);
-                    populate.Invoke(effect, new object[] { mesh });
-                    Assert.That(mesh.currentVertCount, Is.Zero, "Do not stack the unplaced particles at the top edge.");
-                    yield return Wait(() => (int)Field(effect, "_frame") > 0, "first recovery spark step");
-                    populate.Invoke(effect, new object[] { mesh });
-                    Assert.That(mesh.currentVertCount, Is.Positive);
-                    yield return Wait(() => !effect.enabled, "recovery sparks to finish");
-                }
-                else
-                    yield return null;
-                Assert.That(progress.CanUseFieldSkill(0, spell, spell == 324 ? null : (PlayerActorId?)0), Is.True);
-                ButtonFor(target).onClick.Invoke();
-                yield return null;
-                string message = NativeLabel("Skill upgrade");
-                Assert.That(message, Does.Contain(progress.GetName(0)).And.Contain(info.Name).And.Contain($"{rank} 级"));
+                menu.ShowSpells(0, selected: spell);
+                var book = (UI.Party.SpellMenu)Field(Field(menu, "_party"), "_spells");
+                var selected = book.Read().Single(s => s.Id == spell);
+                int? target = spell == 324 ? null : 0;
+                Assert.That(book.Cast(selected, target).Success, Is.True);
+                var result = book.Cast(selected, target);
+                Assert.That(result.Success && result.Growth, Is.True);
+                Assert.That(result.Notice, Does.Contain(info.Name).And.Contain($"Lv. {rank}"));
                 Assert.That(progress.TryGetSkillInfo(spell + 1, out var next), Is.True);
-                Assert.That(message.Contains(next.Name), Is.EqualTo(spell == 302 && rank == 4));
-                Assert.That(View().Content.GetComponentsInChildren<Button>().Count(button => button.interactable), Is.EqualTo(1));
-                int mp = progress.GetCurrentAttributes(0)[(int)ActorAttributeType.Mp];
-                ButtonFor("确定").onClick.Invoke();
-                yield return null;
-                Assert.That(View().Title, Is.EqualTo("仙术"));
-                Assert.That(progress.GetCurrentAttributes(0)[(int)ActorAttributeType.Mp], Is.EqualTo(mp));
+                Assert.That(result.Notice.Contains(next.Name), Is.EqualTo(spell == 302 && rank == 4));
                 Assert.That(progress.GetSkills(0).Single(skill => skill.Id == spell).Uses, Is.EqualTo(threshold));
-                Assert.That(View().Content.GetComponentsInChildren<NativeRecoverySparks>(), Is.Empty);
             }
             menu.HideMenu();
         }

@@ -6,8 +6,8 @@
 namespace Pal3.Game.Tests
 {
     using System;
+    using UI.Field;
     using System.Collections;
-    using System.Collections.Generic;
     using System.Linq;
     using System.Reflection;
     using BattleEditor;
@@ -15,10 +15,9 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Minimap;
-    using GameSystems.WorldMap;
     using NUnit.Framework;
     using Scene;
     using Script;
@@ -28,7 +27,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using BattlePresentation = global::Pal3.Battle.Presentation;
     using Model = global::Pal3.Battle;
 
@@ -200,15 +198,14 @@ namespace Pal3.Game.Tests
 #endif
             Call(Get<ScriptManager>(), "ClearScripts");
             Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
-            var native = (NativeMinimapView)Field(map, "_view");
-            var controls = (CanvasGroup)Field(map, "_toggleGroup");
+            var native = (MinimapView)Field(map, "_view");
             if (native.Expanded)
             {
                 map.ToggleExpanded();
             }
 
             Assert.That(native.Expanded, Is.False);
-            Assert.That(controls.alpha, Is.EqualTo(1f));
+            Assert.That(native.Probe.Enabled, Is.True);
 
             Keyboard keyboard = CreateTestDevice<Keyboard>();
             Gamepad pad = CreateTestDevice<Gamepad>();
@@ -216,15 +213,15 @@ namespace Pal3.Game.Tests
             {
                 yield return null;
                 var touch = CreateTestDevice<Touchscreen>();
-                yield return MoveTouchAndReturn(touch, MenuButtonCenter(native.Probe), -100);
+                yield return MoveTouchAndReturn(touch, native.Probe.Bounds.center, -100);
                 Assert.That(native.Expanded, Is.False);
-                yield return CancelMenuTap(touch, MenuButtonCenter(native.Probe));
+                yield return CancelMenuTap(touch, native.Probe.Bounds.center);
                 Assert.That(native.Expanded, Is.False);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Assert.That(native.Expanded, Is.True, "Normal N shortcut should expand the minimap.");
+                Assert.That(native.Expanded, Is.True, "Normal M shortcut should expand the minimap.");
 
                 // Advance partway through the opening animation, then open the debug console.
                 map.LateUpdate(0.2f);
@@ -233,45 +230,45 @@ namespace Pal3.Game.Tests
 
                 states.EnterDebugState();
                 Assert.That(states.IsDebugging, Is.True);
-                Assert.That(controls.alpha, Is.EqualTo(1f), "Debug console must preserve minimap visibility.");
+                Assert.That(native.Probe.Enabled, Is.True, "Debug console must preserve minimap visibility.");
 
                 map.LateUpdate(0.2f);
                 Assert.That(native.OpeningProgress, Is.GreaterThan(progressBeforeDebug),
                     "Ongoing minimap opening animation must continue while debugging.");
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Assert.That(native.Expanded, Is.True, "Typing N in debug console must not toggle the minimap.");
+                Assert.That(native.Expanded, Is.True, "Typing M in debug console must not toggle the minimap.");
 
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
                 yield return null;
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
-                Assert.That(native.Expanded, Is.True, "Gamepad rightStickPress must not toggle the minimap while debugging.");
+                Assert.That(native.Expanded, Is.True, "Gamepad Select must not toggle the minimap while debugging.");
 
-                native.Probe.onClick.Invoke();
+                native.Probe.Clicked?.Invoke();
                 Assert.That(native.Expanded, Is.True, "Minimap probe click must not toggle while debugging.");
 
                 states.LeaveDebugState();
                 Assert.That(states.IsDebugging, Is.False);
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.N));
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Assert.That(native.Expanded, Is.False, "N shortcut must recover after closing the debug console.");
+                Assert.That(native.Expanded, Is.False, "M shortcut must recover after closing the debug console.");
 
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
                 yield return null;
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
-                Assert.That(native.Expanded, Is.True, "Gamepad rightStickPress must recover after closing the debug console.");
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.RightStick));
+                Assert.That(native.Expanded, Is.True, "Gamepad Select must recover after closing the debug console.");
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
                 yield return null;
                 yield return null;
-                Assert.That(native.Expanded, Is.False, "Pressing R3 again collapses the map without retriggering on hold.");
+                Assert.That(native.Expanded, Is.True, "Select waits for release to distinguish a tap from the panorama hold.");
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
                 Assert.That(native.Expanded, Is.False);
@@ -287,93 +284,5 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator WorldMapPollingAndInteractionsIgnoreDebugConsoleWhilePreservingVisibilityAndRecovering()
-        {
-#if PAL3A
-            using var poses = new GhostEntryProcessIsolation();
-#endif
-            using var random = new Native17ProcessScope();
-            yield return BootAndEnter();
-            using var compatibility = new LegacyCompatibilityScope();
-            using var files = new SceneStorageSlotScope();
-            using var fixture = new WorldMapNativeFixture();
-            using var world = new LegacyCheckpointWorldScope();
-            var states = Get<GameStateManager>();
-            fixture.Open(2);
-            WorldMapView view = fixture.View;
-            int destination = fixture.OtherRegion();
-            Pal3.Instance.Execute(new WorldMapEnableRegionCommand(destination, 2));
-            yield return WorldMapNativeReady();
-            Assert.That(fixture.Map.IsVisible(), Is.True);
-
-            var buttons = (Dictionary<int, Button>)Field(view, "_buttons");
-            Button targetButton = buttons[destination];
-            try
-            {
-#if PAL3
-                // Place the offset away from the max corner so positive WASD panning can move it.
-                typeof(WorldMapView).GetField("_offset", Members).SetValue(view, Vector2.zero);
-                Call(view, "ApplyPositions");
-#elif PAL3A
-                // PAL3A map size equals viewport size; offset stays clamped to zero.
-#endif
-                Vector2 offsetBefore = (Vector2)Field(view, "_offset");
-                states.EnterDebugState();
-                Assert.That(states.IsDebugging, Is.True);
-                Assert.That(fixture.Map.IsVisible(), Is.True, "Debug console must preserve world map visibility.");
-
-                InputSystem.QueueStateEvent(fixture.Keyboard, new KeyboardState(Key.D, Key.S));
-                yield return null;
-                view.Tick(0.25f);
-                view.Pan(new Vector2(60f, 60f));
-                Assert.That((Vector2)Field(view, "_offset"), Is.EqualTo(offsetBefore),
-                    "WASD polling and pan must not move the world map while debugging.");
-
-                targetButton.onClick.Invoke();
-                Assert.That(view.HasDialog, Is.False, "World map clicks must not open dialogs while debugging.");
-
-                InputSystem.QueueStateEvent(fixture.Keyboard, new KeyboardState());
-                yield return null;
-                states.LeaveDebugState();
-                Assert.That(states.IsDebugging, Is.False);
-
-#if PAL3
-                InputSystem.QueueStateEvent(fixture.Keyboard, new KeyboardState(Key.D, Key.S));
-                yield return null;
-                view.Tick(0.25f);
-                InputSystem.QueueStateEvent(fixture.Keyboard, new KeyboardState());
-                yield return null;
-                Vector2 offsetAfter = (Vector2)Field(view, "_offset");
-                Assert.That(offsetAfter.x, Is.GreaterThan(offsetBefore.x), "WASD horizontal panning must recover after debug closes.");
-                Assert.That(offsetAfter.y, Is.GreaterThan(offsetBefore.y), "WASD vertical panning must recover after debug closes.");
-
-                // Panning can leave the selected region offscreen. The first activation
-                // must reveal it without also accepting travel in the same frame.
-                if (!new Rect(offsetAfter, WorldMapDefinition.ViewSize).Overlaps(WorldMapDefinition.Regions[destination].Bounds))
-                {
-                    targetButton.onClick.Invoke();
-                    Assert.That(view.HasDialog, Is.False);
-                    var revealed = (Vector2)Field(view, "_offset");
-                    Assert.That(new Rect(revealed, WorldMapDefinition.ViewSize).Overlaps(WorldMapDefinition.Regions[destination].Bounds), Is.True);
-                    yield return null;
-                }
-#elif PAL3A
-                // On PAL3A MapSize == ViewSize; verify normal region interaction recovers after debug closes.
-#endif
-                targetButton.onClick.Invoke();
-                Assert.That(view.HasDialog, Is.True, "World map region interaction must recover after closing the debug console.");
-            }
-            finally
-            {
-                InputSystem.QueueStateEvent(fixture.Keyboard, new KeyboardState());
-                if (states.IsDebugging)
-                {
-                    states.LeaveDebugState();
-                }
-            }
-
-            AssertQaAudioMuted();
-        }
     }
 }

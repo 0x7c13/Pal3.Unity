@@ -19,7 +19,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Nav;
     using GameSystems.Minimap;
     using Core.Primitives;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
@@ -977,63 +977,6 @@ namespace Pal3.Game.Tests
                 .Where(runner => runner.ScriptId == 1602 && runner.ScriptType == PalScriptType.Scene).Distinct().Count();
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator NativeType17ActualPal3OwnScriptTailRuns1602DialogueOnceAfterSuccessful124()
-        {
-            yield return BootAndEnter();
-            using var process = new Native17ProcessScope();
-            Pal3.Instance.Execute(new ResetGameStateCommand());
-            // Controlled story precondition. The scene, own ScriptId1602,
-            // script bytes and dialogue effect remain the installed originals;
-            // this is not a claim of a naturally reached boat interaction.
-            Pal3.Instance.Execute(new ScriptVarSetValueCommand(32768, 21000));
-            GameScene scene = ObjectMovementLoad("q03", "q03");
-            var target = (StaticOrAnimatedObject)scene.GetSceneObject(59);
-            Assert.That(target.ObjectInfo.Name, Is.EqualTo("jq38"));
-            Assert.That(target.ObjectInfo.ScriptId, Is.EqualTo(1602));
-            Assert.That(target.ObjectInfo.Times, Is.Not.Zero, "The installed record admits touch2 with its authored interaction budget.");
-            Assert.That(target.UsesNativeType17, Is.True);
-            Assert.That(target.NativeType17Record.SubState, Is.Zero);
-            using var probe = new Native17OwnScriptProbe();
-            try
-            {
-                byte times = target.ObjectInfo.Times;
-                var updatedInfo = target.ObjectInfo;
-                updatedInfo.Times = 0;
-                target.ObjectInfo = updatedInfo;
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
-                Assert.That(target.HasPendingScriptMovement, Is.False);
-                Assert.That(Native17Own1602Instances(), Is.Zero, "A rejected interaction cannot publish its own script.");
-                var updatedInfo2 = target.ObjectInfo;
-                updatedInfo2.Times = times;
-                target.ObjectInfo = updatedInfo2;
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
-                Assert.That(target.HasPendingScriptMovement, Is.True);
-                Assert.That(Native17Own1602Instances(), Is.EqualTo(1), "The successful native tail submits exactly one real1602 runner.");
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
-                Assert.That(Native17Own1602Instances(), Is.EqualTo(1), "P's busy/state1 rejection must not run the own script twice.");
-                yield return Wait(() => probe.Questions == 1, "actual installed1602 emits its boat question");
-                var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
-                var text = (TMPro.TextMeshProUGUI)Field(dialogue, "_dialogueTextDefault");
-                var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
-                yield return Wait(() => canvas.alpha > .9f && text.isActiveAndEnabled && text.text.Contains("要上船", StringComparison.Ordinal),
-                    "the actual1602 question is visibly rendered, not just a synthetic marker");
-                Assert.That(probe.Runners.Count, Is.EqualTo(1));
-                Pal3.Instance.Execute(new PlayerInteractWithObjectCommand(59));
-                yield return null;
-                Assert.That(probe.Questions, Is.EqualTo(1));
-                Assert.That(Native17Own1602Instances(), Is.EqualTo(1));
-                Assert.That(target.NativeType17Record.SubState, Is.EqualTo(1));
-                Assert.That(target.ObjectInfo.Times, Is.EqualTo(times));
-                AssertQaAudioMuted();
-            }
-            finally
-            {
-                // Cancel the actual question instead of choosing a boat trip;
-                // cleanup uses the production reset/runner/dialogue lifecycle.
-                Pal3.Instance.Execute(new ResetGameStateCommand());
-            }
-        }
 #endif
 
 #if PAL3

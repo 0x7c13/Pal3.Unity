@@ -25,7 +25,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Scn;
     using Core.Utilities;
     using Data;
-    using Dev;
+    using UI;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -81,15 +81,43 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void AllButtonSoundsResolveAsDistinctShortClips()
+        {
+            var sounds = AudioManager.LoadButtonClips();
+            var clips = new HashSet<AudioClip>();
+            foreach (UiCue cue in Enum.GetValues(typeof(UiCue)))
+            {
+                var clip = sounds[(int)cue];
+                Assert.That(clip, Is.Not.Null, cue.ToString());
+                Assert.That(clip.name, Is.EqualTo(cue.ToString()));
+                Assert.That(clip.length, Is.InRange(.04f, .3f), cue.ToString());
+                Assert.That(clips.Add(clip), Is.True, cue.ToString());
+            }
+        }
+
+        [Test]
+        public void AnimationSoundsArePreloaded()
+        {
+            var sounds = AudioManager.LoadClips(typeof(UiEffect));
+            foreach (UiEffect effect in Enum.GetValues(typeof(UiEffect)))
+            {
+                var clip = sounds[(int)effect];
+                Assert.That(clip, Is.Not.Null, effect.ToString());
+                Assert.That(clip.name, Is.EqualTo(effect.ToString()));
+                Assert.That(clip.preloadAudioData, Is.True, effect.ToString());
+            }
+        }
+
+        [Test]
         public void NativeOperationSfxConstantsMatchOriginalContracts()
         {
 #if PAL3
-            Assert.That(MainMenu.NativeSfxSave, Is.EqualTo("wa029"));
-            Assert.That(TradingManager.NativeTradeSuccessSfxName, Is.EqualTo("wa001"));
+            Assert.That(MainMenu.SfxSave, Is.EqualTo("wa029"));
+            Assert.That(TradingManager.TradeSuccessSfxName, Is.EqualTo("wa001"));
             Assert.That(InventoryManager.NativeItemObtainSfxName, Is.EqualTo("wa006"));
 #elif PAL3A
-            Assert.That(MainMenu.NativeSfxSave, Is.EqualTo("wa029"));
-            Assert.That(TradingManager.NativeTradeSuccessSfxName, Is.EqualTo("wa001"));
+            Assert.That(MainMenu.SfxSave, Is.EqualTo("wa029"));
+            Assert.That(TradingManager.TradeSuccessSfxName, Is.EqualTo("wa001"));
             Assert.That(InventoryManager.NativeItemObtainSfxName, Is.EqualTo("wa006"));
 #endif
         }
@@ -112,8 +140,8 @@ namespace Pal3.Game.Tests
 
             string[] ids =
             {
-                MainMenu.NativeSfxSave,
-                TradingManager.NativeTradeSuccessSfxName,
+                MainMenu.SfxSave,
+                TradingManager.TradeSuccessSfxName,
                 InventoryManager.NativeItemObtainSfxName,
             };
 
@@ -324,7 +352,7 @@ namespace Pal3.Game.Tests
                 }
 
                 AudioManager.UiFeedbackPlayback cold = audio.BeginUiFeedbackPlayback(
-                    MainMenu.NativeSfxSave,
+                    MainMenu.SfxSave,
                     "wa029.wav",
                     DelayedLoader,
                     () => now,
@@ -415,7 +443,7 @@ namespace Pal3.Game.Tests
                 // Simulate a 1.6s pre-play synchronous save hitch before source.Play() near frame end.
                 now = 21.600d;
                 AudioManager.UiFeedbackPlayback warm = audio.BeginUiFeedbackPlayback(
-                    MainMenu.NativeSfxSave,
+                    MainMenu.SfxSave,
                     "wa029.wav",
                     WarmLoader,
                     () => now,
@@ -455,7 +483,7 @@ namespace Pal3.Game.Tests
                 Assert.That(afterHitch - beforeHitch, Is.GreaterThanOrEqualTo(0.14d));
 
                 AudioManager.UiFeedbackPlayback defaultClock = audio.BeginUiFeedbackPlayback(
-                    MainMenu.NativeSfxSave,
+                    MainMenu.SfxSave,
                     "wa029.wav",
                     WarmLoader,
                     monotonicTimeProvider: null,
@@ -480,7 +508,7 @@ namespace Pal3.Game.Tests
 
                 // 4. AudioManager.Dispose() cleans up both active playing sources and pending cold loads.
                 AudioManager.UiFeedbackPlayback activeBeforeDispose = audio.BeginUiFeedbackPlayback(
-                    MainMenu.NativeSfxSave,
+                    MainMenu.SfxSave,
                     "wa029.wav",
                     WarmLoader,
                     () => now,
@@ -489,7 +517,7 @@ namespace Pal3.Game.Tests
                 Assert.That(activeBeforeDispose.Source, Is.Not.Null);
 
                 AudioManager.UiFeedbackPlayback pendingBeforeDispose = audio.BeginUiFeedbackPlayback(
-                    MainMenu.NativeSfxSave,
+                    MainMenu.SfxSave,
                     "wa029.wav",
                     DelayedLoader,
                     () => now,

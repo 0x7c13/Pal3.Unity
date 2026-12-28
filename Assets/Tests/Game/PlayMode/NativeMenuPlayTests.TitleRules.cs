@@ -7,7 +7,7 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
-    using Dev;
+    using UI;
     using GameSystems.Inventory;
     using GameSystems.Special;
     using NUnit.Framework;

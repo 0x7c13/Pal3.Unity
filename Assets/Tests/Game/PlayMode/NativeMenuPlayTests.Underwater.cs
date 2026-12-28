@@ -129,7 +129,7 @@ namespace Pal3.Game.Tests
             var saves = Get<SaveManager>();
             Assert.That(saves.SaveGameStateToSlot(3), Is.True);
             Pal3.Instance.Execute(new EffectSetScreenEffectCommand(1));
-            Assert.That(saves.TryLoadSlot(3, saves.GetSlotPreview(3).Revision, () => { }, out bool changed), Is.True);
+            Assert.That(saves.TryLoadSlot(3, saves.GetSlotCardData(3).Revision, () => { }, out bool changed), Is.True);
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring, "public slot load restores the legal mode0 town checkpoint");
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo(("q01", "b")));

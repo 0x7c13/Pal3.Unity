@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using System.Reflection;
     using BattleEditor;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using Input;
     using NUnit.Framework;

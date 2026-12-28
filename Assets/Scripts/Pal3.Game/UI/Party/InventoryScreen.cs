@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Party
     using System;
     using System.Collections.Generic;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -35,7 +34,7 @@ namespace Pal3.Game.UI.Party
         private BagItem Item => _items.Count == 0 ? null : _items[_index];
         private int Start => _index / PageSize * PageSize;
         private bool Targeting => _target >= 0;
-        protected override NativeMenuPage Page => NativeMenuPage.Inventory;
+        protected override MenuSection Page => MenuSection.Inventory;
 
         internal static InventoryScreen Create(Transform owner, InputManager input, InputPromptStyle prompts, Func<bool> canUse,
             PartyMenu menu, InventoryMenu bag, int category, int? selected) =>
@@ -210,7 +209,10 @@ namespace Pal3.Game.UI.Party
         private void Activate()
         {
             if (Item == null)
+            {
+                SuppressDefaultSound();
                 return;
+            }
             if (_detail.Action == ItemAction.Inspect)
                 Inspect();
             else if (!_detail.Usable)

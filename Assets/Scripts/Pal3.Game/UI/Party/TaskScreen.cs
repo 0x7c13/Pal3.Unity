@@ -9,7 +9,6 @@ namespace Pal3.Game.UI.Party
     using System;
     using System.Collections.Generic;
     using Input;
-    using NativeMenus;
     using Settings;
     using State;
     using Toolkit;
@@ -26,8 +25,6 @@ namespace Pal3.Game.UI.Party
         internal Action<string> Select;
         internal Func<string, byte[]> Picture;
         internal Func<string, bool> Completed;
-        internal Action Flight;
-        internal Action Craft;
         internal Action Collection;
     }
 
@@ -40,7 +37,7 @@ namespace Pal3.Game.UI.Party
     {
         private enum ActionId
         {
-            Earlier, Later, Craft, Collection, Flight
+            Earlier, Later, Collection
         }
 
         private const int PageSize = 6;
@@ -59,7 +56,7 @@ namespace Pal3.Game.UI.Party
 
         private Texture2D Photo => _preview != null ? _preview : _picture == null ? null : _thumbnailsByPicture[_picture];
 
-        protected override NativeMenuPage Page => NativeMenuPage.Tasks;
+        protected override MenuSection Page => MenuSection.Tasks;
         protected override bool BlockTabs => false;
 
         protected override bool AcceptsPointer(VisualElement target) => target.enabledInHierarchy && target.userData != null;
@@ -177,12 +174,6 @@ namespace Pal3.Game.UI.Party
                         case ActionId.Later:
                             Turn(hit is ActionId.Earlier ? -1 : 1);
                             break;
-                        case ActionId.Flight:
-                            _journal.Flight?.Invoke();
-                            break;
-                        case ActionId.Craft:
-                            _journal.Craft?.Invoke();
-                            break;
                         case ActionId.Collection:
                             _journal.Collection?.Invoke();
                             break;
@@ -191,28 +182,17 @@ namespace Pal3.Game.UI.Party
             }
         }
 
-        protected override object StickAction(bool up) =>
-            up && _journal.Craft != null ? ActionId.Craft : !up && _journal.Flight != null ? ActionId.Flight : null;
-
         protected override bool ReadPartyShortcut()
         {
             if (Keyboard.current is { enabled: true } keys)
             {
                 if (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame)
                     return ShortcutAction(keys, keys.pageUpKey.wasPressedThisFrame ? ActionId.Earlier : ActionId.Later);
-                if (keys.nKey.wasPressedThisFrame && _journal.Flight != null)
-                    return ShortcutAction(keys, ActionId.Flight);
-                if (keys.cKey.wasPressedThisFrame && _journal.Craft != null)
-                    return ShortcutAction(keys, ActionId.Craft);
                 if (keys.fKey.wasPressedThisFrame && _journal.Collection != null)
                     return ShortcutAction(keys, ActionId.Collection);
             }
             if (Gamepad.current is { enabled: true } pad)
             {
-                if (pad.rightStickButton.wasPressedThisFrame && _journal.Flight != null)
-                    return ShortcutAction(pad, ActionId.Flight);
-                if (pad.buttonNorth.wasPressedThisFrame && _journal.Craft != null)
-                    return ShortcutAction(pad, ActionId.Craft);
                 if (pad.buttonWest.wasPressedThisFrame && _journal.Collection != null)
                     return ShortcutAction(pad, ActionId.Collection);
             }

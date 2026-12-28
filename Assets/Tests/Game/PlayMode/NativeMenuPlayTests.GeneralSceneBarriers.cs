@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using Actor.Controllers;
     using Core.Command.SceCommands;
 #if PAL3
-    using Dev;
+    using UI;
     using Scene;
     using State;
 #endif

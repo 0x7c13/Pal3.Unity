@@ -6,7 +6,7 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
-    using Dev;
+    using UI;
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.InputSystem;

@@ -13,7 +13,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
-    using Dev;
+    using UI;
     using Engine.Services;
     using Newtonsoft.Json.Linq;
     using Scene.Details;

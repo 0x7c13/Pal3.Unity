@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using GamePlay;
     using NUnit.Framework;
     using Scene;

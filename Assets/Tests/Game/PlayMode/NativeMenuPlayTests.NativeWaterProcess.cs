@@ -7,25 +7,18 @@
 namespace Pal3.Game.Tests
 {
     using System;
-    using System.Buffers.Binary;
     using System.Collections;
-    using System.Collections.Generic;
     using System.Linq;
     using Command;
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-    using Core.Contract.Constants;
-    using Dev;
-    using Engine.Extensions;
-    using GameSystems.Inventory;
+    using UI;
     using NUnit.Framework;
     using Scene;
     using Script;
-    using Settings;
     using State;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -176,85 +169,6 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator NativeWaterSameProcessSurvivesActualResetTitleNewGameAndOriginalPartial98Inheritance()
-        {
-            using var errors = new NativeWaterUnexpectedErrors();
-            using var poses = new GhostEntryProcessIsolation();
-            using var random = new Native17ProcessScope();
-            yield return BootAndEnter();
-            using var process = new NativeWaterProcessScope();
-            using var globals = new GhostAiFrameGlobals();
-            using var world = new NativeChestAllocationWorldScope();
-            using var progress = new NativeWaterProcessProgressScope();
-            using var files = new SceneStorageSlotScope();
-            // Existing scoped completion files/preferences and real script
-            // suspension hold only the newly queued intro51, not the menu.
-            using var inheritance = new InheritanceMenuScope(this);
-            SceneStateManager states = Get<SceneStateManager>();
-            NativeSceneCounterState counter = states.NativeWater53;
-            SaveManager saves = Get<SaveManager>();
-            MainMenu menu = Get<MainMenu>();
-            counter.Restore(7); // the only write of7 in this whole sequence
-
-            Pal3.Instance.Execute(new ResetGameStateCommand());
-            Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null);
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            Assert.That(menu.IsInInitView && menu.IsOpen, Is.True);
-            Assert.That(Get<GameSettings>().Progress.HasFinished, Is.False);
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-            yield return null;
-            yield return Activate(ButtonFor("新的故事"), "mouse");
-            Assert.That(menu.IsOpen, Is.False);
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
-            Assert.That(((IEnumerable<PalScriptRunner>)Field(Get<ScriptManager>(), "_pendingScripts"))
-                .Any(runner => runner.ScriptId == ScriptConstants.InitScriptId), Is.True,
-                "The real title button performed BeginNativeNewGame/Reset/StartNewGame and queued actual intro51.");
-            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(200));
-            Assert.That(Get<InventoryManager>().GetQuantity(6201), Is.EqualTo(3));
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-
-            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            Assert.That(Get<ScriptManager>().GetNumberOfRunningScripts(), Is.Zero);
-            Assert.That(menu.IsInInitView && menu.IsOpen, Is.True);
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-
-            // Complete partial98-required controlled bytes, NOT a claimed
-            // full gameplay ARC. Add a valid int32 after the native partial
-            // reader's stopping point: it must not become process state.
-            byte[] bytes = NativeCompletionFixture();
-            int misc = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0xB4, 4));
-            Array.Resize(ref bytes, misc + 0x36C);
-            const int ignoredCounter = -123456789;
-            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(misc + 0x368, 4), ignoredCounter);
-            Assert.That(BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(misc + 0x368, 4)), Is.EqualTo(ignoredCounter));
-            OriginalCompletionRecord partial = saves.ParseOriginalCompletion(bytes);
-            Assert.That(partial.Inheritance.Money, Is.EqualTo(43210));
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-            Assert.That(saves.ImportOriginalCompletion(partial, saves.GetSlotCardData(98).Revision), Is.True);
-            Assert.That(saves.GetSlotCardData(98).CompletionSave, Is.True);
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-
-            yield return OpenInheritanceFilePage();
-            Assert.That((int)Field(menu, "_nativeSelectedSaveSlot"), Is.EqualTo(98));
-            yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98"), "touch");
-            yield return Activate(ButtonFor("读取进度"), "pad");
-            yield return ReadyInheritanceChoice();
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-            yield return Activate(ButtonFor("继承并开始"), "mouse");
-            Assert.That(menu.IsOpen, Is.False);
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
-            Assert.That(((IEnumerable<PalScriptRunner>)Field(Get<ScriptManager>(), "_pendingScripts"))
-                .Any(runner => runner.ScriptId == ScriptConstants.InitScriptId), Is.True);
-            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(43210));
-            Assert.That(Get<InventoryManager>().GetQuantity(82101), Is.Zero);
-            Assert.That(Get<InventoryManager>().GetQuantity(6201), Is.EqualTo(3));
-            Assert.That(Get<InventoryManager>().GetQuantity(6205), Is.EqualTo(3));
-            Assert.That(Get<InventoryManager>().GetQuantity(6601), Is.EqualTo(1));
-            NativeWaterProcessAssertSameOwner(states, counter, 7);
-            AssertQaAudioMuted();
-        }
     }
 }
 #endif

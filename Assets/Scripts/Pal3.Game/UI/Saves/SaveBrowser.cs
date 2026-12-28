@@ -13,7 +13,7 @@ namespace Pal3.Game.UI.Saves
 
     internal enum SavePage
     {
-        Archive, System, Load, Save, Pick, Compare, Read, Manage, Import, ReturnTitle, Quit
+        System, Load, Save, Pick, Compare, Read, Manage, Import, ReturnTitle, Quit
     }
 
     internal enum SaveAction
@@ -44,7 +44,8 @@ namespace Pal3.Game.UI.Saves
     {
         internal const int AutomaticFilter = 2;
         internal readonly bool Title;
-        internal readonly bool HasTabs;
+        internal readonly bool HasSystemPage;
+        internal readonly bool ManageOnly;
         internal readonly bool CanSave;
         internal readonly bool CanQuit;
         internal readonly bool Expansion;
@@ -59,6 +60,11 @@ namespace Pal3.Game.UI.Saves
         internal int Filter
         {
             get; private set;
+        }
+
+        internal int? InitialSlot
+        {
+            get; set;
         }
 
         internal int Index
@@ -96,14 +102,15 @@ namespace Pal3.Game.UI.Saves
         internal SaveBrowser(SavePage page, bool canSave, bool canQuit, bool expansion, bool traditional, SaveEntry current,
             bool fromSettings)
         {
-            Page = page;
+            ManageOnly = fromSettings && page is SavePage.Load or SavePage.Manage;
+            Page = ManageOnly ? SavePage.Manage : page;
             CanSave = canSave;
             CanQuit = canQuit;
             Expansion = expansion;
             Traditional = traditional;
             Current = current;
             Title = current == null;
-            HasTabs = !Title && !fromSettings;
+            HasSystemPage = !Title && !fromSettings;
         }
 
         internal void Populate(IEnumerable<SaveEntry> entries, int empty, bool failed = false, bool protectedSlots = false)
@@ -113,7 +120,7 @@ namespace Pal3.Game.UI.Saves
             Ready = true;
             Failed = failed;
             ProtectedSlots = protectedSlots;
-            SelectFilter(Filter);
+            SelectFilter(Filter, InitialSlot.HasValue ? _entries.Find(e => e.Slot == InitialSlot.Value) : null);
         }
 
         internal void SelectFilter(int filter, SaveEntry keep = null)

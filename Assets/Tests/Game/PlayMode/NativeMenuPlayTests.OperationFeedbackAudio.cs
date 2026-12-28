@@ -17,7 +17,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Inventory;
     using GameSystems.Trading;
     using NUnit.Framework;
@@ -114,12 +114,12 @@ namespace Pal3.Game.Tests
             var resources = Get<GameResourceProvider>();
             string[] ids =
             {
-                MainMenu.NativeSfxSave,
+                MainMenu.SfxSave,
                 "wa002", "wa003", "wa004", "wa005", "wa016", "wa030",
 #if PAL3
                 "wa026", "wa027",
 #endif
-                TradingManager.NativeTradeSuccessSfxName,
+                TradingManager.TradeSuccessSfxName,
                 InventoryManager.NativeItemObtainSfxName,
             };
 

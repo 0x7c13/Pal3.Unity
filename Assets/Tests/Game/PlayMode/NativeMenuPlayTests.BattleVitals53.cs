@@ -16,7 +16,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Team;
     using NUnit.Framework;

@@ -54,10 +54,6 @@ namespace Pal3.Game.UI.Party
             BackHint(false);
             if (_journal.Collection != null)
                 Hint(Pad ? _prompts.Compare : "F", "收藏", ActionId.Collection);
-            if (_journal.Flight != null)
-                Hint(_prompts.JoystickChords ? "↓ + 返回" : Pad ? _prompts.RightStickButton : "N", T("御剑飞行", "御劍飛行"), ActionId.Flight);
-            if (_journal.Craft != null)
-                Hint(_prompts.JoystickChords ? "↑ + 返回" : Pad ? _prompts.Shortcut : "C", T("合成制作", "合成製作"), ActionId.Craft);
         }
 
         private void DrawFilters()

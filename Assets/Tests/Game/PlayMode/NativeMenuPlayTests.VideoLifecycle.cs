@@ -69,7 +69,7 @@ namespace Pal3.Game.Tests
 
             internal string InstalledName => OriginalMovie;
             internal BinkVideoPlayer Current => CurrentBink(Manager);
-            internal Canvas Canvas => (Canvas)Field(Manager, "_videoPlayerUI");
+            internal bool Visible => Manager.HasPicture;
 
             private readonly Dictionary<string, (bool Present, int Value)> _progress = new();
 
@@ -243,12 +243,12 @@ namespace Pal3.Game.Tests
             Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(scope.InstalledName), Is.True,
                 "Viewing is published at command entry, before media completion.");
             yield return Wait(() => BinkHasFrame(scope.Current), "the original movie decodes its first frame");
-            Assert.That(scope.Canvas.enabled, Is.True);
+            Assert.That(scope.Visible, Is.True);
             yield return NaturalOpeningKey(Key.Escape);
             yield return Wait(() => script.Marker && script.Finished == 1 && script.Runner.IsCompleted,
                 "normal Skip releases the video waiter and the actual script executes its following command");
             Assert.That(script.Waiter.ShouldWait(), Is.False);
-            Assert.That(scope.Canvas.enabled, Is.False);
+            Assert.That(scope.Visible, Is.False);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
             Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(scope.InstalledName), Is.True);
             AssertQaAudioMuted();
@@ -288,7 +288,7 @@ namespace Pal3.Game.Tests
                 yield return NaturalOpeningKey(Key.Escape);
                 yield return Wait(() => script.Marker && script.Finished == 1, "skip releases the original waiter once");
                 Assert.That(script.Waiter.ShouldWait(), Is.False);
-                Assert.That(scope.Canvas.enabled, Is.False);
+                Assert.That(scope.Visible, Is.False);
             }
             finally
             {
@@ -316,7 +316,7 @@ namespace Pal3.Game.Tests
             yield return Wait(() => BinkHasFrame(second), "second movie survives retired callbacks");
             Assert.That(first == null, Is.True);
             Assert.That(scope.Current, Is.SameAs(second));
-            Assert.That(scope.Canvas.enabled, Is.True);
+            Assert.That(scope.Visible, Is.True);
             Pal3.Instance.Execute(new ResetGameStateCommand());
             yield return VideoLifecycleObserveClosed(scope);
             Assert.That(second == null, Is.True);
@@ -378,7 +378,7 @@ namespace Pal3.Game.Tests
                 Assert.That(fault.Throws, Is.EqualTo(1));
                 Assert.That(Field(scope.Manager, "_playback"), Is.Null,
                     "A throwing state/waiter subscriber must not strand the captured video session.");
-                Assert.That(scope.Canvas.enabled, Is.False);
+                Assert.That(scope.Visible, Is.False);
                 Assert.That(scope.Current, Is.Null);
                 Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(scope.InstalledName), Is.False,
@@ -413,7 +413,7 @@ namespace Pal3.Game.Tests
             {
                 yield return null;
                 frames++;
-                Assert.That(scope.Canvas.enabled, Is.False);
+                Assert.That(scope.Visible, Is.False);
                 Assert.That(scope.Current, Is.Null);
                 Assert.That(Get<GameStateManager>().GetCurrentState(), Is.Not.EqualTo(GameState.VideoPlaying));
             }

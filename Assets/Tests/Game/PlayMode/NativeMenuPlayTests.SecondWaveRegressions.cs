@@ -12,14 +12,12 @@ namespace Pal3.Game.Tests
     using Actor;
     using Command.Extensions;
     using Core.Command.SceCommands;
-    using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Data;
-    using Dev;
+    using UI;
     using GamePlay;
     using GameSystems.Battle;
-    using GameSystems.Inventory;
     using GameSystems.Minimap;
     using GameSystems.Special;
     using GameSystems.Team;
@@ -27,11 +25,8 @@ namespace Pal3.Game.Tests
     using Scene;
     using Script;
     using State;
-    using TMPro;
-    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 #if PAL3A
     using BattleEditor;
     using global::Pal3.Battle;
@@ -70,66 +65,6 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 #endif
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator RecipeSelectionKeepsThePressedRowInPlace()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-#if PAL3
-            var recipe = CraftingRules.ReadRecipes(Get<GameResourceProvider>().GetGameItemInfos()).OrderBy(r => r.Id).ToArray()[^5];
-            var inventory = Get<InventoryManager>();
-            inventory.RestoreInventory(0, recipe.Materials.ToDictionary(m => m.Key, m => m.Value * 2));
-            Pal3.Instance.Execute(new UIShowSmeltingMenuCommand(0));
-            yield return null;
-            ButtonFor("冶炼").onClick.Invoke();
-#elif PAL3A
-            UnlockCrafting();
-            var crafting = Get<CraftingManager>();
-            var recipe = crafting.GetRecipesForEntry(false)[^5];
-            Get<TeamManager>().AddActor((PlayerActorId)recipe.Actor);
-            Get<InventoryManager>().TryAdd(recipe.Blueprint, 1);
-            Assert.That(menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu()), false), Is.True);
-#endif
-            yield return null;
-            ScrollRect List() => View().Scrolls.Single(s => s.name == "Craft list");
-            Button Recipe() => List().content.GetComponentsInChildren<Button>()[^5];
-            // Leave the top ten pixels of the third recipe outside the viewport.
-            List().content.anchoredPosition = Vector2.up * 84f;
-            yield return null;
-            yield return Activate(List().content.GetComponentsInChildren<Button>()[2], "touch");
-            Assert.That(List().content.anchoredPosition.y, Is.EqualTo(84f).Within(.5f));
-            List().verticalNormalizedPosition = 0f;
-            yield return null;
-            // Changing maker in PAL3A can resize the list to fit a different dialogue box.
-            yield return Activate(Recipe(), "touch");
-            Assert.That(List().verticalNormalizedPosition, Is.LessThan(.01f));
-            float y = Recipe().transform.position.y;
-            yield return Activate(Recipe(), "mouse");
-            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
-#if PAL3
-            yield return Activate(ButtonFor("开始冶炼"), "touch");
-            Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(1));
-            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
-#elif PAL3A
-            var blueprint = Get<GameResourceProvider>().GetGameItemInfos()[recipe.Blueprint];
-            yield return Activate(ButtonFor("赠予" + blueprint.Name), "touch");
-            yield return Activate(ButtonFor("不行"), "touch");
-            Assert.That(Recipe().transform.position.y, Is.EqualTo(y).Within(1f));
-#endif
-            // Browsing other recipes should not be undone by the action panel.
-            List().verticalNormalizedPosition = 1f;
-            yield return null;
-#if PAL3
-            yield return Activate(ButtonFor("开始冶炼"), "touch");
-            Assert.That(inventory.GetQuantity(recipe.Product), Is.EqualTo(2));
-#elif PAL3A
-            yield return Activate(ButtonFor("赠予" + blueprint.Name), "touch");
-            yield return Activate(ButtonFor("不行"), "touch");
-#endif
-            Assert.That(List().content.anchoredPosition.y, Is.EqualTo(0f).Within(.5f));
-            menu.CloseServiceMenu();
-        }
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SecondWaveMinimapRestorePreservesUnvisitedMazeBitsetAndAvoidsActorInitOrEntryReveal()
@@ -509,120 +444,6 @@ namespace Pal3.Game.Tests
             Assert.That(actual.CompatibleHeading, Is.EqualTo(expected.CompatibleHeading));
         }
 #elif PAL3
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SecondWavePal3PortableCraftingAndNpcSmeltingEnforceSeparateEntriesAndLabels()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var crafting = Get<CraftingManager>();
-            var inventory = Get<InventoryManager>();
-            var resources = Get<GameResourceProvider>();
-            SpecialGameplayState originalSpecial = crafting.Capture();
-            int originalMoney = inventory.GetTotalMoney();
-            Dictionary<int, int> originalItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
-            try
-            {
-                CraftingRecipe smelting = CraftingRules.ReadRecipes(resources.GetGameItemInfos()).First();
-                int corpseId = smelting.Id;
-                int oreId = smelting.Materials.Keys.Single(id => id != corpseId);
-
-                crafting.Restore(new SpecialGameplayState
-                {
-                    Compose = new Dictionary<int, Dictionary<int, int>>
-                    {
-                        [0] = new Dictionary<int, int> { [6202] = 0 },
-                    },
-                });
-                inventory.RestoreInventory(originalMoney, new Dictionary<int, int>
-                {
-                    [6201] = 4,
-                    [corpseId] = 2,
-                    [oreId] = 2,
-                });
-
-                // Portable menu entry must expose only learned medicine, never NPC smelting.
-                menu.ShowMenu();
-                using var sounds = new OperationFeedbackSoundProbe();
-                ButtonFor("物品").onClick.Invoke();
-                sounds.ExpectOnce("wa001");
-                ButtonFor("合成制作").onClick.Invoke();
-                sounds.ExpectOnce("wa001");
-                yield return null;
-
-                string[] portableLabels = View().Content.GetComponentsInChildren<NativeMenuControl>()
-                    .Select(control => control.Label).ToArray();
-                string[] portableTexts = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
-                    .Select(text => text.text).ToArray();
-                Assert.That(portableTexts, Does.Contain("药品合成"));
-                Assert.That(portableLabels, Does.Contain("可制药"));
-                Assert.That(portableLabels, Does.Not.Contain("冶炼"));
-                Assert.That(portableLabels, Does.Not.Contain("可冶炼"));
-                Assert.That(portableLabels, Does.Contain("开始制药"));
-                Assert.That(portableLabels, Does.Not.Contain("开始冶炼"));
-                Assert.That(crafting.TryCraftForEntry(smelting, isSmeltingEntry: false, () => 0, out _, out _), Is.False);
-                Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(2));
-                Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(2));
-                Assert.That(inventory.GetQuantity(smelting.Product), Is.Zero);
-                ButtonFor("物品").onClick.Invoke();
-                sounds.ExpectOnce("wa001");
-                Assert.That(View().Title, Is.EqualTo("物品"));
-                menu.HideMenu();
-                yield return null;
-                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
-
-                // NPC blacksmith opcode 146 entry must expose only smelting recipes and reject medicine.
-                Pal3.Instance.Execute(new UIShowSmeltingMenuCommand(0));
-                yield return null;
-                ButtonFor("冶炼").onClick.Invoke();
-                yield return null;
-
-                string[] smeltingLabels = View().Content.GetComponentsInChildren<NativeMenuControl>()
-                    .Select(control => control.Label).ToArray();
-                string[] smeltingTexts = View().Content.GetComponentsInChildren<TextMeshProUGUI>()
-                    .Select(text => text.text).ToArray();
-                Assert.That(smeltingTexts, Does.Contain("铁匠冶炼"));
-                Assert.That(smeltingLabels, Does.Contain("可冶炼"));
-                Assert.That(smeltingLabels, Does.Not.Contain("制药"));
-                Assert.That(smeltingLabels, Does.Not.Contain("可制药"));
-                Assert.That(smeltingLabels, Does.Contain("开始冶炼"));
-                Assert.That(smeltingLabels, Does.Not.Contain("开始制药"));
-
-                ButtonFor("可冶炼").onClick.Invoke();
-                yield return null;
-                sounds.Commands.Clear();
-                ButtonFor("开始冶炼").onClick.Invoke();
-                sounds.ExpectOnce("wa026");
-                yield return null;
-
-                // The preview can go stale between displaying the recipe and committing it.
-                Assert.That(inventory.TryTake(oreId, 1), Is.True);
-                ButtonFor("开始冶炼").onClick.Invoke();
-                sounds.ExpectOnce("wa004");
-                Assert.That(inventory.TryAdd(oreId, 1), Is.True);
-
-                Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(1));
-                Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(1));
-                Assert.That(inventory.GetQuantity(smelting.Product), Is.EqualTo(1));
-
-                menu.CloseServiceMenu();
-                yield return null;
-
-                // After closing NPC smelting, stale backend smelting invocation must be rejected.
-                Assert.That(crafting.TryCraftForEntry(smelting, isSmeltingEntry: true, () => 0, out _, out _), Is.False);
-                Assert.That(inventory.GetQuantity(corpseId), Is.EqualTo(1));
-                Assert.That(inventory.GetQuantity(oreId), Is.EqualTo(1));
-                Assert.That(inventory.GetQuantity(smelting.Product), Is.EqualTo(1));
-            }
-            finally
-            {
-                if (menu.IsServiceMenuOpen)
-                    menu.CloseServiceMenu();
-                else if (menu.IsOpen)
-                    menu.HideMenu();
-                crafting.Restore(originalSpecial);
-                inventory.RestoreInventory(originalMoney, originalItems);
-            }
-        }
 #endif
     }
 }

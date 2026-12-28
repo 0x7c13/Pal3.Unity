@@ -27,7 +27,7 @@ namespace Pal3.Game.Tests
         public IEnumerator FieldAttributesWarmDuringLoadWithoutPersistingTheCache()
         {
             yield return BootAndEnter();
-            Get<Dev.MainMenu>().HideMenu();
+            Get<UI.MainMenu>().HideMenu();
             Pal3.Instance.Execute(new Command.Extensions.ResetGameStateCommand());
             var progress = Get<PlayerProgressManager>();
             var actors = (Dictionary<int, PlayerProgressManager.ActorProgress>)Field(progress, "_progress");
@@ -149,7 +149,7 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             var sailing = Get<GameSystems.MiniGames.SailingMiniGame>();
             var scripts = Get<Script.ScriptManager>();
-            var menu = Get<Dev.MainMenu>();
+            var menu = Get<UI.MainMenu>();
             var player = Get<PlayerActorManager>();
             var states = Get<State.GameStateManager>();
             var otherOwner = System.Guid.NewGuid();
@@ -252,7 +252,7 @@ namespace Pal3.Game.Tests
             yield return Wait(() => chest.NativeChestRecord.SubState == 3,
                 "The real chest owns player control while its skill animation runs");
             Assert.That(Get<PlayerActorManager>().IsPlayerActorControlEnabled(), Is.False);
-            var menu = Get<Dev.MainMenu>();
+            var menu = Get<UI.MainMenu>();
             Call(menu, "ToggleMainMenu");
             try
             {

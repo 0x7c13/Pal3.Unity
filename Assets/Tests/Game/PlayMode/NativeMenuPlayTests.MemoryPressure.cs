@@ -127,8 +127,8 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             var scenes = Get<SceneManager>();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
-            var curtain = (UnityEngine.UI.Image)Field(camera, "_curtainImage");
-            var original = curtain.color;
+            var curtain = (UnityEngine.UIElements.VisualElement)Field(camera, "_curtainImage");
+            var original = curtain.style.backgroundColor.value;
 #if PAL3
             const string street = "b";
             const string room = "1n01";
@@ -141,7 +141,7 @@ namespace Pal3.Game.Tests
                 var previous = SceneStorageLoad("m02", "1");
                 yield return null;
                 Assert.That(scenes.CollectionPending, Is.False);
-                curtain.color = UnityEngine.Color.clear;
+                curtain.style.backgroundColor = UnityEngine.Color.clear;
                 var intermediate = SceneStorageLoad("q01", street);
                 SceneStorageLoad("q01", room);
                 Assert.That(previous != null && intermediate != null, Is.True);
@@ -153,10 +153,10 @@ namespace Pal3.Game.Tests
                 Assert.That(scenes.CollectionPending, Is.False);
                 Assert.That(GC.CollectionCount(0), Is.GreaterThan(before), "The small room must not cancel the city change");
 
-                curtain.color = new UnityEngine.Color(0, 0, 0, .5f);
+                curtain.style.backgroundColor = new UnityEngine.Color(0, 0, 0, .5f);
                 Assert.That(camera.IsCurtainOpaque, Is.False);
                 SceneStorageLoad("q01", street);
-                curtain.color = UnityEngine.Color.black;
+                curtain.style.backgroundColor = UnityEngine.Color.black;
                 Assert.That(camera.IsCurtainOpaque, Is.True);
                 before = GC.CollectionCount(0);
                 yield return null;
@@ -169,7 +169,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                curtain.color = original;
+                curtain.style.backgroundColor = original;
             }
         }
 
@@ -287,7 +287,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             using var scope = new RoomCacheScope();
-            Get<Dev.MainMenu>().HideMenu();
+            Get<UI.MainMenu>().HideMenu();
             var provider = Get<GameResourceProvider>();
             var scenes = Get<SceneManager>();
             var cache = (TextureCache)Field(provider, "_textureCache");

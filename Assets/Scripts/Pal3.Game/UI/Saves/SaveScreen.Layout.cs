@@ -30,43 +30,65 @@ namespace Pal3.Game.UI.Saves
             return target;
         }
 
-        private void Layout()
+        private void Layout(bool resizing = false)
         {
             ResetInput();
             if (_model.Page is not (SavePage.Load or SavePage.Read or SavePage.Compare) || _model.Selected == null)
                 ClearPreview();
+            if (_model.Page is not (SavePage.Load or SavePage.Pick) || _model.Selected == null)
+                _highlightedEntry = null;
+            _refreshTabs = false;
             _page.Clear();
             _choices.Clear();
-            ClearPictures();
+            if (!resizing)
+                ClearPictures();
             _fill = null;
             _hint = null;
             _manage = _left = _right = _confirmKey = null;
             _list = null;
             _scroll = null;
+            _currentImage = null;
+            if (resizing && _currentView != null && (_width != Screen.width || _height != Screen.height) && CurrentView == null)
+                RequestBackdropRefresh(immediate: false);
             _width = Screen.width;
             _height = Screen.height;
-            _safe = Screen.safeArea;
+            _safe = GameViewport.Bounds;
             var safe = SafeArea(_safe, _width, _height);
+            _header = null;
             _portrait = safe.width <= safe.height;
             _compact = safe.height <= 480 && !_portrait;
             float h = safe.height;
-            float w = Mathf.Min(safe.width * (_compact ? .94f : _portrait || safe.width < h * 1.5f ? .91f : .87f),
-                h * (safe.width > h * 2.2f ? 1.65f : 1.49f));
-            _unit = _portrait ? Mathf.Min(w / 25, h / 44) : Mathf.Min(w / 56, h / (_compact ? 28 : 44));
-            float x = safe.center.x - w / 2;
-            float y = safe.y + h * (_compact ? .015f : _portrait ? .025f : .053f);
-            float top = Mathf.Max(44, _unit * (_compact ? 3.3f : 4.35f));
             float gap = h * (_compact ? .018f : _portrait ? .016f : .039f);
-            float foot = Mathf.Max(44, 3.35f * _unit);
-            _footer = new Rect(x, safe.yMax - (y - safe.y) - foot, w, foot);
-            _body = new Rect(x, y + top + gap, w, _footer.y - y - top - 2 * gap);
+            Rect header;
+            if (!BlockTabs)
+            {
+                var bounds = PartyBounds(safe);
+                float bar = 74 * U;
+                header = new Rect(bounds.x, bounds.y, bounds.width, bar);
+                _header = Box(_page, header, "bar");
+                _footer = new Rect(bounds.x, bounds.yMax - 82 * U, bounds.width, 82 * U);
+                _body = Rect.MinMaxRect(bounds.x, header.yMax + gap, bounds.xMax, _footer.y - gap);
+            }
+            else
+            {
+                float w = Mathf.Min(safe.width * (_compact ? .94f : _portrait || safe.width < h * 1.5f ? .91f : .87f),
+                    h * (safe.width > h * 2.2f ? 1.65f : 1.49f));
+                _unit = _portrait ? Mathf.Min(w / 25, h / 44) : Mathf.Min(w / 56, h / (_compact ? 28 : 44));
+                float x = safe.center.x - w / 2;
+                float y = safe.y + h * (_compact ? .015f : _portrait ? .025f : .053f);
+                float top = Mathf.Max(44, _unit * (_compact ? 3.3f : 4.35f));
+                float foot = Mathf.Max(44, 3.35f * _unit);
+                _footer = new Rect(x, safe.yMax - (y - safe.y) - foot, w, foot);
+                _body = new Rect(x, y + top + gap, w, _footer.y - y - top - 2 * gap);
+                header = new Rect(x, y, w, top);
+            }
             DragThreshold = Mathf.Max(10, _unit * .8f);
             _notice.style.fontSize = _unit;
             _notice.style.position = Position.Absolute;
-            float nw = Mathf.Min(w, _unit * 24);
-            Place(_notice, safe.center.x - nw / 2, _portrait ? _body.y : _footer.y, nw, 3.3f * _unit);
+            float nw = Mathf.Min(_body.width, _unit * 24);
+            bool overPreview = _model.Page == SavePage.Read || _portrait && _model.Page is SavePage.Load or SavePage.Pick;
+            Place(_notice, safe.center.x - nw / 2, overPreview ? _body.y : _footer.y, nw, 3.3f * _unit);
 
-            var header = new Rect(x, y, w, top);
             switch (_model.Page)
             {
                 case SavePage.Load:
@@ -100,42 +122,34 @@ namespace Pal3.Game.UI.Saves
                     ConfirmLeave(header, T("导入存档", "匯入存檔"), T("单个存档会立即读取", "單個存檔會立即讀取"), T("选择文件", "選擇檔案"));
                     break;
                 case SavePage.ReturnTitle:
-                    ConfirmLeave(header, T("返回标题", "返回標題"), T("将回到标题画面", "將回到標題畫面"));
+                    ConfirmReturnTitle(safe);
                     break;
                 case SavePage.Quit:
                     ConfirmLeave(header, T("退出游戏", "退出遊戲"), T("游戏将关闭", "遊戲將關閉"));
                     break;
-                case SavePage.Archive:
                 case SavePage.System:
-                    TabHeader(header);
+                    if (BlockTabs)
+                        Header(header, T("系统", "系統"), "");
+                    else
+                        DrawPartyTabs(_body.width);
                     SystemOptions();
                     break;
             }
-            Focus(Mathf.Clamp(_focus, 0, Mathf.Max(0, _choices.Count - 1)));
-        }
-
-        private void TabHeader(Rect r)
-        {
-            float size = Mathf.Max(44, _unit * 2.9f);
-            BackButton(r, size, r.center.y, SaveAction.Back);
-            float width = Mathf.Min(r.width - 2 * size, 21 * _unit);
-            var tabs = new Rect(r.center.x - width / 2, r.y, width, r.height);
-            Box(_page, new Rect(r.x, r.yMax, r.width, 1), "line");
-            Tabs(tabs, _model.Page == SavePage.Archive ? 0 : 1, _portrait || _compact ? 1.35f : 1.6f,
-                T("存档", "存檔"), T("系统", "系統"));
+            Focus(Mathf.Clamp(_focus, 0, Mathf.Max(0, _choices.Count - 1)), animate: !resizing);
         }
 
         private void Tabs(Rect r, int selected, float font, params string[] names)
         {
             float u = _unit;
             float key = 2.3f * u;
-            float step = (r.width - key * 2) / names.Length;
+            float inset = key + .75f * u;
+            float step = (r.width - inset * 2) / names.Length;
             _left = Text(_page, "", new Rect(r.x, r.center.y - .72f * u, key, 1.44f * u), .83f, "key", TextAnchor.MiddleCenter);
             _right = Text(_page, "", new Rect(r.xMax - key, r.center.y - .72f * u, key, 1.44f * u), .83f, "key", TextAnchor.MiddleCenter);
             for (int i = 0; i < names.Length; i++)
             {
-                var tab = ActionBox(_page, new Rect(r.x + key + i * step, r.y, step, r.height), i);
                 bool active = i == selected;
+                var tab = TabButton(_page, new Rect(r.x + inset + i * step, r.y, step, r.height), i, active);
                 Text(tab, names[i], new Rect(0, 0, step, r.height), font, active ? "gold" : "muted", TextAnchor.MiddleCenter);
                 if (active)
                 {
@@ -173,76 +187,69 @@ namespace Pal3.Game.UI.Saves
             Box(_page, new Rect(r.x, r.yMax, r.width, Mathf.Max(1, u * .06f))).generateVisualContent += MenuArt.DrawAccent;
         }
 
-        private (Rect Preview, Rect Options) Columns(bool previewFirst)
+        private (Rect Preview, Rect Options) Columns()
         {
             var b = _body;
             if (_portrait)
-                return (new Rect(b.x, b.y, b.width, b.height * .46f),
-                    new Rect(b.x, b.y + b.height * .49f, b.width, b.height * .51f));
+            {
+                bool actionsFirst = _model.Page is SavePage.System or SavePage.Save or SavePage.Manage;
+                return (new Rect(b.x, actionsFirst ? b.y + b.height * .54f : b.y, b.width, b.height * .46f),
+                    new Rect(b.x, actionsFirst ? b.y : b.y + b.height * .49f, b.width, b.height * .51f));
+            }
             float wide = b.width * .55f;
             float narrow = b.width * (_compact ? .415f : .395f);
-            return (new Rect(previewFirst ? b.x : b.xMax - wide, b.y, wide, b.height),
-                new Rect(previewFirst ? b.xMax - narrow : b.x, b.y, narrow, b.height));
+            return (new Rect(b.xMax - wide, b.y, wide, b.height),
+                new Rect(b.x, b.y, narrow, b.height));
         }
 
         private void SystemOptions()
         {
-            var (preview, area) = Columns(true);
-            if (_model.Current == null)
+            var (preview, area) = Columns();
+            if (_model.Current == null || _model.ManageOnly)
             {
                 area.width = Mathf.Min(_body.width, 26 * _unit);
                 area.center = _body.center;
             }
             else
                 Hero(_page, preview, _model.Current);
-            int count = _model.Page switch
-            {
-                SavePage.Manage when _model.Expansion && _model.Title => 3,
-                SavePage.Manage => _model.Expansion ? 2 : 1,
-                SavePage.System when _model.CanQuit => 3,
-                _ => 2
-            };
-            float step = Mathf.Min(_unit * 7, area.height / count);
-            var row = new Rect(area.x, area.center.y - count * step / 2, area.width, step * .93f);
-            if (_model.Page == SavePage.Manage)
+            bool manage = _model.Page == SavePage.Manage;
+            int count = manage ? (_model.Expansion && _model.Title ? 3 : 2) : _model.CanQuit ? 5 : 4;
+            float step = Mathf.Min(_unit * (manage ? 7 : 6), area.height / count);
+            var row = new Rect(area.x, area.center.y - count * step / 2, area.width, manage ? step * .93f : step);
+            if (manage)
             {
                 Option(row, SaveAction.Import, "＋", T("导入存档", "匯入存檔"), T("选择存档文件或文件夹", "選擇存檔檔案或資料夾"));
-                if (_model.Expansion)
-                {
-                    row.y += step;
-                    if (_model.Title)
-                    {
-                        Option(row, SaveAction.ImportCompletion, "↶", T("导入通关档", "匯入通關檔"),
-                            T("用于新故事的继承", "用於新故事的繼承"));
-                        row.y += step;
-                    }
-                    Option(row, SaveAction.Delete, "−", T("删除进度", "刪除進度"), T("选择要删除的手动存档", "選擇要刪除的手動存檔"));
-                }
-            }
-            else if (_model.Page == SavePage.System)
-            {
-                Option(row, SaveAction.Settings, "◎", T("游戏设置", "遊戲設定"), "");
                 row.y += step;
-                Option(row, SaveAction.ReturnTitle, "↩", T("返回标题", "返回標題"), "");
+                if (_model.Expansion && _model.Title)
+                {
+                    Option(row, SaveAction.ImportCompletion, "↶", T("导入通关档", "匯入通關檔"),
+                        T("用于新故事的继承", "用於新故事的繼承"));
+                    row.y += step;
+                }
+                Option(row, SaveAction.Delete, "−", T("删除存档", "刪除存檔"), T("选择要删除的手动存档", "選擇要刪除的手動存檔"));
+            }
+            else
+            {
+                Option(row, SaveAction.Save, "＋", T("保存进度", "保存進度"),
+                    _model.CanSave ? T("新建存档或覆盖旧档", "新建存檔或覆蓋舊檔") : T("当前无法保存", "目前無法保存"), _model.CanSave);
+                row.y += step;
+                Option(row, SaveAction.Load, "→", T("读取进度", "讀取進度"), T("从手动或自动存档继续", "從手動或自動存檔繼續"));
+                row.y += step;
+                Option(row, SaveAction.Settings, "", T("游戏设置", "遊戲設定"), "");
+                row.y += step;
+                Option(row, SaveAction.ReturnTitle, "↶", T("返回标题", "返回標題"), "");
                 if (_model.CanQuit)
                 {
                     row.y += step;
                     Option(row, SaveAction.Quit, "×", T("退出游戏", "退出遊戲"), "");
                 }
             }
-            else
-            {
-                Option(row, SaveAction.Save, "＋", T("保存进度", "保存進度"),
-                    _model.CanSave ? T("新建存档或选择旧档覆盖", "新建存檔或選擇舊檔覆蓋") : T("当前无法保存", "目前無法保存"), _model.CanSave);
-                row.y += step;
-                Option(row, SaveAction.Load, "→", T("读取进度", "讀取進度"), T("从手动或自动存档继续", "從手動或自動存檔繼續"));
-            }
             Hints();
         }
 
         private void SaveOptions()
         {
-            var (preview, area) = Columns(true);
+            var (preview, area) = Columns();
             Hero(_page, preview, _model.Current);
             float step = Mathf.Min(area.height * .46f, 8.3f * _unit);
             var r = new Rect(area.x, area.center.y - step, area.width, .84f * step);
@@ -267,11 +274,15 @@ namespace Pal3.Game.UI.Saves
             float size = Mathf.Min(3.5f * u, r.height * .8f);
             float x = size + 1.3f * u;
             float width = r.width - x - 1.5f * u;
-            Box(box, new Rect(0, 0, r.width, 1), "line");
+            if (_model.Page != SavePage.System || action == SaveAction.Save)
+                Box(box, new Rect(0, 0, r.width, 1), "line");
             Box(box, new Rect(0, r.height - 1, r.width, 1), "line");
             var dial = new Rect(.48f * u, (r.height - size) / 2, size, size);
             Box(box, dial).generateVisualContent += MenuArt.DrawDial;
-            Text(box, icon, dial, 1.55f, "caption", TextAnchor.MiddleCenter);
+            if (action == SaveAction.Settings)
+                Icon(box, "System", dial.center.x - size * .22f, dial.center.y, size * .44f, Gold);
+            else
+                Text(box, icon, dial, 1.55f, "caption", TextAnchor.MiddleCenter);
             bool two = detail.Length > 0 && r.height > u * 3;
             Text(box, caption, new Rect(x, two ? r.height * .07f : 0, width, two ? r.height * .51f : r.height),
                 1.28f, "caption");
@@ -303,7 +314,7 @@ namespace Pal3.Game.UI.Saves
 
             void AddHint(string name, string text, string style)
             {
-                var label = new Label(text) { name = name, pickingMode = PickingMode.Ignore };
+                var label = new GameLabel(text) { name = name, pickingMode = PickingMode.Ignore };
                 label.AddToClassList(style);
                 label.AddToClassList("muted");
                 _hint.Add(label);
@@ -315,7 +326,12 @@ namespace Pal3.Game.UI.Saves
             bool pad = _prompts.Mode == MenuDevice.Gamepad;
             bool keys = pad || _prompts.Mode == MenuDevice.Keyboard;
             if (_hint != null)
-                _prompts.Apply(_hint, T("十字键", "十字鍵"));
+            {
+                if (_until > 0)
+                    _hint.style.visibility = Visibility.Hidden;
+                else
+                    _prompts.Apply(_hint, T("十字键", "十字鍵"));
+            }
             for (int i = 0; i < _choices.Count; i++)
             {
                 var button = _choices[i];
@@ -324,7 +340,8 @@ namespace Pal3.Game.UI.Saves
                 bool visible = keys && _focus == i;
                 key.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
                 key.text = _prompts.Confirm;
-                button.Q<Label>(className: "caption").style.paddingRight = visible ? _unit * 3.7f : 0;
+                button.Q<Label>(className: "caption").style.paddingRight =
+                    visible && _model.Page != SavePage.ReturnTitle ? _unit * 3.7f : 0;
             }
             if (_manage != null)
                 _manage.text = (_portrait ? "" : _prompts.Shortcut + "  ") + T("存档管理", "存檔管理");

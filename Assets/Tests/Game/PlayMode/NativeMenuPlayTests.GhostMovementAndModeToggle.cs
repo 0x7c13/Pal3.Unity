@@ -20,7 +20,6 @@ namespace Pal3.Game.Tests
     using Scene;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     public sealed partial class NativeMenuPlayTests
@@ -178,7 +177,7 @@ namespace Pal3.Game.Tests
                 // Switching to Props mode via either UI button or controller Toggle cancels & refunds pending trap.
                 if (useUiButton)
                 {
-                    ((Button)Field(round, "_mode")).onClick.Invoke();
+                    Call(round, "ToggleEditingMode");
                     yield return TitleGhostFrame(round);
                 }
                 else
@@ -196,7 +195,7 @@ namespace Pal3.Game.Tests
                 Assert.That((int)Field(round, "_prop"), Is.EqualTo(1));
                 if (useUiButton)
                 {
-                    ((Button)Field(round, "_use")).onClick.Invoke();
+                    Call(round, "PrimaryFromButton");
                     yield return TitleGhostFrame(round);
                 }
                 else

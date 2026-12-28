@@ -13,7 +13,7 @@ namespace Pal3.Game.Tests
     using Data;
     using Audio;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using GamePlay;
     using GameSystems.MiniGames;
     using GameSystems.Special;
@@ -121,7 +121,7 @@ namespace Pal3.Game.Tests
             for (int id = 1; id <= 3; id++)
                 PlayerPrefs.DeleteKey(prefix + id);
             Assert.That(progress.MiniGameUnlockMask, Is.Zero);
-            Assert.That(saves.TryLoadSlot(2, saves.GetSlotPreview(2).Revision, () => { }, out _), Is.True);
+            Assert.That(saves.TryLoadSlot(2, saves.GetSlotCardData(2).Revision, () => { }, out _), Is.True);
             yield return Wait(() => !saves.IsRestoring, "title flags restored with actual save");
             Assert.That(progress.MiniGameUnlockMask, Is.EqualTo(7));
         }
@@ -141,7 +141,7 @@ namespace Pal3.Game.Tests
             yield return null;
             yield return null;
             Assert.That(menu.TitleReplays.Active, Is.Null);
-            Assert.That(Field(Get<Dev.MainMenu>(), "_titleScreen"), Is.Not.Null);
+            Assert.That(Field(Get<UI.MainMenu>(), "_titleScreen"), Is.Not.Null);
             Assert.That(Get<SaveManager>().IsTitleReplayActive, Is.False);
             Assert.That(menu.TitleReplays.Runtime, Is.Null);
         }

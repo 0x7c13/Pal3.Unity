@@ -185,7 +185,7 @@ namespace Pal3.Game.GamePlay
                 _playerActorManager.RemoveControlLocker(locker);
                 _savingPointOwner = null;
                 _savingPointMovement = null;
-                ServiceLocator.Instance.Get<Dev.MainMenu>().TryOpenSavingPointMenu();
+                ServiceLocator.Instance.Get<UI.MainMenu>().TryOpenSavingPointMenu();
             }
             finally
             {

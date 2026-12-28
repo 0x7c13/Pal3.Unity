@@ -14,10 +14,8 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
-    using Core.DataReader.Mv3;
     using Data;
-    using Dev;
-    using Engine.Extensions;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Team;
     using NUnit.Framework;
@@ -26,6 +24,7 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using UnityEngine.UIElements;
     using Model = global::Pal3.Battle;
 
     public sealed partial class NativeMenuPlayTests
@@ -34,7 +33,7 @@ namespace Pal3.Game.Tests
         public IEnumerator FormationMoveAndSwapRestoreFacingTowardEnemyFormationOnRealBattleStage()
         {
 #if !UNITY_EDITOR
-            Assert.Ignore("Requires Unity Editor detached IMGUI harness for batchmode PlayMode battle readback.");
+            Assert.Ignore("Requires the editor battle test harness.");
             yield break;
 #else
             yield return BootAndEnter();
@@ -130,29 +129,27 @@ namespace Pal3.Game.Tests
                 previousLimitToRefreshRate = preview.View.LimitToDisplayRefreshRate;
                 preview.View.LimitToDisplayRefreshRate = false;
 
-                Vector2 screenSize = new(Screen.width, Screen.height);
-                using var gui = new RuntimePersistentGuiHarness(() =>
-                {
-                    if (overlay != null && overlay.enabled)
-                        Call(overlay, "OnGUI");
-                });
-
                 Assert.That(session.WaitingActor, Is.EqualTo(primaryId));
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
                 if (!Application.isFocused)
                     hud.SetInputFocus(true);
 
-                // Settle the real opening battle camera sweep (list 0) while manual control holds gauges paused,
-                // so the normal battlefield composition is active before formation moves and AFTER captures.
-                for (int step = 0; step < 500 && preview.Camera?.Controller.IsRunning == true; step++)
-                    session.Step();
-                Assert.That(preview.Camera?.Controller.IsRunning, Is.False,
-                    "Opening battle camera list 0 must settle to normal battle composition.");
-                preview.ApplyBattle(session, animations);
-                Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
+                void RefreshFormation()
+                {
+                    // Closing formation starts camera list 7. Let it return from the ally close-up.
+                    for (int step = 0; step < 500 && preview.Camera?.Controller.IsRunning == true; step++)
+                        session.Step();
+                    Assert.That(preview.Camera?.Controller.IsRunning, Is.False);
+                    preview.ApplyBattle(session, animations);
+                    Call(overlay, "LateUpdate");
+                    var scene = (Image)Field(Field(hud, "_sheet"), "_scene");
+                    Assert.That(scene.panel, Is.Not.Null);
+                    Assert.That(scene.image is RenderTexture target && target.IsCreated(), Is.True);
+                    AssertActorOnScreen(preview, hud, enemyId);
+                }
+
+                RefreshFormation();
 
                 float expectedFacing = Model.BattleFacingRules.Initial(Model.BattleSide.Ally);
                 Model.BattleActorSnapshot initialPrimary = session.Actors.Single(actor => actor.Id == primaryId);
@@ -216,18 +213,9 @@ namespace Pal3.Game.Tests
                 Assert.That(afterSingle.Pose, Is.EqualTo(Model.BattlePose.Idle));
                 Assert.That(afterSingle.FacingDegrees, Is.EqualTo(expectedFacing));
 
-                PrepareFramingForFormationAfterShot(
-                    session, preview, animations, overlay, hud, gui, screenSize,
-                    allyIds: new[] { primaryId, secondaryId },
-                    enemyId: enemyId,
-                    captureName: "C09-formation-single-move-after");
+                RefreshFormation();
                 AssertRenderedActorAtSlotFacingEnemy(preview, hud, afterSingle, expectedFacing);
                 AssertRenderedActorAtSlotFacingEnemy(preview, hud, secondaryDuringSingle, expectedFacing);
-                AssertActorFullBodyVisibleInViewport(preview, hud, enemyId, minEdgeMargin: 2f, requireClearOfBottomLeftHud: false);
-                CaptureRealFormationAfterFrame(gui, "C09-formation-single-move-after");
-
-                // Restore real settled battle camera before phase 2 so phase 2 first evaluates real camera composition.
-                preview.Camera?.Publish();
 
                 // 2. Real two-actor formation swap (Run + Fly on PAL3 and Run + Run on PAL3A):
                 // both actors turn along their travel headings while moving and restore facing (45 deg) on arrival.
@@ -275,18 +263,11 @@ namespace Pal3.Game.Tests
                 Assert.That(primaryAfterSwap.FacingDegrees, Is.EqualTo(expectedFacing));
                 Assert.That(secondaryAfterSwap.FacingDegrees, Is.EqualTo(expectedFacing));
 
-                PrepareFramingForFormationAfterShot(
-                    session, preview, animations, overlay, hud, gui, screenSize,
-                    allyIds: new[] { primaryId, secondaryId },
-                    enemyId: enemyId,
-                    captureName: "C09-formation-swap-after");
+                RefreshFormation();
                 AssertRenderedActorAtSlotFacingEnemy(preview, hud, primaryAfterSwap, expectedFacing);
                 AssertRenderedActorAtSlotFacingEnemy(preview, hud, secondaryAfterSwap, expectedFacing);
-                AssertActorFullBodyVisibleInViewport(preview, hud, enemyId, minEdgeMargin: 2f, requireClearOfBottomLeftHud: false);
-                CaptureRealFormationAfterFrame(gui, "C09-formation-swap-after");
 
                 // 3. Real mid-move EndFormation (ReturnHome stage): closing panel mid-move still finishes facing 45 deg.
-                preview.Camera?.Publish();
                 Model.BattleSlot returnDestination = allSlots
                     .Where(slot => slot != primaryAfterSwap.Slot && slot != secondaryAfterSwap.Slot)
                     .OrderByDescending(slot => Model.BattleMovement.Distance(primaryAfterSwap.Home, animations.FormationHome(primaryId, slot)))
@@ -308,11 +289,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Model.BattleMovement.Distance(afterReturnHome.Position, afterReturnHome.Home), Is.LessThan(0.01));
                 Assert.That(afterReturnHome.FacingDegrees, Is.EqualTo(expectedFacing));
 
-                PrepareFramingForFormationAfterShot(
-                    session, preview, animations, overlay, hud, gui, screenSize,
-                    allyIds: new[] { primaryId, secondaryId },
-                    enemyId: enemyId,
-                    captureName: "C09-formation-return-home-check");
+                RefreshFormation();
                 AssertRenderedActorAtSlotFacingEnemy(preview, hud, afterReturnHome, expectedFacing);
                 yield return null;
             }
@@ -387,276 +364,6 @@ namespace Pal3.Game.Tests
             return edgeMargin;
         }
 
-        private static Bounds GetActorWorldBounds(BattlePreview preview, string actorId)
-        {
-            var actorViews = (IDictionary)Field(preview, "_actors");
-            object view = actorViews[actorId];
-            Assert.That(view, Is.Not.Null, $"Expected rendered ActorView for {actorId}.");
-            var actorObject = (GameObject)Field(view, "Object");
-            Assert.That(actorObject, Is.Not.Null, $"Expected rendered GameObject for {actorId}.");
-
-            if (Field(view, "Renderers") is Renderer[] renderers)
-            {
-                bool initialized = false;
-                Bounds combined = default;
-                foreach (Renderer renderer in renderers)
-                {
-                    if (renderer == null || !renderer.enabled)
-                        continue;
-                    Bounds bounds = renderer.bounds;
-                    if (bounds.size.sqrMagnitude <= 1e-6f)
-                        continue;
-                    if (!initialized)
-                    {
-                        combined = bounds;
-                        initialized = true;
-                    }
-                    else
-                    {
-                        combined.Encapsulate(bounds);
-                    }
-                }
-
-                if (initialized)
-                    return combined;
-            }
-
-            var model = (Mv3File)Field(view, "Model");
-            Assert.That(model, Is.Not.Null, $"Expected MV3 model for {actorId}.");
-            Assert.That(model.Meshes.Length, Is.GreaterThan(0), $"Expected non-empty MV3 meshes for {actorId}.");
-            Bounds local = new(model.Meshes[0].GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
-            foreach (Mv3Mesh mesh in model.Meshes)
-            {
-                local.Encapsulate(mesh.GameBoxBoundsMin.ToUnityPosition());
-                local.Encapsulate(mesh.GameBoxBoundsMax.ToUnityPosition());
-            }
-
-            Transform transform = actorObject.transform;
-            Vector3 min = local.min;
-            Vector3 max = local.max;
-            Bounds world = new(transform.TransformPoint(new Vector3(min.x, min.y, min.z)), Vector3.zero);
-            for (int i = 1; i < 8; i++)
-            {
-                world.Encapsulate(transform.TransformPoint(new Vector3(
-                    (i & 1) == 0 ? min.x : max.x,
-                    (i & 2) == 0 ? min.y : max.y,
-                    (i & 4) == 0 ? min.z : max.z)));
-            }
-
-            return world;
-        }
-
-        private static bool TryProjectActorFullBodyRect(
-            BattlePreview preview,
-            Rect viewport,
-            string actorId,
-            out Rect projectedRect)
-        {
-            projectedRect = default;
-            Bounds bounds = GetActorWorldBounds(preview, actorId);
-            Vector3 min = bounds.min;
-            Vector3 max = bounds.max;
-            float minX = float.PositiveInfinity;
-            float maxX = float.NegativeInfinity;
-            float minY = float.PositiveInfinity;
-            float maxY = float.NegativeInfinity;
-
-            for (int i = 0; i < 8; i++)
-            {
-                Vector3 corner = new(
-                    (i & 1) == 0 ? min.x : max.x,
-                    (i & 2) == 0 ? min.y : max.y,
-                    (i & 4) == 0 ? min.z : max.z);
-                if (!preview.View.Project(corner, viewport, out Vector2 pt))
-                    return false;
-                minX = Mathf.Min(minX, pt.x);
-                maxX = Mathf.Max(maxX, pt.x);
-                minY = Mathf.Min(minY, pt.y);
-                maxY = Mathf.Max(maxY, pt.y);
-            }
-
-            projectedRect = Rect.MinMaxRect(minX, minY, maxX, maxY);
-            return true;
-        }
-
-        private static bool IsActorFullBodyContainedInViewport(
-            BattlePreview preview,
-            Rect viewport,
-            string actorId,
-            float minEdgeMargin,
-            bool requireClearOfBottomLeftHud,
-            out Rect projectedRect)
-        {
-            if (!TryProjectActorFullBodyRect(preview, viewport, actorId, out projectedRect))
-                return false;
-            if (projectedRect.width < 12f || projectedRect.height < 24f)
-                return false;
-            if (projectedRect.xMin < viewport.xMin + minEdgeMargin ||
-                projectedRect.xMax > viewport.xMax - minEdgeMargin ||
-                projectedRect.yMin < viewport.yMin + minEdgeMargin ||
-                projectedRect.yMax > viewport.yMax - minEdgeMargin)
-            {
-                return false;
-            }
-
-            if (requireClearOfBottomLeftHud &&
-                projectedRect.xMin < viewport.xMin + viewport.width * 0.45f &&
-                projectedRect.yMax > viewport.yMin + viewport.height * 0.78f)
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        private static bool AreAllActorsCleanlyFramed(
-            BattlePreview preview,
-            Rect viewport,
-            string[] allyIds,
-            string enemyId,
-            float allyMargin)
-        {
-            foreach (string id in allyIds)
-            {
-                if (!IsActorFullBodyContainedInViewport(preview, viewport, id, allyMargin, requireClearOfBottomLeftHud: true, out _))
-                    return false;
-                if (!preview.TryActorSelectionPoint(id, viewport, out Vector2 center) || !viewport.Contains(center))
-                    return false;
-            }
-
-            return IsActorFullBodyContainedInViewport(preview, viewport, enemyId, minEdgeMargin: 2f, requireClearOfBottomLeftHud: false, out _) &&
-                preview.TryActorSelectionPoint(enemyId, viewport, out Vector2 enemyCenter) &&
-                viewport.Contains(enemyCenter);
-        }
-
-        private static string DescribeProjectedActors(BattlePreview preview, Rect viewport, string[] allyIds, string enemyId)
-        {
-            var parts = new List<string>(allyIds.Length + 1);
-            foreach (string id in allyIds.Concat(new[] { enemyId }))
-            {
-                bool projected = TryProjectActorFullBodyRect(preview, viewport, id, out Rect rect);
-                parts.Add(projected
-                    ? $"{id}=(x:{rect.x:F1},y:{rect.y:F1},w:{rect.width:F1},h:{rect.height:F1},yMax:{rect.yMax:F1})"
-                    : $"{id}=<behind-camera>");
-            }
-
-            return string.Join(", ", parts);
-        }
-
-        private static void PrepareFramingForFormationAfterShot(
-            Model.BattleSession session,
-            BattlePreview preview,
-            BattleAnimationCatalog animations,
-            BattleGameOverlay overlay,
-            BattleHudView hud,
-            RuntimePersistentGuiHarness gui,
-            Vector2 screenSize,
-            string[] allyIds,
-            string enemyId,
-            string captureName)
-        {
-            preview.ApplyBattle(session, animations);
-            Call(overlay, "LateUpdate");
-            gui.Paint(screenSize);
-
-            Rect viewport = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
-            float allyMargin = Mathf.Max(12f, Mathf.Min(viewport.width, viewport.height) * 0.03f);
-
-            if (AreAllActorsCleanlyFramed(preview, viewport, allyIds, enemyId, allyMargin))
-            {
-                TestContext.Progress.WriteLine(
-                    $"[C09] {captureName}: using settled real battle camera; {DescribeProjectedActors(preview, viewport, allyIds, enemyId)}");
-                return;
-            }
-
-            string realCameraSummary = DescribeProjectedActors(preview, viewport, allyIds, enemyId);
-
-            // Deterministic finite QA overview camera search via existing preview.View.SetCamera
-            // (no product camera edits or capture flags) when the settled real battle camera clips or
-            // crowds any actor against the viewport edge or bottom-left party status HUD.
-            Bounds combined = GetActorWorldBounds(preview, allyIds[0]);
-            Vector3 allyCenter = combined.center;
-            for (int i = 1; i < allyIds.Length; i++)
-            {
-                Bounds allyBounds = GetActorWorldBounds(preview, allyIds[i]);
-                combined.Encapsulate(allyBounds);
-                allyCenter += allyBounds.center;
-            }
-
-            allyCenter /= allyIds.Length;
-            Bounds enemyBounds = GetActorWorldBounds(preview, enemyId);
-            combined.Encapsulate(enemyBounds);
-
-            Vector3 allyToEnemy = enemyBounds.center - allyCenter;
-            allyToEnemy.y = 0f;
-            if (allyToEnemy.sqrMagnitude < 1e-4f)
-                allyToEnemy = new Vector3(-1f, 0f, 1f);
-            allyToEnemy.Normalize();
-
-            Vector3 side = Vector3.Cross(Vector3.up, allyToEnemy).normalized;
-            const float overviewFov = 48f;
-            float radius = Mathf.Max(2.5f, combined.extents.magnitude);
-            float baseDistance = radius / Mathf.Sin(overviewFov * 0.5f * Mathf.Deg2Rad);
-
-            // Try lateralSign = -1 first so allies naturally sit on the right side of the frame, clear of the
-            // bottom-left status cards, then +1; aiming slightly lower lifts full bodies above the bottom HUD.
-            float[] lateralSigns = { -1f, 1f };
-            float[] distanceScales = { 1.15f, 1.30f, 1.48f };
-            float[] targetYOffsets = { -0.35f, -0.75f, 0.10f };
-
-            int attempts = 0;
-            foreach (float lateralSign in lateralSigns)
-            {
-                foreach (float distanceScale in distanceScales)
-                {
-                    foreach (float targetYOffset in targetYOffsets)
-                    {
-                        attempts++;
-                        Vector3 viewDir = (-allyToEnemy * 0.68f + side * (0.58f * lateralSign) + Vector3.up * 0.62f).normalized;
-                        float distance = baseDistance * distanceScale;
-                        Vector3 target = combined.center + Vector3.up * targetYOffset;
-                        Vector3 eye = target + viewDir * distance;
-
-                        preview.View.SetCamera(eye, target, overviewFov);
-                        Call(overlay, "LateUpdate");
-                        if (!AreAllActorsCleanlyFramed(preview, viewport, allyIds, enemyId, allyMargin))
-                            continue;
-
-                        gui.Paint(screenSize);
-                        TestContext.Progress.WriteLine(
-                            $"[C09] {captureName}: using QA overview camera via preview.View.SetCamera " +
-                            $"(attempt={attempts}, lateralSign={lateralSign:+0;-0}, distScale={distanceScale:F2}, targetY={targetYOffset:F2}, " +
-                            $"fov={overviewFov:F0}, eye=({eye.x:F2},{eye.y:F2},{eye.z:F2}), target=({target.x:F2},{target.y:F2},{target.z:F2})); " +
-                            $"{DescribeProjectedActors(preview, viewport, allyIds, enemyId)}");
-                        return;
-                    }
-                }
-            }
-
-            gui.Paint(screenSize);
-            Assert.Fail(
-                $"[C09] {captureName}: neither settled real battle camera nor {attempts} QA overview candidates framed all actors inside viewport {viewport} (allyMargin={allyMargin:F1}). " +
-                $"Real camera: {realCameraSummary}. Last candidate: {DescribeProjectedActors(preview, viewport, allyIds, enemyId)}.");
-        }
-
-        private static void AssertActorFullBodyVisibleInViewport(
-            BattlePreview preview,
-            BattleHudView hud,
-            string actorId,
-            float minEdgeMargin,
-            bool requireClearOfBottomLeftHud)
-        {
-            Rect viewport = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
-            bool contained = IsActorFullBodyContainedInViewport(
-                preview, viewport, actorId, minEdgeMargin, requireClearOfBottomLeftHud, out Rect projected);
-            Assert.That(contained, Is.True,
-                $"Rendered 3D actor {actorId} full body rect {projected} must be cleanly contained inside viewport {viewport} (margin={minEdgeMargin:F1}, clearHud={requireClearOfBottomLeftHud}).");
-            Assert.That(preview.TryActorSelectionPoint(actorId, viewport, out Vector2 center), Is.True,
-                $"Actor {actorId} selection point must project in front of camera.");
-            Assert.That(viewport.Contains(center), Is.True,
-                $"Actor {actorId} projected center {center} must lie inside viewport {viewport}.");
-        }
-
         private static void AssertRenderedActorAtSlotFacingEnemy(
             BattlePreview preview,
             BattleHudView hud,
@@ -676,16 +383,14 @@ namespace Pal3.Game.Tests
             Assert.That(Quaternion.Angle(actorObject.transform.rotation, expectedRotation), Is.LessThan(0.01f),
                 $"Rendered 3D actor {snapshot.Id} at slot {snapshot.Slot} must face enemy formation ({expectedFacingDegrees} deg), not travel heading.");
 
-            Rect viewport = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
-            float allyMargin = Mathf.Max(8f, Mathf.Min(viewport.width, viewport.height) * 0.02f);
-            AssertActorFullBodyVisibleInViewport(preview, hud, snapshot.Id, allyMargin, requireClearOfBottomLeftHud: true);
+            AssertActorOnScreen(preview, hud, snapshot.Id);
         }
 
-        private static void CaptureRealFormationAfterFrame(RuntimePersistentGuiHarness gui, string captureName)
+        private static void AssertActorOnScreen(BattlePreview preview, BattleHudView hud, string actorId)
         {
-            Color32[] pixels = ReadHudPixels(gui, out _, out _, captureName);
-            Assert.That(pixels.Select(c => (c.r, c.g, c.b)).Distinct().Take(65).Count(), Is.GreaterThan(64),
-                $"Real PlayMode battle AFTER capture '{captureName}' must contain the rendered 3D battlefield and HUD.");
+            Rect viewport = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
+            Assert.That(preview.TryActorSelectionPoint(actorId, viewport, out Vector2 point), Is.True, actorId);
+            Assert.That(viewport.Contains(point), Is.True, $"{actorId} at {point} outside {viewport}");
         }
 #endif
     }

@@ -22,7 +22,7 @@ namespace Pal3.Game.UI.Trade
         private float _rightWidth;
 
         protected override void Navigation() => ShopHeading(
-            _browse?.Page == NativeMenus.NativeMenuPage.Pawnshop ? _shop : _shop + "   ·   " + _heading, true);
+            _browse?.Page == MenuSection.Pawnshop ? _shop : _shop + "   ·   " + _heading, true);
 
         protected override void DrawActions()
         {

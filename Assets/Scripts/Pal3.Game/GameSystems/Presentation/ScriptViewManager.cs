@@ -11,7 +11,7 @@ namespace Pal3.Game.GameSystems.Presentation
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using Engine.Logging;
     using Engine.Services;
     using MiniGames;
@@ -89,7 +89,7 @@ namespace Pal3.Game.GameSystems.Presentation
             // Native frame4 is already active across all main-menu tabs.
             // Re-entering it must not reset the selected page or re-run the
             // status window's title evaluation, including hotkey-opened menus.
-            if (view == ScriptViewKind.Party && _menu.IsOpen && _menu.HasNativeToolbarSession && !_menu.IsInInitView)
+            if (view == ScriptViewKind.Party && _menu.IsOpen && _menu.HasToolbarSession && !_menu.IsInInitView)
                 return;
 #endif
             if (view == ScriptViewKind.Trade && !ServiceLocator.Instance.Get<TradingManager>().HasCurrentDealer ||
@@ -111,7 +111,7 @@ namespace Pal3.Game.GameSystems.Presentation
                 return;
             }
 #elif PAL3
-            if (view == ScriptViewKind.Catalogue && !ServiceLocator.Instance.Get<CraftingManager>().Capture().JusticeBookEnabled)
+            if (view == ScriptViewKind.Catalogue && !ServiceLocator.Instance.Get<CraftingManager>().JusticeBookEnabled)
                 return;
             if (view == ScriptViewKind.Sailing)
             {
@@ -137,10 +137,10 @@ namespace Pal3.Game.GameSystems.Presentation
                     ServiceLocator.Instance.Get<TradingManager>().OpenCurrentDealer();
                     break;
                 case ScriptViewKind.Title:
-                    _menu.OpenNativeTitleView();
+                    _menu.OpenTitleView();
                     break;
                 case ScriptViewKind.Party:
-                    _menu.OpenNativePartyView();
+                    _menu.OpenPartyView();
                     break;
                 case ScriptViewKind.Battle:
                     _states.TryGoToState(GameState.Combat);
@@ -149,17 +149,17 @@ namespace Pal3.Game.GameSystems.Presentation
                     _map.ShowScriptView();
                     break;
                 case ScriptViewKind.Loading:
-                    _menu.OpenNativeLoadingView();
+                    _menu.OpenLoadingView();
                     break;
                 case ScriptViewKind.GameOver:
-                    _menu.OpenNativeGameOverView();
+                    _menu.OpenGameOverView();
                     break;
                 case ScriptViewKind.Catalogue:
-                    ServiceLocator.Instance.Get<CraftingManager>().OpenCatalogue(waitForScript: false);
+                    ServiceLocator.Instance.Get<CraftingManager>().OpenJusticeBook();
                     break;
 #if PAL3
                 case ScriptViewKind.Smelting:
-                    ServiceLocator.Instance.Get<CraftingManager>().OpenNativeSmeltingView();
+                    ServiceLocator.Instance.Get<CraftingManager>().OpenSmeltingView();
                     break;
                 case ScriptViewKind.Pawnshop:
                     ServiceLocator.Instance.Get<PawnshopManager>().OpenCurrentView();

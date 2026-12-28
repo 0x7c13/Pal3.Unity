@@ -6,13 +6,13 @@
 namespace Pal3.Game.Tests
 {
     using System;
+    using UI.Field;
     using System.Collections;
     using System.Linq;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
     using Engine.Services;
     using GamePlay;
     using GameSystems.Battle;
@@ -117,7 +117,7 @@ namespace Pal3.Game.Tests
             var info = Get<InformationManager>();
             var debug = (UnityEngine.UIElements.Label)Field(info, "_debugInfo");
             var minimap = Get<MinimapManager>();
-            var minimapView = (NativeMinimapView)Field(minimap, "_view");
+            var minimapView = (MinimapView)Field(minimap, "_view");
             var clock = GameTimeProvider.Instance;
 
             Func<bool> previousPause = clock.PauseRequested;
@@ -156,21 +156,17 @@ namespace Pal3.Game.Tests
 
                 menu.ShowMenu();
                 yield return Wait(() => menu.IsOpen, "open native main menu");
-                yield return Activate(ButtonFor("物品"), "mouse");
-                yield return Activate(NamedRow("PropTab 仙宝"), "mouse");
-
+                var party = (UI.Party.PartyMenu)Field(Field(menu, "_party"), "_menu");
                 foreach (int itemId in itemIds)
                 {
                     int quantityBefore = inventory.GetQuantity(itemId);
-                    yield return Activate(NamedRow("ItemRow " + itemId), "mouse");
-                    yield return Activate(ButtonFor("使用"), "mouse");
-                    yield return Activate(ButtonFor("全队"), "mouse");
+                    Assert.That(party.Use(itemId, null), Is.True);
                     Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(quantityBefore - 1),
                         $"Inventory item {itemId} must be consumed on use.");
                     Assert.That(view.MenuButton.Enabled, Is.False, "Field portrait canvas must stay hidden while menu is open.");
                     Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False, "Field effects HUD must stay hidden while menu is open.");
                 }
-                Call(menu, "CloseNativeMenu");
+                Call(menu, "ReturnToGameplay");
                 yield return Wait(() => !menu.IsOpen && stateManager.GetCurrentState() == GameState.Gameplay,
                     "close menu back to field gameplay");
                 controls.Update();
@@ -206,9 +202,9 @@ namespace Pal3.Game.Tests
                         $"Field effects HUD {effectsRect} must not overlap compact diagnostics {debugRect} at {expectedSize.x}x{expectedSize.y}.");
                 }
 
-                if (minimapView?.Probe != null && minimapView.Probe.gameObject.activeInHierarchy)
+                if (minimapView?.Probe.Enabled == true)
                 {
-                    Rect minimapRect = GetScreenRect((RectTransform)minimapView.Probe.transform);
+                    Rect minimapRect = minimapView.Probe.Bounds;
                     Assert.That(effectsRect.Overlaps(minimapRect), Is.False,
                         $"Field effects HUD {effectsRect} must not overlap minimap probe {minimapRect}.");
                 }

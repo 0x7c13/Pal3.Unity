@@ -7,7 +7,6 @@ namespace Pal3.Game.UI.Party
 {
     using System;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -36,7 +35,7 @@ namespace Pal3.Game.UI.Party
         private bool Strategy => _option >= 0;
         private int Flags => _lineup.Strategy(Selected);
 
-        protected override NativeMenuPage Page => NativeMenuPage.Formation;
+        protected override MenuSection Page => MenuSection.Formation;
         protected override bool BlockTabs => Moving || Strategy;
 
         internal static FormationScreen Create(Transform owner, InputManager input, InputPromptStyle prompts,
@@ -204,6 +203,7 @@ namespace Pal3.Game.UI.Party
             if (option != 0 && (Flags & 32) == 0)
                 return;
             _lineup.Toggle(Selected, StrategyBits[option]);
+            UiSound.Play((Flags & (1 << StrategyBits[option])) != 0 ? UiCue.On : UiCue.Off);
             int previous = _option;
             _option = (Flags & 32) == 0 ? 0 : option;
             DrawControls(animate: previous != _option);

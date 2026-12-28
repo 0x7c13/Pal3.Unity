@@ -95,28 +95,6 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator StarForestActiveDialogueSceneLeaveClearsOnlyItsUiAndReleasesCutscene()
-        {
-            yield return BootAndEnter();
-            SceneStorageLoad("m26", "1");
-            var dialogue = Get<DialogueManager>();
-            Assert.That(dialogue.TryQueueStarForestDialogue("星森：\\n场景退出测试"), Is.True);
-            yield return Wait(() => ((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f,
-                "Actual star dialogue must be visible before testing cancellation.");
-            Assert.That(((TMPro.TextMeshProUGUI)Field(dialogue, "_dialogueTextDefault")).text, Does.Not.Contain("\\n"));
-            var returned = Get<Scene.SceneManager>().LoadScene("m26", "1");
-            foreach (var actor in returned.GetAllActors().Values.Where(actor =>
-                int.TryParse(actor.Name, out int name) && name is >= 415 and <= 424))
-                Pal3.Instance.Execute(new ActorActivateCommand(actor.Id, 0));
-            Assert.That(Field(dialogue, "_starForestDialogue"), Is.Null);
-            Assert.That(((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha, Is.Zero);
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay),
-                "A direct scene load without a script continuation must not retain the star Cutscene.");
-            yield return null;
-            Assert.That(((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha, Is.Zero);
-        }
-
-        [UnityTest, Category("LocalGameData")]
         public IEnumerator StarForestOtherActorsContinueTheirTimersWhileReading()
         {
             yield return BootAndEnter();

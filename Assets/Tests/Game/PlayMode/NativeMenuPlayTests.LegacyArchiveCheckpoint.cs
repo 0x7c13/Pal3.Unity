@@ -19,7 +19,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader;
     using Core.DataReader.Scn;
     using Data;
-    using Dev;
+    using UI;
     using GamePlay;
     using Newtonsoft.Json;
     using NUnit.Framework;

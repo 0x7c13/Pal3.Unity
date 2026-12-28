@@ -447,29 +447,6 @@ namespace Pal3.Game.State
             }
         }
 
-        internal static bool MatchesOriginalArchive(string archiveName, string pictureName)
-        {
-            if (string.IsNullOrEmpty(archiveName) || string.IsNullOrEmpty(pictureName) || !IsPictureName(pictureName))
-                return false;
-            string stem = Path.GetFileNameWithoutExtension(pictureName);
-            string native = OriginalSidecarName(archiveName);
-            return native != null && string.Equals(stem, Path.GetFileNameWithoutExtension(native), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(stem, Path.GetFileNameWithoutExtension(archiveName), StringComparison.OrdinalIgnoreCase);
-        }
-
-        internal static bool SelectOriginalDocuments(string[] paths, Func<string, string> filename,
-            out string archive, out string picture)
-        {
-            archive = picture = null;
-            if (paths == null || paths.Length is < 1 or > 2 ||
-                !SelectOriginalDocumentBatch(paths, filename, out SelectedOriginalArchive[] selected) ||
-                selected.Length != 1)
-                return false;
-            archive = selected[0].ArchivePath;
-            picture = selected[0].ScreenshotPath;
-            return true;
-        }
-
         internal static bool SelectOriginalDocumentBatch(string[] paths, Func<string, string> filename,
             out SelectedOriginalArchive[] archives, CancellationToken token = default)
         {

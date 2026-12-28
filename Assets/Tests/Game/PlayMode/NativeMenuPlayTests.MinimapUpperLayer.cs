@@ -6,6 +6,7 @@
 #if PAL3A
 namespace Pal3.Game.Tests
 {
+    using UI.Field;
     using System.Collections;
     using System.Linq;
     using Actor.Controllers;
@@ -22,11 +23,11 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var map = Get<MinimapManager>();
-            var native = (NativeMinimapView)Field(map, "_view");
-            var restoreSize = SetRenderSize(new Vector2Int(800, 600));
+            var native = (MinimapView)Field(map, "_view");
+            var restoreSize = SetRenderSize(new Vector2Int(1440, 1080));
             try
             {
-                yield return WaitForRenderSize(new Vector2Int(800, 600));
+                yield return WaitForRenderSize(new Vector2Int(1440, 1080));
                 foreach (var sample in new[] { ("m03", new Vector2Int(212, 261)), ("m11", new Vector2Int(202, 216)) })
                 {
                     string room = sample.Item1 == "m03" ? "1" : "4";
@@ -42,17 +43,17 @@ namespace Pal3.Game.Tests
                     camera.ReturnToPlayer();
                     camera.SynchronizeAfterGameplayResume();
                     yield return camera.FadeForRest(true, out _);
-                    map.LateUpdate(NativeMinimapView.OpeningDuration);
+                    map.LateUpdate(MinimapView.OpeningDuration);
                     var live = (Texture2D)((ITexture2D[])Field(map, "_miniMapTextures"))[1].NativeObject;
                     Color32[] livePixels = live.GetPixels32();
                     MinimapExplorationState snapshot = map.Capture();
-                    CaptureMinimap(map, $"F49-upper-void-live-{sample.Item1}-{room}");
+                    yield return CaptureMinimap(map, $"F49-upper-void-live-{sample.Item1}-{room}");
                     map.Restore(snapshot);
                     yield return null;
                     map.LateUpdate(0f);
                     var restored = (Texture2D)((ITexture2D[])Field(map, "_miniMapTextures"))[1].NativeObject;
                     Color32[] restoredPixels = restored.GetPixels32();
-                    CaptureMinimap(map, $"F49-upper-void-restored-{sample.Item1}-{room}");
+                    yield return CaptureMinimap(map, $"F49-upper-void-restored-{sample.Item1}-{room}");
                     int different = livePixels.Where((pixel, i) => !pixel.Equals(restoredPixels[i])).Count();
                     TestContext.WriteLine($"Upper void {sample.Item1}/{room}: changed pixels after restoring same exploration={different}");
                     Assert.That(different, Is.Zero, "Restoring a static layered maze must preserve its upper-layer exploration shading.");

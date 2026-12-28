@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections;
+    using System.Text.RegularExpressions;
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
@@ -21,7 +22,6 @@ namespace Pal3.Game.Tests
     using Script.Patcher;
     using Settings;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
@@ -102,23 +102,22 @@ namespace Pal3.Game.Tests
                     56, codepage, rawWelcome, out ICommand patchedWelcomeCmd, "q01.sce"), Is.True);
                 Assert.That(((DialogueRenderTextCommand)patchedWelcomeCmd).DialogueText, Does.Contain("柒才"));
 
-                var textUi = (TextMeshProUGUI)Field(dialogue, "_dialogueTextDefault");
-                var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
+                var textUi = DialogueBody(dialogue);
 
-                IEnumerator ShowVerifyAndCaptureDialogue(DialogueRenderTextCommand command, string speakerPrefix, string capturePrefix)
+                IEnumerator ShowVerifyAndCaptureDialogue(DialogueRenderTextCommand command, string speaker, string capturePrefix)
                 {
                     dialogue.Execute(new ResetGameStateCommand());
                     Pal3.Instance.Execute(command);
-                    yield return Wait(() => canvas.alpha > 0.95f && textUi.isActiveAndEnabled &&
+                    yield return Wait(() => DialogueOpacity(dialogue) > 0.95f && textUi.visible &&
                         (bool)Field(dialogue, "_isDialogueRenderingAnimationInProgress"),
                         $"dialogue typing started for {capturePrefix}");
                     Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                     yield return Wait(() => !(bool)Field(dialogue, "_isDialogueRenderingAnimationInProgress") &&
-                        textUi.textInfo.characterCount > 0 &&
-                        textUi.maxVisibleCharacters >= textUi.textInfo.characterCount,
+                        textUi.text.Length > 0 &&
+                        (int)Field(dialogue, "_visibleCharacterCount") >= textUi.text.Length,
                         $"full patched text revealed for {capturePrefix}");
-                    string rendered = textUi.GetParsedText();
-                    Assert.That(rendered, Does.StartWith(speakerPrefix));
+                    string rendered = Regex.Replace(textUi.text, "</?color[^>]*>", string.Empty);
+                    Assert.That(DialogueSpeaker(dialogue), Does.EndWith(speaker));
                     Assert.That(rendered, Does.Contain("左上角").And.Contain("司南").And.Not.Contain("左下角"));
 
                     string captures = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
@@ -132,7 +131,7 @@ namespace Pal3.Game.Tests
                                 yield return WaitForRenderSize(size);
                                 Canvas.ForceUpdateCanvases();
                                 yield return new WaitForEndOfFrame();
-                                Assert.That(canvas.alpha, Is.GreaterThan(0.95f));
+                                Assert.That(DialogueOpacity(dialogue), Is.GreaterThan(0.95f));
                                 Texture2D frame = ScreenCapture.CaptureScreenshotAsTexture();
                                 try
                                 {
@@ -155,8 +154,8 @@ namespace Pal3.Game.Tests
                     dialogue.Execute(new ResetGameStateCommand());
                 }
 
-                yield return ShowVerifyAndCaptureDialogue(patchedXiaoSi, "小四：", "F21-compass-tutorial-xiaosi-1285");
-                yield return ShowVerifyAndCaptureDialogue(patchedRen, "任从容：", "F21-compass-tutorial-rencongrong-1318");
+                yield return ShowVerifyAndCaptureDialogue(patchedXiaoSi, "小四", "F21-compass-tutorial-xiaosi-1285");
+                yield return ShowVerifyAndCaptureDialogue(patchedRen, "任从容", "F21-compass-tutorial-rencongrong-1318");
             }
             finally
             {

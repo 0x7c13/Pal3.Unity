@@ -12,11 +12,10 @@ namespace Pal3.Game.Tests
     using System.Reflection;
     using System.Runtime.ExceptionServices;
     using BattleEditor;
-    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Inventory;
     using global::Pal3.ResourceBrowser;
@@ -29,12 +28,10 @@ namespace Pal3.Game.Tests
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using UnityEngine.UIElements;
     using BattlePresentation = global::Pal3.Battle.Presentation;
     using Model = global::Pal3.Battle;
     using Object = UnityEngine.Object;
-    using UiImage = UnityEngine.UI.Image;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -393,52 +390,23 @@ namespace Pal3.Game.Tests
             Assert.That(consoleGroup.alpha, Is.EqualTo(1f).Within(1e-4f));
             Assert.That(consoleGroup.blocksRaycasts, Is.True);
 
-            Canvas debugCanvas = overlay.DebugPresentationCanvas;
-            UiImage debugBackdrop = overlay.DebugPresentationBackdrop;
-            RawImage debugImage = overlay.DebugPresentationImage;
-            Assert.That(debugCanvas, Is.Not.Null, "Paused battle debug presentation must own a ScreenSpaceOverlay Canvas.");
-            Assert.That(debugCanvas.gameObject.activeInHierarchy, Is.True);
-            Assert.That(debugCanvas.enabled, Is.True);
-            Assert.That(debugCanvas.renderMode, Is.EqualTo(RenderMode.ScreenSpaceOverlay));
-            Assert.That(debugCanvas.sortingOrder, Is.LessThan(consoleCanvas.sortingOrder),
-                "Battle debug presentation Canvas must sort strictly below IngameDebugConsole.");
-            Assert.That(debugCanvas.GetComponent<GraphicRaycaster>(), Is.Null,
-                "Battle debug presentation Canvas must not intercept console raycasts.");
-
-            Assert.That(debugBackdrop, Is.Not.Null);
-            Assert.That(debugBackdrop.color, Is.EqualTo(Color.black));
-            Assert.That(debugBackdrop.raycastTarget, Is.False);
-            Assert.That(debugBackdrop.rectTransform.anchorMin, Is.EqualTo(Vector2.zero));
-            Assert.That(debugBackdrop.rectTransform.anchorMax, Is.EqualTo(Vector2.one));
-
-            Assert.That(debugImage, Is.Not.Null);
-            Assert.That(debugImage.raycastTarget, Is.False);
-            Assert.That(debugImage.uvRect, Is.EqualTo(expectedUv ?? new Rect(0, 0, 1, 1)));
-            Assert.That(debugImage.transform.GetSiblingIndex(), Is.GreaterThan(debugBackdrop.transform.GetSiblingIndex()));
-            Assert.That(debugImage.texture, Is.SameAs(expectedTexture));
-            Assert.That(debugImage.enabled, Is.EqualTo(expectedTexture != null));
-
-            (Vector2 expectedMin, Vector2 expectedMax) = BattleGameOverlay.ViewportAnchors(expectedRect, Screen.width, Screen.height);
-            Assert.That(debugImage.rectTransform.anchorMin.x, Is.EqualTo(expectedMin.x).Within(1e-4f));
-            Assert.That(debugImage.rectTransform.anchorMin.y, Is.EqualTo(expectedMin.y).Within(1e-4f));
-            Assert.That(debugImage.rectTransform.anchorMax.x, Is.EqualTo(expectedMax.x).Within(1e-4f));
-            Assert.That(debugImage.rectTransform.anchorMax.y, Is.EqualTo(expectedMax.y).Within(1e-4f));
+            var overlayUI = (UI.Toolkit.VisualOverlay)Field(overlay, "_debugPresentation");
+            var image = (UnityEngine.UIElements.Image)Field(overlay, "_debugPresentationImage");
+            Assert.That(overlayUI.Root.visible, Is.True);
+            Assert.That(overlayUI.Root.style.backgroundColor.value, Is.EqualTo(Color.black));
+            Assert.That(((UnityEngine.UIElements.PanelSettings)Field(overlayUI, "_panel")).sortingOrder, Is.LessThan(consoleCanvas.sortingOrder));
+            Assert.That(image.uv, Is.EqualTo(expectedUv ?? new Rect(0, 0, 1, 1)));
+            Assert.That(image.image, Is.SameAs(expectedTexture));
+            Assert.That(image.style.width.value.value, Is.EqualTo(expectedRect.width).Within(1f));
+            Assert.That(image.style.height.value.value, Is.EqualTo(expectedRect.height).Within(1f));
         }
 
         private static void AssertDebugPresentationHidden(BattleGameOverlay overlay)
         {
-            if (overlay.DebugPresentationCanvas != null)
+            if (Field(overlay, "_debugPresentation") is UI.Toolkit.VisualOverlay presentation)
             {
-                Assert.That(overlay.DebugPresentationCanvas.enabled, Is.False,
-                    "Battle debug presentation Canvas must disable when normal battle presentation resumes.");
-                Assert.That(overlay.DebugPresentationCanvas.gameObject.activeInHierarchy, Is.False);
-            }
-
-            if (overlay.DebugPresentationImage != null)
-            {
-                Assert.That(overlay.DebugPresentationImage.enabled, Is.False);
-                Assert.That(overlay.DebugPresentationImage.texture, Is.Null,
-                    "Hidden debug presentation must release its reference to the prepared battle RenderTexture.");
+                Assert.That(presentation.Root.visible, Is.False);
+                Assert.That(((UnityEngine.UIElements.Image)Field(overlay, "_debugPresentationImage")).image, Is.Null);
             }
         }
 
@@ -1866,22 +1834,22 @@ namespace Pal3.Game.Tests
                 ShowDebugLogWindow(debugConsole);
                 yield return null;
                 yield return null;
-                GameObject debugCanvasObject = overlay.DebugPresentationCanvas.gameObject;
-                RawImage capturedDebugImage = overlay.DebugPresentationImage;
+                GameObject debugCanvasObject = ((UI.Toolkit.VisualOverlay)Field(overlay, "_debugPresentation")).gameObject;
+                var capturedDebugImage = (UnityEngine.UIElements.Image)Field(overlay, "_debugPresentationImage");
                 Assert.That(debugCanvasObject.activeSelf, Is.True);
 
                 Call(coordinator, "CancelActiveBattle", true, false);
-                Assert.That(capturedDebugImage.texture, Is.Null,
-                    "Battle exit must clear the debug RawImage texture before disposing preview resources.");
+                Assert.That(capturedDebugImage.image, Is.Null,
+                    "Battle exit must clear the debug image texture before disposing preview resources.");
                 Assert.That(debugCanvasObject.activeSelf, Is.False,
-                    "Battle exit must deactivate the debug presentation Canvas immediately.");
-                Assert.That(overlay.DebugPresentationCanvas, Is.Null);
-                Assert.That(overlay.DebugPresentationImage, Is.Null);
+                    "Battle exit must deactivate the debug presentation immediately.");
+                Assert.That(Field(overlay, "_debugPresentation"), Is.Null);
+                Assert.That(Field(overlay, "_debugPresentationImage"), Is.Null);
 
                 HideDebugLogWindow(debugConsole);
                 yield return null;
                 Assert.That(debugCanvasObject == null, Is.True,
-                    "Battle exit must destroy the debug presentation Canvas GameObject.");
+                    "Battle exit must destroy the debug presentation GameObject.");
             }
             finally
             {

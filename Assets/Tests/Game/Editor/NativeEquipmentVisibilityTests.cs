@@ -18,7 +18,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Ini;
     using Core.FileSystem;
     using Data;
-    using Dev;
+    using UI;
     using Engine.Core.Implementation;
     using GameSystems.Inventory;
     using GameSystems.Team;
@@ -41,10 +41,10 @@ namespace Pal3.Game.Tests
             {
                 var item = new GameItemInfo { Type = itemType };
                 EquipmentSlot[] matchingSlots = allSlots
-                    .Where(slot => MainMenu.MatchesNativeEquipmentSlot(slot, item))
+                    .Where(slot => ItemDetails.MatchesEquipmentSlot(slot, item))
                     .ToArray();
                 int[] matchingInventoryCategories = Enumerable.Range(0, inventoryCategoryCount)
-                    .Where(category => MainMenu.MatchesNativeInventoryCategory(item, category))
+                    .Where(category => ItemDetails.MatchesInventoryCategory(item, category))
                     .ToArray();
 
                 switch (itemType)
@@ -151,9 +151,9 @@ namespace Pal3.Game.Tests
             // Every item in the real database must map exclusively to either equipment slots or regular inventory.
             foreach (GameItemInfo item in gdb.GameItemInfos.Values)
             {
-                bool inEquipment = allSlots.Any(slot => MainMenu.MatchesNativeEquipmentSlot(slot, item));
+                bool inEquipment = allSlots.Any(slot => ItemDetails.MatchesEquipmentSlot(slot, item));
                 bool inInventory = Enumerable.Range(0, inventoryCategoryCount)
-                    .Any(category => MainMenu.MatchesNativeInventoryCategory(item, category));
+                    .Any(category => ItemDetails.MatchesInventoryCategory(item, category));
                 Assert.That(inEquipment ^ inInventory, Is.True,
                     $"Item {item.Id} ({item.Name}, Type={item.Type}) must belong exclusively to equipment or regular inventory.");
             }
@@ -162,15 +162,15 @@ namespace Pal3.Game.Tests
             // Key PAL3 samples: 香袋 (8102, Wearable) and 鹿皮短靴 (83102, Shoes) for JingTian vs XueJian.
             Assert.That(gdb.GameItemInfos.TryGetValue(8102, out GameItemInfo sachet), Is.True);
             Assert.That(sachet.Name, Is.EqualTo("香袋"));
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Accessory1, sachet), Is.True);
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Accessory2, sachet), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Accessory1, sachet), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Accessory2, sachet), Is.True);
             Assert.That(progress.CanEquip((int)PlayerActorId.JingTian, EquipmentSlot.Accessory1, 8102), Is.False);
             Assert.That(progress.CanEquip((int)PlayerActorId.JingTian, EquipmentSlot.Accessory2, 8102), Is.False);
             Assert.That(progress.CanEquip((int)PlayerActorId.XueJian, EquipmentSlot.Accessory1, 8102), Is.True);
 
             Assert.That(gdb.GameItemInfos.TryGetValue(83102, out GameItemInfo boots), Is.True);
             Assert.That(boots.Name, Is.EqualTo("鹿皮短靴"));
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Shoes, boots), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Shoes, boots), Is.True);
             Assert.That(progress.CanEquip((int)PlayerActorId.JingTian, EquipmentSlot.Shoes, 83102), Is.False);
             Assert.That(progress.CanEquip((int)PlayerActorId.XueJian, EquipmentSlot.Shoes, 83102), Is.True);
 
@@ -184,15 +184,15 @@ namespace Pal3.Game.Tests
             // Key PAL3A samples: 香袋 (8102, Wearable) and an unwearable Shoes item for NanGongHuang.
             Assert.That(gdb.GameItemInfos.TryGetValue(8102, out GameItemInfo sachet), Is.True);
             Assert.That(sachet.Name, Is.EqualTo("香袋"));
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Accessory1, sachet), Is.True);
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Accessory2, sachet), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Accessory1, sachet), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Accessory2, sachet), Is.True);
             Assert.That(progress.CanEquip((int)PlayerActorId.NanGongHuang, EquipmentSlot.Accessory1, 8102), Is.False);
             Assert.That(progress.CanEquip((int)PlayerActorId.WenHui, EquipmentSlot.Accessory1, 8102), Is.True);
 
             GameItemInfo unwearableBoots = gdb.GameItemInfos.Values.First(item =>
                 item.Type == ItemType.Shoes &&
                 !progress.CanEquip((int)PlayerActorId.NanGongHuang, EquipmentSlot.Shoes, (int)item.Id));
-            Assert.That(MainMenu.MatchesNativeEquipmentSlot(EquipmentSlot.Shoes, unwearableBoots), Is.True);
+            Assert.That(ItemDetails.MatchesEquipmentSlot(EquipmentSlot.Shoes, unwearableBoots), Is.True);
             Assert.That(inventory.TryAdd(8102, 1), Is.True);
             Assert.That(inventory.TryAdd((int)unwearableBoots.Id, 1), Is.True);
             Assert.That(progress.TryEquip((int)PlayerActorId.NanGongHuang, EquipmentSlot.Accessory1, 8102), Is.False);

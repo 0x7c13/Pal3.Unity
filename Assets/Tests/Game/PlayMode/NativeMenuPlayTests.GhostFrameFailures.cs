@@ -17,7 +17,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using GamePlay;
     using GameSystems.MiniGames;

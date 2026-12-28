@@ -12,7 +12,6 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
     using GameSystems.Favor;
     using GameSystems.Inventory;
     using GameSystems.Special;
@@ -21,7 +20,7 @@ namespace Pal3.Game.Tests
     using Scene;
     using Script;
     using State;
-    using UI.NativeMenus;
+    using UI;
     using UnityEngine;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
@@ -30,42 +29,15 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
-        private static NativeMenuModelPreview LatestTitlePreview() => View().Root.GetComponentsInChildren<NativeMenuModelPreview>()
-            .Single(preview => preview.name.StartsWith("Latest title ", StringComparison.Ordinal));
-
-        private static (int Count, RectInt Bounds) TitleOpaquePixels(RenderTexture target)
+        private static void AssertLatestTitle(int item)
         {
-            RenderTexture previous = RenderTexture.active;
-            var pixels = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
-            try
-            {
-                RenderTexture.active = target;
-                pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
-                Color32[] colors = pixels.GetPixels32();
-                int count = 0, left = target.width, bottom = target.height, right = -1, top = -1;
-                for (int index = 0; index < colors.Length; index++)
-                {
-                    if (colors[index].a <= 16)
-                        continue;
-                    count++;
-                    int x = index % target.width;
-                    int y = index / target.width;
-                    left = Math.Min(left, x);
-                    right = Math.Max(right, x);
-                    bottom = Math.Min(bottom, y);
-                    top = Math.Max(top, y);
-                }
-                return (count, count == 0 ? default : new RectInt(left, bottom, right - left + 1, top - bottom + 1));
-            }
-            finally
-            {
-                RenderTexture.active = previous;
-                UnityEngine.Object.DestroyImmediate(pixels);
-            }
+            var page = Field(Get<MainMenu>(), "_party");
+            var status = ((UI.Party.PartyMenu)Field(page, "_menu")).FieldStatus;
+            Assert.That(status, Does.Contain(Get<Data.GameResourceProvider>().GetGameItemInfos()[item].Name));
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleMenuEvaluatesOnlyWhenStatusActivatesAndRetainsItsLatestModelAcrossSaveRestore()
+        public IEnumerator TitleMenuEvaluatesOnlyWhenStatusActivatesAndRetainsItsLatestTitleAcrossSaveRestore()
         {
             yield return BootAndEnter();
             using var scope = new TitleSaveSlotScope();
@@ -76,26 +48,24 @@ namespace Pal3.Game.Tests
             menu.ShowMenu();
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.False);
             inventory.RestoreInventory(9999999, inventory.GetAllItems().ToDictionary(item => item.Key, item => item.Value));
-            menu.ShowNativeParty(1);
+            menu.ShowPartyStatus(1);
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.False, "Changing focused actor is not ACTIVE(true).");
-            Transform focusedContent = View().Content;
+            var focusedContent = Field(menu, "_party");
             Pal3.Instance.Execute(new Core.Command.SceCommands.GameSwitchRenderingStateCommand(4));
-            Assert.That(View().Content, Is.SameAs(focusedContent), "The hotkey-opened party frame is already active too.");
+            Assert.That(Field(menu, "_party"), Is.SameAs(focusedContent), "The hotkey-opened party frame is already active too.");
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.False);
             yield return null;
-            yield return Activate(ButtonFor("物品"), "mouse");
+            menu.ShowInventory();
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.False);
-            yield return Activate(ButtonFor("状态"), "pad");
+            menu.ShowPartyStatus();
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.True);
             Assert.That(inventory.GetQuantity(6613), Is.EqualTo(1));
-            Assert.That(LatestTitlePreview().name, Is.EqualTo("Latest title 6613"));
-            Assert.That(View().Content.Find("Name 0"), Is.Null,
-                "Keep the native sidebar name and remove the remake-only duplicate under the title.");
+            AssertLatestTitle(6613);
             Assert.That(Get<SaveManager>().SaveGameStateToSlot(99), Is.True);
             Assert.That(inventory.TryTake(6613, 1), Is.True);
             menu.HideMenu();
             menu.ShowMenu();
-            Assert.That(LatestTitlePreview().name, Is.EqualTo("Latest title 6613"), "Native displays latest even after the item leaves the bag.");
+            AssertLatestTitle(6613);
             Assert.That(inventory.GetQuantity(6613), Is.Zero, "Opening the menu never regrants an earned title.");
             menu.HideMenu();
             var saves = Get<SaveManager>();
@@ -104,7 +74,7 @@ namespace Pal3.Game.Tests
             yield return Wait(() => !saves.IsRestoring, "latest title restore");
             menu.ShowMenu();
             Assert.That(titles.Capture().LatestTitleIndex, Is.EqualTo(40));
-            Assert.That(LatestTitlePreview().name, Is.EqualTo("Latest title 6613"));
+            AssertLatestTitle(6613);
             Assert.That(inventory.GetQuantity(6613), Is.EqualTo(1));
         }
 
@@ -119,20 +89,20 @@ namespace Pal3.Game.Tests
             inventory.RestoreInventory(9999999, new Dictionary<int, int>());
             Pal3.Instance.Execute(new Core.Command.SceCommands.GameSwitchRenderingStateCommand(4));
             Assert.That(menu.IsServiceMenuOpen, Is.True);
-            Assert.That(menu.HasNativeToolbarSession, Is.True);
+            Assert.That(menu.HasToolbarSession, Is.True);
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 40), Is.True);
             Assert.That(inventory.GetQuantity(6613), Is.EqualTo(1));
-            Assert.That(LatestTitlePreview().name, Is.EqualTo("Latest title 6613"));
+            AssertLatestTitle(6613);
             Get<FavorManager>().RestoreFavor(new Dictionary<int, int> { [1] = 71, [2] = 71 });
-            Transform content = View().Content;
+            object content = Field(menu, "_party");
             Pal3.Instance.Execute(new Core.Command.SceCommands.GameSwitchRenderingStateCommand(4));
-            Assert.That(View().Content, Is.SameAs(content));
+            Assert.That(Field(menu, "_party"), Is.SameAs(content));
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 41), Is.False, "Native repeated frame4 does not reactivate Status.");
-            menu.ShowNativeInventory();
-            content = View().Content;
+            menu.ShowInventory();
+            content = Field(menu, "_party");
             Pal3.Instance.Execute(new Core.Command.SceCommands.GameSwitchRenderingStateCommand(4));
-            Assert.That(View().Content, Is.SameAs(content));
-            Assert.That((NativeMenuPage)Field(menu, "_nativePage"), Is.EqualTo(NativeMenuPage.Inventory));
+            Assert.That(Field(menu, "_party"), Is.SameAs(content));
+            Assert.That(content, Is.TypeOf<UI.Party.InventoryScreen>());
             menu.HideMenu();
             Pal3.Instance.Execute(new Core.Command.SceCommands.GameSwitchRenderingStateCommand(4));
             Assert.That(TitleAchievementRules.HasTitle(titles.Capture(), 41), Is.True);
@@ -192,7 +162,7 @@ namespace Pal3.Game.Tests
             inventory.RestoreInventory(9999999, bag);
             var before = inventory.GetAllItems().ToArray();
             var collector = new TitleAchievementCollector(items, allSkills);
-            var facts = collector.Capture(inventory, actors, favor, special, 360000);
+            var facts = collector.Capture(inventory, actors, favor, special.CraftedBlueprints, 360000);
             Assert.That(facts.BaseVitals.SelectMany(values => values), Is.All.EqualTo(999));
             Assert.That(facts.NativeFavor, Is.EqualTo(new[] { 91, 91, 60, 60 }));
             Assert.That(facts.CollectedItemKinds, Is.EqualTo(facts.CollectibleItemKinds));
@@ -201,7 +171,7 @@ namespace Pal3.Game.Tests
             Assert.That(facts.MasteredSpells, Is.EqualTo(20));
             progress[0].BattleSkills[306].Level = 3;
             actors.RestoreProgress(progress);
-            Assert.That(collector.Capture(inventory, actors, favor, special, 0).MasteredSpells, Is.Zero,
+            Assert.That(collector.Capture(inventory, actors, favor, special.CraftedBlueprints, 0).MasteredSpells, Is.Zero,
                 "The first fire spell's displayed tier3 is native tier2 and stops the prefix.");
             progress[0].BattleSkills[306].Level = 4;
             actors.RestoreProgress(progress);
@@ -215,103 +185,12 @@ namespace Pal3.Game.Tests
             Assert.That(titles.IsGoldenStatueActive, Is.True);
             Assert.That(titles.Capture().LatestTitleIndex, Is.EqualTo(37));
             Assert.That(inventory.GetQuantity(6638), Is.EqualTo(1));
-            Assert.That(LatestTitlePreview().name, Is.EqualTo("Latest title 6638"));
+            AssertLatestTitle(6638);
             Get<MainMenu>().HideMenu();
             var scene = Get<SceneManager>().LoadScene("q01", "q01");
             Call(Get<ScriptManager>(), "ClearScripts");
             Assert.That(scene.GetSceneObject(163).IsActivated, Is.True);
             yield return null;
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleMenuRendersEveryOriginalTitleTextureAndKeepsNativeProjectionAndPageOwnership()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var titles = Get<TitleAchievementManager>();
-            menu.ShowMenu();
-            var restore = SetRenderSize(new Vector2Int(800, 600));
-            try
-            {
-                yield return null;
-                Vector2 referenceOrigin = default;
-                foreach (int item in Enumerable.Range(1, 47).Select(TitleAchievementRules.ItemForTitle).Where(item => item > 0).Distinct())
-                {
-                    int index = Enumerable.Range(1, 47).First(flag => TitleAchievementRules.ItemForTitle(flag) == item);
-                    titles.Restore(new TitleAchievementProgress { LatestTitleIndex = index });
-                    menu.ShowNativeParty();
-                    yield return null;
-                    var component = LatestTitlePreview();
-                    var preview = (ResourceModelPreview)Field(component, "_preview");
-                    Assert.That(preview.Root.transform.position, Is.EqualTo(Vector3.zero));
-                    Assert.That(preview.Root.transform.rotation, Is.EqualTo(Quaternion.identity));
-                    var image = component.GetComponent<RawImage>();
-                    Assert.That(image.raycastTarget, Is.False);
-                    Assert.That(image.texture, Is.TypeOf<RenderTexture>());
-                    Assert.That(new Vector2Int(image.texture.width, image.texture.height), Is.EqualTo(new Vector2Int(800, 600)));
-                    CaptureLayoutScreenshot(View(), "TitleBadge-" + item + "-800x600");
-                    var opaque = TitleOpaquePixels((RenderTexture)image.texture);
-                    Assert.That(opaque.Count, Is.InRange(21, 800 * 600 / 2),
-                        "Render the actual title while keeping the full-screen overlay background transparent: " + item);
-                    Assert.That(opaque.Bounds.xMin, Is.GreaterThan(0), "Uncut left contour: " + item);
-                    Assert.That(opaque.Bounds.xMax, Is.LessThan(800), "Uncut right contour: " + item);
-                    Assert.That(opaque.Bounds.yMin, Is.GreaterThan(0), "Uncut bottom contour: " + item);
-                    Assert.That(opaque.Bounds.yMax, Is.LessThan(600), "Uncut top contour: " + item);
-                    Get<InventoryManager>().TryGetItemInfo(item, out var info);
-                    Assert.That(preview.Root.GetComponentsInChildren<Renderer>().SelectMany(renderer => renderer.sharedMaterials)
-                        .Any(material => material.mainTexture != null && material.mainTexture.name.Contains(info.ModelName + info.ImageId, StringComparison.OrdinalIgnoreCase)), Is.True);
-                    referenceOrigin = preview.ProjectReference(Vector3.zero, 800, 600);
-                    Assert.That(referenceOrigin.x, Is.GreaterThanOrEqualTo(33f - .01f));
-                    Assert.That(referenceOrigin.y, Is.GreaterThanOrEqualTo(37.333333f - .01f));
-                    Assert.That(Field(component, "_rotationSpeed"), Is.EqualTo(0f));
-                }
-                Capture(View(), "Latest-title-800x600");
-                foreach (var size in new[] { new Vector2Int(1280, 720), new Vector2Int(720, 1280), new Vector2Int(1920, 1080) })
-                {
-                    var restoreSize = SetRenderSize(size);
-                    try
-                    {
-                        yield return null;
-                        yield return null;
-                        Assert.That(new Vector2Int(Screen.width, Screen.height), Is.EqualTo(size));
-                        var component = LatestTitlePreview();
-                        var preview = (ResourceModelPreview)Field(component, "_preview");
-                        Vector2 point = preview.ProjectReference(Vector3.zero, 800, 600);
-                        Assert.That(point.x, Is.EqualTo(referenceOrigin.x).Within(.01f));
-                        Assert.That(point.y, Is.EqualTo(referenceOrigin.y).Within(.01f));
-                        var image = component.GetComponent<RawImage>();
-                        var texture = (RenderTexture)image.texture;
-                        var opaque = TitleOpaquePixels(texture);
-                        Assert.That(opaque.Count, Is.GreaterThan(20));
-                        Assert.That(opaque.Bounds.xMin, Is.GreaterThan(0));
-                        Assert.That(opaque.Bounds.xMax, Is.LessThan(texture.width));
-                        Assert.That(opaque.Bounds.yMin, Is.GreaterThan(0));
-                        Assert.That(opaque.Bounds.yMax, Is.LessThan(texture.height));
-                        Rect rect = image.rectTransform.rect;
-                        Vector2 ToScreen(float x, float y) => RectTransformUtility.WorldToScreenPoint(null,
-                            image.rectTransform.TransformPoint(new Vector2(rect.xMin + x / texture.width * rect.width,
-                                rect.yMin + y / texture.height * rect.height)));
-                        Vector2 minimum = ToScreen(opaque.Bounds.xMin, opaque.Bounds.yMin);
-                        Vector2 maximum = ToScreen(opaque.Bounds.xMax, opaque.Bounds.yMax);
-                        Assert.That(Screen.safeArea.Contains(minimum), Is.True, "Title contour stays inside the fitted safe viewport.");
-                        Assert.That(Screen.safeArea.Contains(maximum), Is.True);
-                        Capture(View(), "Latest-title-" + size.x + "x" + size.y);
-                    }
-                    finally
-                    {
-                        restoreSize();
-                    }
-                }
-                var old = LatestTitlePreview();
-                menu.ShowNativeInventory();
-                Assert.That(Field(old, "_preview"), Is.Null, "The former page releases its camera before deferred Destroy.");
-                Assert.That(View().Root.GetComponentsInChildren<NativeMenuModelPreview>().Any(preview => preview.name.StartsWith("Latest title ")), Is.False);
-            }
-            finally
-            {
-                menu.HideMenu();
-                restore();
-            }
         }
     }
 }

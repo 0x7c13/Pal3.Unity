@@ -14,7 +14,7 @@ namespace Pal3.Game.Tests
     using Engine.Core.Abstraction;
     using Actor.Controllers;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using Effect;
     using Engine.Extensions;
     using GameSystems.Special;
@@ -245,7 +245,7 @@ namespace Pal3.Game.Tests
             Assert.That(saves.CanSave(), Is.False);
             Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
             yield return Wait(() => menu.IsOpen, "Approach the save point on the ramp");
-            Assert.That(saves.NativeSystemSaveEnabled, Is.True);
+            Assert.That(saves.SystemMenuAllowsSave, Is.True);
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             var card = saves.GetSlotCardData(99);
             Assert.That(card.Readable, Is.True);
@@ -721,7 +721,7 @@ namespace Pal3.Game.Tests
             Assert.That(number.text, Is.EqualTo("-10"));
             Assert.That(Field(Pal3.Instance, "_fieldDamageAge"), Is.EqualTo(age));
             Assert.That(Field(Pal3.Instance, "_fieldFlashAge"), Is.EqualTo(0f));
-            Get<Dev.MainMenu>().ShowMenu();
+            Get<UI.MainMenu>().ShowMenu();
             yield return null;
             Assert.That(number.visible, Is.False);
             Assert.That(Field(model, "_fieldHit"), Is.False);

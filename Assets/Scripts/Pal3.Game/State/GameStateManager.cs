@@ -69,6 +69,12 @@ namespace Pal3.Game.State
             get; set;
         }
 
+        // A service menu releases its own lock on close. Check the other owners before dismissing it.
+        internal bool CanResumeGameplay(Guid? releasing = null) =>
+            (_gamePlayStateLockers.Count == 0 ||
+             releasing is Guid id && _gamePlayStateLockers.Count == 1 && _gamePlayStateLockers.Contains(id)) &&
+            _scriptManager.GetNumberOfRunningScripts() == 0;
+
         public bool TryGoToState(GameState newState)
         {
             if (_currentState == newState)
@@ -78,16 +84,8 @@ namespace Pal3.Game.State
                 (newState == GameState.Combat && !hasActiveBattle))
                 return false;
 
-            if (newState == GameState.Gameplay)
-            {
-                if (_gamePlayStateLockers.Count > 0 ||
-                    _scriptManager.GetNumberOfRunningScripts() > 0)
-                {
-                    // Do not allow to switch to Gameplay state if there are running scripts
-                    // or there are GamePlay state lockers.
-                    return false;
-                }
-            }
+            if (newState == GameState.Gameplay && !CanResumeGameplay())
+                return false;
 
             EngineLogger.Log($"Goto State: {newState.ToString()}");
 

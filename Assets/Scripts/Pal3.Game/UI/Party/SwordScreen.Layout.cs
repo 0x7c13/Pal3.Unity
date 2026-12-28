@@ -119,10 +119,6 @@ namespace Pal3.Game.UI.Party
             }
             if (_sword.HasSword && _sword.FacesKnown && !Purified(_face))
                 Hint(_prompts.Confirm, T("选择祭品", "選擇祭品"), _face, true);
-            if (_sword.OpenCrafting != null)
-                Hint(_prompts.JoystickChords ? "↑ + 返回" : Pad ? _prompts.Compare : "C", T("合成制作", "合成製作"), ActionId.Craft);
-            if (_sword.OpenFlight != null)
-                Hint(_prompts.JoystickChords ? "↓ + 返回" : Pad ? _prompts.Shortcut : "F", T("御剑飞行", "御劍飛行"), ActionId.Flight);
         }
 
         private void DrawStats()

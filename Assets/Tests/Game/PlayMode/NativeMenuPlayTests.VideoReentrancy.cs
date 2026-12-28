@@ -186,7 +186,7 @@ namespace Pal3.Game.Tests
             Assert.That(order.Waiters[1].ShouldWait(), Is.False);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
             Assert.That(Field(video.Manager, "_playback"), Is.Null);
-            Assert.That(video.Canvas.enabled, Is.False);
+            Assert.That(video.Visible, Is.False);
             Assert.That(Field(audio, "_videoMusicRestore"), Is.Null);
             Assert.That(output.mute, Is.False);
             yield return Wait(() => ReferenceEquals(output.clip, clip), "restore the same actual cached MP3 after the second movie");
@@ -237,7 +237,7 @@ namespace Pal3.Game.Tests
                     Assert.That(actions.VideoPlaying.enabled, Is.False);
                     Assert.That(actions.Gameplay.enabled, Is.False);
                     Assert.That(Field(video.Manager, "_playback"), Is.Null);
-                    Assert.That(video.Canvas.enabled, Is.False);
+                    Assert.That(video.Visible, Is.False);
                     Assert.That(video.Current, Is.Null);
                     Assert.That(Get<GameSettings>().Progress.IsMovieUnlocked(video.InstalledName), Is.False,
                         "A UI takeover during admission precedes media lookup and native viewing publication.");

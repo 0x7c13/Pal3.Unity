@@ -11,7 +11,7 @@ namespace Pal3.Game.UI.Title
     internal enum TitleAction
     {
         Continue, Load, NewGame, Collection, Settings, Quit,
-        Gallery, Replay, Credits, Artbook, Back, SaveEditor
+        Gallery, Replay, Credits, Artbook, Back
     }
 
     // Retained across native subpages. Focus is an action, never a row number.
@@ -23,15 +23,13 @@ namespace Pal3.Game.UI.Title
         private TitleAction _collectionFocus = TitleAction.Gallery;
         private bool _navigated;
 
-        internal TitlePresenter(bool expansion, bool canQuit, bool intro)
+        internal TitlePresenter(bool expansion, bool intro)
         {
             Intro = intro;
             _collection = expansion
-                ? new[] { TitleAction.Gallery, TitleAction.Artbook, TitleAction.Back }
+                ? new[] { TitleAction.Gallery, TitleAction.Artbook, TitleAction.Credits, TitleAction.Back }
                 : new[] { TitleAction.Gallery, TitleAction.Replay, TitleAction.Credits, TitleAction.Back };
-            _main.AddRange(new[] { TitleAction.Load, TitleAction.NewGame, TitleAction.Collection, TitleAction.Settings });
-            if (canQuit)
-                _main.Add(TitleAction.Quit);
+            _main.AddRange(new[] { TitleAction.Load, TitleAction.NewGame, TitleAction.Collection, TitleAction.Settings, TitleAction.Quit });
             MainRowCapacity = _main.Count + 1; // Reserve space for the latest save while it loads.
             _mainFocus = TitleAction.NewGame;
         }

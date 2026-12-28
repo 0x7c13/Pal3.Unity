@@ -16,7 +16,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using Core.DataReader.Nav;
-    using Dev;
+    using UI;
     using Engine.Core.Abstraction;
     using Engine.Navigation;
     using GamePlay;

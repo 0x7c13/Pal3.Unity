@@ -4,6 +4,6 @@
         <ui:VisualElement name="veil" class="fill" picking-mode="Ignore" />
         <ui:VisualElement name="glints" class="fill" picking-mode="Ignore" />
         <ui:VisualElement name="page" class="fill" />
-        <ui:Label name="notice" picking-mode="Ignore" />
+        <Pal3.Game.UI.Toolkit.GameLabel name="notice" picking-mode="Ignore" />
     </ui:VisualElement>
 </ui:UXML>

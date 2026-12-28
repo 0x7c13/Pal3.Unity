@@ -32,7 +32,7 @@ namespace Pal3.Game.Script
         ICommandExecutor<LegacyNoOp129Command>
     {
         internal Pal3ALegacyCommandExecutor(Data.GameResourceProvider resources, Scene.SceneManager scenes,
-            State.SceneStateManager sceneStates, Dev.MainMenu menu)
+            State.SceneStateManager sceneStates, UI.MainMenu menu)
         {
             _resources = resources;
             _scenes = scenes;

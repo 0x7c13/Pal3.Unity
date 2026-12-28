@@ -17,7 +17,6 @@ namespace Pal3.Game.Tests
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using global::Pal3.Game.MiniGames;
-    using global::Pal3.MiniGames;
     using Rendering.Renderer;
     using Scene;
     using State;
@@ -100,9 +99,9 @@ namespace Pal3.Game.Tests
         {
             Assert.That((bool)Field(round, "_editing"), Is.True);
             Assert.That(GhostMechanicsList(round, "_ghosts").Count, Is.Zero);
-            var start = (UnityEngine.UI.Button)Field(round, "_start");
-            Assert.That(start.isActiveAndEnabled && start.interactable, Is.True);
-            start.onClick.Invoke();
+            var start = (UnityEngine.UIElements.VisualElement)Field(round, "_start");
+            Assert.That(start.visible && start.enabledInHierarchy, Is.True);
+            Call(round, "Next");
             Assert.That((bool)Field(round, "_editing"), Is.False);
             IList actors = GhostMechanicsList(round, "_ghosts");
             Assert.That(actors.Count, Is.EqualTo(7 + 2 * (int)Field(round, "_level")));

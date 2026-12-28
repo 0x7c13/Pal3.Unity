@@ -15,7 +15,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Data;
-    using Dev;
+    using UI;
     using Effect.PostProcessing;
     using GameSystems.Inventory;
     using GameSystems.Team;

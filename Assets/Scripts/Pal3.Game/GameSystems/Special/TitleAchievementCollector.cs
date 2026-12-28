@@ -41,7 +41,7 @@ namespace Pal3.Game.GameSystems.Special
         }
 
         internal TitleAchievementFacts Capture(InventoryManager inventory, PlayerProgressManager actors,
-            FavorManager favor, SpecialGameplayState special, double seconds)
+            FavorManager favor, IReadOnlyCollection<int> craftedBlueprints, double seconds)
         {
             // Native temporarily borrows all five actors' equipment into the
             // bag. A positive-ID set gives the same normal-inventory snapshot
@@ -64,7 +64,7 @@ namespace Pal3.Game.GameSystems.Special
                 NativeFavor = Enumerable.Range(1, 4).Select(favor.GetFavorByActor).ToArray(),
                 CollectedItemKinds = owned.Count(_collectibles.Contains),
                 CollectibleItemKinds = _collectibles.Count,
-                AllCrafted = Enumerable.Range(6301, 40).All(special.CraftedBlueprints.Contains),
+                AllCrafted = Enumerable.Range(6301, 40).All(craftedBlueprints.Contains),
                 PlayTimeSeconds = seconds,
                 EligibleSpells = _eligibleSpells,
                 MasteredSpells = CountMasteredPrefix(actors.CaptureBattleSkills(0)),

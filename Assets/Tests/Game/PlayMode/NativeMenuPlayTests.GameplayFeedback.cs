@@ -400,7 +400,7 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new DialogueRenderHeadTextCommand(0, "气泡"));
                 states.Execute(new ScriptFinishedRunningNotification(60965, default));
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
-                Call(dialogue, "CloseHeadDialogue", 0);
+                Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
                 Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
             }
@@ -460,7 +460,7 @@ namespace Pal3.Game.Tests
                 Call(dialogue, "CommitChoice", 0);
                 Assert.That(bubble.ShouldWait(), Is.True);
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene));
-                Call(dialogue, "CloseHeadDialogue", 0);
+                Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                 Assert.That(bubble.ShouldWait(), Is.False);
                 Assert.That(states.GetCurrentState(), Is.EqualTo(initialState));
             }

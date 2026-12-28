@@ -19,7 +19,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
     using Core.Primitives;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Engine.Services;
     using Engine.Utilities;

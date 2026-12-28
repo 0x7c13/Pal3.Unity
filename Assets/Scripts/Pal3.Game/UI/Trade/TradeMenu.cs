@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Trade
     using System;
     using System.Collections.Generic;
     using Core.Contract.Enums;
-    using NativeMenus;
 
     internal sealed class TradeOffer
     {
@@ -25,7 +24,7 @@ namespace Pal3.Game.UI.Trade
 
     internal sealed class TradeBrowseModel
     {
-        internal NativeMenuPage Page = NativeMenuPage.Trade;
+        internal MenuSection Page = MenuSection.Trade;
         internal string ShopId;
         internal string ShopName;
         internal bool Purchase;
@@ -40,7 +39,6 @@ namespace Pal3.Game.UI.Trade
         internal string Feedback;
         internal Action<int> SelectCategory;
         internal Action<int> SelectItem;
-        internal Action<int> SetQuantity;
         internal Action<int> QuantityStepped;
         internal Action<int, int> CommitSingle;
         internal Action ConfirmSale;

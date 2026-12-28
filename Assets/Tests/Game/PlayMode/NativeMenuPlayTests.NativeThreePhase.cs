@@ -25,7 +25,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Nav;
     using Core.Primitives;
     using Data;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using GamePlay;
     using GameSystems.Minimap;

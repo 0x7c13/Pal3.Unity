@@ -10,7 +10,7 @@ namespace Pal3.Game.MiniGames
     using Data;
     using UI.Toolkit;
     using UnityEngine.UIElements;
-    using UI.NativeMenus;
+    using UI;
     using UnityEngine;
     using Object = UnityEngine.Object;
 
@@ -21,7 +21,7 @@ namespace Pal3.Game.MiniGames
         private readonly List<IDisposable> _owned = new();
         private readonly GameObject _owner;
         private readonly int _openedFrame;
-        private NativeMenuArt _art;
+        private MenuAssetCache _art;
         private int _manualFrames;
         internal MiniGameInput Input;
 
@@ -97,7 +97,7 @@ namespace Pal3.Game.MiniGames
         internal int InputFrame => _host.Manual ? _manualFrames : Time.frameCount;
         internal bool IsReady => _host.Manual ? _manualFrames > 1 : Time.frameCount > _openedFrame + 1;
         internal MiniGameData Resources => _host.Resources;
-        internal NativeMenuArt Art => _art ??= Own(new NativeMenuArt(Resources.Catalog));
+        internal MenuAssetCache Art => _art ??= Own(new MenuAssetCache(Resources.Catalog));
 
         internal MiniGameScreen(MiniGameRuntimeHost host, string title)
         {

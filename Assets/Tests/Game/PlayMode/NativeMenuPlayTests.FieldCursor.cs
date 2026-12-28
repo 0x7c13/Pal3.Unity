@@ -1276,10 +1276,10 @@ namespace Pal3.Game.Tests
             Assert.That(gameplay.GetFieldCursor(screen), Is.EqualTo(FieldCursor.Check));
             yield return NpcPointerMouseClick(screen);
             yield return Wait(() => !gameplay.IsApproachingSavingPoint, "finish the upper-floor approach");
-            Assert.That(Get<Dev.MainMenu>().IsOpen, Is.True);
-            Assert.That(Get<State.SaveManager>().NativeSystemSaveEnabled, Is.True);
+            Assert.That(Get<UI.MainMenu>().IsOpen, Is.True);
+            Assert.That(Get<State.SaveManager>().SystemMenuAllowsSave, Is.True);
             Assert.That(point.ObjectInfo.LayerIndex, Is.Zero);
-            Get<Dev.MainMenu>().CloseServiceMenu();
+            Get<UI.MainMenu>().CloseServiceMenu();
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]

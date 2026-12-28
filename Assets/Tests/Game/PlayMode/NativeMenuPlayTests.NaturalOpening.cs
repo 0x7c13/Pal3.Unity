@@ -12,14 +12,12 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Actor.Controllers;
     using Command;
-    using Command.Extensions;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Core.DataReader;
-    using Data;
-    using Dev;
+    using UI;
     using Engine.Services;
     using GamePlay;
     using GameSystems.Dialogue;
@@ -35,7 +33,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -77,7 +74,7 @@ namespace Pal3.Game.Tests
             var scripts = Get<ScriptManager>();
             Assert.That(scripts.SuspendUpdates?.Invoke() == true, Is.False);
             Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null, "The real title must precede any game scene.");
-            yield return Activate(ButtonFor("新的故事"), "mouse");
+            yield return ClickNewStory();
             NaturalOpeningTrace("title-new-game", events);
 
 #if PAL3
@@ -105,18 +102,12 @@ namespace Pal3.Game.Tests
                 Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), "Natural opening deadline; see the recorded runner/waiter diagnostics.");
                 if (states.GetCurrentState() == GameState.VideoPlaying)
                     yield return NaturalOpeningKey(Key.Escape);
-                else if (((Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas")).enabled)
+                else if (DialogueRows(dialogue).Count > 0)
                 {
-                    var choices = (List<GameObject>)Field(dialogue, "_selectionButtons");
-                    Button choice = choices.Select(item => item.GetComponentInChildren<Button>())
-                        .FirstOrDefault(button => button != null && button.isActiveAndEnabled && button.interactable);
-                    if (choice != null)
-                        yield return Activate(choice, "mouse");
-                    else
-                        yield return null;
+                    yield return TapDialogueChoice(dialogue, 0);
                 }
                 else if (states.GetCurrentState() == GameState.Cutscene &&
-                    ((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f)
+                    DialogueOpacity(dialogue) > .9f)
                     yield return NaturalOpeningKey(Key.Space);
                 else
                     yield return null;
@@ -152,8 +143,8 @@ namespace Pal3.Game.Tests
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.Not.EqualTo(savedMoney));
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return Wait(() => menu.IsOpen && (bool)Field(menu, "_isInInitView"), "return to real title");
-            Assert.That(View().Title, Is.EqualTo("标题"));
-            Assert.That(ButtonFor("新的故事").isActiveAndEnabled, Is.True);
+            Assert.That(Field(Get<UI.MainMenu>(), "_titleScreen"), Is.Not.Null);
+            Assert.That(NewStoryRow().enabledInHierarchy, Is.True);
             NaturalOpeningTrace("title-before-first-save-load", events);
             Assert.That(saves.TryLoadSlot(slot, saves.GetSlotCardData(slot).Revision, menu.HideMenu, out bool changed), Is.True);
             Assert.That(changed, Is.False);
@@ -343,7 +334,7 @@ namespace Pal3.Game.Tests
         private static void NaturalOpeningAssertVideoClosed()
         {
             var video = Get<global::Pal3.Game.Video.VideoManager>();
-            Assert.That(((Canvas)Field(video, "_videoPlayerUI")).enabled, Is.False, "A skipped opening must not cover the playable world.");
+            Assert.That(video.HasPicture, Is.False, "A skipped opening must not cover the playable world.");
             Assert.That(Field(video, "_playback"), Is.Null);
         }
 
@@ -363,7 +354,7 @@ namespace Pal3.Game.Tests
                 story = Get<IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId),
                 input = Get<PlayerActorManager>().IsPlayerInputEnabled(),
                 control = Get<PlayerActorManager>().IsPlayerActorControlEnabled(),
-                videoCanvas = ((Canvas)Field(Get<global::Pal3.Game.Video.VideoManager>(), "_videoPlayerUI")).enabled,
+                videoCanvas = Get<global::Pal3.Game.Video.VideoManager>().HasPicture,
                 camera = camera == null ? null : new
                 {
                     camera.enabled,

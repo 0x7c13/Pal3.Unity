@@ -20,14 +20,9 @@ namespace Pal3.Game.UI.Party
         internal bool HasSword;
         internal bool FacesKnown;
         internal int PurifiedFaces;
-        internal bool SwordSkillEnabled;
-        internal bool CanOpenFlight;
-        internal bool FlightRestrictedByScene;
         internal Func<Dictionary<int, int>, SwordOffering[]> Offerings;
         internal Func<int, IReadOnlyDictionary<int, int>, (int Attack, uint Charge, string Skill)> Preview;
         internal Func<int, IReadOnlyDictionary<int, int>, bool> Purify;
-        internal Action OpenFlight;
-        internal Action OpenCrafting;
     }
 
     internal sealed class SwordOffering

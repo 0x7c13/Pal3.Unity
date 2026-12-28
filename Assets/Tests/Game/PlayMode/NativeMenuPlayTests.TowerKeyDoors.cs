@@ -11,8 +11,6 @@ namespace Pal3.Game.Tests
     using Camera;
     using Command.Extensions;
     using Core.Command.SceCommands;
-    using Core.Contract.Enums;
-    using Engine.Extensions;
     using NUnit.Framework;
     using Script;
     using State;
@@ -76,7 +74,7 @@ namespace Pal3.Game.Tests
                         sawUnlock = true;
                         Assert.That(door.IsActivated, Is.True);
                         if (capture)
-                            Capture(View(), $"tower-key-{id}-{startX}");
+                            Capture($"tower-key-{id}-{startX}");
                     }
                     if (!sawOpening && door.IsActivated && door.GetCvdModelRenderer().GetCurrentAnimationTime() >
                         door.GetCvdModelRenderer().GetDefaultAnimationDuration() * .4f)
@@ -84,7 +82,7 @@ namespace Pal3.Game.Tests
                         Assert.That(sawUnlock, Is.True);
                         sawOpening = true;
                         if (capture)
-                            Capture(View(), $"tower-opening-{id}-{startX}");
+                            Capture($"tower-opening-{id}-{startX}");
                     }
                     return scripts.GetNumberOfRunningScripts() == 0 && states.GetCurrentState() == GameState.Gameplay;
                 }, $"Door {id} returns control");
@@ -95,7 +93,7 @@ namespace Pal3.Game.Tests
                 Assert.That(door.IsActivated, Is.EqualTo(!hasKey));
                 Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerInputEnabled(), Is.True);
                 if (capture && hasKey)
-                    Capture(View(), $"tower-open-{id}-{startX}");
+                    Capture($"tower-open-{id}-{startX}");
                 Assert.That(scene.GetSceneObject(id == 3 ? 4 : 3).IsActivated, Is.True);
             }
 

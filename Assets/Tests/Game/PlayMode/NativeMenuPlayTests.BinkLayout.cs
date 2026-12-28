@@ -12,6 +12,7 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Command;
     using Command.Extensions;
+    using Data;
     using NUnit.Framework;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -24,10 +25,11 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator StoryMovieRequiresThreeSecondsOnOneFingerOrKey()
+        public IEnumerator StoryMovieRequiresTwoSecondsOnOneFingerOrKey()
         {
             yield return BootAndEnter();
             var manager = Get<VideoManager>();
+            string skipText = Get<GameResourceProvider>().Codepage == 950 ? "長按跳過" : "长按跳过";
             Assert.That(manager.AudioPlaybackEnabled, Is.False);
             var touch = _activeFieldInput.AddDevice<Touchscreen>();
             var keyboard = _activeFieldInput.AddDevice<Keyboard>();
@@ -51,13 +53,13 @@ namespace Pal3.Game.Tests
             {
                 manager.Execute(new PlayVideoCommand(movie));
                 yield return null;
-                var hint = (TMPro.TextMeshProUGUI)Field(manager, "_skipHint");
-                var progress = (RectTransform)Field(manager, "_skipProgress");
-                Assert.That(hint.gameObject.activeSelf, Is.False);
+                var hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
+                float Progress() => ((UnityEngine.UIElements.VisualElement)Field(manager, "_skipProgress")).style.width.value.value / 100;
+                Assert.That(hint.visible, Is.False);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftArrow));
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.LeftShoulder));
                 yield return null;
-                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Assert.That(hint.visible, Is.False);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
@@ -68,32 +70,29 @@ namespace Pal3.Game.Tests
                     Finger(UnityEngine.InputSystem.TouchPhase.Ended);
                     yield return null;
                     Assert.That(Field(manager, "_playback"), Is.Not.Null);
-                    Assert.That(progress.anchorMax.x, Is.Zero);
-                    Assert.That(hint.gameObject.activeSelf, Is.False);
+                    Assert.That(Progress(), Is.Zero);
+                    Assert.That(hint.visible, Is.False);
                 }
                 Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
-                Assert.That(hint.text, Does.Contain("屏幕"));
-                Assert.That(hint.gameObject.activeInHierarchy, Is.True);
-                Assert.That(hint.color, Is.EqualTo(Color.white));
-                Assert.That(hint.faceColor, Is.EqualTo((Color32)Color.white));
-                Assert.That(hint.outlineColor, Is.EqualTo((Color32)Color.black));
-                Assert.That(hint.outlineWidth, Is.Positive);
-                var corners = new Vector3[4];
-                hint.rectTransform.GetWorldCorners(corners);
-                Assert.That(corners[0].x, Is.GreaterThan(Screen.safeArea.center.x));
-                Assert.That(corners[0].y, Is.GreaterThan(Screen.safeArea.yMin));
-                Assert.That(corners[2].x, Is.LessThan(Screen.safeArea.xMax));
-                Assert.That(corners[2].y, Is.LessThan(Screen.safeArea.center.y));
-                yield return new WaitForSecondsRealtime(1.6f);
-                Assert.That(progress.anchorMax.x, Is.InRange(.45f, .85f));
-                yield return new WaitForSecondsRealtime(1.6f);
+                Assert.That(hint.text, Is.EqualTo(skipText));
+                Assert.That(hint.visible, Is.True);
+                Assert.That(hint.style.color.value, Is.EqualTo(Color.white));
+                yield return null;
+                Assert.That(hint.worldBound.xMin, Is.GreaterThan(GameViewport.Bounds.center.x));
+                Assert.That(Screen.height - hint.worldBound.yMax, Is.GreaterThan(GameViewport.Bounds.yMin));
+                Assert.That(hint.worldBound.xMax, Is.LessThan(GameViewport.Bounds.xMax));
+                Assert.That(Screen.height - hint.worldBound.yMin, Is.LessThan(GameViewport.Bounds.center.y));
+                yield return new WaitForSecondsRealtime(1.1f);
+                Assert.That(Progress(), Is.InRange(.45f, .85f));
+                yield return new WaitForSecondsRealtime(1.1f);
                 Assert.That(Field(manager, "_playback"), Is.Null);
-                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Assert.That(hint.visible, Is.False);
                 Finger(UnityEngine.InputSystem.TouchPhase.Ended);
                 yield return null;
 
                 manager.Execute(new PlayVideoCommand(movie));
+                hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
                 yield return null;
                 Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
@@ -105,45 +104,47 @@ namespace Pal3.Game.Tests
                 yield return null;
                 Assert.That(holds, Has.Count.EqualTo(1));
                 Assert.That(holds[0], Is.EqualTo(secondFinger));
-                SetHoldAge(3.1);
+                SetHoldAge(2.1);
                 Finger(UnityEngine.InputSystem.TouchPhase.Canceled, 6);
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Not.Null, "Canceled touches must never skip.");
-                Assert.That(progress.anchorMax.x, Is.Zero);
-                Assert.That(hint.gameObject.activeSelf, Is.False);
+                Assert.That(Progress(), Is.Zero);
+                Assert.That(hint.visible, Is.False);
                 Finger(UnityEngine.InputSystem.TouchPhase.Began);
                 yield return null;
-                SetHoldAge(3.1);
+                SetHoldAge(2.1);
                 Finger(UnityEngine.InputSystem.TouchPhase.Ended);
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Null, "Released between the threshold and the next frame.");
 
                 manager.Execute(new PlayVideoCommand(movie));
+                hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
                 yield return null;
                 // A delayed input update may deliver both events together.
-                Assert.That(VideoManager.ReachedSkipThreshold(3 - 1e-10), Is.True);
-                Assert.That(VideoManager.ReachedSkipThreshold(2.999), Is.False);
+                Assert.That(VideoManager.ReachedSkipThreshold(2 - 1e-10), Is.True);
+                Assert.That(VideoManager.ReachedSkipThreshold(1.999), Is.False);
                 double end = Time.realtimeSinceStartupAsDouble;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space), end - 3);
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space), end - 2);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(), end);
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Null, "Use the event timestamps even within one input update.");
 
                 manager.Execute(new PlayVideoCommand(movie));
+                hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
                 yield return null;
-                Assert.That(hint.text, Does.Contain("空格"));
-                SetHoldAge(2.5);
+                Assert.That(hint.text, Is.EqualTo(skipText));
+                SetHoldAge(1.5);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.North));
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Not.Null, "A new button must start its own hold.");
-                Assert.That(progress.anchorMax.x, Is.LessThan(.2f));
+                Assert.That(Progress(), Is.LessThan(.2f));
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Space));
                 yield return null;
-                SetHoldAge(3.1);
+                SetHoldAge(2.1);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
                 Assert.That(Field(manager, "_playback"), Is.Null);
@@ -151,6 +152,7 @@ namespace Pal3.Game.Tests
                 // Holding B while A is still pressed must neither inherit A's time
                 // nor lose B's own start when A is released.
                 manager.Execute(new PlayVideoCommand(movie));
+                hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
                 yield return null;
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.South));
                 yield return new WaitForSecondsRealtime(.8f);
@@ -158,8 +160,8 @@ namespace Pal3.Game.Tests
                 yield return new WaitForSecondsRealtime(.6f);
                 InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.East));
                 yield return null;
-                Assert.That(progress.anchorMax.x, Is.InRange(.16f, .4f));
-                yield return new WaitForSecondsRealtime(2.6f);
+                Assert.That(Progress(), Is.InRange(.16f, .4f));
+                yield return new WaitForSecondsRealtime(1.6f);
                 Assert.That(Field(manager, "_playback"), Is.Null);
                 InputSystem.QueueStateEvent(pad, new GamepadState());
                 yield return null;
@@ -167,11 +169,12 @@ namespace Pal3.Game.Tests
                 foreach (var button in new[] { GamepadButton.South, GamepadButton.East, GamepadButton.West, GamepadButton.North })
                 {
                     manager.Execute(new PlayVideoCommand(movie));
+                    hint = (UnityEngine.UIElements.Label)Field(manager, "_skipHint");
                     yield return null;
                     InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(button));
                     yield return null;
-                    Assert.That(hint.text, Does.Contain("A/B/X/Y"));
-                    SetHoldAge(3.1);
+                    Assert.That(hint.text, Is.EqualTo(skipText));
+                    SetHoldAge(2.1);
                     if (button == GamepadButton.North)
                         InputSystem.QueueStateEvent(pad, new GamepadState());
                     yield return null;
@@ -265,12 +268,6 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             var manager = Get<VideoManager>();
             Assert.That(manager.AudioPlaybackEnabled, Is.False, "Ordinary QA must disable Bink audio before playing a movie.");
-            var canvas = (Canvas)Field(manager, "_videoPlayerUI");
-            var template = (UnityEngine.Video.VideoPlayer)Field(manager, "_videoPlayerTemplate");
-            RawImage image = canvas.GetComponentsInChildren<RawImage>(true).Single(i => i.texture == template.targetTexture);
-            Texture original = image.texture;
-            var fitter = image.GetComponent<AspectRatioFitter>();
-            float previousAspect = fitter.aspectRatio;
 #if PAL3
             string[] names = { "LOGO", "1A", "Pal3op" };
 #elif PAL3A
@@ -290,22 +287,23 @@ namespace Pal3.Game.Tests
                         Assert.That(playback, Is.Not.Null, name);
                         var bink = (BinkVideoPlayer)Field(playback, "BinkPlayer");
                         Assert.That(bink, Is.Not.Null);
-                        var texture = (RenderTexture)image.texture;
-                        Assert.That(texture, Is.Not.SameAs(original));
+                        var image = (UnityEngine.UIElements.Image)Field(playback, "Image");
+                        var texture = (RenderTexture)image.image;
+                        Assert.That(manager.HasPicture, Is.True);
                         Assert.That(texture.width, Is.EqualTo(bink.VideoWidth));
                         Assert.That(texture.height, Is.EqualTo(bink.VideoHeight));
-                        Rect viewport = ((RectTransform)image.transform.parent).rect;
-                        Image background = canvas.GetComponentsInChildren<Image>(true).Single(i => i.name == "Video black background");
-                        Assert.That(background.color, Is.EqualTo(Color.black));
-                        Assert.That(background.rectTransform.rect.size, Is.EqualTo(viewport.size));
-                        Rect content = image.rectTransform.rect;
+                        Rect viewport = image.parent.worldBound;
+                        Assert.That(image.parent.style.backgroundColor.value, Is.EqualTo(Color.black));
+                        Assert.That(viewport.width, Is.EqualTo(Screen.width).Within(1));
+                        Assert.That(viewport.height, Is.EqualTo(Screen.height).Within(1));
+                        Rect content = image.worldBound;
                         float scale = Mathf.Min(viewport.width / bink.VideoWidth, viewport.height / bink.VideoHeight);
                         Assert.That(content.width, Is.EqualTo(bink.VideoWidth * scale).Within(1), name + " must reach a viewport edge");
                         Assert.That(content.height, Is.EqualTo(bink.VideoHeight * scale).Within(1), name + " must preserve its source aspect");
                         manager.Execute(new ResetGameStateCommand());
                         yield return null;
-                        Assert.That(image.texture, Is.SameAs(original));
-                        Assert.That(fitter.aspectRatio, Is.EqualTo(previousAspect));
+                        Assert.That(manager.HasPicture, Is.False);
+                        Assert.That(image.panel, Is.Null);
                         Assert.That(texture == null, Is.True, "Owned movie textures must be released on skip.");
                     }
                 }

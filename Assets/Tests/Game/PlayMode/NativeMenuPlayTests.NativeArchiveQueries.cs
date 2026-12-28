@@ -167,10 +167,10 @@ namespace Pal3.Game.Tests
             Assert.That(saves.CanSave(), Is.True);
             GhostHuntRound round = OpenTitleGhost(0);
             yield return ReadyTitleGhost(round);
-            bool previous = saves.NativeSystemSaveEnabled;
+            bool previous = saves.SystemMenuAllowsSave;
             try
             {
-                saves.NativeSystemSaveEnabled = true;
+                saves.SystemMenuAllowsSave = true;
                 Assert.That(saves.CanSave(), Is.False);
                 Assert.That(saves.CanSaveCompletion, Is.False);
                 Assert.That(saves.SaveGameStateToSlot(99), Is.False);
@@ -180,7 +180,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                saves.NativeSystemSaveEnabled = previous;
+                saves.SystemMenuAllowsSave = previous;
             }
             AssertQaAudioMuted();
         }

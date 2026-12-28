@@ -7,12 +7,12 @@ namespace Pal3.BattleEditor
 {
     using System.Collections.Generic;
     using Battle.Presentation;
-    using Game.UI.NativeMenus;
+    using Game.UI;
     using UnityEngine;
 
     public sealed partial class BattleHudView
     {
-        private NativeMenuArt _scrollbarArt;
+        private MenuAssetCache _scrollbarArt;
         private GUIStyle _scrollbarTrack;
         private GUIStyle _scrollbarThumb;
         private readonly List<Texture2D> _scrollbarTextures = new();
@@ -21,7 +21,7 @@ namespace Pal3.BattleEditor
         {
             if (_scrollbarTrack != null)
                 return;
-            _scrollbarArt = new NativeMenuArt(_data.Resources);
+            _scrollbarArt = new MenuAssetCache(_data.Resources);
             _scrollbarTrack = new GUIStyle(GUI.skin.verticalScrollbar)
             {
                 fixedWidth = 13,

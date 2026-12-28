@@ -21,7 +21,6 @@ namespace Pal3.Game
     using Core.FileSystem;
     using Core.Utilities;
     using Data;
-    using Dev;
     using Effect;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -51,12 +50,11 @@ namespace Pal3.Game
     using Script.Patcher;
     using Settings;
     using State;
-    using TMPro;
     using UI;
     using UnityEngine;
     using UnityEngine.EventSystems;
-    using UnityEngine.Rendering;
     using UnityEngine.UI;
+    using UnityEngine.Rendering;
     using UnityEngine.Video;
     using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
     using Video;
@@ -73,50 +71,17 @@ namespace Pal3.Game
     {
         // Camera
         [SerializeField] private UnityEngine.Camera mainCamera;
-        [SerializeField] private Image curtainImage;
 
         // Audio
         [SerializeField] private AudioSource musicSource;
 
         // Video
-        [SerializeField] private Canvas videoPlayerCanvas;
         [SerializeField] private VideoPlayer videoPlayer;
 
-        // Information
-        [SerializeField] private CanvasGroup noteCanvasGroup;
-        [SerializeField] private TextMeshProUGUI noteText;
-        [SerializeField] private CanvasGroup miniMapCanvasGroup;
-        [SerializeField] private Image miniMapImage;
-
-        // Dialogue
-        [SerializeField] private CanvasGroup dialogueCanvasGroup;
-        [SerializeField] private Image dialogueBackgroundImage;
-        [SerializeField] private Image dialogueAvatarImageLeft;
-        [SerializeField] private Image dialogueAvatarImageRight;
-        [SerializeField] private TextMeshProUGUI dialogueTextLeft;
-        [SerializeField] private TextMeshProUGUI dialogueTextRight;
-        [SerializeField] private TextMeshProUGUI dialogueTextDefault;
-        [SerializeField] private Canvas dialogueSelectionButtonsCanvas;
-        [SerializeField] private GameObject dialogueSelectionButtonPrefab;
-
-        // Caption
-        [SerializeField] private Image captionImage;
-
         // Debug
-        [SerializeField] private TextMeshProUGUI debugInfo;
         [SerializeField] private FpsCounter fpsCounter;
 
-        // WorldMap
-        [SerializeField] private CanvasGroup worldMapCanvasGroup;
-        [SerializeField] private GameObject worldMapRegionButtonPrefab;
-        [SerializeField] private GameObject worldMapBackground;
-
         // Main menu
-        [SerializeField] private CanvasGroup mainMenuCanvasGroup;
-        [SerializeField] private TMP_FontAsset menuFont;
-
-        // Touch control
-        [SerializeField] private Canvas touchControlUI;
 
         // Event system
         [SerializeField] private EventSystem eventSystem;
@@ -189,6 +154,7 @@ namespace Pal3.Game
 
         // Dev tools
         private MainMenu _mainMenu;
+        private UnityEngine.Object[] _menuAssets;
 
         private IDisposable[] _allDisposableServices;
         private ToonCameraLighting _toonCameraLighting;
@@ -376,7 +342,7 @@ namespace Pal3.Game
 #if PAL3 || PAL3A
             var miniGameContext = new MiniGames.MiniGameContext(new GameMiniGameEconomy(_inventoryManager),
                 new GameMiniGameParty(_teamManager, _playerProgressManager, _favorManager), new global::Pal3.MiniGames.MiniGameOptions());
-            miniGameContext.PlaySound = name => _audioManager.Execute(new PlaySfxCommand(name, 1));
+            miniGameContext.PlaySound = _audioManager.PlayMiniGameSound;
             miniGameContext.LoopSound = _audioManager.BeginMiniGameSound;
             miniGameContext.Music = _audioManager.BeginMiniGameMusic;
             miniGameContext.ActiveInputDevice = _inputManager.GetLastActiveInputDevice;
@@ -522,8 +488,6 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(_minimapManager =
                 new MinimapManager(_gameResourceProvider, cameraEntity.Transform,
                     _sceneManager,
-                    miniMapCanvasGroup,
-                    miniMapImage,
                     new MinimapTextureCreator(textureFactory))
             );
 
@@ -595,8 +559,7 @@ namespace Pal3.Game
                     _inventoryManager,
                     _gameResourceProvider,
                     _saveManager,
-                    mainMenuCanvasGroup,
-                    menuFont,
+                    transform,
                     eventSystem)
             );
 
@@ -754,13 +717,13 @@ namespace Pal3.Game
             UnitySceneManager.MoveGameObjectToScene(gameObject, scene);
             UnitySceneManager.MoveGameObjectToScene(ServiceLocator.Instance.gameObject, scene);
             IsReloading = true;
-            mainMenuCanvasGroup.interactable = false;
         }
 
         private void Start()
         {
             EngineLogger.Log("Game started");
 
+            _menuAssets = _mainMenu.PreloadMenuAssets();
             _mainMenu.ShowInitView();
             if (IsReloading)
             {
@@ -871,26 +834,6 @@ namespace Pal3.Game
             _touchControlUIManager.Update();
         }
 
-#if PAL3
-        private TextMeshProUGUI CreateSceneChallengeHud()
-        {
-            var text = Instantiate(debugInfo, debugInfo.transform.parent);
-            text.name = "Scene challenge status";
-            text.text = string.Empty;
-            text.font = menuFont;
-            text.fontSize = 24;
-            text.color = Color.white;
-            text.raycastTarget = false;
-            text.alignment = TextAlignmentOptions.Center;
-            text.rectTransform.anchorMin = text.rectTransform.anchorMax = new Vector2(.5f, 1);
-            text.rectTransform.pivot = new Vector2(.5f, 1);
-            text.rectTransform.anchoredPosition = new Vector2(0, -24);
-            text.rectTransform.sizeDelta = new Vector2(600, 48);
-            text.enabled = false;
-            return text;
-        }
-#endif
-
         private void TickScriptObjectMovements()
         {
             if (!_gameTimeProvider.IsPaused &&
@@ -917,6 +860,9 @@ namespace Pal3.Game
         /// </summary>
         private void LateUpdate()
         {
+            _sceneManager.SetMenuCameraSuspended(_mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture);
+            _postProcessManager?.SetStoryBlur(!_gameTimeProvider.IsPaused &&
+                (_dialogueManager?.HasChoices == true || _captionRenderer?.ShowingPoem == true));
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3
             _sceneChallenges?.LateUpdate();
@@ -1058,6 +1004,7 @@ namespace Pal3.Game
         private void OnLowMemory()
         {
             _renderingSettingsManager?.Upscaling.TrimMetalFXContexts();
+            _menuAssets = null;
             _mainMenu?.ReleaseInactiveThumbnails();
             _waterReflectionController?.HandleLowMemory();
             _battleManager?.ReleaseScenePreloads();
@@ -1069,6 +1016,7 @@ namespace Pal3.Game
         private void OnDisable()
         {
             ClearFieldDamage();
+            _menuAssets = null;
             Application.lowMemory -= OnLowMemory;
             DebugLogConsole.RemoveCommand("info");
             DebugLogConsole.RemoveCommand("Script.Trace");

@@ -22,7 +22,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Scn;
     using Core.FileSystem;
     using Data;
-    using Dev;
+    using UI;
     using Effect;
     using Engine.Core.Abstraction;
     using Engine.Services;

@@ -12,19 +12,16 @@ namespace Pal3.Game.Tests
     using BattleEditor;
     using Command.Extensions;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using Engine.Display;
-    using Engine.Services;
     using GameSystems.Battle;
     using GameSystems.Dialogue;
     using NUnit.Framework;
     using Settings;
     using State;
-    using TMPro;
-    using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
     using UnityEngine.Rendering.Universal;
 
     public sealed partial class NativeMenuPlayTests
@@ -531,47 +528,6 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator IosUpscalingMenuExcludesBothMetalFXMethods()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var settings = Get<GameSettings>();
-            var live = Get<RenderingSettingsManager>().Upscaling;
-            var previousMethod = settings.Upscaling;
-            try
-            {
-                // Both controllers share the current URP pipeline. Keep its active method and scale in sync.
-                settings.Upscaling = UpscalingMethod.Basic;
-                live.Update();
-                using var ios = new GameSettings(new Core.Utilities.InMemoryKeyValueStore(), "", "", RuntimePlatform.IPhonePlayer);
-                ios.InitOrLoadSettings();
-                ios.UpscalingQuality = settings.UpscalingQuality;
-                ios.ResolutionScale = settings.ResolutionScale;
-                using var upscaling = new UpscalingController(ios, UniversalRenderPipeline.asset);
-                upscaling.Update();
-                Assert.That(upscaling.IsReady, Is.True);
-                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.Basic));
-
-                menu.ShowMenu();
-                Call(menu, "ShowSettingsUpscalers", upscaling);
-                var labels = View().Content.GetComponentsInChildren<Button>().Select(button => button.name).ToArray();
-                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Native));
-                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Basic));
-                foreach (var method in new[] { UpscalingMethod.MetalFXTemporal, UpscalingMethod.MetalFXSpatial })
-                {
-                    Assert.That(upscaling.UnavailableReason(method), Is.EqualTo("当前平台暂不提供此方案"), method.ToString());
-                    CollectionAssert.DoesNotContain(labels, UpscalingPolicy.Label(method));
-                }
-            }
-            finally
-            {
-                settings.Upscaling = previousMethod;
-                live.Update();
-                menu.HideMenu();
-            }
-        }
-
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UpscalingCoordinatesStoryFiltersWithRenderedCameraData()
         {
@@ -617,614 +573,6 @@ namespace Pal3.Game.Tests
                 settings.UpscalingQuality = previousQuality;
                 settings.Upscaling = previousMethod;
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(previousEffect));
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator StaticMenuModelsAndSharedIconsRecoverAfterTargetLoss()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            try
-            {
-                var view = View();
-                var resources = Get<Data.GameResourceProvider>();
-                var item = resources.GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                var host = view.Rect("Frozen preview", new Rect(0, 0, 144, 144), view.Content);
-                Assert.That(NativeMenuModelPreview.TryCreate(resources, view.Art, model, host, rotationSpeed: 0,
-                    freezeAtEnd: true, textureOverride: skin), Is.True);
-                var image = host.GetComponent<RawImage>();
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
-                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: true);
-                var icons = host.GetComponentsInChildren<RawImage>().Where(raw => raw != image).ToArray();
-                Assert.That(icons.Length, Is.EqualTo(2));
-                yield return Wait(() => icons.All(raw => raw.texture != null), "shared item thumbnails");
-
-                // Allow the initial viewport fit and its LateUpdate redraw to finish.
-                yield return null;
-                yield return null;
-                var frozen = (RenderTexture)image.texture;
-                var shared = (RenderTexture)icons[0].texture;
-                Assert.That(icons[1].texture, Is.SameAs(shared));
-                static int Visible(RenderTexture target) => ScreenEffectsPlayTests.Read(target).Count(pixel => pixel.a > 16);
-                int modelPixels = Visible(frozen);
-                int iconPixels = Visible(shared);
-                Assert.That(modelPixels, Is.GreaterThan(0));
-                Assert.That(iconPixels, Is.GreaterThan(0));
-                var size = new Vector2Int(frozen.width, frozen.height);
-                var preview = (global::Pal3.ResourceBrowser.ResourceModelPreview)Field(host.GetComponent<NativeMenuModelPreview>(), "_preview");
-                var create = preview.CreateTarget;
-                LogAssert.Expect(LogType.Warning, $"Cannot allocate preview texture {size.x}x{size.y}: target unavailable");
-                preview.CreateTarget = _ => throw new UnityException("target unavailable");
-                frozen.Release();
-                yield return null;
-                Assert.That(image.enabled, Is.False, "An empty RawImage would paint a white rectangle.");
-                // RawImage may retain the managed wrapper of a destroyed Unity texture.
-                Assert.That(image.texture == null, Is.True);
-                preview.CreateTarget = create;
-                shared.Release();
-                yield return null;
-                yield return null;
-                Assert.That(image.enabled, Is.True);
-                var restored = (RenderTexture)image.texture;
-                Assert.That(new Vector2Int(restored.width, restored.height), Is.EqualTo(size));
-                Assert.That(restored.IsCreated(), Is.True, "Static preview lost its render texture.");
-                Assert.That(Visible(restored), Is.EqualTo(modelPixels));
-                Assert.That(shared.IsCreated(), Is.True, "An already displayed icon must recover without changing pages.");
-                yield return Wait(() => icons.All(raw => raw.enabled), "rebuilt item thumbnails");
-                Assert.That(icons.All(raw => raw.texture == shared), Is.True);
-                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
-
-                shared.Release();
-                Assert.That(view.Art.GetItemThumbnail(model, skin), Is.SameAs(shared));
-                Assert.That(shared.IsCreated(), Is.True, "Cache hits must repair released icons before returning them.");
-                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
-
-                shared.Release();
-                view.CheckThumbnailTargets();
-                Assert.That(icons.All(raw => !raw.enabled), Is.True);
-                view.BeginOverlay("Result", null);
-                yield return Wait(() => icons.All(raw => raw.enabled), "retained background icons under dialog");
-                Assert.That(Visible(shared), Is.EqualTo(iconPixels));
-
-                Call(Pal3.Instance, "OnLowMemory");
-                yield return null;
-                Assert.That(Visible(shared), Is.EqualTo(iconPixels), "The overlay still displays this page.");
-                view.Begin("Next page", null);
-                Call(Pal3.Instance, "OnLowMemory");
-                yield return null;
-                Assert.That(shared == null, Is.True, "Inactive thumbnails must be evicted under memory pressure.");
-                var rebuilt = (RenderTexture)view.Art.GetItemThumbnail(model, skin);
-                Assert.That(Visible(rebuilt), Is.EqualTo(iconPixels));
-            }
-            finally
-            {
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator ScrollingThumbnailsEvictOnlyUnboundTextures()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            try
-            {
-                view.Begin("Long thumbnail list", null);
-                menu.ReleaseInactiveThumbnails();
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                const int columns = 10, rows = 26, height = 48;
-                var scroll = view.Scroll("Inventory", new Rect(0, 0, 520, height), rows * height);
-                for (int i = 0; i < rows * columns; i++)
-                {
-                    // Distinct skin keys exercise the real cache using one known model.
-                    var bounds = new Rect(i % columns * height, i / columns * height, 42, 42);
-                    view.ItemThumbnail(6201, bounds, scroll.content, model, i == 0 ? skin : $"qa-skin-{i}.tga", defer: true);
-                }
-                var icons = scroll.content.GetComponentsInChildren<RawImage>();
-                Assert.That(icons.Length, Is.EqualTo(rows * columns));
-                var pinned = view.Rect("Persistent icon", new Rect(550, 0, 48, 48), view.Content);
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), pinned, model.Replace('\\', '/'), skin.ToUpperInvariant(), defer: false);
-                var shared = (RenderTexture)pinned.GetComponentInChildren<RawImage>().texture;
-                var cache = (IDictionary)Field(view.Art.ItemThumbnails, "_entries");
-                RenderTexture first = null;
-                for (int row = 0; row < rows; row++)
-                {
-                    scroll.content.anchoredPosition = new Vector2(0, row * height);
-                    yield return Wait(() => icons.Skip(row * columns).Take(columns).All(icon => icon.enabled && icon.texture != null),
-                        "visible row " + row);
-                    if (row == 0)
-                    {
-                        first = (RenderTexture)icons[1].texture;
-                        Assert.That(icons[0].texture, Is.SameAs(shared));
-                    }
-                }
-                Assert.That(cache.Count, Is.LessThanOrEqualTo(256));
-                Assert.That(first == null || !first.IsCreated(), Is.True);
-                Assert.That(shared.IsCreated(), Is.True);
-                var last = (RenderTexture)icons[^1].texture;
-                view.BeginOverlay("Keep visible icons", null);
-                menu.ReleaseInactiveThumbnails();
-                Assert.That(cache.Count, Is.EqualTo(columns + 1));
-                Assert.That(shared.IsCreated() && last.IsCreated(), Is.True);
-                Assert.That(icons[1].enabled, Is.False);
-                scroll.content.anchoredPosition = Vector2.zero;
-                yield return Wait(() => icons.Take(columns).All(icon => icon.enabled && icon.texture != null), "reloaded first row");
-                Assert.That(icons[0].texture, Is.SameAs(shared));
-                Assert.That(((RenderTexture)icons[1].texture).IsCreated(), Is.True);
-
-                UnityEngine.Object.Destroy(pinned.gameObject);
-                UnityEngine.Object.Destroy(scroll.gameObject);
-                yield return null;
-                view.CheckThumbnailTargets();
-                menu.ReleaseInactiveThumbnails();
-                Assert.That(cache.Count, Is.Zero, "Destroyed rows cannot pin their last textures.");
-            }
-            finally
-            {
-                menu.HideMenu();
-                menu.ReleaseInactiveThumbnails();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TransientItemThumbnailFailuresRecoverOnTheSamePage()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var thumbnails = view.Art.ItemThumbnails;
-            var create = thumbnails.CreateTarget;
-            try
-            {
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                var host = view.Rect("Retry icons", new Rect(0, 0, 144, 48), view.Content);
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
-                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: true);
-                var icons = host.GetComponentsInChildren<RawImage>();
-                Assert.That(icons.Length, Is.EqualTo(2));
-                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "shared icons");
-                var shared = (RenderTexture)icons[0].texture;
-                Assert.That(icons[1].texture, Is.SameAs(shared));
-                static int Visible(RenderTexture target) => ScreenEffectsPlayTests.Read(target).Count(pixel => pixel.a > 16);
-                int pixels = Visible(shared);
-                Assert.That(pixels, Is.GreaterThan(0));
-
-                int attempts = 0;
-                thumbnails.CreateTarget = target => ++attempts > 1 && create(target);
-                shared.Release();
-                view.CheckThumbnailTargets();
-                Assert.That(icons.All(raw => !raw.enabled), Is.True);
-                double deadline = Time.realtimeSinceStartupAsDouble + 5;
-                while (icons.Any(raw => !raw.enabled) && Time.realtimeSinceStartupAsDouble < deadline)
-                    yield return null;
-
-                Assert.That(attempts, Is.EqualTo(2));
-                Assert.That(icons.Count(raw => raw.enabled && raw.texture != null), Is.EqualTo(2),
-                    "Every instance must rebind after a transient failure, even when the cache recovered first.");
-                var restored = (RenderTexture)icons[0].texture;
-                Assert.That(icons[1].texture, Is.SameAs(restored));
-                Assert.That(restored.IsCreated(), Is.True);
-                Assert.That(Visible(restored), Is.EqualTo(pixels));
-
-                // A destroyed Unity object compares equal to null but is not a missing model.
-                UnityEngine.Object.Destroy(restored);
-                yield return null;
-                view.CheckThumbnailTargets();
-                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "destroyed thumbnail replacement");
-                Assert.That(icons[0].texture, Is.SameAs(icons[1].texture));
-                Assert.That(Visible((RenderTexture)icons[0].texture), Is.EqualTo(pixels));
-                Assert.That(attempts, Is.EqualTo(3));
-            }
-            finally
-            {
-                thumbnails.CreateTarget = create;
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator MalformedModelsDoNotBlockLaterThumbnails()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var lookup = (IDictionary)Field(view.Art.Models, "_lookup");
-            string directory = PlayModeTestArtifacts.CreateTempDirectory("MalformedThumbnails");
-            const string count = "qa-invalid-count.pol";
-            const string color = "qa-invalid-color.pol";
-            try
-            {
-                view.Begin("Invalid models", null);
-                menu.ReleaseInactiveThumbnails();
-                var host = view.Rect("Icons", new Rect(0, 0, 144, 48), view.Content);
-                foreach (string path in new[] { count, color })
-                {
-                    string file = System.IO.Path.Combine(directory, path);
-                    using (var writer = new System.IO.BinaryWriter(System.IO.File.Create(file)))
-                    {
-                        writer.Write("POLY".ToCharArray());
-                        writer.Write(101);
-                        writer.Write(path == count ? -1 : 0);
-                        if (path == color)
-                        {
-                            writer.Write(1);
-                            writer.Write(new byte[32 + 16 * sizeof(float)]); // Tag name and transform.
-                            writer.Write(0);
-                            writer.Write(5);
-                            writer.Write("x 1 2".ToCharArray());
-                        }
-                    }
-                    lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
-                    LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex($"Unable to render item thumbnail '{path}'"));
-                    view.ItemThumbnail(6201, new Rect(path == count ? 0 : 48, 0, 42, 42), host, path, null, defer: true);
-                }
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                view.ItemThumbnail(6201, new Rect(96, 0, 42, 42), host, model, null, defer: true);
-                var icons = host.GetComponentsInChildren<RawImage>();
-                Assert.That(icons.Length, Is.EqualTo(3));
-                yield return Wait(() => icons[2].enabled && icons[2].texture != null, "valid icon after malformed models");
-                Assert.That(icons[0].enabled || icons[1].enabled, Is.False);
-                Assert.That(view.Art.ItemThumbnails.Get(count, null).RetryAt, Is.Zero);
-                Assert.That(view.Art.ItemThumbnails.Get(color, null).RetryAt, Is.Zero);
-            }
-            finally
-            {
-                lookup.Remove(count);
-                lookup.Remove(color);
-                System.IO.Directory.Delete(directory, true);
-                menu.HideMenu();
-                menu.ReleaseInactiveThumbnails();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator InvalidItemTriangleDoesNotInterruptDetailCreation()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var lookup = (IDictionary)Field(view.Art.Models, "_lookup");
-            string directory = PlayModeTestArtifacts.CreateTempDirectory("ItemTriangle");
-            const string path = "qa-invalid-index.pol";
-            try
-            {
-                view.Begin("Invalid item mesh", null);
-                string file = System.IO.Path.Combine(directory, path);
-                using (var writer = new System.IO.BinaryWriter(System.IO.File.Create(file)))
-                {
-                    writer.Write("POLY".ToCharArray());
-                    writer.Write(100);
-                    writer.Write(1);
-                    writer.Write(new byte[52]); // One geometry node.
-                    writer.Write(new byte[6 * sizeof(float)]); // Bounds.
-                    writer.Write(0); // No optional vertex fields.
-                    writer.Write(1); // One vertex.
-                    writer.Write(1); // One surface.
-                    writer.Write(new byte[sizeof(int) + 17 * sizeof(float)]); // Blend and material.
-                    writer.Write(1);
-                    writer.Write(new byte[64]); // White texture.
-                    writer.Write(new byte[3 * sizeof(int)]); // Vertex range.
-                    writer.Write(1); // Triangle references two nonexistent vertices.
-                    writer.Write((ushort)0);
-                    writer.Write((ushort)1);
-                    writer.Write((ushort)2);
-                }
-                lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
-                var host = view.Rect("Invalid detail", new Rect(0, 0, 128, 128), view.Content);
-                Assert.That(NativeMenuModelPreview.TryCreateItem(Get<Data.GameResourceProvider>(), view.Art, path, host, null), Is.False);
-                yield return null;
-                Assert.That(host.GetComponent<NativeMenuModelPreview>() == null, Is.True);
-                Assert.That(host.GetComponent<RawImage>() == null, Is.True);
-            }
-            finally
-            {
-                lookup.Remove(path);
-                System.IO.Directory.Delete(directory, true);
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator LockedItemModelRecoversWithoutChangingSelection()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var resources = Get<Data.GameResourceProvider>();
-            var catalog = view.Art.Models;
-            var lookup = (IDictionary)Field(catalog, "_lookup");
-            string directory = PlayModeTestArtifacts.CreateTempDirectory("LockedItem");
-            const string path = "qa-locked-item.pol";
-            try
-            {
-                view.Begin("Locked item", null);
-                var item = resources.GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                var host = view.Rect("Detail", new Rect(0, 0, 128, 128), view.Content);
-                var cancelled = view.Rect("Old detail", new Rect(144, 0, 128, 128), view.Content);
-                string file = System.IO.Path.Combine(directory, path);
-                lookup.Add(path, new global::Pal3.ResourceBrowser.ResourceEntry(path, file));
-                using (var locked = System.IO.File.Create(file))
-                {
-                    Assert.That(NativeMenuModelPreview.TryCreateItem(resources, view.Art, path, host, skin), Is.True);
-                    Assert.That(NativeMenuModelPreview.TryCreateItem(resources, view.Art, path, cancelled, skin), Is.True);
-                    Assert.That(host.GetComponent<RawImage>() == null, Is.True);
-                    cancelled.gameObject.SetActive(false);
-                }
-
-                lookup[path] = catalog.Find(model);
-                yield return Wait(() => host.GetComponent<RawImage>()?.texture != null, "detail after unlocking item");
-                Assert.That(host.GetComponents<NativeMenuModelPreview>().Length, Is.EqualTo(1));
-                Assert.That(cancelled.GetComponent<RawImage>() == null, Is.True);
-            }
-            finally
-            {
-                lookup.Remove(path);
-                System.IO.Directory.Delete(directory, true);
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator PreviewCreationFailureDoesNotBlockLaterThumbnails()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var thumbnails = view.Art.ItemThumbnails;
-            var create = thumbnails.CreatePreview;
-            try
-            {
-                view.Begin("Preview recovery", null);
-                menu.ReleaseInactiveThumbnails();
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                int attempts = 0;
-                thumbnails.CreatePreview = catalog => ++attempts switch
-                {
-                    1 => throw new UnityException("preview unavailable"),
-                    2 => throw new System.IO.IOException("archive busy"),
-                    _ => create(catalog),
-                };
-                var host = view.Rect("Preview recovery", new Rect(0, 0, 144, 48), view.Content);
-                LogAssert.Expect(LogType.Warning, $"Unable to draw item thumbnail '{model}': preview unavailable");
-                LogAssert.Expect(LogType.Warning, $"Unable to draw item thumbnail '{model}': archive busy");
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: true);
-                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, null, defer: true);
-                var icons = host.GetComponentsInChildren<RawImage>();
-                Assert.That(icons.Length, Is.EqualTo(2));
-                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "both icons without scrolling");
-                Assert.That(attempts, Is.EqualTo(4));
-            }
-            finally
-            {
-                thumbnails.CreatePreview = create;
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator PersistentThumbnailFailuresSleepUntilFocusOrPageChanges()
-        {
-            yield return BootAndEnter();
-            yield return CheckThumbnailRetryWakeup(changePage: false);
-            yield return CheckThumbnailRetryWakeup(changePage: true);
-        }
-
-        private static IEnumerator CheckThumbnailRetryWakeup(bool changePage)
-        {
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var thumbnails = view.Art.ItemThumbnails;
-            var create = thumbnails.CreateTarget;
-            try
-            {
-                view.Begin("Retry limit", null);
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                ((RenderTexture)view.Art.GetItemThumbnail(model, skin)).Release();
-                int attempts = 0;
-                thumbnails.CreateTarget = _ =>
-                {
-                    attempts++;
-                    return false;
-                };
-                var host = view.Rect("Failed icons", new Rect(0, 0, 144, 48), view.Content);
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: true);
-                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model.Replace('\\', '/'), skin.ToUpperInvariant(), defer: true);
-                yield return Wait(() => double.IsPositiveInfinity((double)Field(view, "_nextThumbnailUpdate")) && attempts > 0,
-                    "suspended thumbnail retry");
-                Assert.That(attempts, Is.EqualTo(6));
-                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.EqualTo(double.PositiveInfinity));
-                Assert.That(attempts, Is.EqualTo(6));
-                thumbnails.CreateTarget = create;
-                if (changePage)
-                {
-                    view.Begin("Next page", null);
-                    var replacement = thumbnails.Get(model, skin);
-                    Assert.That(replacement.Texture != null, Is.True);
-                    Assert.That(replacement.RetryAt, Is.Zero);
-                    yield break;
-                }
-                Call(view.Root.GetComponent<NativeMenuViewDriver>(), "OnApplicationFocus", true);
-                var icons = host.GetComponentsInChildren<RawImage>();
-                yield return Wait(() => icons.All(raw => raw.enabled && raw.texture != null), "resume on focus");
-                Assert.That(icons[1].texture, Is.SameAs(icons[0].texture));
-            }
-            finally
-            {
-                thumbnails.CreateTarget = create;
-                menu.HideMenu();
-                menu.ReleaseInactiveThumbnails();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator LowMemoryEvictsHiddenWarmupThumbnail()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.HideMenu();
-            var art = View().Art;
-            var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-            string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-            var warmed = art.GetItemThumbnail(model, item.ModelName + item.ImageId + ".tga");
-            Assert.That(warmed != null, Is.True);
-            Call(Pal3.Instance, "OnLowMemory");
-            yield return null;
-            Assert.That(warmed == null, Is.True);
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator ThumbnailCatalogAndSourceFailuresRecoverWithoutScrolling()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var resources = Get<Data.GameResourceProvider>();
-            var original = view.Art.ItemThumbnails;
-            var cache = typeof(NativeMenuArt).GetField("_itemThumbnails", Members);
-            int opens = 0;
-            using var thumbnails = new NativeMenuItemThumbnails(() =>
-                ++opens == 1 ? throw new System.IO.IOException("archive unavailable") : view.Art.Models, resources.Codepage);
-            try
-            {
-                view.Begin("Catalog retry", null);
-                cache.SetValue(view.Art, thumbnails);
-                var item = resources.GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                int allocations = 0, renders = 0;
-                var create = thumbnails.CreatePreview;
-                thumbnails.CreatePreview = catalog =>
-                {
-                    var preview = create(catalog);
-                    preview.CreateTarget = target => ++allocations > 1 && target.Create();
-                    preview.Rendering += _ => renders++;
-                    return preview;
-                };
-                var host = view.Rect("Icons", new Rect(0, 0, 96, 48), view.Content);
-                LogAssert.Expect(LogType.Warning, "Unable to open item thumbnail catalog: archive unavailable");
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
-                view.ItemThumbnail(6201, new Rect(48, 0, 42, 42), host, model, null, defer: true);
-                double retry = thumbnails.Get(model, skin).RetryAt;
-                Assert.That(retry, Is.GreaterThan(Time.unscaledTimeAsDouble));
-                Assert.That(thumbnails.Get(model, null).RetryAt, Is.EqualTo(retry));
-                Assert.That(opens, Is.EqualTo(1));
-                view.ResumeThumbnailRetries();
-                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.EqualTo(retry));
-                var icons = host.GetComponentsInChildren<RawImage>();
-                Assert.That(icons.Length, Is.EqualTo(2));
-                yield return Wait(() => icons.All(icon => icon.enabled && icon.texture != null), "icons after archive and source recovery");
-                Assert.That(opens, Is.EqualTo(2));
-                Assert.That(allocations, Is.EqualTo(3));
-                Assert.That(renders, Is.EqualTo(2), "A failed source must never reach camera rendering.");
-            }
-            finally
-            {
-                cache.SetValue(view.Art, original);
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator UnsupportedThumbnailTargetsDoNotScheduleRepeatedDraws()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            try
-            {
-                var resources = Get<Data.GameResourceProvider>();
-                var item = resources.GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                // The game host is shared. A permanent failure must stay local to this test.
-                using var thumbnails = new NativeMenuItemThumbnails(() => view.Art.Models, resources.Codepage);
-                thumbnails.CreateTarget = _ => throw new NotSupportedException("unsupported format");
-                LogAssert.Expect(LogType.Warning, $"Unable to render item thumbnail '{model}': unsupported format");
-                var result = thumbnails.Get(model, skin);
-                Assert.That(result.Texture, Is.Null);
-                Assert.That(result.RetryAt, Is.Zero);
-                Assert.That(thumbnails.Get(model, skin).RetryAt, Is.Zero);
-            }
-            finally
-            {
-                menu.HideMenu();
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator ImmediateItemThumbnailsShareRetriesAndSkipMissingModels()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            menu.ShowMenu();
-            var view = View();
-            var thumbnails = view.Art.ItemThumbnails;
-            var create = thumbnails.CreateTarget;
-            try
-            {
-                view.Begin("Thumbnail retries", null);
-                var item = Get<Data.GameResourceProvider>().GetGameItemInfos()[6201];
-                string model = Core.Contract.Constants.FileConstants.GetGameItemModelFileVirtualPath(item.ModelName);
-                string skin = item.ModelName + item.ImageId + ".tga";
-                var released = (RenderTexture)view.Art.GetItemThumbnail(model, skin);
-                released.Release();
-                var failed = new RenderTexture[2];
-                int attempts = 0;
-                thumbnails.CreateTarget = target =>
-                {
-                    if (++attempts > failed.Length)
-                        return create(target);
-                    failed[attempts - 1] = target;
-                    return false;
-                };
-                var host = view.Rect("Immediate icons", new Rect(0, 0, 144, 48), view.Content);
-                view.ItemThumbnail(6201, new Rect(0, 0, 42, 42), host, model, skin, defer: false);
-                view.ItemThumbnail(6201, new Rect(42, 0, 42, 42), host, model, skin, defer: false);
-                view.ItemThumbnail(0, new Rect(84, 0, 42, 42), host, model + ".missing", skin, defer: false);
-                Assert.That(attempts, Is.EqualTo(1), "A second binding must respect the same retry deadline.");
-                var pending = (IList)Field(view, "_pendingThumbnails");
-                Assert.That(pending.Count, Is.EqualTo(2), "Missing models must not be retried.");
-                view.BeginOverlay("Result", null);
-                yield return Wait(() => pending.Count == 0, "immediate thumbnail retries under an overlay");
-
-                var icons = host.GetComponentsInChildren<RawImage>();
-                Assert.That(attempts, Is.EqualTo(3));
-                Assert.That(failed[0], Is.SameAs(released));
-                Assert.That(failed[1], Is.Not.SameAs(released));
-                // Destroy is deferred. Both failed attempts must have lost their native objects.
-                Assert.That(failed.All(target => target is not null && target == null), Is.True);
-                Assert.That(icons.Count(raw => raw.enabled && raw.texture != null), Is.EqualTo(2));
-                Assert.That(icons.Single(raw => raw.name == "Item 0").enabled, Is.False);
-            }
-            finally
-            {
-                thumbnails.CreateTarget = create;
-                menu.HideMenu();
             }
         }
 
@@ -1299,45 +647,140 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator FrameRateChoicesFollowDisplayChanges()
+        public IEnumerator SettingsToggleOnlyChangesFromItsCaptionOrSwitch()
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
-            var display = Get<RenderingSettingsManager>().DisplaySettings;
-            var rates = display.GetType().GetProperty("AvailableRates");
-            var original = display.AvailableRates;
-            int preference = Get<GameSettings>().TargetFrameRate;
-            int[] fast = { -1, 30, 60, 75, 90, 120, 144, 165, 240 };
-            menu.ShowMenu();
+            var settings = Get<GameSettings>();
+            bool enhanced = settings.ToonRendering;
+            bool original = settings.ToonContactShadows;
             try
             {
-                rates.SetValue(display, fast);
-                Call(menu, "ShowNativeDisplaySettings");
-                View().Selectables.OfType<Button>().Single(b => b.name.StartsWith("帧率上限：")).onClick.Invoke();
-                ButtonFor("下一页").onClick.Invoke();
-                var high = ButtonFor("240 帧");
-                rates.SetValue(display, fast.ToArray());
-                Call(menu, "RefreshNativeDisplaySettings");
-                Assert.That(ButtonFor("240 帧"), Is.SameAs(high));
-                rates.SetValue(display, new[] { -1, 30, 60 });
-                Call(menu, "RefreshNativeDisplaySettings");
-                Assert.That(View().Selectables.Any(b => b.name == "240 帧" || b.name == "下一页"), Is.False);
-                Assert.That(ButtonFor("60 帧"), Is.Not.Null);
-                rates.SetValue(display, fast);
-                Call(menu, "RefreshNativeDisplaySettings");
-                ButtonFor("下一页").onClick.Invoke();
-                Assert.That(ButtonFor("240 帧"), Is.Not.Null);
-                Assert.That(Get<GameSettings>().TargetFrameRate, Is.EqualTo(preference));
-                View().Back();
-                rates.SetValue(display, original);
-                Call(menu, "RefreshNativeDisplaySettings");
-                Assert.That(View().Title, Is.EqualTo("游戏设置"));
+                settings.ToonRendering = true;
+                menu.ShowMenu();
+                Call(menu, "OpenSettings", UI.Options.SettingsTab.Effects, 0);
+                var screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                var items = (System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items");
+                int index = items.FindIndex(item => item.Preview == UI.Options.SettingPreview.Ambient);
+                var row = (VisualElement)((IList)Field(screen, "_rows"))[index];
+                yield return Wait(() => row.worldBound.width > 0, "effects toggle layout");
+                foreach (string device in new[] { "touch", "mouse" })
+                {
+                    foreach (var target in new[] { row.Q(className: "word"), row, row.Q(className: "glyph") })
+                    {
+                        yield return TapSetting(target, device);
+                        Assert.That(screen.FocusIndex, Is.EqualTo(index));
+                        Assert.That(settings.ToonContactShadows, Is.EqualTo(original), device);
+                    }
+                    yield return TapSetting(row.Q("value"), device);
+                    Assert.That(settings.ToonContactShadows, Is.EqualTo(!original), device);
+                    yield return TapSetting(row.Q(className: "toggle"), device);
+                    Assert.That(settings.ToonContactShadows, Is.EqualTo(original), device);
+                }
+                var choice = (VisualElement)((IList)Field(screen, "_rows"))[0];
+                yield return TapSetting(choice.Q(className: "word"));
+                Assert.That(Field(screen, "_overlay"), Is.Null);
+                yield return TapSetting(choice.Q("value"));
+                Assert.That(Field(screen, "_overlay"), Is.Not.Null);
             }
             finally
             {
-                rates.SetValue(display, original);
+                settings.ToonContactShadows = original;
+                settings.ToonRendering = enhanced;
                 menu.HideMenu();
             }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator EditorSettingTitlesOnlySelectThePreview()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                Call(menu, "ShowEditorGlobalSettings");
+                var screen = (UI.Toolkit.LibraryScreen)Field(menu, "_library");
+                var page = screen.CurrentPage;
+                var entry = page.Rows[1];
+                var row = ((IList)Field(screen, "_buttons")).Cast<VisualElement>().First(v => v.userData == entry);
+                yield return Wait(() => row.worldBound.width > 0, "editor settings layout");
+                for (int i = 0; i < 2; i++)
+                {
+                    yield return TapSetting(row.Q(className: "word"));
+                    Assert.That(screen.CurrentPage, Is.SameAs(page));
+                }
+                yield return TapSetting(row.Q("value"));
+                Assert.That(screen.CurrentPage.Rows[1].Value, Is.Not.EqualTo(entry.Value));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator RepeatedPluginTitleTapsNeverToggleThePlugin()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                Call(menu, "ShowScenePacks");
+                var screen = (UI.Toolkit.LibraryScreen)Field(menu, "_library");
+                var entry = screen.CurrentPage.Rows[0];
+                int toggles = 0;
+                entry.Open = () => toggles++;
+                var row = ((IList)Field(screen, "_buttons")).Cast<VisualElement>().First(v => v.userData == entry);
+                yield return Wait(() => row.worldBound.width > 0, "plugin list layout");
+                yield return TapSetting(row.Q(className: "word"));
+                yield return TapSetting(row.Q(className: "word"));
+                Assert.That(toggles, Is.Zero);
+                yield return TapSetting(row.Q("value"));
+                Assert.That(toggles, Is.EqualTo(1));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator FormationStrategyTitlesOnlyMoveFocus()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                menu.ShowFormation((Core.Contract.Enums.PlayerActorId)0);
+                var screen = (UI.Party.FormationScreen)Field(menu, "_party");
+                var lineup = (UI.Party.FormationMenu)Field(screen, "_lineup");
+                int flags = 33;
+                lineup.Strategy = _ => flags;
+                lineup.Toggle = (_, bit) => flags ^= 1 << bit;
+                var controls = (VisualElement)Field(screen, "_controls");
+                var strategy = controls.Children().First(v => v.userData?.ToString() == "Strategy");
+                yield return Wait(() => strategy.worldBound.width > 0, "formation controls");
+                yield return TapSetting(strategy);
+                VisualElement Row() => controls.Children().First(v => v.userData is int i && i == 1);
+                yield return TapSetting(Row());
+                Assert.That(Field(screen, "_option"), Is.EqualTo(1));
+                Assert.That(flags, Is.EqualTo(33));
+                yield return TapSetting(Row().Q(className: "formation-toggle"));
+                Assert.That(flags, Is.EqualTo(49));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
+        private static IEnumerator TapSetting(VisualElement target, string device = "touch")
+        {
+            var point = target.worldBound.center * (Screen.height / target.panel.visualTree.worldBound.height);
+            return ActivatePoint(new Vector2(point.x, Screen.height - point.y), device);
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
@@ -1349,69 +792,53 @@ namespace Pal3.Game.Tests
             int sync = settings.VSyncCount;
             int rate = settings.TargetFrameRate;
             bool returnedToOrigin = false;
-            var group = typeof(MainMenu).GetField("_nativeSaveGroup", Members);
-            object previousGroup = group.GetValue(menu);
-            group.SetValue(menu, 0);
             menu.ShowMenu();
-            typeof(MainMenu).GetField("_nativeSettingsReturn", Members).SetValue(menu, (System.Action)(() => returnedToOrigin = true));
+            typeof(MainMenu).GetField("_settingsReturn", Members).SetValue(menu, (System.Action)(() => returnedToOrigin = true));
             try
             {
-                Call(menu, "ShowNativeDisplaySettings");
-                Button vsync = View().Selectables.OfType<Button>().FirstOrDefault(button => button.name.StartsWith("垂直同步："));
-                if (vsync != null && vsync.interactable)
+                Call(menu, "OpenSettings", UI.Options.SettingsTab.Display, 0);
+                yield return null;
+                var screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                int Row(UI.Options.SettingPreview preview) =>
+                    ((System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items"))
+                    .FindIndex(item => item.Preview == preview);
+                int vsync = Row(UI.Options.SettingPreview.Sync);
+                if (vsync >= 0)
                 {
-                    var label = vsync.GetComponentInChildren<TextMeshProUGUI>();
-                    var frameRate = View().Selectables.OfType<Button>().Single(button => button.name.StartsWith("帧率上限："));
-                    settings.VSyncCount = 1;
+                    Call(screen, "Focus", vsync, true);
                     settings.TargetFrameRate = 17;
-                    Assert.That(frameRate.name, Is.EqualTo("帧率上限：17 帧"));
-                    Assert.That(frameRate.GetComponent<NativeMenuControl>().Label, Is.EqualTo(frameRate.name));
-                    Assert.That(frameRate.GetComponentInChildren<TextMeshProUGUI>().text, Is.EqualTo("17 帧"));
-                    var display = Get<RenderingSettingsManager>().DisplaySettings;
-                    string expected = MainMenu.VSyncValue(true, 1, display.Plan.VSyncCount);
-                    Assert.That(vsync.name, Is.EqualTo("垂直同步：" + expected));
-                    Assert.That(vsync.GetComponent<NativeMenuControl>().Label, Is.EqualTo(vsync.name));
-                    Assert.That(label.text, Is.EqualTo(expected));
-                    label.ForceMeshUpdate();
-                    Assert.That(label.isTextTruncated, Is.False);
-                    settings.TargetFrameRate = 1200;
-                    var status = (TextMeshProUGUI)Field(menu, "_settingsRuntimeLabel");
-                    Assert.That(status.text, Does.Contain("适配目标"));
-                    status.ForceMeshUpdate();
-                    Assert.That(status.isTextTruncated, Is.False);
-                    Assert.That(frameRate.name, Is.EqualTo("帧率上限：1200 帧"));
-                    settings.TargetFrameRate = rate;
-                    yield return Activate(vsync, "pad");
-                    Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject, Is.SameAs(vsync.gameObject));
-                    Assert.That(vsync.name, Is.EqualTo("垂直同步：关闭"));
+                    Call(screen, "OnCommand", UI.Toolkit.MenuCommand.Confirm, null);
+                    yield return null;
+                    Assert.That(settings.VSyncCount > 0, Is.EqualTo(sync == 0));
+                    Assert.That(screen.FocusIndex, Is.EqualTo(vsync));
+                    Assert.That(settings.TargetFrameRate, Is.EqualTo(17));
                 }
-                yield return Activate(ButtonFor("数据与存档"), "pad");
+
+                Call(screen, "SwitchTab", (int)UI.Options.SettingsTab.Advanced);
+                int saves = Row(UI.Options.SettingPreview.Saves);
+                Assert.That(saves, Is.GreaterThanOrEqualTo(0));
+                Call(screen, "Focus", saves, true);
                 for (int i = 0; i < 2; i++)
                 {
-                    yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
-#if PAL3A
-                    if (i == 1)
-                    {
-                        yield return Activate(ButtonFor("删除进度"), "touch");
-                        yield return Activate(ButtonFor("下一组"), "touch");
-                    }
-#endif
-                    Assert.That(View().Selectables.Any(button => button.name == "设置"), Is.False);
-                    yield return Activate(ButtonFor("返回"), i == 0 ? "pad" : "touch");
-                    Assert.That(View().Title, Is.EqualTo("游戏设置"));
+                    Call(screen, "OnCommand", UI.Toolkit.MenuCommand.Confirm, null);
+                    yield return null;
+                    var browser = (UI.Saves.SaveScreen)Field(menu, "_saves");
+                    Assert.That(((UI.Saves.SaveBrowser)Field(browser, "_model")).Page, Is.EqualTo(UI.Saves.SavePage.Manage));
+                    browser.Back();
+                    yield return null;
+                    screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                    Assert.That(screen.Tab, Is.EqualTo(UI.Options.SettingsTab.Advanced));
+                    Assert.That(screen.FocusIndex, Is.EqualTo(saves));
                     Assert.That((bool)Field(menu, "_settingsSaveBrowser"), Is.False);
                 }
-                yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
-                View().Back();
+                screen.Back();
                 yield return null;
-                yield return Activate(ButtonFor("关闭设置"), "pad");
                 Assert.That(returnedToOrigin, Is.True, "Nested save-page settings must preserve the original settings destination.");
             }
             finally
             {
                 settings.TargetFrameRate = rate;
                 settings.VSyncCount = sync;
-                group.SetValue(menu, previousGroup);
                 menu.HideMenu();
             }
         }
@@ -1852,7 +1279,7 @@ namespace Pal3.Game.Tests
                         Debug.Log("[UpscalingQA] " + method + ": " + rendering.Upscaling.Status());
                         var menu = Get<MainMenu>();
                         menu.ShowMenu();
-                        Call(menu, "ShowNativeDisplaySettings");
+                        Call(menu, "OpenSettings", UI.Options.SettingsTab.Display, 0);
                         yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "Upscaling-" + method);
                         menu.HideMenu();
                     }
@@ -1905,115 +1332,6 @@ namespace Pal3.Game.Tests
             finally
             {
                 settings.IsTurnBasedCombatEnabled = enabled;
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator GlobalSpeedCyclesAndAppliesWhenReturningFromEditor()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var settings = Get<GameSettings>();
-            float original = settings.GameSpeed;
-            bool mazeSaving = settings.AllowMazeSaving;
-            bool combat = settings.IsTurnBasedCombatEnabled;
-            try
-            {
-                Assert.That(settings.TrySaveGlobalSettings(combat, 1f, false, out _), Is.True);
-                menu.ShowMenu();
-                Call(menu, "OpenSaveEditor");
-                yield return EditorSourcesReady();
-                yield return Activate(ButtonFor("全局设置"), "pad");
-                yield return Activate(ButtonFor("随时存档：关闭"), "touch");
-                Assert.That(settings.AllowMazeSaving, Is.False, "The settings draft is not yet applied.");
-                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
-                yield return Activate(ButtonFor("游戏速度：1.2 倍"), "pad");
-                yield return Activate(ButtonFor("游戏速度：1.5 倍"), "mouse");
-                yield return Activate(ButtonFor("游戏速度：2 倍"), "pad");
-                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
-                Assert.That(Time.timeScale, Is.EqualTo(1f));
-                View().Back();
-                yield return EditorSourcesReady();
-                Assert.That(settings.AllowMazeSaving, Is.True);
-                Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
-                Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(combat));
-                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
-                Assert.That(GameTimeProvider.Instance.IsPaused, Is.True);
-                yield return Activate(ButtonFor("全局设置"), "pad");
-                Assert.That(ButtonFor("随时存档：开启"), Is.Not.Null);
-                Assert.That(ButtonFor("游戏速度：1.2 倍"), Is.Not.Null);
-                Call(menu, "CloseNativeMenu");
-                yield return null;
-                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-                Assert.That(GameTimeProvider.Instance.IsPaused, Is.False);
-                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
-
-                var saves = Get<SaveManager>();
-                foreach (float speed in new[] { 1.2f, 2f })
-                {
-                    Assert.That(settings.TrySaveGlobalSettings(combat, speed, out _), Is.True);
-                    yield return null;
-                    double before = saves.PlayTimeSeconds;
-                    double elapsed = 0;
-                    for (int frame = 0; frame < 5; frame++)
-                    {
-                        yield return null;
-                        Assert.That(Time.timeScale, Is.EqualTo(speed));
-                        Assert.That(GameTimeProvider.Instance.DeltaTime, Is.EqualTo(Time.deltaTime));
-                        elapsed += Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
-                    }
-                    Assert.That(elapsed, Is.Positive);
-                    Assert.That(saves.PlayTimeSeconds - before, Is.EqualTo(elapsed).Within(.00001d));
-                }
-            }
-            finally
-            {
-                if (menu.IsOpen)
-                    menu.HideMenu();
-                Assert.That(settings.TrySaveGlobalSettings(combat, original, mazeSaving, out _), Is.True);
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator GlobalCombatSettingsAllowDiscardAndRetryWhenSavingFails()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var field = typeof(MainMenu).GetField("_gameSettings", Members);
-            object original = field.GetValue(menu);
-            var store = new FaultInjectedPlayModeKeyValueStore();
-            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
-            settings.InitOrLoadSettings();
-            try
-            {
-                menu.ShowMenu();
-                field.SetValue(menu, settings);
-                store.FailCommit = () => new PlayerPrefsException("Commit failed");
-                Call(menu, "ShowEditorGlobalSettings");
-                View().Back();
-                yield return EditorSourcesReady();
-
-                foreach (bool retry in new[] { false, true })
-                {
-                    yield return Activate(ButtonFor("全局设置"), "pad");
-                    yield return Activate(ButtonFor("开启战斗：开启"), "pad");
-                    yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
-                    View().Back();
-                    yield return null;
-                    Assert.That(View().Title, Is.EqualTo("重试保存"));
-                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
-                    if (retry)
-                        store.FailCommit = null;
-                    yield return Activate(ButtonFor(retry ? "重试保存" : "放弃修改"), "pad");
-                    yield return EditorSourcesReady();
-                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!retry));
-                    Assert.That(settings.GameSpeed, Is.EqualTo(retry ? 1.2f : 1f));
-                }
-            }
-            finally
-            {
-                field.SetValue(menu, original);
-                menu.HideMenu();
             }
         }
 
@@ -2328,150 +1646,5 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Category("LocalGameData"), Timeout(300000)]
-        public IEnumerator SettingsExperienceCategoriesDependenciesAndBattleSwitch()
-        {
-            yield return BootAndEnter();
-            var menu = Get<MainMenu>();
-            var settings = Get<GameSettings>();
-            bool battles = settings.IsTurnBasedCombatEnabled;
-            bool toon = settings.ToonRendering;
-            var spellEffects = settings.SpellEffects;
-            bool contact = settings.ToonContactShadows;
-            var depthOfField = settings.DepthOfField;
-            bool vibration = settings.GamepadVibration;
-            var method = settings.Upscaling;
-            var quality = settings.UpscalingQuality;
-            int samples = settings.AntiAliasing;
-            var captureSize = new Vector2Int(1280, 720);
-            var restoreSize = SetRenderSize(captureSize);
-            try
-            {
-                yield return WaitForRenderSize(captureSize);
-                settings.Upscaling = UpscalingMethod.Native;
-                menu.ShowMenu();
-                Call(menu, "ShowNativeSettings");
-                foreach (string category in new[] { "画面", "声音", "操作", "游戏", "数据与存档" })
-                {
-                    yield return Activate(ButtonFor(category), "pad");
-                    AssertVisibleControlsFit(View(), category);
-                    Assert.That(View().Selectables.OfType<Button>().Any(button => button.name.StartsWith("人物配音")), Is.False);
-                }
-                yield return Activate(ButtonFor("操作"), "mouse");
-                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "开启" : "关闭")), "pad");
-                Assert.That(settings.GamepadVibration, Is.EqualTo(!vibration));
-                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "关闭" : "开启")), "mouse");
-                Assert.That(settings.GamepadVibration, Is.EqualTo(vibration));
-
-                var ao = UnityEngine.Rendering.VolumeManager.instance.stack.GetComponent<ScreenSpaceAmbientOcclusionVolumeOverride>();
-                Assert.That(ao.mode, Is.EqualTo(ScreenSpaceAmbientOcclusionMode.GTAO));
-                Assert.That(ao.useComputeShader, Is.False);
-                Assert.That(ao.temporalFilter, Is.False);
-                Assert.That(ao.method, Is.EqualTo(ScreenSpaceAmbientOcclusionNoiseMethod.InterleavedGradient),
-                    "Without temporal filtering, the GTAO sample pattern must stay fixed between frames.");
-                yield return Activate(ButtonFor("游戏"), "mouse");
-                settings.IsTurnBasedCombatEnabled = true;
-                Call(menu, "ShowNativeSettings");
-                Assert.That(View().Selectables.Any(control => control.name.StartsWith("开启战斗：")), Is.False);
-                Call(menu, "OpenSaveEditor");
-                yield return EditorSourcesReady();
-                yield return CaptureSettingsNativeFrame(captureSize, "EditorSources");
-                yield return Activate(ButtonFor("全局设置"), "touch");
-                Assert.That(NativeLabel("开启战斗 hint"), Is.EqualTo("关闭后秒杀接触到的敌人，战斗自动判胜（除必败战斗以外）"));
-                Assert.That(View().Title, Is.EqualTo("全局设置"));
-                AssertVisibleControlsFit(View(), "全局设置");
-                yield return CaptureSettingsNativeFrame(captureSize, "EditorSettings");
-                yield return Activate(ButtonFor("开启战斗：开启"), "pad");
-                Assert.That(ButtonFor("开启战斗：关闭"), Is.Not.Null);
-                Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
-                View().Back();
-                yield return EditorSourcesReady();
-                Assert.That(Field(menu, "_editDraft"), Is.Null);
-                Call(menu, "ShowNativeSettings");
-                Assert.That(settings.IsTurnBasedCombatEnabled, Is.False);
-                Assert.That(Get<BattleCoordinator>().EncountersEnabled, Is.False);
-                yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
-                yield return Activate(ButtonFor("画面"), "touch");
-                yield return Activate(ButtonFor("视觉效果"), "pad");
-                settings.ToonRendering = true;
-                settings.SpellEffects = EffectQuality.Ultra;
-                settings.DepthOfField = settings.EnhancedGraphicsActive ? DepthOfFieldQuality.Off : DepthOfFieldQuality.Light;
-                Call(menu, "ShowNativeSettings");
-                Assert.That(NativeLabel("新版特效 hint"), Does.Contain(settings.EnhancedGraphicsActive ? "下次播放" : "重新加载"));
-                yield return Activate(ButtonFor("新版特效：开启"), "pad");
-                Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Original));
-                yield return Activate(ButtonFor("新版特效：关闭"), "mouse");
-                Assert.That(settings.SpellEffects, Is.EqualTo(EffectQuality.Ultra));
-                yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
-                Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
-                yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "关闭" : "开启")), "mouse");
-                Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
-                AssertVisibleControlsFit(View(), "视觉效果");
-                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
-                if (settings.EnhancedGraphicsActive)
-                {
-                    yield return Activate(ButtonFor("景深：关闭"), "pad");
-                    AssertVisibleControlsFit(View(), "景深");
-                    yield return CaptureSettingsNativeFrame(captureSize, "DepthOfField");
-                    yield return Activate(ButtonFor("轻量"), "touch");
-                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Light));
-                    yield return Activate(ButtonFor("景深：轻量"), "mouse");
-                    yield return Activate(ButtonFor("增强"), "pad");
-                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Enhanced));
-                }
-                else
-                {
-                    var depthButton = View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "景深：轻量");
-                    Assert.That(depthButton.interactable, Is.False);
-                    Assert.That(NativeLabel("景深 hint"), Does.Contain("重新加载"));
-                }
-                string[] effects = { "新版特效", "环境光遮蔽", "高级水面", "雪地足迹", "火光投影", "景深" };
-                bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
-                    .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
-                Assert.That(effects.All(HasEffect), Is.True);
-                Assert.That(HasEffect("特效") || HasEffect("泛光") || HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
-                yield return Activate(ButtonFor("画面效果：增强版"), "pad");
-                Assert.That(settings.ToonRendering, Is.False);
-                Assert.That(effects.Any(HasEffect), Is.False);
-                Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
-                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Original");
-                yield return Activate(ButtonFor("画面效果：原版"), "touch");
-                Assert.That(settings.ToonRendering, Is.True);
-                Assert.That(effects.All(HasEffect), Is.True);
-                if (settings.EnhancedGraphicsActive)
-                {
-                    yield return Activate(ButtonFor("景深：增强"), "touch");
-                    yield return Activate(ButtonFor("关闭"), "mouse");
-                    Assert.That(settings.DepthOfField, Is.EqualTo(DepthOfFieldQuality.Off));
-                }
-                Assert.That(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")).interactable, Is.True);
-                yield return Activate(ButtonFor("显示与清晰度"), "pad");
-                yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");
-                yield return Activate(ButtonFor("声音"), "touch");
-                Assert.That(View().Selectables.OfType<Slider>().Count(), Is.EqualTo(2));
-                yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Audio");
-                yield return Activate(ButtonFor("数据与存档"), "mouse");
-                yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Data");
-                yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
-                View().Back();
-                yield return null;
-                Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Any(text => text.text == "数据与存档"), Is.True);
-            }
-            finally
-            {
-                settings.IsTurnBasedCombatEnabled = battles;
-                settings.ToonRendering = toon;
-                settings.SpellEffects = spellEffects;
-                settings.ToonContactShadows = contact;
-                settings.DepthOfField = depthOfField;
-                settings.GamepadVibration = vibration;
-                settings.Upscaling = method;
-                settings.UpscalingQuality = quality;
-                settings.AntiAliasing = samples;
-                settings.SaveSettings();
-                menu.HideMenu();
-                restoreSize();
-            }
-        }
     }
 }

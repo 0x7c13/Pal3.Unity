@@ -19,7 +19,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Constants;
     using Core.DataReader.Sce;
     using Core.DataReader.Scn;
-    using Dev;
+    using UI;
     using GamePlay;
     using NUnit.Framework;
     using Rendering.Renderer;

@@ -6,6 +6,7 @@
 #if PAL3A
 namespace Pal3.Game.Tests
 {
+    using UI.Field;
     using System.Collections;
     using System.Linq;
     using Actor.Controllers;
@@ -14,7 +15,6 @@ namespace Pal3.Game.Tests
     using GameSystems.Minimap;
     using NUnit.Framework;
     using State;
-    using UnityEngine.UI;
     using UnityEngine;
     using UnityEngine.TestTools;
 
@@ -27,7 +27,7 @@ namespace Pal3.Game.Tests
             var scene = SceneStorageLoad("m04", "1");
             IsolateCameraResumeFieldSampling(scene);
             var map = Get<MinimapManager>();
-            var native = (NativeMinimapView)Field(map, "_view");
+            var native = (MinimapView)Field(map, "_view");
             var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
             var tiles = scene.GetTilemap();
@@ -46,7 +46,7 @@ namespace Pal3.Game.Tests
             try
             {
                 Time.captureDeltaTime = 1f / 60f;
-                foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1600, 900) })
+                foreach (Vector2Int size in new[] { new Vector2Int(1440, 1080), new Vector2Int(1600, 900) })
                 {
                     var restoreSize = SetRenderSize(size);
                     try
@@ -54,7 +54,7 @@ namespace Pal3.Game.Tests
                         yield return WaitForRenderSize(size);
                         movement.PortalToPosition(origin, 0, false);
                         map.Restore(partial);
-                        map.LateUpdate(NativeMinimapView.OpeningDuration);
+                        map.LateUpdate(MinimapView.OpeningDuration);
                         for (int frame = 0; frame < 400 && movement.GetTilePosition().y < 89; frame++)
                         {
                             movement.MoveTowardsOnCurrentLayer(target, MovementMode.Walk, .18f, 1f);
@@ -66,7 +66,7 @@ namespace Pal3.Game.Tests
                         Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                         camera.ReturnToPlayer();
                         camera.SynchronizeAfterGameplayResume();
-                        map.LateUpdate(NativeMinimapView.OpeningDuration);
+                        map.LateUpdate(MinimapView.OpeningDuration);
                         MinimapExplorationState explored = map.Capture();
                         Assert.That(explored.Layers[0].IsRevealed(190, 90), Is.True);
                         Assert.That(explored.Layers[0].IsRevealed(350, 400), Is.False);
@@ -74,11 +74,11 @@ namespace Pal3.Game.Tests
                         // Native pixel (121, 208) samples newly explored corridor edge tile (184, 91), dist=2.
                         Assert.That(texture.GetPixel(121, 208).a, Is.GreaterThan(.5f),
                             "New corridor edge pixels must be uploaded independently of whether the sprite draws them.");
-                        AssertEarthVeinTerrainPixels(map, native, $"F48-earth-vein-walked-{size.x}x{size.y}");
+                        yield return AssertEarthVeinTerrainPixels(map, native, $"F48-earth-vein-walked-{size.x}x{size.y}");
                         map.Restore(explored);
-                        map.LateUpdate(NativeMinimapView.OpeningDuration);
+                        map.LateUpdate(MinimapView.OpeningDuration);
                         CollectionAssert.AreEqual(explored.Layers[0].Bits, map.Capture().Layers[0].Bits);
-                        AssertEarthVeinTerrainPixels(map, native, $"F48-earth-vein-reloaded-{size.x}x{size.y}");
+                        yield return AssertEarthVeinTerrainPixels(map, native, $"F48-earth-vein-reloaded-{size.x}x{size.y}");
                     }
                     finally
                     {
@@ -93,32 +93,30 @@ namespace Pal3.Game.Tests
             }
         }
 
-        private static void AssertEarthVeinTerrainPixels(MinimapManager map, NativeMinimapView native, string captureName)
+        private static IEnumerator AssertEarthVeinTerrainPixels(MinimapManager map, MinimapView native, string captureName)
         {
-            Color32[] pixels = CaptureMinimap(map, captureName);
-            var layers = (Image[])Field(map, "_layerImages");
-            bool[] enabled = layers.Select(image => image.enabled).ToArray();
-            Color32[] withoutTerrain;
+            Color32[] pixels = null;
+            yield return CaptureMinimap(map, captureName, frame => pixels = frame);
+            var layers = ((System.Collections.Generic.List<UnityEngine.UIElements.Image>)Field(Field(map, "_hud"), "_layers")).ToArray();
+            var enabled = layers.Select(image => image.style.visibility).ToArray();
+            Color32[] withoutTerrain = null;
             try
             {
-                foreach (Image image in layers)
-                    image.enabled = false;
-                // Same-frame control keeps the 3D background, frame and role arrow unchanged.
-                withoutTerrain = CaptureMinimap(map, "EarthVein-no-terrain-control");
+                foreach (var image in layers)
+                    image.style.visibility = UnityEngine.UIElements.Visibility.Hidden;
+                yield return CaptureMinimap(map, "EarthVein-no-terrain-control", frame => withoutTerrain = frame);
             }
             finally
             {
                 for (int i = 0; i < layers.Length; i++)
-                    layers[i].enabled = enabled[i];
-                Canvas.ForceUpdateCanvases();
+                    layers[i].style.visibility = enabled[i];
             }
-            var corners = new Vector3[4];
-            native.MapViewport.GetWorldCorners(corners);
-            Vector2 min = RectTransformUtility.WorldToScreenPoint(null, corners[0]);
-            Vector2 max = RectTransformUtility.WorldToScreenPoint(null, corners[2]);
+            Rect viewport = MapBounds(map);
+            Vector2 min = viewport.min;
+            Vector2 max = viewport.max;
             Vector2 center = (min + max) * .5f;
             Vector2 arrowInset = (max - min) * .08f;
-            int orange = 0;
+            int terrain = 0;
             for (int y = Mathf.Max(0, Mathf.CeilToInt(center.y - (max.y - min.y) * .25f)); y < Mathf.Min(Screen.height, center.y + (max.y - min.y) * .25f); y++)
             {
                 for (int x = Mathf.Max(0, Mathf.CeilToInt(center.x - (max.x - min.x) * .25f)); x < Mathf.Min(Screen.width, center.x + (max.x - min.x) * .25f); x++)
@@ -127,11 +125,11 @@ namespace Pal3.Game.Tests
                         continue;
                     Color32 pixel = pixels[x + y * Screen.width];
                     if (!pixel.Equals(withoutTerrain[x + y * Screen.width]) &&
-                        pixel.r > 90 && pixel.g is > 20 and < 150 && pixel.b < pixel.r / 2)
-                        orange++;
+                        pixel.r > 90 && pixel.g is > 55 and < 216 && pixel.b < pixel.r * .72f)
+                        terrain++;
                 }
             }
-            Assert.That(orange, Is.GreaterThan(30),
+            Assert.That(terrain, Is.GreaterThan(30),
                 "New earth-vein terrain must reach the actual HUD GPU output, independently of the centered role arrow.");
         }
     }

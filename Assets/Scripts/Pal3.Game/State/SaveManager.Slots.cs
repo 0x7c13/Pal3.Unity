@@ -90,7 +90,7 @@ namespace Pal3.Game.State
         }
 
         internal async Task<(int Slot, SaveSlotStore.ListPreview? Preview)> MostRecentSlotAsync(
-            CancellationToken cancellation, RecentSlotPolicy policy = RecentSlotPolicy.LoadBrowser)
+            CancellationToken cancellation)
         {
             await WaitForAutoSaveAsync(cancellation);
 #if PAL3A
@@ -99,80 +99,12 @@ namespace Pal3.Game.State
             HashSet<int> itemIds = null;
 #endif
             var cards = (SaveSlotCardData[])_listCards.Clone();
-            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards, policy), cancellation)
+            return await Task.Run(() => _slots.MostRecentLoadableSlot(itemIds, cancellation, cards), cancellation)
                 .ConfigureAwait(false);
         }
 
         public DateTime GetSaveSlotLastWriteTime(int slotIndex) =>
             File.GetLastWriteTime(SlotsForRead(slotIndex).GetVisibleSlotPath(slotIndex) ?? _slots.GetSlotPath(slotIndex));
-
-        internal readonly struct SavedPartyMemberPreview
-        {
-            internal readonly int ActorId;
-            internal readonly int Level;
-
-            internal SavedPartyMemberPreview(int actorId, int level)
-            {
-                ActorId = actorId;
-                Level = level;
-            }
-        }
-
-        internal readonly struct SaveSlotCardData
-        {
-            internal readonly int Slot;
-            internal readonly SaveSlotStore.SlotRevision Revision;
-            internal readonly bool Readable;
-            internal readonly bool RecoveredBackup;
-            internal readonly string Location;
-            internal readonly int Money;
-            internal readonly DateTime Modified;
-            internal readonly int LeaderActorId;
-            internal readonly int? LeaderLevel;
-            internal readonly SavedPartyMemberPreview[] Party;
-            internal readonly byte[] Screenshot;
-            internal readonly string PreviewKey;
-            internal readonly bool CompletionSave;
-            internal readonly double PlayTimeSeconds;
-
-            internal SaveSlotCardData(
-                int slot,
-                SaveSlotStore.SlotRevision revision,
-                bool readable,
-                bool recoveredBackup,
-                string location,
-                int money,
-                DateTime modified,
-                int leaderActorId,
-                int? leaderLevel,
-                SavedPartyMemberPreview[] party, byte[] screenshot = null, bool completionSave = false, double playTimeSeconds = 0, string previewKey = null)
-            {
-                Slot = slot;
-                Revision = revision;
-                Readable = readable;
-                RecoveredBackup = recoveredBackup;
-                Location = location;
-                Money = money;
-                Modified = modified;
-                LeaderActorId = leaderActorId;
-                LeaderLevel = leaderLevel;
-                Party = party ?? Array.Empty<SavedPartyMemberPreview>();
-                Screenshot = screenshot;
-                PreviewKey = previewKey;
-                CompletionSave = completionSave;
-                PlayTimeSeconds = playTimeSeconds;
-            }
-        }
-
-        internal (SaveSlotStore.SlotRevision Revision, (string Location, int? Level, DateTime Modified, bool Backup)? Preview)
-            GetSlotPreview(int slot)
-        {
-            SaveSlotCardData card = GetSlotCardData(slot);
-            if (!card.Readable)
-                return (card.Revision, null);
-
-            return (card.Revision, (card.Location, card.LeaderLevel, card.Modified, card.RecoveredBackup));
-        }
 
         internal SaveSlotCardData GetSlotCardData(int slot) => _listCards[slot] = ReadValidatedCard(slot);
 
@@ -185,15 +117,11 @@ namespace Pal3.Game.State
             {
                 var completed = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
                 if (completed.Original != null)
-                    return new SaveSlotCardData(slot, completed.Revision, readable: true,
-                        recoveredBackup: completed.RecoveredBackup, location: "原版通关档",
-                        money: completed.Original.Inheritance.Money, modified: completed.Modified,
-                        leaderActorId: -1, leaderLevel: null, party: Array.Empty<SavedPartyMemberPreview>(), completionSave: true);
+                    return BuildCompletionCard(slot, completed.Revision, completed.Modified, completed.RecoveredBackup,
+                        SaveSlotStore.CompletionRecordKind.Original, completed.Original.Inheritance.Money);
                 if (completed.Snapshot?.CompletionSave == true && !ValidateSnapshot(completed.Snapshot))
-                    return new SaveSlotCardData(slot, completed.Revision, readable: true,
-                        recoveredBackup: completed.RecoveredBackup, location: "通关继承记录",
-                        money: completed.Snapshot.Money, modified: completed.Modified,
-                        leaderActorId: -1, leaderLevel: null, party: Array.Empty<SavedPartyMemberPreview>(), completionSave: true);
+                    return BuildCompletionCard(slot, completed.Revision, completed.Modified, completed.RecoveredBackup,
+                        SaveSlotStore.CompletionRecordKind.InheritanceOnly, completed.Snapshot.Money);
                 return BuildSlotCardData(slot, completed.Revision, completed.Snapshot, completed.Modified,
                     completed.RecoveredBackup, actorId => _playerProgress.CreateInitialProgress(actorId).Level);
             }
@@ -211,7 +139,7 @@ namespace Pal3.Game.State
         {
             if (SaveSlotStore.IsAutoSaveSlot(slot))
                 await WaitForAutoSaveAsync(cancellation);
-            var revision = _listCards[slot].Revision;
+            var cached = _listCards[slot];
             HashSet<int> itemIds = null;
 #if PAL3A
             if (slot == CompletionSaveSlotIndex)
@@ -220,8 +148,8 @@ namespace Pal3.Game.State
             await _listReaders.WaitAsync(cancellation).ConfigureAwait(false);
             try
             {
-                return await Task.Run(() => _slots.ReadListPreview(slot, revision, itemIds, inheritanceOnly),
-                    cancellation).ConfigureAwait(false);
+                return await Task.Run(() => _slots.ReadListPreview(slot, cached.Revision, itemIds, inheritanceOnly,
+                    primaryRejected: !cached.Readable || cached.RecoveredBackup), cancellation).ConfigureAwait(false);
             }
             finally
             {
@@ -234,309 +162,17 @@ namespace Pal3.Game.State
 
         internal SaveSlotCardData ResolveListCard(int slot, SaveSlotStore.ListPreview preview, bool inheritanceOnly)
         {
-            if (inheritanceOnly)
+            if (inheritanceOnly || preview.Revision.ResumeBackup)
                 return CreateListCard(slot, preview);
 
             SaveSlotCardData cached = _listCards[slot];
-            if (preview.Revision.CanVerify && preview.Revision.Matches(cached.Revision))
+            if (preview.Revision.Matches(cached.Revision))
                 return cached;
 
             return _listCards[slot] = CreateListCard(slot, preview);
         }
 
-        private SaveSlotCardData CreateListCard(int slot, SaveSlotStore.ListPreview preview)
-        {
-#if PAL3A
-            if (preview.Entry?.CompletionLabel != null)
-                return new SaveSlotCardData(slot, preview.Revision, true, preview.Backup,
-                    preview.Entry.CompletionLabel, preview.Entry.Money, preview.Modified, -1, null, null, completionSave: true);
-#endif
-            return BuildListCard(slot, preview.Revision, preview.Entry, preview.Modified,
-                preview.Backup, actorId => _playerProgress.CreateInitialProgress(actorId).Level);
-        }
-
-        internal static SaveSlotCardData BuildSlotCardData(
-            int slot,
-            SaveSlotStore.SlotRevision revision,
-            GameSaveSnapshot snapshot,
-            DateTime modified,
-            bool recoveredBackup,
-            Func<int, int> defaultLevelResolver)
-        {
-            var entry = SaveSlotStore.ListEntry.FromSnapshot(snapshot);
-            return BuildListCard(slot, revision, entry, modified, recoveredBackup, defaultLevelResolver);
-        }
-
-        internal static string GetSaveLocation(string city, string scene)
-        {
-#if PAL3
-            // Use the original scene-entry notes. Scene ids are not floor numbers
-            // (the tower runs downwards), and several entrances share one floor.
-            string area = (city?.ToUpperInvariant(), scene?.ToUpperInvariant()) switch
-            {
-                ("M01", "2") => "璧山东部山洞",
-                ("M01", "3") => "璧山西部山洞",
-                ("M02", "1") => "九龙坡",
-                ("M02", "2") => "九龙坡山洞",
-                ("M02", "3") => "九龙坡小木屋壹层",
-                ("M02", "4") => "九龙坡小木屋贰层",
-                ("M06", "1") => "蓬莱码头",
-                ("M06", "2") => "蓬莱迷宫",
-                ("M06", "3") => "蓬莱地下迷宫",
-                ("M06", "4") => "蓬莱秘道",
-                ("M08", "1A") => "九顶山下层",
-                ("M08", "1B") => "九顶山上层",
-                ("M08", "2") => "九顶山山洞壹层",
-                ("M08", "3") => "九顶山山洞贰层",
-                ("M08", "4") => "九顶山山洞叁层",
-                ("M09", "1") => "霹雳堂西部",
-                ("M09", "2") => "霹雳堂东部",
-                ("M09", "3") => "霹雳堂地牢",
-                ("M10", "1") => "古藤林西北部",
-                ("M10", "2") => "古藤林东北部",
-                ("M10", "3") => "古藤林东南部",
-                ("M10", "4") => "古藤林风清台",
-                ("M10", "5") => "古藤林西南部",
-                ("M11", "1") => "蜀山故道壹层",
-                ("M11", "2") => "蜀山故道贰层",
-                ("M15", "1") => "神魔之井异空间",
-                ("M15", "2") => "神魔之井正",
-                ("M15", "3") => "神魔之井反",
-                ("M15", "A") => "神魔之井甲",
-                ("M15", "A1") => "神魔之井乙",
-                ("M15", "B") => "神魔之井丙",
-                ("M15", "B1") => "神魔之井丁",
-                ("M15", "C") => "神魔之井戊",
-                ("M15", "C1") => "神魔之井己",
-                ("M15", "D") => "神魔之井庚",
-                ("M15", "D1") => "神魔之井辛",
-                ("M16", "1") => "神树壹层",
-                ("M16", "2") => "神树贰层",
-                ("M16", "3") => "神树叁层",
-                ("M16", "4") => "神树肆层",
-                ("M16", "5") => "神树伍层",
-                ("M16", "6") => "神树陆层",
-                ("M17", "1") => "锁妖塔拾层",
-                ("M17", "10") => "锁妖塔壹层",
-                ("M17", "2") => "锁妖塔玖层",
-                ("M17", "3") => "锁妖塔捌层",
-                ("M17", "4") => "锁妖塔柒层",
-                ("M17", "5") => "锁妖塔陆层",
-                ("M17", "6") => "锁妖塔伍层",
-                ("M17", "7") => "锁妖塔肆层",
-                ("M17", "8") => "锁妖塔叁层",
-                ("M17", "9") => "锁妖塔贰层",
-                ("M18", "2") => "草海虫洞",
-                ("M19", "1") => "灵山仙人洞壹层",
-                ("M19", "2") => "灵山仙人洞贰层",
-                ("M19", "3") => "灵山仙人洞叁层",
-                ("M19", "4") => "灵山仙人洞水幕厅",
-                ("M20", "1") => "熔岩地狱壹层",
-                ("M20", "2") => "熔岩地狱贰层",
-                ("M20", "3") => "熔岩地狱叁层",
-                ("M20", "4") => "熔岩地狱肆层",
-                ("M20", "5") => "熔岩地狱火鬼殿",
-                ("M21", "1") => "黄泉路壹层",
-                ("M21", "2") => "黄泉路贰层",
-                ("M21", "3") => "黄泉路叁层",
-                ("M21", "4") => "黄泉路肆层",
-                ("M21", "5") => "黄泉路伍层",
-                ("M21", "6") => "黄泉路陆层",
-                ("M21", "7") => "黄泉路柒层",
-                ("M21", "8") => "黄泉路捌层",
-                ("M21", "9") => "黄泉路玖层",
-                ("M22", "1") => "冰风谷东部",
-                ("M22", "3") => "冰风谷东部",
-                ("M22", "4") => "冰风谷西部",
-                ("M22", "5") => "冰风谷入口",
-                ("M23", "1") => "海底城壹层",
-                ("M23", "2") => "海底城贰层",
-                ("M23", "3") => "海底城叁层",
-                ("M23", "4") => "海底城肆层",
-                ("M23", "5") => "海底城伍层",
-                ("M24", "1") => "剑冢上层西部",
-                ("M24", "2") => "剑冢上层东北部",
-                ("M24", "3") => "剑冢上层东南部",
-                ("M24", "4") => "剑冢上层南部",
-                ("M24", "5") => "剑冢下层西部",
-                ("M24", "6") => "剑冢下层东部",
-                ("M25", "1") => "新仙界壹层",
-                ("M25", "2") => "新仙界贰层",
-                ("M25", "3") => "新仙界叁层",
-
-                // Only identify districts and floors distinguished by the save's scene key.
-                // Shushan's front and rear mountains share a scene, so keep the city name there.
-                ("Q01", "B" or "BA") => "渝州北部",
-                ("Q01", "D") => "渝州东部",
-                ("Q01", "DA") => "渝州东南",
-                ("Q01", "S") => "渝州上层",
-                ("Q01", "X" or "XA") => "渝州西南",
-                ("Q01", "BN07") => "渝州豪华民居壹楼",
-                ("Q01", "BN08") => "渝州豪华民居贰楼",
-                ("Q01", "1" or "2" or "3" or "4") => "渝州新安当",
-                ("Q01", "Y" or "YA") => "渝州永安当",
-                ("Q01", "YN07") => "永安当厨房地下室",
-                ("Q01", "YN11") => "永安当大仓库壹层",
-                ("Q01", "YN12") => "永安当大仓库贰层",
-                ("Q01", "YN13") => "永安当大仓库叁层",
-                ("Q01", "YN14") => "永安当小仓库壹层",
-                ("Q01", "YN15") => "永安当小仓库贰层",
-                ("Q02", "N07") => "宾化仓库壹楼",
-                ("Q02", "N08") => "宾化仓库贰楼",
-                ("Q03", "N03") => "虎踞镖局壹楼大厅",
-                ("Q03", "N04") => "虎踞镖局贰楼卧室",
-                ("Q03", "N05") => "虎踞镖局贰楼客厅",
-                ("Q05", "N20") => "唐家堡地下室",
-                ("Q05", "N21") => "唐家堡地道",
-                ("Q09", "F" or "FA") => "雷州刺史府",
-                ("Q09", "CN09") => "临风楼壹楼大厅",
-                ("Q09", "CN10") => "临风楼贰楼大厅",
-                ("Q09", "CN11") => "临风楼贰楼包厢",
-                ("Q09", "FN07") => "雷州静心楼壹楼",
-                ("Q09", "FN08") => "雷州静心楼贰楼",
-                ("Q13", "N12") => "酆都地下冶炼石室",
-                ("Q14", "N02") => "鬼界赵无延家壹楼",
-                ("Q14", "N03") => "鬼界赵无延家贰楼",
-                ("Q16", "N06") => "安溪听潮居大厅",
-                ("Q16", "N07") => "听潮居贰楼走廊",
-                _ => null,
-            };
-#elif PAL3A
-            // Match the destination names in the scene transition scripts.
-            // Only numbered areas use the scene number as a suffix.
-            string area = (city?.ToUpperInvariant(), scene?.ToUpperInvariant()) switch
-            {
-                ("M01", "1" or "2") => "登云麓" + AreaNumber(scene),
-                ("M02", "1") => "地脉门户道路",
-                ("M02", "2") => "地脉门户大厅",
-                ("M04", "1" or "2" or "3") => "少阳三焦" + AreaNumber(scene),
-                ("M05", "1" or "2" or "3" or "4") => "厥阴心包" + AreaNumber(scene),
-                ("M06", "1" or "2" or "3") => "纳林河源" + AreaNumber(scene),
-                ("M07", "1" or "2" or "3") => "阳名百纳" + AreaNumber(scene),
-                ("M09", "1" or "2") => "太阴归尘" + AreaNumber(scene),
-                ("M10", "1" or "2") => "蜀山故道" + AreaNumber(scene) + "层",
-                ("M11", "4" or "5" or "6" or "7" or "8" or "9" or "10") => "锁妖塔" + AreaNumber(scene) + "层",
-                ("M12", "1" or "2" or "3") => "太阳华池" + AreaNumber(scene),
-                ("M13", "1" or "2" or "3" or "4" or "5" or "6") => "魔界之门" + AreaNumber(scene),
-                ("M14", "1" or "2" or "3" or "4") => "少阴凝碧" + AreaNumber(scene),
-                ("M15", "1") => "月光城森林",
-                ("M15", "2" or "3") => "月光城" + AreaNumber(scene),
-                ("M16", "1") => "少阳参天一层",
-                ("M16", "2") => "少阳参天树洞一",
-                ("M16", "3") => "少阳参天二层",
-                ("M16", "4") => "少阳参天树洞二",
-                ("M16", "5") => "少阳参天三层",
-                ("M17", "1") => "厥阴蔽日东北部",
-                ("M17", "2") => "厥阴蔽日西北部",
-                ("M17", "3") => "厥阴蔽日西南部",
-                ("M17", "4") => "厥阴蔽日东南部",
-                ("M18", "1" or "2" or "3" or "4") => "盘古之心" + AreaNumber(scene),
-                ("M19", "2") => "里蜀山内城地城",
-                ("M19", "3") => "山体迷宫一层",
-                ("M19", "4") => "山体迷宫二层",
-                // M19/1035–1049 and 1005–1031 use different sequences for the two sets of dwellings.
-                ("M19", { Length: 2 } room) when room[0] == '5' && room[1] is >= 'A' and <= 'H'
-                    => "妖居" + "甲乙丙丁戊己庚辛"[room[1] - 'A'],
-                ("M19", { Length: 2 } room) when room[0] == '6' && room[1] is >= 'A' and <= 'N'
-                    => "妖居" + "子丑寅卯辰巳午未申酉戌亥壬癸"[room[1] - 'A'],
-                ("M19", "7") => "里蜀山收藏室",
-                ("M19", "8") => "燎日居所",
-                ("Q02", "Q" or "QH" or "QY" or "QL" or "QT" or "QS" or "QTY") => "蜀山前山",
-                ("Q02", "H" or "HH" or "HY" or "HL" or "HT" or "HS" or "HTY") => "蜀山后山",
-                ("Q02", "X" or "XH" or "XY" or "XL" or "XT" or "XS" or "XTY") => "蜀山西侧",
-                ("Q02", "Y" or "YH" or "YY" or "YL" or "YT" or "YS" or "YTY") => "御风台",
-                ("Q02", "Z" or "ZH" or "ZL" or "ZT" or "ZS") => "醮坛",
-                ("Q04", "WB") => "里蜀山外城北部",
-                ("Q04", "WN") => "里蜀山外城南部",
-                ("Q04", "N" or "NY") => "里蜀山内城",
-                ("Q09", "B") => "渝州北部",
-                ("Q09", "D") => "渝州东南",
-                ("Q09", "X") => "渝州西南",
-                ("Q09", "S") => "渝州上层",
-                _ => null,
-            };
-
-            static char AreaNumber(string id) => id == "10" ? '十' : "〇一二三四五六七八九"[id[0] - '0'];
-#endif
-            if (area != null)
-                return area;
-            return SceneConstants.SceneCpkNameInfos.FirstOrDefault(entry =>
-                string.Equals(entry.cpkName, city + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
-                ?? $"{city}/{scene}";
-        }
-
-        private static SaveSlotCardData BuildListCard(
-            int slot,
-            SaveSlotStore.SlotRevision revision,
-            SaveSlotStore.ListEntry snapshot,
-            DateTime modified,
-            bool recoveredBackup,
-            Func<int, int> defaultLevelResolver)
-        {
-            if (snapshot == null)
-            {
-                return new SaveSlotCardData(slot, revision, readable: false, recoveredBackup: false,
-                    location: null, money: 0, modified: default, leaderActorId: -1, leaderLevel: null,
-                    party: Array.Empty<SavedPartyMemberPreview>());
-            }
-
-            string location = GetSaveLocation(snapshot.City, snapshot.Scene);
-            int? leaderLevel = ResolveSavedActorLevel(snapshot, snapshot.Player, defaultLevelResolver);
-
-            var members = new List<SavedPartyMemberPreview>(5);
-            if (snapshot.Formation != null)
-            {
-                foreach (int actorId in snapshot.Formation.Keys
-                    .Where(id => ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)id))
-                    .OrderBy(id => id))
-                {
-                    if (members.Count >= 5)
-                        break;
-
-                    int level = ResolveSavedActorLevel(snapshot, actorId, defaultLevelResolver) ?? 1;
-                    members.Add(new SavedPartyMemberPreview(actorId, level));
-                }
-            }
-
-            if (members.Count == 0 && ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)snapshot.Player))
-            {
-                members.Add(new SavedPartyMemberPreview(snapshot.Player, leaderLevel ?? 1));
-            }
-
-            bool completionSave = false;
-#if PAL3A
-            completionSave = snapshot.CompletionSave;
-#endif
-            return new SaveSlotCardData(
-                slot,
-                revision,
-                readable: true,
-                recoveredBackup: recoveredBackup,
-                location: location,
-                money: snapshot.Money,
-                modified: modified,
-                leaderActorId: snapshot.Player,
-                leaderLevel: leaderLevel,
-                party: members.ToArray(), screenshot: snapshot.Screenshot, completionSave: completionSave,
-                playTimeSeconds: snapshot.PlayTimeSeconds, previewKey: snapshot.PreviewKey);
-        }
-
-        private static int? ResolveSavedActorLevel(
-            SaveSlotStore.ListEntry snapshot,
-            int actorId,
-            Func<int, int> defaultLevelResolver)
-        {
-            if (snapshot.Progress != null && snapshot.Progress.TryGetValue(actorId, out var progress) && progress != null)
-                return progress.Level;
-
-            if (defaultLevelResolver != null &&
-                ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)actorId))
-                return defaultLevelResolver(actorId);
-
-            return null;
-        }
-
-        internal bool NativeSystemSaveEnabled
+        internal bool SystemMenuAllowsSave
         {
             get; set;
         }
@@ -546,22 +182,12 @@ namespace Pal3.Game.State
             get; set;
         }
 
-        // PgUp changes the active page, never the permission to write a slot.
-        internal bool CanUseNativeSaveShortcut()
-        {
-#if PAL3
-            return _gameStateManager.GetCurrentState() == GameState.UI && CanSave();
-#elif PAL3A
-            return false;
-#endif
-        }
-
         internal bool CanSave()
         {
             if (!CanCaptureSnapshot())
                 return false;
             var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
-            return NativeSystemSaveEnabled && _gameStateManager.GetCurrentState() == GameState.UI ||
+            return SystemMenuAllowsSave && _gameStateManager.GetCurrentState() == GameState.UI ||
                 SceneStorageRules.AllowsOrdinarySave(scene.SceneType, ServiceLocator.GetExisting<Settings.GameSettings>()?.AllowMazeSaving == true);
         }
 
@@ -580,7 +206,7 @@ namespace Pal3.Game.State
                 _sceneManager.IsLoadingScene ||
                 _sceneManager.IsOverworldSuspendedForBattle)
                 return false;
-            if (NativeSystemSaveEnabled && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
+            if (SystemMenuAllowsSave && !_isRestoring && _sceneManager.GetCurrentScene() != null &&
                 _gameStateManager.GetCurrentState() == GameState.UI)
                 return true;
             return !_isRestoring &&
@@ -735,14 +361,10 @@ namespace Pal3.Game.State
             try
             {
 #if PAL3A
-                if (slotIndex == CompletionSaveSlotIndex)
+                if (slotIndex == CompletionSaveSlotIndex && GetSlotCardData(slotIndex).CompletionSave)
                 {
-                    var completion = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
-                    if (completion.Original != null || completion.Snapshot?.CompletionSave == true)
-                    {
-                        outcome = SaveSlotStore.DeleteOutcome.ProtectedCompletion;
-                        return false;
-                    }
+                    outcome = SaveSlotStore.DeleteOutcome.ProtectedCompletion;
+                    return false;
                 }
 #endif
                 outcome = _slots.Delete(slotIndex, ValidateSnapshot, expectedRevision);
@@ -766,8 +388,8 @@ namespace Pal3.Game.State
 #if PAL3A
             if (slotIndex == CompletionSaveSlotIndex)
             {
-                var completion = _slots.ReadCompletionPreview(save => ValidateSnapshot(save) || ValidateCompletionSource(save));
-                if (completion.Original != null || completion.Snapshot?.CompletionSave == true)
+                var completion = GetSlotCardData(slotIndex);
+                if (completion.CompletionSave)
                 {
                     slotChanged = !expectedRevision.Matches(completion.Revision);
                     return false;
@@ -787,12 +409,27 @@ namespace Pal3.Game.State
                 return false;
 #endif
 
-            RestoreWithRecovery(snapshot, onValidated, recoveredBackup ? ReportBackupRecovered : null,
-                readBackup == null ? null : ReadBackupAfterFailure, recoverOnRedirect: recoveredBackup);
+            RestoreWithRecovery(snapshot, onValidated, OnRestored,
+                readBackup == null ? null : ReadBackupAfterFailure, recoverOnRedirect: recoveredBackup,
+                onRecoveryFailed: () => _slots.RecordRestoreFailure(slotIndex, expectedRevision, backupFailed: true));
             return true;
+
+            void OnRestored()
+            {
+                if (recoveredBackup)
+                {
+                    _slots.RecordRestoreFailure(slotIndex, expectedRevision, backupFailed: false);
+                    ReportBackupRecovered();
+                }
+                else
+                {
+                    _slots.ClearRestoreFailure(slotIndex);
+                }
+            }
 
             GameSaveSnapshot ReadBackupAfterFailure()
             {
+                _slots.RecordRestoreFailure(slotIndex, expectedRevision, backupFailed: false);
                 _slots.MarkPrimaryRestoreFailed(slotIndex, primaryChecksum);
                 GameSaveSnapshot backup = readBackup();
 #if PAL3A
@@ -1584,7 +1221,7 @@ namespace Pal3.Game.State
                 JsonException or ArgumentException or FormatException or OverflowException;
 
         private void RestoreWithRecovery(GameSaveSnapshot snapshot, Action onValidated, Action onRestored,
-            Func<GameSaveSnapshot> readBackup = null, bool recoverOnRedirect = false)
+            Func<GameSaveSnapshot> readBackup = null, bool recoverOnRedirect = false, Action onRecoveryFailed = null)
         {
             LegacySaveCompatibility compatibilityBefore = _sceneStateManager.Compatibility;
             bool? nativeType17Before = _sceneStateManager.NativeType17Semantics;
@@ -1640,6 +1277,7 @@ namespace Pal3.Game.State
 
             void RecoverPrevious()
             {
+                onRecoveryFailed?.Invoke();
                 RestoreNativeProcessBeforeRecovery();
                 if (previous != null)
                 {

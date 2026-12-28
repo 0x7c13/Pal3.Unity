@@ -17,7 +17,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Team;
     using NUnit.Framework;

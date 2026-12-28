@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using Actor.Controllers;
     using Command.Extensions;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using Engine.Services;
     using GamePlay;
     using Input;
@@ -33,7 +33,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ShushanCampCaptionUsesTheOriginalTwoRowFrame()
         {
             yield return BootAndEnter();
-            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            var captions = Get<UI.Media.CaptionRenderer>();
             try
             {
                 captions.Execute(new UIDisplayCaptionCommand("S81", 13, 1));
@@ -68,7 +68,7 @@ namespace Pal3.Game.Tests
         public IEnumerator ShushanLibraryCaptionFitsTheFourteenVisibleColumns()
         {
             yield return BootAndEnter();
-            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            var captions = Get<UI.Media.CaptionRenderer>();
             try
             {
                 captions.Execute(new UIDisplayCaptionCommand("S5", 13, 0));
@@ -1824,7 +1824,7 @@ namespace Pal3.Game.Tests
         public IEnumerator NvwaTempleCaptionFitsVisibleColumnsWithoutScalingItsTransparentMargin()
         {
             yield return BootAndEnter();
-            var captions = Get<GameSystems.Caption.CaptionRenderer>();
+            var captions = Get<UI.Media.CaptionRenderer>();
             try
             {
                 captions.Execute(new UIDisplayCaptionCommand("10D", 15));
@@ -2885,9 +2885,9 @@ namespace Pal3.Game.Tests
                 yield return null;
                 yield return Wait(() => !manager.IsApproachingSavingPoint, "Jiuding saving point approach");
                 Assert.That(menu.IsOpen, Is.True, touch ? "touch" : "ordinary interaction");
-                Assert.That(saves.NativeSystemSaveEnabled, Is.True);
+                Assert.That(saves.SystemMenuAllowsSave, Is.True);
                 menu.CloseServiceMenu();
-                Assert.That(saves.NativeSystemSaveEnabled, Is.False);
+                Assert.That(saves.SystemMenuAllowsSave, Is.False);
             }
         }
 

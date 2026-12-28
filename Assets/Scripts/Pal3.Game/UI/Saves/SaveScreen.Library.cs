@@ -12,6 +12,7 @@ namespace Pal3.Game.UI.Saves
 
     internal sealed partial class SaveScreen
     {
+        private SaveEntry _highlightedEntry;
         private ListView _list;
         private ScrollView _scroll;
         private VisualElement _preview;
@@ -48,7 +49,7 @@ namespace Pal3.Game.UI.Saves
                 return;
             }
 
-            var (preview, area) = Columns(pick);
+            var (preview, area) = Columns();
             _previewRect = new Rect(Vector2.zero, preview.size);
             _preview = Box(_page, preview);
             float u = _unit;
@@ -67,7 +68,7 @@ namespace Pal3.Game.UI.Saves
             Box(_page, new Rect(area.x, area.y, area.width, 1), "line");
             _actionLabel = Button(LibraryButton(), SaveAction.Check, "", "primary", false);
             float height = Mathf.Max(46, Mathf.Floor(area.height / 5));
-            _list = Add(_page, new ListView
+            _list = new ListView
             {
                 selectionType = SelectionType.None,
                 fixedItemHeight = height,
@@ -75,13 +76,13 @@ namespace Pal3.Game.UI.Saves
                 bindItem = BindRow,
                 unbindItem = UnbindRow,
                 itemsSource = _model.Rows
-            }, area);
+            };
+            _scroll = SmoothScroll(_list.Q<ScrollView>());
+            Add(_page, _list, area);
             _list.pickingMode = PickingMode.Position;
             _list.focusable = false;
-            _scroll = _list.Q<ScrollView>();
             _scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             _scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden;
-            _scroll.touchScrollBehavior = ScrollView.TouchScrollBehavior.Clamped;
             _scroll.mouseWheelScrollSize = height;
             Select(_model.Index, initial: true);
         }
@@ -105,8 +106,13 @@ namespace Pal3.Game.UI.Saves
             // Scrolling never submits a slot. A click only updates the preview.
             row.RegisterCallback<ClickEvent>(e =>
             {
-                if (Ready && e.button == 0)
-                    Select(row.Index);
+                if (row.Entry == null || !TryAcceptClick(e))
+                    return;
+                var entry = row.Entry;
+                Select(row.Index);
+                UiSound.Play();
+                if (row.Entry == entry && _model.Selected == entry)
+                    Feedback.Play(row, e.localPosition);
             });
             float u = _unit;
             float size = Mathf.Min(w * .117f, h * .81f);
@@ -117,7 +123,7 @@ namespace Pal3.Game.UI.Saves
             row.Thumb = Add(row, new Image { name = "thumb", scaleMode = ScaleMode.ScaleAndCrop },
                 new Rect(size + .55f * u, .155f * h, thumb, h * .69f));
             row.Thumb.style.backgroundColor = new Color(0, 0, 0, .24f);
-            row.Placeholder = Landscape(row.Thumb, new Rect(.05f * thumb, 0, .9f * thumb, h * .69f));
+            row.Placeholder = Landscape(row.Thumb, new Rect(0, 0, thumb, h * .69f), 180);
             float x = size + thumb + 1.3f * u;
             float width = w - x - .75f * u;
             row.Location = Text(row, "", new Rect(x, h * .08f, width, h * .46f), 1.14f, "caption");
@@ -133,7 +139,7 @@ namespace Pal3.Game.UI.Saves
             row.Entry = entry;
             row.Index = index;
             row.name = $"slot-{entry.Slot:00}";
-            row.EnableInClassList("chosen", index == _model.Index);
+            HighlightRow(row);
             row.Number.text = entry.Automatic > 0 ? "↶" : $"{entry.Slot:00}";
             row.Location.text = entry.Location;
             string tag = entry.Backup ? T("备份 · ", "備份 · ") : entry.Automatic > 0 ? T("自动 · ", "自動 · ") : "";
@@ -142,9 +148,20 @@ namespace Pal3.Game.UI.Saves
             row.Placeholder.style.display = row.Thumb.image == null ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
+        private void HighlightRow(SaveRow row)
+        {
+            bool selected = row.Index == _model.Index;
+            Feedback.Select(row, selected, animate: row.Entry != _highlightedEntry);
+            if (selected)
+                _highlightedEntry = row.Entry;
+        }
+
         private void UnbindRow(VisualElement element, int index)
         {
             var row = (SaveRow)element;
+            if (Feedback.parent == row)
+                Feedback.Stop();
+            row.RemoveFromClassList("chosen");
             row.Thumb.image = null;
             if (row.Entry != _model.Selected)
                 ReleasePicture(row.Entry);
@@ -185,8 +202,9 @@ namespace Pal3.Game.UI.Saves
                 if (former == null)
                     ReleasePicture(previous);
                 else
-                    former.RemoveFromClassList("chosen");
-                _list.GetRootElementForIndex(_model.Index)?.AddToClassList("chosen");
+                    Feedback.Select(former, false);
+                if (_list.GetRootElementForIndex(_model.Index) is SaveRow current)
+                    HighlightRow(current);
             }
             else if (index > 0)
                 _list.schedule.Execute(() => _list.ScrollToItem(_model.Index));
@@ -222,6 +240,24 @@ namespace Pal3.Game.UI.Saves
             float bottom = stats ? (_compact ? 4.3f : 6.1f) * u : 2.75f * u;
             float top = compare ? (_compact ? 2 : 2.65f) * u : 0;
             float h = Mathf.Min(r.height - top - bottom, r.width * .68f);
+            // On square displays two stacked panoramas crop most of the scene.
+            // Move the labels beside the image when they would leave too little height.
+            if (compare && _portrait && r.width > h * 2.15f)
+            {
+                float width = r.width * .49f;
+                float height = Mathf.Min(r.height, width * .78f);
+                Frame(parent, new Rect(r.x, r.center.y - height / 2, width, height), entry, defer);
+                float lineHeight = Mathf.Min(r.height / 4, 2.45f * u);
+                var line = new Rect(r.x + width + u, r.center.y - lineHeight * 2, r.width - width - u, lineHeight);
+                Text(parent, heading, line, 1.08f, entry == _model.Current ? "gold" : "warning");
+                line.y += lineHeight;
+                Text(parent, entry.Location, line, Mathf.Clamp(line.width / (u * (entry.Location.Length + .5f)), 1, 1.46f));
+                line.y += lineHeight;
+                Text(parent, T("游玩 ", "遊玩 ") + entry.Time, line, .93f, "muted");
+                line.y += lineHeight;
+                Text(parent, entry.Date.ToString("yyyy.MM.dd  HH:mm"), line, .86f, "muted");
+                return;
+            }
             r.y += (r.height - top - bottom - h) / 2;
             if (compare)
             {

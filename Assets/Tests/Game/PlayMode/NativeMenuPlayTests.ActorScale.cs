@@ -15,7 +15,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Dialogue;
     using GameSystems.Team;
     using Newtonsoft.Json.Linq;
@@ -170,7 +170,6 @@ namespace Pal3.Game.Tests
             var scripts = Get<ScriptManager>();
             var dialogue = Get<DialogueManager>();
             Assert.That(scripts.TryAddCurrentSceneScript(scriptId), Is.True);
-            var canvas = (CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
             float deadline = Time.realtimeSinceStartup + 140f;
             float timeScale = Time.timeScale;
             try
@@ -179,7 +178,7 @@ namespace Pal3.Game.Tests
                 while (scripts.GetNumberOfRunningScripts() != 0)
                 {
                     Assert.That(Time.realtimeSinceStartup, Is.LessThan(deadline), $"q04 script {scriptId} timed out");
-                    if (canvas.alpha > 0.9f)
+                    if (DialogueOpacity(dialogue) > 0.9f)
                         Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                     yield return null;
                 }

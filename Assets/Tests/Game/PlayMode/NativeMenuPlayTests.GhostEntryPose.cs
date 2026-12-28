@@ -19,7 +19,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Core.DataReader;
     using Core.DataReader.Nav;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Engine.Navigation;
     using Engine.Services;
@@ -34,7 +34,6 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     // WORKSPACE CANDIDATE; requires EntryPoseAdapterDraft-v3. Eight whole methods,
@@ -200,12 +199,12 @@ namespace Pal3.Game.Tests
                 Assert.That(GhostPosePlayer(round).Logical.Y, Is.EqualTo(45.625f));
                 Assert.That((float)Field(round, "_nativePlayerYaw"), Is.EqualTo(-1085f));
                 MiniGameScreen oldScreen = GhostScreen(round);
-                UnityEngine.Events.UnityEvent oldStart = ((Button)Field(round, "_start")).onClick;
+                var oldStart = (UnityEngine.UIElements.VisualElement)Field(round, "_start");
                 GameScene oldWorld = Get<SceneManager>().GetCurrentScene();
                 Assert.That(oldWorld, Is.Not.Null);
                 Pal3.Instance.Execute(new ResetGameStateCommand());
                 Assert.That(Get<MiniGameHost>().Current, Is.Null);
-                oldStart.Invoke(); // listener reaches the actual disposed Round guard
+                Assert.That(oldStart.panel, Is.Null);
                 Assert.That(calls, Is.EqualTo(1));
                 Assert.That(Get<SceneManager>().GetCurrentScene(), Is.Null, "Reset leaves no admitted story world.");
                 GameScene newWorld = SceneStorageLoad("q01", "n04");
@@ -220,7 +219,7 @@ namespace Pal3.Game.Tests
                 Assert.That(rejected.NativeYawDegrees, Is.Null);
                 GhostEntryAssertProcess(before);
                 Assert.That(GhostMechanicsList(newest, "_ghosts").Count, Is.Zero);
-                oldStart.Invoke();
+                Assert.That(oldStart.panel, Is.Null);
                 Assert.That(calls, Is.EqualTo(1));
                 yield return null;
                 GhostFixtureStartAndPark(newest, GhostMechanicsFreePoint(newest));
@@ -358,7 +357,7 @@ namespace Pal3.Game.Tests
             Assert.That(NativeMainActorPoseState.Process.Read(0).LogicalYGB, Is.EqualTo(63.125f));
             // Actual NewGame entry/reset/init-script scheduling. Stop before
             // any story callback can legitimately write a role pose.
-            Call(Get<MainMenu>(), "BeginNativeNewGame", (object)null);
+            Call(Get<MainMenu>(), "BeginNewGame", (object)null);
             Assert.That(NativeMainActorPoseState.Process.Read(0).LogicalYGB, Is.EqualTo(63.125f));
             Call(Get<ScriptManager>(), "ClearScripts");
             NativeMainActorPoseState.Process.SetLogicalY(0, -17.625f); // current process differs from saved physical12.5

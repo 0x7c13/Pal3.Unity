@@ -9,6 +9,7 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
@@ -24,16 +25,19 @@ namespace Pal3.Game.State
 
             private readonly bool? _previewBackup;
 
-            internal SlotRevision(string primary, string backup, bool? previewBackup = null)
+            internal readonly bool ResumeBackup;
+
+            internal SlotRevision(string primary, string backup, bool? previewBackup = null, bool resumeBackup = false)
             {
                 _primary = primary;
                 _backup = backup;
                 _previewBackup = previewBackup;
+                ResumeBackup = resumeBackup;
             }
 
             // A projected list entry can pass the checksum but fail world validation. Never act
             // on a different file than the one shown, even if both file hashes still match.
-            internal SlotRevision ForSelection(bool backup) => Occupied ? new SlotRevision(_primary, _backup, backup) : this;
+            internal SlotRevision ForSelection(bool backup) => Occupied ? new SlotRevision(_primary, _backup, backup, ResumeBackup) : this;
 
             internal bool AcceptsSource(bool primaryValid, bool backupValid) =>
                 !_previewBackup.HasValue || (_previewBackup.Value ? !primaryValid && backupValid : primaryValid);
@@ -42,7 +46,9 @@ namespace Pal3.Game.State
 
             internal bool CanVerify => _primary != UnavailableRevision && _backup != UnavailableRevision;
 
-            internal bool Matches(string primary, string backup) => _primary == primary && _backup == backup;
+            internal bool MatchesPrimary(string primary) => _primary == primary;
+
+            internal bool Matches(string primary, string backup) => MatchesPrimary(primary) && _backup == backup;
 
             internal bool Matches(SlotRevision other) => other != null && Matches(other._primary, other._backup);
         }
@@ -64,6 +70,8 @@ namespace Pal3.Game.State
 
         // Keep the original slot zero. Additional autosaves follow the manual range.
         internal static readonly int[] AutoSaveSlots = { SaveManager.AutoSaveSlotIndex, 100, 101, 102, 103 };
+
+        internal static IEnumerable<int> ManualSlots => Enumerable.Range(1, ManualSlotCount);
 
         internal static bool IsAutoSaveSlot(int slot) => Array.IndexOf(AutoSaveSlots, slot) >= 0;
 
@@ -87,6 +95,9 @@ namespace Pal3.Game.State
 
         private readonly string _variantRoot;
         private readonly Dictionary<int, string> _unsavedRestoreFailures = new();
+
+        // Continue only. A manual load can retry the primary, even in the same session.
+        private readonly Dictionary<int, (SlotRevision Revision, bool BackupFailed)> _failedRestores = new();
 
         internal SaveSlotStore(string root)
         {
@@ -166,7 +177,7 @@ namespace Pal3.Game.State
                 if (slot == SaveManager.CompletionSaveSlotIndex && IsProtectedCompletion(primaryPayload, snapshot))
                     return (null, false, null, null, false);
 #endif
-                if (snapshot != null)
+                if (snapshot != null && !expectedRevision.ResumeBackup)
                 {
                     if (!expectedRevision.AcceptsSource(true, false))
                         return (null, false, null, null, true);
@@ -262,6 +273,18 @@ namespace Pal3.Game.State
                 // Presence is enough to prevent an unconfirmed write, but it cannot identify a file for replacement.
                 return new SlotBytes(null, default);
             }
+        }
+
+        internal void RecordRestoreFailure(int slot, SlotRevision revision, bool backupFailed)
+        {
+            lock (SlotLock)
+                _failedRestores[slot] = (revision, backupFailed);
+        }
+
+        internal void ClearRestoreFailure(int slot)
+        {
+            lock (SlotLock)
+                _failedRestores.Remove(slot);
         }
 
         internal void MarkPrimaryRestoreFailed(int slot, string checksum)

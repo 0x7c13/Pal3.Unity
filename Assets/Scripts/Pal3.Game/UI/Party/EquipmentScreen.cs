@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Party
     using System;
     using GameSystems.Team;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -35,7 +34,7 @@ namespace Pal3.Game.UI.Party
         private int _index;
         private Focus _focus;
 
-        protected override NativeMenuPage Page => NativeMenuPage.Equipment;
+        protected override MenuSection Page => MenuSection.Equipment;
         private PartyMember Actor => _menu.Members[_menu.Selected];
         private GearItem Worn => _options.Worn[(int)_slot];
         private GearItem Candidate => _options.Candidates.Count > 0 ? _options.Candidates[_index] : null;

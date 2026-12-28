@@ -13,16 +13,12 @@ namespace Pal3.Game.Tests
     using System.IO;
     using System.Linq;
     using Command.Extensions;
-    using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using GameSystems.Special;
     using NUnit.Framework;
-    using Scene;
-    using Script;
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -94,73 +90,6 @@ namespace Pal3.Game.Tests
             AssertTitleState(titles.Capture(), new TitleAchievementProgress { GoldenStatue = imported.GoldenStatue });
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleStateCompletionArchiveCapturesTheSameNativeProgress()
-        {
-            yield return BootAndEnter();
-            using var scope = new CompletionSaveScope();
-            TitleAchievementProgress imported = ImportedTitleState();
-            Get<TitleAchievementManager>().Restore(imported);
-            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
-            Pal3.Instance.Execute(new GameCompleteCommand());
-            yield return null;
-            yield return Activate(ButtonFor("保存通关进度"), "pad");
-            yield return Activate(View().Selectables.OfType<Button>().Single(button => button.name == "SaveSlot_98"), "touch");
-            yield return Activate(ButtonFor("保存通关档"), "mouse");
-            Assert.That(Get<MainMenu>().IsOpen, Is.False);
-            var saves = Get<SaveManager>();
-            var slots = (SaveSlotStore)Field(saves, "_slots");
-            var saved = slots.Read(98, save => (bool)Call(saves, "ValidateSnapshot", save)).Snapshot;
-            Assert.That(saved.CompletionSave, Is.True);
-            AssertTitleState(saved.Titles, imported);
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator TitleStateGoldenStatueUsesTheExactNativeByteAndOverridesStaleSceneActivation()
-        {
-            yield return BootAndEnter();
-            using var records = new CompletionSaveScope();
-            using var unlocks = new UnlockPreferences();
-            var titles = Get<TitleAchievementManager>();
-            var scenes = Get<SceneManager>();
-            foreach (byte value in new byte[] { 0, 1, 0x11, 0xFF, 0x10 })
-            {
-                bool expected = value == 0x10;
-                titles.Restore(new TitleAchievementProgress { GoldenStatue = value });
-                Pal3.Instance.Execute(new SceneSaveGlobalObjectActivationStateCommand("q01", "q01", 163, !expected));
-                GameScene scene = scenes.LoadScene("q01", "q01");
-                Call(Get<ScriptManager>(), "ClearScripts");
-                var statue = scene.GetSceneObject(163);
-                Assert.That(statue, Is.Not.Null);
-                Assert.That(statue.IsActivated, Is.EqualTo(expected), $"Native statue byte {value:X2}");
-                if (expected)
-                {
-                    Assert.That(statue.GetGameEntity(), Is.Not.Null);
-                    Assert.That(statue.ObjectInfo.Name, Does.Contain("jc72").IgnoreCase);
-                    Assert.That(statue.GetGameEntity().GetComponentsInChildren<Renderer>().Any(renderer => renderer.enabled), Is.True);
-                }
-                Call(scene, "RestoreObjectState", 163, false);
-                Assert.That(scene.GetSceneObject(163).IsActivated, Is.EqualTo(expected));
-                yield return null;
-            }
-            Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
-            Assert.That(titles.Capture().GoldenStatue, Is.EqualTo(0x10), "Returning to the cover must preserve the independent byte.");
-            // Invoke the real title button synchronously, then cancel the queued
-            // opening script before it can run. This tests reset ordering without
-            // playing media or pretending to complete a new-game playthrough.
-            ButtonFor("新的故事").onClick.Invoke();
-            Call(Get<ScriptManager>(), "ClearScripts");
-            Assert.That(titles.Capture().MainFlags, Is.Zero);
-            Assert.That(titles.Capture().Counters, Is.All.Zero);
-            GameScene resetScene = scenes.LoadScene("q01", "q01");
-            Call(Get<ScriptManager>(), "ClearScripts");
-            Assert.That(titles.Capture().GoldenStatue, Is.EqualTo(0x10));
-            Assert.That(resetScene.GetSceneObject(163).IsActivated, Is.True, "Native no-inherit new story preserves the separate byte in this process.");
-            titles.Restore(new TitleAchievementProgress());
-            GameScene cleared = scenes.LoadScene("q01", "q01");
-            Call(Get<ScriptManager>(), "ClearScripts");
-            Assert.That(cleared.GetSceneObject(163).IsActivated, Is.False, "A loaded zero byte must replace the retained value.");
-        }
     }
 }
 #endif

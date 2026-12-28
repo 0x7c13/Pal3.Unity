@@ -13,19 +13,17 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Actor.Controllers;
     using BattleEditor;
-    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using GamePlay;
     using GameSystems.Battle;
-    using GameSystems.Caption;
+    using UI.Media;
     using GameSystems.Dialogue;
     using GameSystems.Inventory;
     using GameSystems.MiniGames;
     using GameSystems.Team;
-    using MiniGames;
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;
     using NUnit.Framework;
@@ -38,7 +36,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     using BattleModel = global::Pal3.Battle;
 
@@ -680,80 +677,6 @@ namespace Pal3.Game.Tests
             yield return null;
         }
 
-        private static IEnumerator NaturalRouteSteerTowards(Vector3 target, float maxDuration = .12f)
-        {
-            var scene = Get<SceneManager>().GetCurrentScene();
-            var address = Get<SceneManager>().CurrentSceneAddress;
-            int playerId = Get<PlayerActorManager>().GetPlayerActorId();
-            var entity = scene.GetActorGameEntity(playerId);
-            var actor = scene.GetActor(playerId);
-            float walkSpeed = actor.GetMovementSpeed(MovementMode.Walk), runSpeed = actor.GetMovementSpeed(MovementMode.Run);
-            Assert.That(float.IsFinite(walkSpeed) && walkSpeed > 0f && float.IsFinite(runSpeed) && runSpeed > 0f, Is.True);
-            Vector3 initial = Vector3.ProjectOnPlane(target - entity.Transform.Position, Vector3.up);
-            if (initial.sqrMagnitude < 1e-6f)
-                yield break;
-            MovementMode mode = initial.magnitude <= Mathf.Max(.45f, runSpeed * .12f) ? MovementMode.Walk : MovementMode.Run;
-            float speed = mode == MovementMode.Run ? runSpeed : walkSpeed;
-            Vector3 initialDir = initial.normalized;
-            Gamepad pad = NaturalRouteVirtualGamepad();
-            float until = Time.realtimeSinceStartup + Mathf.Min(Mathf.Max(0f, maxDuration), Mathf.Max(.02f, initial.magnitude / speed));
-            bool stickHeld = false;
-            try
-            {
-                while (Get<SceneManager>().CurrentSceneAddress == address &&
-                    ReferenceEquals(Get<SceneManager>().GetCurrentScene(), scene) && NaturalOpeningCanControl())
-                {
-                    int currentId = Get<PlayerActorManager>().GetPlayerActorId();
-                    if (currentId != playerId)
-                    {
-                        playerId = currentId;
-                        entity = scene.GetActorGameEntity(playerId);
-                    }
-                    if (entity == null)
-                        break;
-                    Vector3 rem = Vector3.ProjectOnPlane(target - entity.Transform.Position, Vector3.up);
-                    if (rem.magnitude <= .05f || Vector3.Dot(rem, initialDir) <= 0f)
-                        break;
-                    Vector2 stick = NaturalRouteComputeStick(rem, mode, .35f);
-                    if (stick.sqrMagnitude > 0f)
-                    {
-                        InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = stick });
-                        stickHeld = true;
-                    }
-                    else if (stickHeld)
-                    {
-                        InputSystem.QueueStateEvent(pad, new GamepadState());
-                        stickHeld = false;
-                    }
-                    yield return null;
-                    if (Time.realtimeSinceStartup >= until)
-                        break;
-                }
-            }
-            finally
-            {
-                if (stickHeld && pad is { added: true })
-                {
-                    InputSystem.QueueStateEvent(pad, new GamepadState());
-                    stickHeld = false;
-                }
-            }
-            yield return null;
-        }
-
-        private static IEnumerator NaturalRouteMouseTap(Vector2 point)
-        {
-            Mouse mouse = Mouse.current;
-            if (mouse == null || mouse.native)
-                mouse = CreateTestDevice<Mouse>();
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
-            yield return null;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
-            yield return null;
-            InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
-            yield return null;
-        }
-
         private static IEnumerator NaturalRouteAdvance(Func<bool> completed, NaturalOpeningEvents events)
         {
             float deadline = Time.realtimeSinceStartup + 600f;
@@ -790,23 +713,12 @@ namespace Pal3.Game.Tests
                 }
                 else if (Get<GameStateManager>().GetCurrentState() == GameState.VideoPlaying)
                     yield return NaturalOpeningKey(Key.Escape);
-                else if (((Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas")).enabled)
+                else if (DialogueRows(dialogue).Count > 0)
                 {
-                    var choices = (List<GameObject>)Field(dialogue, "_selectionButtons");
-                    Button choice = choices.Select(item => item.GetComponentInChildren<Button>())
-                        .FirstOrDefault(item => item != null && item.isActiveAndEnabled && item.interactable);
-                    if (choice != null)
-                    {
-                        // Newly enabled choice graphics acquire their raycast depth during normal canvas rendering.
-                        yield return new WaitForEndOfFrame();
-                        yield return null;
-                        yield return Activate(choice, "mouse");
-                    }
-                    else
-                        yield return null;
+                    yield return TapDialogueChoice(dialogue, 0);
                 }
                 else if (Get<GameStateManager>().GetCurrentState() == GameState.Cutscene &&
-                    (((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f || Field(caption, "_page") is GameObject))
+                    (DialogueOpacity(dialogue) > .9f || caption.ShowingPoem))
                     yield return NaturalOpeningKey(Key.Space);
                 else
                     yield return null;
@@ -833,8 +745,8 @@ namespace Pal3.Game.Tests
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.Not.EqualTo(snapshot.Money));
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return Wait(() => menu.IsOpen && (bool)Field(menu, "_isInInitView"), "natural route real title");
-            Assert.That(View().Title, Is.EqualTo("标题"));
-            Assert.That(ButtonFor("新的故事").isActiveAndEnabled, Is.True);
+            Assert.That(Field(Get<UI.MainMenu>(), "_titleScreen"), Is.Not.Null);
+            Assert.That(NewStoryRow().enabledInHierarchy, Is.True);
             Assert.That(saves.TryLoadSlot(slot, saves.GetSlotCardData(slot).Revision, menu.HideMenu, out bool changed), Is.True);
             Assert.That(changed, Is.False);
             yield return Wait(() => !saves.IsRestoring && NaturalOpeningCanControl() && Get<ScriptManager>().GetNumberOfRunningScripts() == 0,

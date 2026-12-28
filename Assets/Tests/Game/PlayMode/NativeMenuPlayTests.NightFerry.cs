@@ -7,14 +7,11 @@
 namespace Pal3.Game.Tests
 {
     using System.Collections;
-    using System.Collections.Generic;
     using System.Linq;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
-    using Core.Contract.Enums;
     using Core.DataReader.Scn;
-    using Core.Primitives;
     using GameSystems.Dialogue;
     using NUnit.Framework;
     using Scene;
@@ -25,7 +22,6 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -40,7 +36,7 @@ namespace Pal3.Game.Tests
                     yield return NightFerryEnter(progress, id);
                     DialogueManager dialogue = Get<DialogueManager>();
                     string expected = progress == 30800 ? "歇息" : progress == 30900 ? "衣服" : "城隍庙";
-                    yield return Wait(() => ((string)Field(dialogue, "_visibleDialogueText")).Contains(expected),
+                    yield return Wait(() => DialogueBody(dialogue).text.Contains(expected),
                         $"night ferry refusal {progress}/{id}");
                     Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName, Is.EqualTo("ba"));
                     for (int frame = 0; frame < 120 && Get<ScriptManager>().GetNumberOfRunningScripts() > 0; frame++)
@@ -60,16 +56,15 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             yield return NightFerryEnter(31100, 53);
             var dialogue = Get<DialogueManager>();
-            yield return Wait(() => ((string)Field(dialogue, "_visibleDialogueText")).Contains("竹筏"), "night ferry question");
-            for (int frame = 0; frame < 120 && !((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).Any(); frame++)
+            yield return Wait(() => DialogueBody(dialogue).text.Contains("竹筏"), "night ferry question");
+            for (int frame = 0; frame < 120 && DialogueRows(dialogue).Count == 0; frame++)
             {
                 Call(dialogue, "SkipDialoguePerformed", new InputAction.CallbackContext());
                 yield return null;
             }
-            var yes = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).First().GetComponentInChildren<Button>();
             yield return null;
             Canvas.ForceUpdateCanvases();
-            yield return Activate(yes, "touch");
+            yield return TapDialogueChoice(dialogue, 0);
             yield return Wait(() => Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName == "xa", "night destination xa");
             yield return Wait(() => Get<ScriptManager>().GetNumberOfRunningScripts() == 0, "night ferry completion");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().LightMap, Is.EqualTo(1));
@@ -80,16 +75,15 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 205, 5));
             returnFerry.GetGameEntity().GetComponent<TilemapTriggerController>().Execute(
                 new PlayerActorTilePositionUpdatedNotification(205, 5, 0, false));
-            yield return Wait(() => ((string)Field(dialogue, "_visibleDialogueText")).Contains("竹筏"), "night return question");
-            for (int frame = 0; frame < 120 && !((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).Any(); frame++)
+            yield return Wait(() => DialogueBody(dialogue).text.Contains("竹筏"), "night return question");
+            for (int frame = 0; frame < 120 && DialogueRows(dialogue).Count == 0; frame++)
             {
                 Call(dialogue, "SkipDialoguePerformed", new InputAction.CallbackContext());
                 yield return null;
             }
-            yes = ((IEnumerable<GameObject>)Field(dialogue, "_selectionButtons")).First().GetComponentInChildren<Button>();
             yield return null;
             Canvas.ForceUpdateCanvases();
-            yield return Activate(yes, "touch");
+            yield return TapDialogueChoice(dialogue, 0);
             yield return Wait(() => Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName == "ba", "night return destination ba");
             yield return Wait(() => Get<ScriptManager>().GetNumberOfRunningScripts() == 0, "night return completion");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().LightMap, Is.EqualTo(1));

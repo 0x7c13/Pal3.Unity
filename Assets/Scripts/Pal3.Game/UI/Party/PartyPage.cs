@@ -6,17 +6,14 @@
 namespace Pal3.Game.UI.Party
 {
     using System.Collections.Generic;
-    using NativeMenus;
     using State;
     using Toolkit;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
-    internal abstract class PartyPage : MenuPage
+    internal abstract class PartyPage : PartyNavigation
     {
-        protected static Color Gold => new Color32(255, 224, 161, 255);
-
         protected static readonly Color[] Vitals = { new Color32(255, 151, 134, 255), new Color32(245, 204, 120, 255), new Color32(130, 215, 244, 255) };
         protected static readonly Color[] Elements = { new Color32(149, 216, 255, 255), Vitals[0], new Color32(210, 177, 255, 255), new Color32(148, 230, 204, 255), Gold };
         protected static readonly float[] WheelRims = { 1f, .95f, .72f };
@@ -26,35 +23,14 @@ namespace Pal3.Game.UI.Party
 
         protected string VitalNames => T("精气神", "精氣神");
 
-        protected PartyMenu _menu;
-        protected MenuPrompts _prompts;
         protected Rect _safe;
         protected Rect _bounds;
-        protected VisualElement _header;
         protected VisualElement _footer;
         protected bool _refreshPrompts;
         protected bool _portrait;
 
-        // A single trigger can confirm, but shortcuts that need a second button use the keyboard.
-        protected bool Pad => _prompts.Mode == MenuDevice.Gamepad && (!_prompts.JoystickHints || _prompts.JoystickChords);
-        protected bool Direct => _prompts.Mode is MenuDevice.Touch or MenuDevice.Pointer;
-        protected Color Accent => MenuArt.Accent(_menu.Rose ? MenuPalette.Rose : MenuPalette.Blue);
-
         protected string T(string simplified, string traditional) => _menu.Traditional ? traditional : simplified;
 
-        protected float U => _unit / 20;
-
-        protected abstract NativeMenuPage Page
-        {
-            get;
-        }
-
-        protected abstract bool BlockTabs
-        {
-            get;
-        }
-
-        protected override bool TabNavigation => !BlockTabs;
         protected override bool HorizontalNavigation => true;
 
         protected void Initialize(PartyMenu menu)
@@ -311,6 +287,7 @@ namespace Pal3.Game.UI.Party
             ResetInput();
             ChangeDevice(source);
             HandleCommand(MenuCommand.Confirm, hit);
+            UiSound.Play();
             return true;
         }
 
@@ -447,12 +424,9 @@ namespace Pal3.Game.UI.Party
             RequestBackdropRefresh(immediate: entering);
             _safe = SafeArea(GameViewport.Bounds, Screen.width, Screen.height);
             _portrait = _safe.width < _safe.height * 1.08f;
-            float w = _safe.width;
-            float h = _safe.height;
-            _unit = 20 * Mathf.Min(w / (_portrait ? 760 : 1266), h / (_portrait ? 1400 : 900));
+            _bounds = PartyBounds(_safe);
             DragThreshold = Mathf.Max(10, _unit * .8f);
-            float width = Mathf.Min(w * (w < 1.55f * h ? .94f : .896f), 1500 * U);
-            _bounds = new Rect(_safe.center.x - width / 2, _safe.y + h * .036f, width, h * .936f);
+            float width = _bounds.width;
             float bar = 74 * U;
             _header = Box(_page, new Rect(_bounds.x, _bounds.y, width, bar), "bar");
             _fieldInfo = null;
@@ -475,26 +449,17 @@ namespace Pal3.Game.UI.Party
             if (command == MenuCommand.Point)
                 return;
             object hit = target?.userData;
-            if (command == MenuCommand.Back && UsingJoystick && TabNavigation && !BlockTabs && Mathf.Abs(JoystickAxis.x) > .65f)
-                _menu.StepTab(Page, JoystickAxis.x < 0 ? -1 : 1);
-            else if (command == MenuCommand.Back && UsingJoystick && !BlockTabs &&
+            if (HandleTab(command, hit))
+                return;
+            if (command == MenuCommand.Back && UsingJoystick && !BlockTabs &&
                 Mathf.Abs(JoystickAxis.y) > .65f && StickAction(JoystickAxis.y > 0) is { } action)
             {
                 ResetNavigation();
                 HandleCommand(MenuCommand.Confirm, action);
+                UiSound.Play();
             }
             else if (command == MenuCommand.Back || command == MenuCommand.Confirm && hit is MenuCommand.Back)
                 Back();
-            else if (command == MenuCommand.Confirm && hit is NativeMenuPage page)
-            {
-                if (!BlockTabs && page != Page)
-                    _menu.Navigate(page);
-            }
-            else if (command is MenuCommand.NextTab or MenuCommand.PreviousTab)
-            {
-                if (!BlockTabs)
-                    _menu.StepTab(Page, command == MenuCommand.NextTab ? 1 : -1);
-            }
             else
                 HandleCommand(command, hit);
         }
@@ -533,38 +498,7 @@ namespace Pal3.Game.UI.Party
         protected virtual void Navigation()
         {
             _refreshPrompts = false;
-            _header.Clear();
-            float w = _bounds.width;
-            float u = Mathf.Min(U, w / 1180);
-            float h = 74 * U;
-            Box(_header, new Rect(0, h, w, 1), "line");
-            float margin = 76 * u;
-            if (Direct && !BlockTabs)
-                BackButton(Rect.zero, 64 * u, h / 2, MenuCommand.Back, _header);
-            if (!Direct && !BlockTabs && (!Pad || _prompts.LeftShoulder.Length > 0))
-            {
-                Key(_header, Pad ? _prompts.LeftShoulder : "Q", 32 * u, h / 2, u);
-                Key(_header, Pad ? _prompts.RightShoulder : "E", w - 32 * u, h / 2, u);
-            }
-            Color inactive = _menu.Rose ? new Color32(242, 213, 226, 255) : new Color32(206, 229, 244, 255);
-            float step = (w - margin * (Direct ? 1 : 2)) / _menu.Tabs.Count;
-            for (int i = 0; i < _menu.Tabs.Count; i++)
-            {
-                var tab = _menu.Tabs[i];
-                var hit = TabButton(_header, new Rect(margin + i * step, 0, step, h), tab.Page, tab.Page == Page);
-                hit.SetEnabled(tab.Enabled && !BlockTabs);
-                var color = tab.Page == Page ? Gold : Accent;
-                string label = tab.Label;
-                float x = (step - (36 + 26 * label.Length) * u) / 2;
-                Icon(hit, tab.Page.ToString(), x, h / 2, 26 * u, color);
-                Text(hit, label, new Rect(x + 36 * u, 0, step - x - 36 * u, h), 1.28f * u / U).style.color = tab.Page == Page ? Gold : inactive;
-                if (tab.Page == Page)
-                {
-                    Box(hit, new Rect(step * .1f, h - 2 * u, step * .8f, 3 * u), "underline");
-                    Diamond(hit, step / 2, h, 11 * u, Gold);
-                }
-            }
-
+            DrawPartyTabs(_bounds.width);
             Footer();
         }
 
@@ -630,8 +564,6 @@ namespace Pal3.Game.UI.Party
             _end = _bounds.width;
             Box(_footer, new Rect(0, 0, _end, 1), "line");
             DrawActions();
-            if (_prompts.JoystickChords && TabNavigation && !BlockTabs)
-                Hint("← → + 返回", T("切页", "切頁"), null);
         }
 
         protected void BackHint(bool cancel)
@@ -686,24 +618,6 @@ namespace Pal3.Game.UI.Party
             Text(_fieldInfo, _menu.FieldStatus, status, u / U, "gold");
         }
 
-        private static float KeyWidth(string key)
-        {
-            float width = 22;
-            foreach (char c in key)
-                width += c > 127 ? 18 : key.Length > 2 ? 13 : 10;
-            return width;
-        }
-
-        protected void Key(VisualElement parent, string key, float x, float y, float u)
-        {
-            float width = KeyWidth(key) * u;
-            Text(parent, key, new Rect(x - width / 2, y - 15 * u, width, 30 * u), .92f * u / U, "key", TextAnchor.MiddleCenter);
-        }
-
-        protected static void Icon(VisualElement parent, string name, float x, float y, float size, Color tint) =>
-            Add(parent, new Image { image = Load<Texture2D>("UI/Party/" + name), tintColor = tint },
-                new Rect(x, y - size / 2, size, size));
-
         protected static VisualElement SliderFill(VisualElement parent, Rect rect, float size)
         {
             var track = Box(parent, rect, "track");
@@ -713,14 +627,6 @@ namespace Pal3.Game.UI.Party
             handle.style.left = Length.Percent(100);
             handle.style.marginLeft = -size / 2;
             return fill;
-        }
-
-        protected static VisualElement Diamond(VisualElement parent, float x, float y, float size, Color color)
-        {
-            var mark = Box(parent, new Rect(x - size / 2, y - size / 2, size, size));
-            mark.style.backgroundColor = color;
-            mark.style.rotate = new Rotate(new Angle(45));
-            return mark;
         }
 
     }

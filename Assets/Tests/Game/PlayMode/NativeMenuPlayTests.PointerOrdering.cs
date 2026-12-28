@@ -12,7 +12,7 @@ namespace Pal3.Game.Tests
     using BattleEditor;
     using BattleHudIntentKind = global::Pal3.Battle.Presentation.BattleHudIntentKind;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using Settings;
     using State;
     using GameSystems.Battle;
@@ -28,9 +28,6 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
-        private static Vector2 ScreenCenter(RectTransform rect) =>
-            RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
-
         private static void SendContact(Touchscreen screen, int id, Vector2 position, TouchPhase phase)
         {
             InputSystem.QueueStateEvent(screen, new TouchState { touchId = id, phase = phase, position = position });

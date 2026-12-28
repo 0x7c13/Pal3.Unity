@@ -14,7 +14,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
@@ -275,12 +275,12 @@ namespace Pal3.Game.Tests
 
             var pair = PositionForSavingPoint(scene, 3f, 4f, (point, _) => point.ObjectInfo.Id is 20 or 21);
             Assert.That((int)pair.Point.ObjectInfo.Type, Is.EqualTo(42));
-            Assert.That(saves.NativeSystemSaveEnabled, Is.False, "No saving-point service is open before Space interaction.");
+            Assert.That(saves.SystemMenuAllowsSave, Is.False, "No saving-point service is open before Space interaction.");
             Assert.That(saves.CanSave(), Is.True, "The maze saving option allows ordinary saving.");
             yield return NaturalOpeningKey(Key.Space);
             yield return Wait(() => Get<MainMenu>().IsOpen && !Get<PlayerGamePlayManager>().IsApproachingSavingPoint,
                 "actual type42 input opens its saving service");
-            Assert.That(saves.NativeSystemSaveEnabled, Is.True);
+            Assert.That(saves.SystemMenuAllowsSave, Is.True);
             Assert.That(saves.CanSave(), Is.True);
             JToken durable = Pal3ANaturalDurableState(LegacyWaterCapture());
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);

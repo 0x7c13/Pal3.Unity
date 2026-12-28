@@ -13,7 +13,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.DataReader.Sce;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using NUnit.Framework;
     using Scene;

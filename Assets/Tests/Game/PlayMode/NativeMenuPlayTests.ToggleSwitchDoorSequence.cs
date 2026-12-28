@@ -246,7 +246,7 @@ namespace Pal3.Game.Tests
                 }
                 int lost = before - progress.GetCurrentAttributes(0)[0];
                 Assert.That(lost, Is.Positive);
-                Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
+                Assert.That(((UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
                 yield return attempt.Current;
                 Assert.That(attempt.MoveNext(), Is.False);
                 Assert.That(routine.MoveNext(), Is.False);

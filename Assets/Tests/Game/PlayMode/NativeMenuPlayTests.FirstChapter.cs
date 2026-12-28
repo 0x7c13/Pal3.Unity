@@ -7,16 +7,13 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections;
-    using System.Collections.Generic;
     using System.IO;
     using System.Linq;
-    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
-    using Data;
-    using Dev;
+    using UI;
     using GamePlay;
-    using GameSystems.Caption;
+    using UI.Media;
     using GameSystems.Dialogue;
     using GameSystems.Inventory;
 #if PAL3A
@@ -30,7 +27,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -104,8 +100,8 @@ namespace Pal3.Game.Tests
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.Not.EqualTo(money));
             Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return Wait(() => menu.IsOpen && (bool)Field(menu, "_isInInitView"), "first chapter returns to real title");
-            Assert.That(View().Title, Is.EqualTo("标题"));
-            Assert.That(ButtonFor("新的故事").isActiveAndEnabled, Is.True);
+            Assert.That(Field(Get<UI.MainMenu>(), "_titleScreen"), Is.Not.Null);
+            Assert.That(NewStoryRow().enabledInHierarchy, Is.True);
             int dialogueCount = events.Dialogues;
             int movieCount = events.Movies.Count;
             Assert.That(saves.TryLoadSlot(slot, saves.GetSlotCardData(slot).Revision, menu.HideMenu, out bool changed), Is.True);
@@ -191,18 +187,12 @@ namespace Pal3.Game.Tests
                 Assert.That(Get<ScriptManager>().SuspendUpdates?.Invoke() == true, Is.False);
                 if (states.GetCurrentState() == GameState.VideoPlaying)
                     yield return NaturalOpeningKey(Key.Escape);
-                else if (((Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas")).enabled)
+                else if (DialogueRows(dialogue).Count > 0)
                 {
-                    var choices = (List<GameObject>)Field(dialogue, "_selectionButtons");
-                    Button choice = choices.Select(item => item.GetComponentInChildren<Button>())
-                        .FirstOrDefault(button => button != null && button.isActiveAndEnabled && button.interactable);
-                    if (choice != null)
-                        yield return Activate(choice, "mouse");
-                    else
-                        yield return null;
+                    yield return TapDialogueChoice(dialogue, 0);
                 }
                 else if (states.GetCurrentState() == GameState.Cutscene &&
-                    (((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f || Field(caption, "_page") is GameObject))
+                    (DialogueOpacity(dialogue) > .9f || caption.ShowingPoem))
                     yield return NaturalOpeningKey(Key.Space);
                 else
                     yield return null;

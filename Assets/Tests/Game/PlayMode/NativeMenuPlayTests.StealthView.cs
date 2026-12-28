@@ -17,7 +17,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Nav;
     using Core.DataReader.Scn;
     using Core.Primitives;
-    using Dev;
+    using UI;
     using Engine.Core.Abstraction;
     using Engine.Extensions;
     using Engine.Navigation;
@@ -329,7 +329,7 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
                 states.TryGoToState(GameState.Gameplay);
                 Assert.That(saves.SaveGameStateToSlot(3), Is.True);
-                Assert.That(saves.TryLoadSlot(3, saves.GetSlotPreview(3).Revision, () => { }, out bool changed), Is.True);
+                Assert.That(saves.TryLoadSlot(3, saves.GetSlotCardData(3).Revision, () => { }, out bool changed), Is.True);
                 Assert.That(changed, Is.False);
                 yield return Wait(() => !saves.IsRestoring, "reload active stealth save in q01/yn15");
 

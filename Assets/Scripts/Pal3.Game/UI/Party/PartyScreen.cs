@@ -7,23 +7,23 @@ namespace Pal3.Game.UI.Party
 {
     using System;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
+    using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
     internal sealed partial class PartyScreen : PartyPage
     {
         private enum ActionId
         {
-            Spirits, Heal, Use, Earlier, Later
+            Spirits, Flight, Heal, Use, Earlier, Later
         }
 
         private VisualElement[] _cards;
         private bool _spirits;
 
-        protected override NativeMenuPage Page => NativeMenuPage.Status;
+        protected override MenuSection Page => MenuSection.Status;
         protected override bool BlockTabs => Healing;
         protected override bool HasShortcut => !Healing;
         protected override ShortcutBinding Shortcut => ShortcutBinding.TabNorth;
@@ -98,9 +98,24 @@ namespace Pal3.Game.UI.Party
             {
                 Hint(_prompts.Confirm, T("快捷恢复", "快捷恢復"), ActionId.Heal, true);
                 Hint(_prompts.JoystickHints ? (_spirits ? "↓" : "↑") : Pad ? _prompts.Shortcut : "Tab", _spirits ? T("基础属性", "基礎屬性") : T("五灵属性", "五靈屬性"), ActionId.Spirits);
+                if (_menu.TryFly != null)
+                    Hint(_prompts.JoystickChords ? "↓ + 返回" : Pad ? _prompts.Compare : "F", T("御剑飞行", "御劍飛行"), ActionId.Flight);
                 if (!Direct && _cards is { Length: > 1 })
                     Hint(_prompts.Triggers, T("切换角色", "切換角色"), null);
             }
+        }
+
+        protected override object StickAction(bool up) => !up && _menu.TryFly != null ? ActionId.Flight : null;
+
+        protected override bool ReadPartyShortcut()
+        {
+            if (_menu.TryFly == null)
+                return false;
+            if (Keyboard.current is { enabled: true } keys && keys.fKey.wasPressedThisFrame)
+                return ShortcutAction(keys, ActionId.Flight);
+            if (Gamepad.current is { enabled: true } pad && pad.buttonWest.wasPressedThisFrame)
+                return ShortcutAction(pad, ActionId.Flight);
+            return false;
         }
 
         protected override bool AcceptsPointer(VisualElement target) =>
@@ -152,6 +167,10 @@ namespace Pal3.Game.UI.Party
                     _spirits = !_spirits;
                     UpdateStats();
                     Navigation();
+                    break;
+                case MenuCommand.Confirm when hit is ActionId.Flight:
+                    if (!_menu.TryFly())
+                        Notify(T("此处无法御剑飞行", "此處無法御劍飛行"));
                     break;
                 case MenuCommand.Confirm when hit is null or ActionId.Heal:
                     OpenMedicines();

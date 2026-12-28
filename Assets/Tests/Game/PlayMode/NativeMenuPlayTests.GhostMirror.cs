@@ -23,7 +23,6 @@ namespace Pal3.Game.Tests
     using Scene.SceneObjects;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     public sealed partial class NativeMenuPlayTests
@@ -60,11 +59,11 @@ namespace Pal3.Game.Tests
         {
             // Inventory setup isolates the fixture; all paid additions use the real shop button.
             GhostPropsSetStock(4, 0);
-            ((Button)Field(round, "_mode")).onClick.Invoke();
+            Call(round, "ToggleEditingMode");
             yield return GhostPropsSelect(round, 4);
             int money = Get<InventoryManager>().GetTotalMoney();
             for (int purchase = 0; purchase < count; purchase++)
-                ((Button)Field(round, "_use")).onClick.Invoke();
+                Call(round, "PrimaryFromButton");
             Assert.That(GhostPropsStock(4), Is.EqualTo(count));
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - count * 800));
         }

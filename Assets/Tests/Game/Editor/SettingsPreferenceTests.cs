@@ -120,17 +120,17 @@ namespace Pal3.Game.Tests
             using var settings = new GameSettings(store);
             settings.InitOrLoadSettings();
             settings.ToonSceneDetails = true;
-            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
+            Assert.That(UI.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
 
             settings.ToonRendering = !enhanced;
-            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(pending));
-            Assert.That(Dev.MainMenu.ScenePackHint(settings, false), Does.Contain("配置读取失败"));
+            Assert.That(UI.MainMenu.ScenePackHint(settings, true), Does.Contain(pending));
+            Assert.That(UI.MainMenu.ScenePackHint(settings, false), Does.Contain("配置读取失败"));
             settings.ToonSceneDetails = false;
-            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain("已全局禁用插件"));
+            Assert.That(UI.MainMenu.ScenePackHint(settings, true), Does.Contain("已全局禁用插件"));
 
             settings.ToonSceneDetails = true;
             settings.ToonRendering = enhanced;
-            Assert.That(Dev.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
+            Assert.That(UI.MainMenu.ScenePackHint(settings, true), Does.Contain(current));
         }
 
         [Test]

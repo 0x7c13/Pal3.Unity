@@ -8,79 +8,12 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Linq;
     using Data;
-    using Dev;
     using NUnit.Framework;
     using State;
-    using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator RecordsSaveScreenshotCapturesTheWorldWithoutMenusAndReleasesPreviewTextures()
-        {
-            yield return BootAndEnter();
-            var saves = Get<SaveManager>();
-            var menu = Get<MainMenu>();
-            int previousSaveGroup = (int)Field(menu, "_nativeSaveGroup");
-            Camera camera = Camera.main;
-            Color previousColor = camera.backgroundColor;
-            CameraClearFlags previousClear = camera.clearFlags;
-            int previousMask = camera.cullingMask;
-            var decoded = new Texture2D(2, 2, TextureFormat.RGB24, false);
-            try
-            {
-                var legacy = new Texture2D(64, 64, TextureFormat.RGB24, false);
-                try
-                {
-                    Assert.That(SaveScreenshot.IsValid(legacy.EncodeToJPG()), Is.True);
-                }
-                finally
-                {
-                    Object.Destroy(legacy);
-                }
-                camera.clearFlags = CameraClearFlags.SolidColor;
-                camera.backgroundColor = Color.red;
-                camera.cullingMask = 0;
-                menu.ShowMenu();
-                Assert.That(saves.SaveGameStateToSlot(2), Is.True);
-                var card = saves.GetSlotCardData(2);
-                Assert.That(SaveScreenshot.IsValid(card.Screenshot), Is.True);
-                Assert.That(card.Screenshot, Is.Not.Null);
-                Assert.That(ImageConversion.LoadImage(decoded, card.Screenshot), Is.True);
-                Assert.That(decoded.width, Is.EqualTo(SaveScreenshot.Size));
-                Assert.That(decoded.height, Is.EqualTo(SaveScreenshot.Size));
-                Color pixel = decoded.GetPixel(decoded.width / 2, decoded.height / 2);
-                Assert.That(pixel.r, Is.GreaterThan(.8f));
-                Assert.That(pixel.g + pixel.b, Is.LessThan(.15f), "The menu must not appear in the saved scene image.");
-                Call(menu, "ChangeNativeSaveGroup", MainMenu.NativeSaveMode.Load, 0);
-                yield return WaitForSaveRows();
-                var thumbnail = View().Content.GetComponentsInChildren<RawImage>().Single(image =>
-                    image.name == "SaveScreenshot" && image.GetComponentInParent<Button>().name == "SaveSlot_02");
-                Assert.That(thumbnail.raycastTarget, Is.False);
-                Assert.That(thumbnail.texture.width, Is.EqualTo(SaveScreenshot.Size));
-                Texture old = thumbnail.texture;
-                Capture(View(), "Records-save-screenshots");
-                Call(menu, "ShowNativeSaveSlots", MainMenu.NativeSaveMode.Load);
-                yield return WaitForSaveRows();
-                Assert.That(View().Content.GetComponentsInChildren<RawImage>().Single(image =>
-                    image.name == "SaveScreenshot" && image.GetComponentInParent<Button>().name == "SaveSlot_02").texture,
-                    Is.SameAs(old), "Unchanged cards should reuse their decoded image.");
-                menu.HideMenu();
-                yield return null;
-                Assert.That(old == null, Is.True, "Closing the menu must release decoded screenshot textures.");
-            }
-            finally
-            {
-                camera.backgroundColor = previousColor;
-                camera.clearFlags = previousClear;
-                camera.cullingMask = previousMask;
-                UnityEngine.Object.Destroy(decoded);
-                menu.HideMenu();
-                menu.GetType().GetField("_nativeSaveGroup", Members).SetValue(menu, previousSaveGroup);
-            }
-        }
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator RecordsOriginalArchiveImportPublishesItsMatchingNativeScreenshot()

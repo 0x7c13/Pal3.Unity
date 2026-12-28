@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Party
     using System;
     using System.Linq;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -63,7 +62,7 @@ namespace Pal3.Game.UI.Party
             _ => T("飞龙探云手", "飛龍探雲手")
         };
 
-        protected override NativeMenuPage Page => NativeMenuPage.Catalogue;
+        protected override MenuSection Page => MenuSection.Catalogue;
         protected override bool BlockTabs => !Lobby || _menu.Tabs == null;
         protected override bool TabNavigation => !BlockTabs || !Lobby && !_details && !Presenting;
         protected override bool CanBrowseList => !Lobby && !_details && !_full && !Presenting;

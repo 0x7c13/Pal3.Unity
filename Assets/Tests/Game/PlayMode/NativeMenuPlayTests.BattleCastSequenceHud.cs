@@ -16,7 +16,7 @@ namespace Pal3.Game.Tests
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using GameSystems.Team;
     using NUnit.Framework;
@@ -25,6 +25,7 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using UnityEngine.UIElements;
     using Model = global::Pal3.Battle;
 
     public sealed partial class NativeMenuPlayTests
@@ -33,7 +34,7 @@ namespace Pal3.Game.Tests
         public IEnumerator CastingPortraitStaysInSecondSlotDuringDodgeAndHurtOnRealBattleHud()
         {
 #if !UNITY_EDITOR
-            Assert.Ignore("Requires Unity Editor detached IMGUI harness for batchmode PlayMode HUD readback.");
+            Assert.Ignore("Requires Unity Editor battle presentation.");
             yield break;
 #else
             yield return BootAndEnter();
@@ -150,18 +151,10 @@ namespace Pal3.Game.Tests
                 Assert.That(preview, Is.Not.Null);
                 Assert.That(animations, Is.Not.Null);
 
-                Vector2 screenSize = new(Screen.width, Screen.height);
-                using var gui = new RuntimePersistentGuiHarness(() =>
-                {
-                    if (overlay != null && overlay.enabled)
-                        Call(overlay, "OnGUI");
-                });
-
                 // Settle one live Unity frame while primary holds manual control (gauges paused).
                 Assert.That(session.WaitingActor, Is.EqualTo(primaryActorBattleId));
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
                 if (!Application.isFocused)
                     hud.SetInputFocus(true);
 
@@ -202,7 +195,7 @@ namespace Pal3.Game.Tests
                 Assert.That(session.Events.Any(entry => entry.Kind is Model.BattleEventKind.Cancelled or Model.BattleEventKind.Interrupted &&
                     entry.Source == primaryActorBattleId), Is.False, "Normal MISS must not be disguised as an interrupt.");
 
-                // 1. Capture real post-fix HUD screenshot during Casting + Dodging (second-slot portrait verification).
+                // 1. Check the live timeline during Casting + Dodging (second-slot portrait verification).
                 Model.BattleActorSnapshot dodgingSnapshot = session.Actors.Single(actor => actor.Id == primaryActorBattleId);
                 Assert.That(dodgingSnapshot.Pose, Is.EqualTo(Model.BattlePose.Dodging));
                 Assert.That(dodgingSnapshot.CastSlotActive, Is.True);
@@ -211,9 +204,7 @@ namespace Pal3.Game.Tests
 
                 preview.ApplyBattle(session, animations);
                 Call(overlay, "LateUpdate");
-                AssertCastSequencePortraitInSecondSlotOnRealHud(
-                    gui, screenSize, session, hud, primaryLive, primaryActorBattleId,
-                    captureName: "C05-cast-sequence-dodging");
+                AssertSequencePortraitRectMatchesLayout(hud, dodgingSnapshot, expectSecondSlot: true);
 
                 // Wait for Dodging body to recover back to Casting while CastSlotActive remains true.
                 for (int step = 0; step < 80 && session.Actors.Single(actor => actor.Id == primaryActorBattleId).Pose != Model.BattlePose.Casting; step++)
@@ -224,7 +215,7 @@ namespace Pal3.Game.Tests
 
                 Assert.That(session.Actors.Single(actor => actor.Id == primaryActorBattleId).Pose, Is.EqualTo(Model.BattlePose.Casting));
 
-                // 2. Trigger non-interrupting Hurt during continued casting and capture real post-fix HUD screenshot.
+                // 2. Trigger non-interrupting Hurt during continued casting and check the live timeline.
                 MethodInfo changeHp = typeof(Model.BattleSession).GetMethod("ChangeHp", Members);
                 Assert.That(changeHp, Is.Not.Null);
                 changeHp.Invoke(session, new object[] { primaryLive, -1, enemyLive, 0L, "non-interrupting hurt during cast", true, false, false });
@@ -250,9 +241,7 @@ namespace Pal3.Game.Tests
 
                 preview.ApplyBattle(session, animations);
                 Call(overlay, "LateUpdate");
-                AssertCastSequencePortraitInSecondSlotOnRealHud(
-                    gui, screenSize, session, hud, primaryLive, primaryActorBattleId,
-                    captureName: "C05-cast-sequence-hurt");
+                AssertSequencePortraitRectMatchesLayout(hud, hurtSnapshot, expectSecondSlot: true);
 
                 // 3. Advance to full second slot, then spell release (出手): verify CastSlotActive true -> false transition.
                 for (int step = 0; step < 300 && session.Actors.Single(actor => actor.Id == primaryActorBattleId).CastGauge < Model.BattleSession.FullCastGauge; step++)
@@ -271,7 +260,6 @@ namespace Pal3.Game.Tests
                 Assert.That((releasing.Gauge, releasing.CastSlotActive), Is.EqualTo((0, false)));
                 preview.ApplyBattle(session, animations);
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
                 AssertSequencePortraitRectMatchesLayout(hud, releasing, expectSecondSlot: false);
 
                 // 4. Advance until the spell and enemy hurt recovery finish, then verify a real physical interrupt returns portrait to slot 1 pullback.
@@ -324,7 +312,6 @@ namespace Pal3.Game.Tests
 
                 preview.ApplyBattle(session, animations);
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
                 AssertSequencePortraitRectMatchesLayout(hud, interrupted, expectSecondSlot: false);
                 yield return null;
             }
@@ -348,70 +335,44 @@ namespace Pal3.Game.Tests
         }
 
 #if UNITY_EDITOR
-        private static Rect AssertSequencePortraitRectMatchesLayout(
-            BattleHudView hud,
-            Model.BattleActorSnapshot actor,
-            bool expectSecondSlot)
+        private static VisualElement HudSectionAfterParty(BattleHudView hud, int offset)
         {
-            var viewport = (BattleHudViewport)Field(hud, "_viewport");
-            var layout = (BattleHudLayout)Field(hud, "_layout");
-            var controls = (List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
-
-            Rect actualRect = controls.Single(control => control.Id == "inspect:" + actor.Id && control.Rect.y < 100f).Rect;
-            float extraWidth = viewport.CanvasSize.x - 800f;
-            Vector2 expectedPoint = layout.AttackPortrait(actor);
-            expectedPoint.x += extraWidth;
-            Assert.That(actualRect.position, Is.EqualTo(expectedPoint),
-                $"Sequence portrait rect for {actor.Id} must match AttackPortrait(actor) (CastSlotActive={actor.CastSlotActive}, Pose={actor.Pose}, Gauge={actor.Gauge}, CastGauge={actor.CastGauge}).");
-
-            if (expectSecondSlot)
-            {
-                Vector2 wrongSlot1Point = layout.AttackPortrait(actor.Gauge, actor.CastGauge, false);
-                wrongSlot1Point.x += extraWidth;
-                Assert.That(actualRect.x - wrongSlot1Point.x, Is.GreaterThan(10f),
-                    $"Second-slot portrait for {actor.Id} must sit strictly right of the first-slot position during {actor.Pose}.");
-            }
-
-            return actualRect;
+            var canvas = (VisualElement)Field(Field(hud, "_sheet"), "_canvas");
+            Assert.That(canvas.panel, Is.Not.Null);
+            var battle = (Model.BattleSession)Field(hud, "_battle");
+            return canvas[battle.HudAllyCount + offset];
         }
 
-        private static void AssertCastSequencePortraitInSecondSlotOnRealHud(
-            RuntimePersistentGuiHarness gui,
-            Vector2 screenSize,
-            Model.BattleSession session,
-            BattleHudView hud,
-            object liveActor,
-            string actorId,
-            string captureName)
+        private static Rect HudElementRect(VisualElement element)
         {
-            gui.Paint(screenSize);
-            Model.BattleActorSnapshot actor = session.Actors.Single(entry => entry.Id == actorId);
-            Rect secondSlotRect = AssertSequencePortraitRectMatchesLayout(hud, actor, expectSecondSlot: true);
+            var origin = element.style.translate.value;
+            return new Rect(origin.x.value, origin.y.value, element.style.width.value.value, element.style.height.value.value);
+        }
+
+        private static void AssertSequencePortraitRectMatchesLayout(BattleHudView hud, Model.BattleActorSnapshot actor, bool expectSecondSlot)
+        {
             var viewport = (BattleHudViewport)Field(hud, "_viewport");
-
-            Color32[] withPortrait = ReadHudPixels(gui, out int width, out int height, captureName);
-            Assert.That(withPortrait.Select(c => (c.r, c.g, c.b)).Distinct().Take(65).Count(), Is.GreaterThan(64),
-                "Real PlayMode battle HUD frame must contain the rendered 3D battlefield and HUD.");
-
-            // In-memory baseline only (no file saved): hide the actor's sequence portrait on the exact same frozen 3D frame.
-            FieldInfo escapedField = liveActor.GetType().GetField("Escaped", Members);
-            Color32[] withoutPortrait;
-            try
-            {
-                escapedField.SetValue(liveActor, true);
-                gui.Paint(screenSize);
-                withoutPortrait = ReadHudPixels(gui, out int baseWidth, out int baseHeight, captureName: null);
-                Assert.That((baseWidth, baseHeight), Is.EqualTo((width, height)));
-            }
-            finally
-            {
-                escapedField.SetValue(liveActor, false);
-                gui.Paint(screenSize);
-            }
-
-            int changed = CountChangedPixels(withPortrait, withoutPortrait, width, height, viewport, secondSlotRect);
-            Assert.That(changed, Is.GreaterThanOrEqualTo(30),
-                $"Expected casting actor {actorId} portrait to visibly render inside second-slot rect {secondSlotRect} during {actor.Pose} (changed={changed}).");
+            var battle = (Model.BattleSession)Field(hud, "_battle");
+            var layout = (BattleHudLayout)Field(hud, "_layout");
+            float end = viewport.CanvasSize.x - (layout.IsPal3A && battle.HasSpiritWheel
+                ? 1.05f * 157 + 39 : 40);
+            float split = end - 342 + 738 * (374f / 1096);
+            var timeline = HudSectionAfterParty(hud, 0);
+            var sprite = (string)Call(hud, "SequenceSprite", actor);
+            Assert.That(sprite, Is.Not.Null);
+            var texture = (Texture)Call(hud, "SpriteTexture", sprite);
+            Assert.That(texture, Is.Not.Null);
+            var face = timeline.Query<Image>().ToList().Single(image => image.image == texture);
+            var bounds = HudElementRect(face.parent);
+            Assert.That(bounds.center.y, Is.EqualTo(27).Within(.1f));
+            Assert.That(face.tintColor.a, Is.GreaterThan(0));
+            // Portraits may spread to avoid collisions. The small pin stays at the actor's exact gauge.
+            float anchor = expectSecondSlot
+                ? Mathf.Lerp(split, end - 342 + 986 * (374f / 1096), actor.CastGauge / (float)Model.BattleSession.FullCastGauge)
+                : Mathf.Lerp(end - 342 + 110 * (374f / 1096), split, actor.Gauge / (float)Model.BattleSession.FullGauge);
+            Assert.That(timeline.Children().Select(HudElementRect).Any(r =>
+                r.width == 2 && r.height == 7 && r.y == 48 && Mathf.Abs(r.center.x - anchor) < .1f), Is.True, actor.Pose.ToString());
+            Assert.That(Mathf.Abs(bounds.center.x - anchor), Is.LessThanOrEqualTo(39f));
         }
 #endif
     }

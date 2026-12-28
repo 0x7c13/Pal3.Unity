@@ -435,6 +435,28 @@
                 },
                 {
                     "name": "",
+                    "id": "8516cefa-10e6-4f06-adb8-2feba327625c",
+                    "path": "<Joystick>/{Cancel}",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "Joystick",
+                    "action": "ToggleMainMenu",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "f78f49fe-c40c-42e4-a47e-01628ce2c020",
+                    "path": "<Joystick>/{SecondaryAction}",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "Joystick",
+                    "action": "ToggleMainMenu",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
                     "id": "5dac9f7d-d839-4191-8297-412ee2c83b34",
                     "path": "<Keyboard>/u",
                     "interactions": "",
@@ -447,7 +469,7 @@
                 {
                     "name": "",
                     "id": "80e3a477-108f-4c5b-ae22-3cd71a64e87b",
-                    "path": "<Gamepad>/select",
+                    "path": "<Gamepad>/start",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -469,7 +491,7 @@
                 {
                     "name": "",
                     "id": "954e0003-1b73-4c17-a01a-4dccbafa8ca9",
-                    "path": "<Keyboard>/m",
+                    "path": "<Keyboard>/n",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -480,7 +502,7 @@
                 {
                     "name": "",
                     "id": "7a6a4aa8-66b8-46f3-a86d-e768d3c6a249",
-                    "path": "<Gamepad>/start",
+                    "path": "<Gamepad>/rightStickPress",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -575,6 +597,28 @@
                     "name": "",
                     "id": "e2a6d6f7-8ab2-4921-a7c4-2ae0da090b8e",
                     "path": "<Gamepad>/buttonSouth",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "Continue",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "f2b0c416-81ad-4d9e-9abe-a0318a25eff5",
+                    "path": "<Joystick>/{Submit}",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "Continue",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "f86f3dfd-a2e5-48c9-9eb5-497f80afb77f",
+                    "path": "<Joystick>/{PrimaryAction}",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -1067,6 +1111,17 @@
                 },
                 {
                     "name": "",
+                    "id": "72c28324-d1be-460e-abac-a2969ea040d2",
+                    "path": "<Joystick>/{PrimaryAction}",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "Joystick",
+                    "action": "Submit",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
                     "id": "f47dce69-6101-421e-adcb-02b2f6c6ccfb",
                     "path": "<XRController>/{Submit}",
                     "interactions": "",
@@ -1102,6 +1157,17 @@
                     "name": "",
                     "id": "6c2def97-bd04-4448-a2fa-5df89d4d95ec",
                     "path": "<Joystick>/{Cancel}",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "Joystick",
+                    "action": "Cancel",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "0e04393f-ebf0-48c3-b7d1-ad4767e3d744",
+                    "path": "<Joystick>/{SecondaryAction}",
                     "interactions": "",
                     "processors": "",
                     "groups": "Joystick",
@@ -1255,7 +1321,7 @@
                 {
                     "name": "",
                     "id": "6d9749bf-4ff4-4c1c-b3b8-8fd519c213aa",
-                    "path": "<Keyboard>/m",
+                    "path": "<Keyboard>/n",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -1266,7 +1332,7 @@
                 {
                     "name": "",
                     "id": "b2fa38b5-fad5-4477-a7f1-815554cea62d",
-                    "path": "<Gamepad>/start",
+                    "path": "<Gamepad>/rightStickPress",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -1288,7 +1354,7 @@
                 {
                     "name": "",
                     "id": "5c73bf36-9883-4a4a-b981-18615f0a9230",
-                    "path": "<Gamepad>/select",
+                    "path": "<Gamepad>/start",
                     "interactions": "",
                     "processors": "",
                     "groups": "",

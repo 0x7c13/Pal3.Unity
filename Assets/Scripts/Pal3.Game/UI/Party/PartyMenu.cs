@@ -7,7 +7,6 @@ namespace Pal3.Game.UI.Party
 {
     using System;
     using System.Collections.Generic;
-    using NativeMenus;
     using UnityEngine;
 
     internal sealed class PartyMenu
@@ -18,13 +17,14 @@ namespace Pal3.Game.UI.Party
         internal int Money;
         internal string PlayTime;
         internal string FieldStatus;
-        internal IReadOnlyList<(string Label, NativeMenuPage Page, bool Enabled)> Tabs;
+        internal IReadOnlyList<(string Label, MenuSection Page, bool Enabled)> Tabs;
         internal PartyMember[] Members;
         internal int Selected;
         internal Action<int> Select;
-        internal Action<NativeMenuPage> Navigate;
-        internal Action<NativeMenuPage, int> StepTab;
+        internal Action<MenuSection> Navigate;
+        internal Action<MenuSection, int> StepTab;
         internal Action Back;
+        internal Func<bool> TryFly;
         internal Func<List<Remedy>> Medicines;
         internal Func<int, global::Pal3.ResourceBrowser.ResourceModelPreview> Inspect;
         internal Action ClearThumbnails;

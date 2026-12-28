@@ -18,7 +18,6 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -47,7 +46,7 @@ namespace Pal3.Game.Tests
             Assert.That(scene.GetActor(4).IsActive, Is.True);
             var entity = scene.GetActorGameEntity(4);
             var dialogue = Get<DialogueManager>();
-            var canvas = (Canvas)Field(dialogue, "_dialogueSelectionButtonsCanvas");
+            var rows = DialogueRows(dialogue);
             float previousCapture = Time.captureDeltaTime;
             try
             {
@@ -64,10 +63,10 @@ namespace Pal3.Game.Tests
                 for (int frame = 0; frame < 3600; frame++)
                 {
                     Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
-                    if (canvas.enabled)
+                    if (rows.Count > 0)
                     {
-                        canvas.GetComponentsInChildren<Button>().First(button => button.IsInteractable()).onClick.Invoke();
-                        Assert.That(canvas.enabled, Is.False, "The original dialogue selection gate must accept boarding.");
+                        yield return TapDialogueChoice(dialogue, 0);
+                        Assert.That(rows.Count, Is.Zero, "The original dialogue selection gate must accept boarding.");
                         selected = true;
                     }
                     yield return null;

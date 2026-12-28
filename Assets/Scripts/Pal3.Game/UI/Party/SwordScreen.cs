@@ -11,7 +11,6 @@ namespace Pal3.Game.UI.Party
     using System.Linq;
     using Core.Contract.Enums;
     using Input;
-    using NativeMenus;
     using Settings;
     using Toolkit;
     using UnityEngine;
@@ -22,7 +21,7 @@ namespace Pal3.Game.UI.Party
     {
         private enum ActionId
         {
-            Craft, Flight, Sort, Clear, Earlier, Later, Review, Cancel, Accept
+            Sort, Clear, Earlier, Later, Review, Cancel, Accept
         }
 
         private enum Sort
@@ -57,7 +56,7 @@ namespace Pal3.Game.UI.Party
 
         private bool Purified(int face) => _sword.FacesKnown && (_sword.PurifiedFaces & (1 << face)) != 0;
 
-        protected override NativeMenuPage Page => NativeMenuPage.Sword;
+        protected override MenuSection Page => MenuSection.Sword;
         protected override bool BlockTabs => _review || Celebrating;
         protected override bool TabNavigation => !BlockTabs && !Offering && _menu.Tabs != null;
         protected override bool CanBrowseList => Offering && !BlockTabs;
@@ -67,7 +66,7 @@ namespace Pal3.Game.UI.Party
             (!_review || target.userData is ActionId.Accept or ActionId.Cancel);
 
         internal static SwordScreen Create(Transform owner, InputManager input, InputPromptStyle prompts,
-            Func<bool> canUse, PartyMenu menu, Func<SwordMenu> read, NativeMenuItemThumbnails models) =>
+            Func<bool> canUse, PartyMenu menu, Func<SwordMenu> read, ItemThumbnailCache models) =>
             Open<SwordScreen>(owner, "Party", input, prompts, canUse, screen =>
             {
                 screen.Initialize(menu);
@@ -287,17 +286,7 @@ namespace Pal3.Game.UI.Party
             {
                 if (command == MenuCommand.Confirm)
                 {
-                    if (hit is ActionId.Flight)
-                    {
-                        if (_sword.CanOpenFlight)
-                            _sword.OpenFlight?.Invoke();
-                        else
-                            Notify(T("此处无法御剑飞行", "此處無法御劍飛行"));
-                    }
-                    else if (hit is ActionId.Craft)
-                        _sword.OpenCrafting?.Invoke();
-                    else
-                        ChooseFace(hit is int face ? face : _face);
+                    ChooseFace(hit is int face ? face : _face);
                     return;
                 }
                 int next = command switch
@@ -361,32 +350,29 @@ namespace Pal3.Game.UI.Party
             }
         }
 
-        protected override object StickAction(bool up) => Offering ? null :
-            up && _sword.OpenCrafting != null ? ActionId.Craft : !up && _sword.OpenFlight != null ? ActionId.Flight : null;
-
         protected override bool ReadPartyShortcut()
         {
-            var keys = Keyboard.current;
-            var pad = Gamepad.current;
-            if (Offering && keys is { enabled: true } && (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame))
-                return ShortcutAction(keys, keys.pageUpKey.wasPressedThisFrame ? ActionId.Earlier : ActionId.Later);
-            if (Offering && keys is { enabled: true } && (keys.deleteKey.wasPressedThisFrame || keys.backspaceKey.wasPressedThisFrame))
-                return ShortcutAction(keys, ActionId.Clear);
-            if (Offering && pad is { enabled: true } && pad.rightStickButton.wasPressedThisFrame)
-                return ShortcutAction(pad, ActionId.Clear);
-            if (Offering || _sword.OpenFlight != null)
+            if (!Offering)
+                return false;
+            if (Keyboard.current is { enabled: true } keys)
             {
-                if (keys is { enabled: true } && keys.fKey.wasPressedThisFrame)
-                    return ShortcutAction(keys, Offering ? ActionId.Review : ActionId.Flight);
-                if (pad is { enabled: true } && pad.buttonNorth.wasPressedThisFrame)
-                    return ShortcutAction(pad, Offering ? ActionId.Review : ActionId.Flight);
+                if (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame)
+                    return ShortcutAction(keys, keys.pageUpKey.wasPressedThisFrame ? ActionId.Earlier : ActionId.Later);
+                if (keys.deleteKey.wasPressedThisFrame || keys.backspaceKey.wasPressedThisFrame)
+                    return ShortcutAction(keys, ActionId.Clear);
+                if (keys.fKey.wasPressedThisFrame)
+                    return ShortcutAction(keys, ActionId.Review);
+                if (keys.cKey.wasPressedThisFrame)
+                    return ShortcutAction(keys, ActionId.Sort);
             }
-            if (Offering || _sword.OpenCrafting != null)
+            if (Gamepad.current is { enabled: true } pad)
             {
-                if (keys is { enabled: true } && keys.cKey.wasPressedThisFrame)
-                    return ShortcutAction(keys, Offering ? ActionId.Sort : ActionId.Craft);
-                if (pad is { enabled: true } && pad.buttonWest.wasPressedThisFrame)
-                    return ShortcutAction(pad, Offering ? ActionId.Sort : ActionId.Craft);
+                if (pad.rightStickButton.wasPressedThisFrame)
+                    return ShortcutAction(pad, ActionId.Clear);
+                if (pad.buttonNorth.wasPressedThisFrame)
+                    return ShortcutAction(pad, ActionId.Review);
+                if (pad.buttonWest.wasPressedThisFrame)
+                    return ShortcutAction(pad, ActionId.Sort);
             }
             return false;
         }

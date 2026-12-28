@@ -6,8 +6,12 @@
 namespace Pal3.Game.GameSystems.Minimap
 {
     using System;
+    using UI.Field;
     using System.Collections.Generic;
+    using System.Threading.Tasks;
+    using Actor;
     using Actor.Controllers;
+    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
     using Command;
@@ -17,14 +21,13 @@ namespace Pal3.Game.GameSystems.Minimap
     using Core.DataReader.Nav;
     using Core.Utilities;
     using Engine.Core.Abstraction;
-    using Engine.Core.Implementation;
     using Scene;
     using Scene.SceneObjects;
+    using Settings;
     using State;
     using Data;
     using UnityEngine;
     using UnityEngine.InputSystem;
-    using UnityEngine.UI;
 
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
     using GameBoxRect = Core.Primitives.GameBoxRect;
@@ -39,40 +42,43 @@ namespace Pal3.Game.GameSystems.Minimap
         private readonly ITransform _cameraTransform;
         private readonly GameResourceProvider _resources;
         private readonly SceneManager _sceneManager;
-        private readonly CanvasGroup _miniMapCanvasGroup;
-        private readonly Image _miniMapImage;
         private readonly MinimapTextureCreator _miniMapTextureCreator;
-        private readonly CanvasGroup _toggleGroup;
         private readonly InputAction _toggleAction;
-        private readonly NativeMinimapView _view;
+        private readonly GameSettings _settings;
+        private readonly MinimapView _view;
+        private readonly UI.Field.FieldHud _hud;
+        private string _location;
         private Vector3 _playerMapPosition;
         private bool _hasPlayerMapPosition;
         private ITexture2D[] _miniMapTextures;
-        private ISprite[] _miniMapSprites;
-        private Image[] _layerImages;
         private (MinimapLayerExploration Mask, bool Track)[] _layerExploration;
         private MinimapExplorationState _exploration = new();
         private Tilemap _currentTilemap;
         private GameScene _objectMapScene;
 #if PAL3
         private Pal3SceneNavigationMap _navigationMap;
+#elif PAL3A
+        private long _lastPaintVersion;
+        private bool _terrainVisible;
 #endif
         private GameState _currentGameState = GameState.UI;
 
         public MinimapManager(GameResourceProvider resources, ITransform cameraTransform, SceneManager sceneManager,
-            CanvasGroup miniMapCanvasGroup, Image miniMapImage, MinimapTextureCreator minimapTextureCreator)
+            MinimapTextureCreator minimapTextureCreator)
         {
             _resources = Requires.IsNotNull(resources, nameof(resources));
             _cameraTransform = Requires.IsNotNull(cameraTransform, nameof(cameraTransform));
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
-            _miniMapCanvasGroup = Requires.IsNotNull(miniMapCanvasGroup, nameof(miniMapCanvasGroup));
-            _miniMapImage = Requires.IsNotNull(miniMapImage, nameof(miniMapImage));
             _miniMapTextureCreator = Requires.IsNotNull(minimapTextureCreator, nameof(minimapTextureCreator));
-            _toggleGroup = _miniMapCanvasGroup;
-            _view = new NativeMinimapView(resources, miniMapCanvasGroup, miniMapImage, ToggleExpanded);
-            _toggleAction = new InputAction("Toggle minimap", InputActionType.Button);
-            _toggleAction.AddBinding("<Keyboard>/n");
-            _toggleAction.AddBinding("<Gamepad>/rightStickPress");
+            _settings = ServiceLocator.Instance.Get<GameSettings>();
+            _hud = ServiceLocator.Instance.Get<UI.TouchControlUIManager>().Hud;
+            _view = new MinimapView(ToggleExpanded, _hud);
+            _hud.MapButton.Clicked += OpenPanorama;
+            _hud.DirectionButton.Clicked += ToggleDirection;
+            _toggleAction = new InputAction("Toggle minimap", InputActionType.Button,
+                interactions: "tap(duration=0.42);hold(duration=0.42)");
+            _toggleAction.AddBinding("<Keyboard>/m");
+            _toggleAction.AddBinding("<Gamepad>/select");
             _toggleAction.performed += OnToggle;
             _toggleAction.Enable();
             RefreshVisibility();
@@ -82,6 +88,8 @@ namespace Pal3.Game.GameSystems.Minimap
         public void Dispose()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            _hud.MapButton.Clicked -= OpenPanorama;
+            _hud.DirectionButton.Clicked -= ToggleDirection;
             _toggleAction.Dispose();
             DisposeCurrentMap();
             _view.Dispose();
@@ -324,19 +332,28 @@ namespace Pal3.Game.GameSystems.Minimap
         public void LateUpdate(float deltaTime)
         {
             var actor = PlayerEntity();
-            if (_currentGameState == GameState.Gameplay && _currentTilemap != null && actor != null)
+            if (_currentGameState == GameState.Gameplay && actor != null)
+                RevealLeaderPosition(actor);
+            RefreshVisibility(deltaTime, actor);
+        }
+
+        private void RevealLeaderPosition(IGameEntity actor, bool restored = false)
+        {
+            var movement = actor.GetComponent<ActorMovementController>();
+            if (movement == null || (uint)movement.GetCurrentLayerIndex() >= (uint)_currentTilemap.GetLayerCount())
+                return;
+
+            Vector3 position = actor.Transform.Position;
+            // Entry scripts can place the leader several frames after loading. The
+            // synthetic spawn may already have been snapped onto walkable ground.
+            if (!restored && !_hasPlayerMapPosition && movement.PlacementVersion == 0 && position == movement.SpawnPosition)
             {
-                var movement = actor.GetComponent<ActorMovementController>();
-                int layer = movement.GetCurrentLayerIndex();
-                if (layer >= 0 && layer < _currentTilemap.GetLayerCount())
-                {
-                    _playerMapPosition = actor.Transform.Position;
-                    _hasPlayerMapPosition = true;
-                    RevealLayers(_playerMapPosition);
-                }
+                var info = actor.GetComponent<ActorController>().GetActor().Info;
+                var initial = new GameBoxVector3(info.GameBoxXPosition, info.GameBoxYPosition, info.GameBoxZPosition);
+                if (initial.ToUnityPosition() == NpcInfoFactory.ActorInitPosition)
+                    return;
             }
-            _view.Update(deltaTime, IsAvailable(), _cameraTransform.EulerAngles.y, actor?.Transform.EulerAngles.y ?? 0f);
-            LayoutLayers();
+            RevealLayers(position);
         }
 
         private IGameEntity PlayerEntity()
@@ -365,10 +382,88 @@ namespace Pal3.Game.GameSystems.Minimap
             // A valid older checkpoint may carry only visited rooms. Re-enter the
             // live room after restoring history, even when no current mask was saved.
             if (rebuild)
+            {
                 BuildCurrentMap(_sceneManager.GetCurrentScene());
+                // The checkpoint has already restored the final leader position.
+                if (PlayerEntity() is { } actor)
+                    RevealLeaderPosition(actor, restored: true);
+                RefreshVisibility();
+            }
         }
 
-        private void OnToggle(InputAction.CallbackContext context) => ToggleExpanded();
+        private void OnToggle(InputAction.CallbackContext context)
+        {
+            if (ServiceLocator.GetExisting<UI.MainMenu>()?.ClosePanorama() == true)
+            {
+                UI.UiSound.Play(UI.UiCue.Back);
+                return;
+            }
+            if (context.interaction is UnityEngine.InputSystem.Interactions.HoldInteraction)
+                OpenPanorama();
+            else
+                ToggleExpanded();
+        }
+
+        private void OpenPanorama()
+        {
+            if (!CanAcceptInput() || !_hasPlayerMapPosition)
+                return;
+            ServiceLocator.GetExisting<UI.MainMenu>()?.OpenPanorama(_location, BuildPanoramaLayers,
+                _playerMapPosition, PlayerEntity()?.Transform.EulerAngles.y ?? 0);
+        }
+
+        private Task<UI.Toolkit.PanoramaScreen.Layer[]> BuildPanoramaLayers()
+        {
+            // A long press can open the panorama without ever expanding the HUD.
+            RevealLayers(_playerMapPosition, panorama: true);
+            var layers = new UI.Toolkit.PanoramaScreen.Layer[_miniMapTextures.Length];
+            var masks = new MinimapLayerExploration[layers.Length];
+            for (int i = 0; i < layers.Length; i++)
+            {
+                var layer = _currentTilemap.GetLayer(i);
+                var origin = -_currentTilemap.ToGridPosition(_playerMapPosition, i);
+                var grid = new Rect(origin, new Vector2(layer.Width, layer.Height));
+                var (mask, track) = _layerExploration[i];
+                int rank = LayerRank(i);
+                layers[rank] = new UI.Toolkit.PanoramaScreen.Layer((Texture)_miniMapTextures[i].NativeObject, grid, grid);
+                if (track)
+                    masks[rank] = mask.Copy();
+            }
+
+            // The page may close while the scan runs. Only read snapshots, never live scene data.
+            return Task.Run(() =>
+            {
+                for (int i = 0; i < layers.Length; i++)
+                {
+                    if (masks[i] == null)
+                        continue;
+                    var layer = layers[i];
+                    layers[i] = new UI.Toolkit.PanoramaScreen.Layer(layer.Texture, layer.Grid,
+                        ExploredBounds(masks[i], layer.Grid.min));
+                }
+                return layers;
+            });
+        }
+
+        // Fit the known paths once on opening. A newly entered maze can be hundreds of tiles wide.
+        private static Rect ExploredBounds(MinimapLayerExploration mask, Vector2 origin)
+        {
+            Vector2 min = Vector2.zero;
+            Vector2 max = Vector2.zero;
+            for (int i = 0; i < mask.Bits.Length; i++)
+            {
+                int bits = mask.Bits[i];
+                for (int index = i * 8; bits != 0; index++, bits >>= 1)
+                {
+                    if ((bits & 1) == 0)
+                        continue;
+                    var tile = origin + new Vector2(index % mask.Width, index / mask.Width);
+                    min = Vector2.Min(min, tile);
+                    max = Vector2.Max(max, tile + Vector2.one);
+                }
+            }
+            return new Rect(min, max - min);
+        }
 
         internal void ToggleExpanded()
         {
@@ -378,18 +473,28 @@ namespace Pal3.Game.GameSystems.Minimap
             }
 
             _view.Toggle();
+            UI.UiSound.Play(_view.Expanded ? UI.UiCue.Open : UI.UiCue.Back);
             RefreshVisibility();
         }
 
-        private void RefreshVisibility()
+        private void ToggleDirection()
         {
-            _view.Update(0f, IsAvailable(), _cameraTransform.EulerAngles.y, PlayerEntity()?.Transform.EulerAngles.y ?? 0f);
+            if (!CanAcceptInput())
+                return;
+            _settings.MinimapFollowsCamera = !_settings.MinimapFollowsCamera;
+            UI.UiSound.Play(_settings.MinimapFollowsCamera ? UI.UiCue.On : UI.UiCue.Off);
+            _settings.SaveSettings();
+            RefreshVisibility();
+        }
+
+        private void RefreshVisibility(float deltaTime = 0, IGameEntity actor = null)
+        {
+            _view.Update(deltaTime, IsAvailable(), _cameraTransform.EulerAngles.y,
+                (actor ?? PlayerEntity())?.Transform.EulerAngles.y ?? 0f, _settings.MinimapFollowsCamera);
             LayoutLayers();
         }
 
-        public void Execute(PlayerActorTilePositionUpdatedNotification command) => UpdatePosition(command, reveal: true);
-
-        private void UpdatePosition(PlayerActorTilePositionUpdatedNotification command, bool reveal)
+        public void Execute(PlayerActorTilePositionUpdatedNotification command)
         {
             if (_currentTilemap == null || command.LayerIndex < 0 || command.LayerIndex >= _currentTilemap.GetLayerCount())
                 return;
@@ -397,12 +502,10 @@ namespace Pal3.Game.GameSystems.Minimap
             // onto each layer, retaining the tile fallback for detached notifications.
             var tile = new Vector2Int(command.TileXPosition, command.TileYPosition);
             var actor = PlayerEntity();
-            _playerMapPosition = actor != null && _currentTilemap.GetTilePosition(actor.Transform.Position, command.LayerIndex) == tile
-                ? actor.Transform.Position
-                : _currentTilemap.GetWorldPosition(tile, command.LayerIndex);
-            _hasPlayerMapPosition = true;
-            if (reveal)
-                RevealLayers(_playerMapPosition);
+            if (actor != null && _currentTilemap.GetTilePosition(actor.Transform.Position, command.LayerIndex) == tile)
+                RevealLeaderPosition(actor);
+            else
+                RevealLayers(_currentTilemap.GetWorldPosition(tile, command.LayerIndex));
             RefreshVisibility();
         }
 
@@ -410,7 +513,7 @@ namespace Pal3.Game.GameSystems.Minimap
         {
 #if PAL3
             var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
-            if (scene.Is("q08", "q08") || scene.Is("q08", "q08f") || scene.Is("q08", "q08p"))
+            if (_miniMapTextures.Length == 2 && (scene.Is("q08", "q08") || scene.Is("q08", "q08f") || scene.Is("q08", "q08p")))
                 return (index + 1) % 2;
 #elif PAL3A
             // PAL3A normal HUD keeps its NAV layer order.
@@ -418,46 +521,59 @@ namespace Pal3.Game.GameSystems.Minimap
             return index;
         }
 
-        private void RevealLayers(Vector3 position)
+        private void RevealLayers(Vector3 position, bool panorama = false)
         {
-            for (int i = 0; i < _layerImages.Length; i++)
+            var previous = _playerMapPosition;
+            bool refresh = !_hasPlayerMapPosition;
+            bool visible = panorama || _view.DrawMap || _view.Expanded;
+#if PAL3A
+            // Doors and other mechanisms can change the terrain under a stationary player.
+            long version = _miniMapTextureCreator.ObjectMap?.PaintVersion ?? 0;
+            refresh |= version != _lastPaintVersion || visible && !_terrainVisible;
+            _lastPaintVersion = version;
+            _terrainVisible = visible;
+#endif
+            if (!refresh && previous.Equals(position))
+                return;
+            _playerMapPosition = position;
+            _hasPlayerMapPosition = true;
+            for (int i = 0; i < _miniMapTextures.Length; i++)
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 Vector2Int tile = _currentTilemap.GetTilePosition(position, i);
                 var (mask, track) = _layerExploration[i];
-                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, mask, tile.x, tile.y, LayerRank(i), track);
+#if PAL3
+                if (!track)
+                    continue;
+#endif
+                if (!refresh && (!track || _currentTilemap.GetTilePosition(previous, i) == tile))
+                    continue;
+#if PAL3A
+                // The base layer can be rebuilt from the mask when shown. Upper layers
+                // preserve discovered moving platforms in their previous pixels.
+                if (i == 0 && !visible && !refresh)
+                {
+                    mask.Reveal(tile.x, tile.y);
+                    continue;
+                }
+#endif
+                _miniMapTextureCreator.Reveal(_miniMapTextures[i], layer, mask, tile.x, tile.y, LayerRank(i), track, visible);
             }
         }
 
         private void LayoutLayers()
         {
-            if (_layerImages == null)
+            if (_miniMapTextures == null || !_view.DrawMap || !_hasPlayerMapPosition)
                 return;
-            Vector2 viewport = _view.MapViewport.rect.size;
-            for (int i = 0; i < _layerImages.Length; i++)
+            // Use the same world scale for all floors, including offset upper walkways.
+            var reference = _currentTilemap.GetLayer(0);
+            float scale = Mathf.Clamp(1080f / Mathf.Max(reference.Width, reference.Height), 3.5f, 5f) * .9f;
+            for (int i = 0; i < _miniMapTextures.Length; i++)
             {
-                Image image = _layerImages[i];
-                image.enabled = _view.DrawMap && _hasPlayerMapPosition;
-                if (!image.enabled)
-                    continue;
                 NavLayer layer = _currentTilemap.GetLayer(i);
-                Vector2Int tile = _currentTilemap.GetTilePosition(_playerMapPosition, i);
-                Vector2 half;
-#if PAL3
-                NavLayer reference = _currentTilemap.GetLayer(LayerRank(0) == 1 && _layerImages.Length > 1 ? 1 : 0);
-                half = new Vector2(.2f / (layer.Width / (float)reference.Width),
-                    .2f / (layer.Height / (float)layer.Width) / (layer.Height / (float)reference.Height));
-#elif PAL3A
-                half = new Vector2(viewport.x / (3f * layer.Width), viewport.y / (3f * layer.Height));
-#endif
-                Vector2 size = new(viewport.x / (half.x * 2f), viewport.y / (half.y * 2f));
-                image.color = new Color(1, 1, 1, i == 0 ? 1f : 200f / 255f);
-                image.rectTransform.localScale = Vector3.one;
-                image.rectTransform.localRotation = Quaternion.identity;
-                image.rectTransform.sizeDelta = size;
-                image.rectTransform.anchoredPosition = new Vector2(
-                    (.5f - tile.x / (float)layer.Width) * size.x,
-                    (tile.y / (float)layer.Height - .5f) * size.y);
+                Vector2 size = new Vector2(layer.Width, layer.Height) * scale;
+                Vector2 center = size * .5f - _currentTilemap.ToGridPosition(_playerMapPosition, i) * scale;
+                _hud.PlaceLayer(LayerRank(i), size, new Vector2(center.x, -center.y));
             }
         }
 
@@ -475,6 +591,7 @@ namespace Pal3.Game.GameSystems.Minimap
             if (current == null || ReferenceEquals(_currentTilemap, current.GetTilemap()))
                 return;
             BuildCurrentMap(current);
+            RefreshVisibility();
         }
 
 #if PAL3
@@ -514,6 +631,11 @@ namespace Pal3.Game.GameSystems.Minimap
         private void BuildCurrentMap(GameScene current)
         {
             SceneType sceneType = current.GetSceneInfo().SceneType;
+#if PAL3
+            // The final New Immortal Realm floor is labelled outdoor in the scene file.
+            if (current.GetSceneInfo().Is("m25", "3"))
+                sceneType = SceneType.Maze;
+#endif
             _currentTilemap = current.GetTilemap();
             EnsureSceneObjectOwnership(current);
             RefreshObjectOwnership();
@@ -522,91 +644,36 @@ namespace Pal3.Game.GameSystems.Minimap
             _exploration.Enter(key);
             int count = _currentTilemap.GetLayerCount();
             _miniMapTextures = new ITexture2D[count];
-            _miniMapSprites = new ISprite[count];
-            _layerImages = new Image[count];
+            _location = UI.SceneDisplayName.Get(city, scene);
             _layerExploration = new (MinimapLayerExploration, bool)[count];
             for (int i = 0; i < count; i++)
             {
                 NavLayer layer = _currentTilemap.GetLayer(i);
                 var (mask, revealAll) = _exploration.GetMapLayer(i, layer.Width, layer.Height, sceneType);
-                // Native Build paints the texture before Read restores the saved mask.
-                // On PAL3A an unknown upper pixel is repainted with the fog background.
                 int rank = LayerRank(i);
-#if PAL3
                 _layerExploration[i] = (mask, !revealAll);
-                bool prepainted = revealAll;
-#elif PAL3A
-                // PAL3A still updates the field of view in a previously built maze.
-                _layerExploration[i] = (mask, !revealAll || sceneType == SceneType.Maze);
-                // Unknown base pixels retain their previous color. Painting the entire
-                // floor here permanently hides partial exploration restored from a save.
-                bool prepainted = revealAll && rank == 0 && sceneType != SceneType.Maze;
-#endif
+                // Indoor scenes retain exploration for saves, but never display a minimap.
+                if (sceneType == SceneType.InDoor)
+                    continue;
                 _miniMapTextures[i] = _miniMapTextureCreator.CreateMinimapTexture(layer,
-                    prepainted ? null : mask, rank);
-                // Minimap exploration mutates alpha in place via Texture2D.Apply.
-                // Tight sprite meshes freeze alpha padding to the initially revealed pixels,
-                // clipping newly explored terrain outside the initial sprite bounds.
-                _miniMapSprites[i] = new UnitySprite(Sprite.Create(
-                    (Texture2D)_miniMapTextures[i].NativeObject,
-                    new Rect(0f, 0f, MinimapTextureCreator.NativeSize, MinimapTextureCreator.NativeSize),
-                    new Vector2(.5f, .5f),
-                    100f,
-                    0,
-                    SpriteMeshType.FullRect));
-                Image image = _miniMapImage;
-                if (i > 0)
-                {
-                    var child = new GameObject("Minimap layer " + i, typeof(RectTransform), typeof(Image));
-                    child.transform.SetParent(_view.MapViewport, false);
-                    image = child.GetComponent<Image>();
-
-                }
-                image.transform.SetSiblingIndex(i);
-                image.rectTransform.anchorMin = image.rectTransform.anchorMax = Vector2.one * .5f;
-                image.rectTransform.pivot = Vector2.one * .5f;
-                image.raycastTarget = false;
-                image.preserveAspect = false;
-                image.sprite = _miniMapSprites[i].NativeObject as Sprite;
-                _layerImages[i] = image;
+                    revealAll ? null : mask, rank);
             }
-            int player = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
-            var actor = _sceneManager.GetCurrentScene().GetActorGameEntity(player);
-            var movement = actor?.GetComponent<ActorMovementController>();
-            if (movement != null)
+            // HUD, panorama and exploration use the same floor order, even in inverted Shu Mountain maps.
+            for (int i = 0; i < count && sceneType != SceneType.InDoor; i++)
             {
-                Vector2Int tile = movement.GetTilePosition();
-                UpdatePosition(new PlayerActorTilePositionUpdatedNotification(tile.x, tile.y,
-                    movement.GetCurrentLayerIndex(), false), reveal: true);
+                _hud.AddLayer((Texture)_miniMapTextures[LayerRank(i)].NativeObject, _location);
             }
-            RefreshVisibility();
         }
 
         private void DisposeCurrentMap(bool preserveObjectOwnership = false)
         {
-            if (_layerImages != null)
-            {
-                foreach (Image image in _layerImages)
-                {
-                    if (image != null && image != _miniMapImage)
-                        UnityEngine.Object.Destroy(image.gameObject);
-                }
-            }
-            _layerImages = null;
-            _miniMapImage.sprite = null;
-            _miniMapImage.enabled = false;
+            _hud.ClearMap();
             _hasPlayerMapPosition = false;
-            if (_miniMapSprites != null)
-            {
-                foreach (ISprite sprite in _miniMapSprites)
-                    sprite?.Destroy();
-            }
             if (_miniMapTextures != null)
             {
                 foreach (ITexture2D texture in _miniMapTextures)
                     texture?.Destroy();
             }
-            _miniMapSprites = null;
             _miniMapTextures = null;
             _layerExploration = null;
             _currentTilemap = null;

@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Trade
     using System;
     using System.Collections.Generic;
     using Input;
-    using NativeMenus;
     using Party;
     using Settings;
     using UnityEngine;
@@ -60,7 +59,7 @@ namespace Pal3.Game.UI.Trade
         private bool InList => Current?.CartQuantity > 0;
         private string Verb => Buying ? T("购买", "購買") : "出售";
 
-        protected override NativeMenuPage Page => _browse?.Page ?? NativeMenuPage.Trade;
+        protected override MenuSection Page => _browse?.Page ?? MenuSection.Trade;
         protected override bool TabNavigation => false;
         protected override bool CanBrowseList => !BlockTabs && _mode is Mode.Stock or Mode.Checkout;
 
@@ -328,6 +327,7 @@ namespace Pal3.Game.UI.Trade
         private void Ask(string question, string summary, Action commit)
         {
             _commit = commit;
+            UiSound.Play(UiCue.Open);
             _question = question;
             _summary = summary;
             _yes = false;
@@ -340,6 +340,7 @@ namespace Pal3.Game.UI.Trade
             Back();
             if (accept)
                 commit();
+            UiSound.Play(accept ? UiCue.Confirm : UiCue.Back);
         }
     }
 }

@@ -8,13 +8,12 @@ namespace Pal3.Game.UI.Party
 {
     using System;
     using global::Pal3.ResourceBrowser;
-    using NativeMenus;
     using UnityEngine;
     using UnityEngine.UIElements;
 
     internal sealed partial class SwordScreen
     {
-        private NativeMenuItemThumbnails _models;
+        private ItemThumbnailCache _models;
         private ResourceModelPreview _bladeModel;
         private Material _inscriptions;
         private static readonly int Flow = Shader.PropertyToID("_Flow");

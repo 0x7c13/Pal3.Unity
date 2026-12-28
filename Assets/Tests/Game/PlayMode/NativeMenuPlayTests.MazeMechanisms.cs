@@ -12,7 +12,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
-    using Dev;
+    using UI;
     using GameSystems.Inventory;
     using Engine.Extensions;
     using NUnit.Framework;

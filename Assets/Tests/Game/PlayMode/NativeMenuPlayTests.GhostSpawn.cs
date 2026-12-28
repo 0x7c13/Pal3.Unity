@@ -21,7 +21,6 @@ namespace Pal3.Game.Tests
     using Scene.SceneObjects;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     // Controlled Spawn vectors supplement the normal Alternate-driven entry.
@@ -319,12 +318,12 @@ namespace Pal3.Game.Tests
             // Caller yields a new Unity frame first. Real enabled Start button
             // invokes production Next; no screen/world callback has yet run.
             Assert.That((bool)Field(round, "_editing"), Is.True);
-            Button button = (Button)Field(round, "_start");
-            Assert.That(button.gameObject.activeInHierarchy && button.interactable, Is.True);
+            var button = (UnityEngine.UIElements.VisualElement)Field(round, "_start");
+            Assert.That(button.visible && button.enabledInHierarchy, Is.True);
             var player = GhostRecoveryPlayer(round);
             bool alreadyStanding = player.Action == "c01";
             float before = player.PlaybackTime;
-            button.onClick.Invoke();
+            Call(round, "Next");
             if (alreadyStanding)
                 Assert.That(player.PlaybackTime, Is.EqualTo(before), "Same c01 selects standing without restarting its clock; no world sample has run yet.");
             Assert.That((bool)Field(round, "_editing"), Is.False);

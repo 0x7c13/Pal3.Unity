@@ -5,29 +5,15 @@
 
 namespace Pal3.Game.Tests
 {
-    using System;
     using System.Collections;
     using System.Linq;
     using System.IO;
-    using Command.Extensions;
-    using Core.Command.SceCommands;
-    using Dev;
-    using Data;
-    using Input;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
-    using Engine.Utilities;
-    using GameSystems.Inventory;
     using NUnit.Framework;
     using Settings;
-    using State;
-    using TMPro;
-    using UI;
-    using UI.NativeMenus;
     using UnityEngine;
-    using UnityEngine.EventSystems;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -97,16 +83,6 @@ namespace Pal3.Game.Tests
                 InputSystem.RemoveDevice(pad);
                 InputSystem.Update();
             }
-        }
-
-        private static void AssertExtraSettingsPageHasNoDuplicateAudioSlidersAndCompactLayout(string context)
-        {
-            Canvas.ForceUpdateCanvases();
-            AssertVisibleControlsFit(View(), context);
-            foreach (string category in new[] { "画面", "声音", "操作", "游戏", "数据与存档" })
-                Assert.That(View().Selectables.OfType<Button>().Any(button => button.name == category), Is.True, context);
-            Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Count(label => label.name == "Settings title"), Is.EqualTo(1));
-            Assert.That(View().Content.GetComponentsInChildren<TextMeshProUGUI>().Any(label => label.text.StartsWith("人物配音")), Is.False);
         }
 
         private static IEnumerator CaptureSettingsNativeFrame(Vector2Int size, string name)

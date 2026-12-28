@@ -53,10 +53,10 @@ namespace Pal3.Game.UI.Services
             if (_data.Invest != null && _data.Maximum > 0)
             {
                 if (_prompts.Shortcut.Length > 0)
-                    Hint(_prompts.Shortcut, "最大金额", Act.Maximum);
+                    Hint(_prompts.Shortcut, T("最大金额", "最大金額"), Act.Maximum);
                 if (_prompts.Compare.Length > 0 && NextGrade <= _data.Maximum)
-                    Hint(_prompts.Compare, "升至下一级", Act.Grade);
-                Hint(_prompts.Confirm, "投资", Act.Use);
+                    Hint(_prompts.Compare, T("升至下一级", "升至下一級"), Act.Grade);
+                Hint(_prompts.Confirm, T("投资", "投資"), Act.Use);
                 return;
             }
 #endif
@@ -118,13 +118,13 @@ namespace Pal3.Game.UI.Services
                 else if (CanInspect)
                     DrawProduct();
 #if PAL3
-                else if (_data.Pawnshop != null || _data.Invest != null || _data.Page == NativeMenus.NativeMenuPage.Pawnshop && _data.Summary != null)
+                else if (_data.Pawnshop != null || _data.Invest != null || _data.Page == MenuSection.Pawnshop && _data.Summary != null)
                     DrawGrade();
 #endif
                 else
                 {
                     Emblem(_sheet, new Rect(0, 45 * u, _rightWidth, 380 * u),
-                        Load<Texture2D>(_data.Page == NativeMenus.NativeMenuPage.Crafting ? "UI/Party/Craft" : "UI/Party/Coins"));
+                        Load<Texture2D>(_data.Page == MenuSection.Crafting ? "UI/Party/Craft" : "UI/Party/Coins"));
                     Paragraph(_sheet, Recipes == null ? _data.Message : T("此分类下暂无配方", "此分類下暫無配方"),
                         new Rect(42 * u, 410 * u, _rightWidth - 84 * u, 155 * u), 1.22f, TextAnchor.MiddleCenter);
                 }

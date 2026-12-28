@@ -8,7 +8,6 @@ namespace Pal3.Game.UI.Services
     using System;
     using System.Linq;
     using Input;
-    using NativeMenus;
     using Party;
     using Settings;
     using Toolkit;
@@ -49,7 +48,7 @@ namespace Pal3.Game.UI.Services
 #endif
             Recipes?.Talk != null;
 
-        protected override NativeMenuPage Page => _data.Page;
+        protected override MenuSection Page => _data.Page;
         protected override bool TabNavigation => false;
 #if PAL3
         protected override bool BlockTabs => IsPresenting || base.BlockTabs;
@@ -94,7 +93,7 @@ namespace Pal3.Game.UI.Services
                 Notify(Recipes.Feedback);
 #if PAL3
             if (data.Pawnshop?.Rested == true)
-                Notify("全队已恢复");
+                Notify(T("全队已恢复", "全隊已恢復"));
 #endif
         }
 
@@ -197,7 +196,10 @@ namespace Pal3.Game.UI.Services
             int step = command is MenuCommand.Previous or MenuCommand.Left ? -1 : 1;
 #if PAL3
             if (IsPresenting)
+            {
+                SuppressDefaultSound();
                 return;
+            }
 #endif
             if (_commit != null)
             {
@@ -260,7 +262,7 @@ namespace Pal3.Game.UI.Services
 #if PAL3A
                     if (Recipe?.Chat != null)
                     {
-                        Ask("闲聊", Recipe.Chat(), () => { }, "知道了", null);
+                        Ask(T("闲聊", "閒聊"), Recipe.Chat(), () => { }, "知道了", null);
                         return;
                     }
 #endif
@@ -272,8 +274,8 @@ namespace Pal3.Game.UI.Services
             if (_data.Pawnshop != null)
                 _data.Pawnshop.Selection = _index;
 #endif
-            if (Recipe != null)
-                UseRecipe(Recipe);
+            if (Recipe is { } recipe && (recipe.CanLearn || recipe.CanCraft))
+                UseRecipe(recipe);
             else if (Choice?.Adjust != null)
                 Choice.Adjust(1);
             else if (Choice?.Item > 0)
@@ -281,38 +283,41 @@ namespace Pal3.Game.UI.Services
             else if (Choice?.Run != null)
             {
                 if (_data.Transparent && _data.Back == null)
-                    Ask("许愿池", $"确定选择「{Choice.Label}」？\n确定后无法更改。", Choice.Run);
+                    Ask(T("许愿池", "許願池"), $"{T("确定选择", "確定選擇")}「{Choice.Label}」？\n" + T("确定后无法更改。", "確定後無法更改。"), Choice.Run);
                 else if (_data.ShowParty && _index == 0)
                     Ask(T("确认休息", "確認休息"), string.IsNullOrEmpty(_data.RestPrompt)
                         ? Balance : _data.RestPrompt + "\n" + Balance, Choice.Run, T("确认", "確認"));
                 else if (_data.Product > 0 && Choice.Value != null)
-                    Ask(_data.ProductName, $"让{Choice.Label}研习这张药方？" + (Choice.Known ? "\n已经习得，将不会增加新药方。" : ""), Choice.Run);
+                    Ask(_data.ProductName, $"{T("让", "讓")}{Choice.Label}{T("研习这张药方？", "研習這張藥方？")}" +
+                        (Choice.Known ? T("\n已经习得，将不会增加新药方。", "\n已經習得，將不會增加新藥方。") : ""), Choice.Run);
                 else
                     Choice.Run();
             }
+            else
+                SuppressDefaultSound();
         }
 
         private void UseRecipe(CraftingEntry entry)
         {
-            if (!entry.CanLearn && !entry.CanCraft)
-                return;
             string materials = string.Join("、", entry.Materials.Select(m => $"{m.Name} ×{m.Required}"));
 #if PAL3A
-            string cost = entry.CanLearn ? $"赠送 {entry.BlueprintName} 给{entry.ActorName}" : $"消耗 {materials}";
+            string cost = entry.CanLearn ? $"{T("赠送", "贈送")} {entry.BlueprintName} {T("给", "給")}{entry.ActorName}" : $"消耗 {materials}";
             Ask(entry.ProductName, entry.Speech + "\n" + cost, entry.CanLearn ? entry.Learn : entry.Craft,
-                string.IsNullOrWhiteSpace(entry.Accept) ? "确认" : entry.Accept, string.IsNullOrWhiteSpace(entry.Decline) ? "取消" : entry.Decline);
+                string.IsNullOrWhiteSpace(entry.Accept) ? null : entry.Accept,
+                string.IsNullOrWhiteSpace(entry.Decline) ? "取消" : entry.Decline);
 #elif PAL3
-            string outcome = entry.IsMedicine ? $"成功率 {entry.SuccessChance}%　失败也会消耗材料" : "确认冶炼？";
+            string outcome = entry.IsMedicine ? $"成功率 {entry.SuccessChance}%　" + T("失败也会消耗材料", "失敗也會消耗材料") : T("确认冶炼？", "確認冶煉？");
             Ask(entry.ProductName, $"{outcome}\n消耗 {materials}", entry.Craft);
 #endif
         }
 
-        private void Ask(string title, string detail, Action commit, string accept = "确认", string decline = "取消")
+        private void Ask(string title, string detail, Action commit, string accept = null, string decline = "取消")
         {
+            UiSound.Play(UiCue.Open);
             _question = title;
             _detail = detail;
             _commit = commit;
-            _accept = accept;
+            _accept = accept ?? T("确认", "確認");
             _decline = decline;
             _yes = decline == null;
             DrawQuestion();
@@ -326,13 +331,17 @@ namespace Pal3.Game.UI.Services
             CloseOverlay();
             if (accept)
                 commit();
+            UiSound.Play(accept ? UiCue.Confirm : UiCue.Back);
         }
 
         protected override void Back()
         {
 #if PAL3
             if (IsPresenting)
+            {
+                SuppressDefaultSound();
                 return;
+            }
 #endif
             if (_commit != null)
                 Resolve(_decline == null);

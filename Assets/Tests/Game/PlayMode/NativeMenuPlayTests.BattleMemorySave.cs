@@ -22,7 +22,7 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Scn;
     using GameSystems.Team;
     using Data;
-    using Dev;
+    using UI;
     using GameSystems.Battle;
     using Newtonsoft.Json;
     using Newtonsoft.Json.Linq;

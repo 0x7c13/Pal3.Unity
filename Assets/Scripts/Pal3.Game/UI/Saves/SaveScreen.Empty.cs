@@ -13,7 +13,7 @@ namespace Pal3.Game.UI.Saves
     {
         private void LoadingLibrary()
         {
-            var (preview, area) = Columns(false);
+            var (preview, area) = Columns();
             float h = Mathf.Min(preview.height, preview.width * .61f);
             Box(_page, new Rect(preview.x, preview.center.y - h / 2, preview.width, h), "skeleton");
             float step = area.height / 5;
@@ -25,7 +25,7 @@ namespace Pal3.Game.UI.Saves
                 Box(_page, new Rect(x, y + step * .24f, area.width * .49f, step * .18f), "skeleton");
                 Box(_page, new Rect(x, y + step * .6f, area.width * .33f, step * .14f), "skeleton");
             }
-            Text(_page, T("正在查找存档…", "正在查找存檔…"), preview, 1.08f, "muted", TextAnchor.MiddleCenter);
+            Text(_page, T("正在加载存档…", "正在載入存檔…"), preview, 1.08f, "muted", TextAnchor.MiddleCenter);
         }
 
         private void EmptyLibrary()
@@ -51,9 +51,9 @@ namespace Pal3.Game.UI.Saves
             }
             else if (_model.HasEntries)
             {
-                var strip = LoadTabs(Columns(false).Options);
+                var strip = LoadTabs(Columns().Options);
                 if (_portrait)
-                    Landscape(_page, Columns(false).Preview);
+                    Landscape(_page, Columns().Preview);
                 area.yMin = strip.yMax;
                 title = _model.Filter == 1 ? T("暂无手动存档", "暫無手動存檔") : T("暂无自动存档", "暫無自動存檔");
                 detail = T("切换到「全部」查看其他存档。", "切換到「全部」查看其他存檔。");

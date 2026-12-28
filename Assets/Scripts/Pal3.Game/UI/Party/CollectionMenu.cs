@@ -7,7 +7,6 @@ namespace Pal3.Game.UI.Party
 {
     using System;
     using Core.DataReader.Gdb;
-    using NativeMenus;
 
     internal enum JusticeBookAccess
     {
@@ -22,7 +21,7 @@ namespace Pal3.Game.UI.Party
         internal CatalogueEntry[] Thefts;
         internal Action<int> MarkPresented;
         internal Action<int, int> MarkViewed;
-        internal NativeMenuItemThumbnails Models;
+        internal ItemThumbnailCache Models;
         internal Func<CatalogueEntry, (string Path, string Skin)> ModelPath;
     }
 

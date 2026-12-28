@@ -177,9 +177,8 @@ namespace Pal3.Game.Tests
                         "The linked native17 own script produces its installed dialogue/variable effect.");
 #if PAL3
                     var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
-                    var text = (TMPro.TextMeshProUGUI)Field(dialogue, "_dialogueTextDefault");
-                    var canvas = (UnityEngine.CanvasGroup)Field(dialogue, "_dialogueCanvasGroup");
-                    yield return Wait(() => canvas.alpha > .9f && text.isActiveAndEnabled &&
+                    var text = DialogueBody(dialogue);
+                    yield return Wait(() => DialogueOpacity(dialogue) > .9f && text.visible &&
                         text.text.Contains("要上船", StringComparison.Ordinal), "The installed own-script question is visibly rendered.");
 #elif PAL3A
                     Assert.That(Get<IUserVariableStore<ushort, int>>().Get(32783), Is.EqualTo(2),

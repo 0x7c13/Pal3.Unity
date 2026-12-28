@@ -15,7 +15,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Engine.Services;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using GamePlay;
     using Input;
     using NUnit.Framework;
@@ -266,7 +266,7 @@ namespace Pal3.Game.Tests
         {
             string folder = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!string.IsNullOrEmpty(folder))
-                Capture(View(), name);
+                Capture(name);
         }
     }
 }

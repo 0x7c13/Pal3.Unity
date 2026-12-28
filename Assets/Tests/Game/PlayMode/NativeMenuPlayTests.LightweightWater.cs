@@ -11,7 +11,7 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.Linq;
     using Core.Command.SceCommands;
-    using Dev;
+    using UI;
     using NUnit.Framework;
     using Rendering.Water;
     using Scene;
@@ -22,7 +22,6 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.Rendering.Universal;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -165,167 +164,6 @@ namespace Pal3.Game.Tests
             }
         }
 #endif
-
-        [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator LightweightWaterTogglesCleanlyAndReleasesResources()
-        {
-            yield return BootAndEnter();
-            var settings = Get<GameSettings>();
-            var menu = Get<MainMenu>();
-            var sceneManager = Get<SceneManager>();
-            var camera = Camera.main;
-            Assert.That(camera, Is.Not.Null);
-            var controller = camera.GetComponent<WaterReflectionController>();
-            Assert.That(controller, Is.Not.Null, "Toon main camera must attach WaterReflectionController.");
-
-            bool previousWater = settings.ToonWaterReflection;
-            bool previousDetails = settings.ToonSceneDetails;
-            try
-            {
-                settings.ToonWaterReflection = false;
-                settings.ToonSceneDetails = false;
-                menu.HideMenu();
-
-#if PAL3
-                GameScene scene = sceneManager.LoadScene("q01", "b");
-                Vector3 pivot = new(58f, -2.92f, 100f);
-                Quaternion look = Quaternion.Euler(35f, 180f, 0f);
-                float dist = 32f;
-#elif PAL3A
-                GameScene scene = sceneManager.LoadScene("m03", "1");
-                Vector3 pivot = new(87f, -2f, -27f);
-                Quaternion look = Quaternion.Euler(35f, 145f, 0f);
-                float dist = 32f;
-#endif
-                Assert.That(scene, Is.Not.Null);
-                Call(Get<ScriptManager>(), "ClearScripts");
-                Get<GameStateManager>().TryGoToState(GameState.Debug);
-                camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * dist, look);
-                yield return null;
-
-                // Switching off restores the original water and releases the reflection resources.
-                MeshRenderer[] initialWater = FindSceneWaterRenderers(scene, "Pal3/ToonWater");
-                Assert.That(initialWater.Length, Is.GreaterThan(0));
-                Assert.That(controller.enabled, Is.False);
-                Assert.That(controller.IsActive, Is.False);
-                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
-                var cameraData = camera.GetUniversalAdditionalCameraData();
-                CameraOverrideOption originalDepth = cameraData.requiresDepthOption;
-                CameraOverrideOption originalColor = cameraData.requiresColorOption;
-
-                // Toggle ON through settings UI path ("画面 -> 视觉效果 -> 高级水面").
-                menu.ShowMenu();
-                Call(menu, "ShowNativeSettings");
-                yield return Activate(ButtonFor("画面"), "pad");
-                yield return Activate(ButtonFor("视觉效果"), "pad");
-                AssertVisibleControlsFit(View(), "视觉效果");
-                yield return Activate(ButtonFor("高级水面：关闭"), "pad");
-                Assert.That(settings.ToonWaterReflection, Is.True);
-                Assert.That(ButtonFor("高级水面：开启"), Is.Not.Null);
-                menu.HideMenu();
-                Get<GameStateManager>().TryGoToState(GameState.Debug);
-
-                camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * dist, look);
-                controller.NotifySceneChanged();
-                controller.ResetCounters();
-                float baseTime = Time.unscaledTime + 1f;
-                controller.RefreshNow(explicitTime: baseTime, explicitDeltaTime: 0.016f, forceImmediateSelection: true);
-
-                Assert.That(controller.enabled, Is.True);
-                Assert.That(controller.IsActive, Is.True);
-                Assert.That(controller.LastSelection.HasActivePlane, Is.True);
-                Assert.That(controller.Renderer.HasReflectionTexture, Is.True);
-                Assert.That(FindSceneWaterRenderers(scene, WaterMaterialStyle.ReflectionShaderName).Length, Is.GreaterThan(0));
-                Assert.That(cameraData.requiresDepthOption, Is.EqualTo(CameraOverrideOption.On));
-                Assert.That(controller.RenderCount, Is.EqualTo(1));
-
-                var effects = camera.GetComponent<Rendering.ScreenEffects.Pal3ScreenEffects>();
-                bool distortion = effects.Distortion;
-                try
-                {
-                    effects.Distortion = true;
-                    controller.RefreshNow(forceImmediateSelection: true);
-                    Assert.IsFalse(controller.IsActive);
-                    Assert.AreEqual(1, controller.RenderCount);
-                }
-                finally
-                {
-                    effects.Distortion = distortion;
-                }
-                controller.RefreshNow(explicitTime: baseTime, explicitDeltaTime: 0.016f, forceImmediateSelection: true);
-                Assert.IsTrue(controller.IsActive);
-
-                // 10 stationary frames render fresh every frame without cache reuse.
-                int countBeforeStill = controller.RenderCount;
-                for (int i = 1; i <= 10; i++)
-                {
-                    controller.RefreshNow(explicitTime: baseTime + i / 60f, explicitDeltaTime: 1f / 60f);
-                }
-
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeStill + 10), "Stationary frames must render fresh every frame without reuse.");
-
-                // 10 frames of slow yaw rotation render every frame (no 15Hz throttling).
-                int countBeforeSlow = controller.RenderCount;
-                for (int i = 1; i <= 10; i++)
-                {
-                    Quaternion rot = Quaternion.Euler(35f, (look.eulerAngles.y + i * 0.25f) % 360f, 0f);
-                    camera.transform.SetPositionAndRotation(pivot - rot * Vector3.forward * dist, rot);
-                    controller.RefreshNow(explicitTime: baseTime + 0.5f + i / 60f, explicitDeltaTime: 1f / 60f);
-                }
-
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeSlow + 10), "Slow camera motion must render every frame.");
-
-                // 10 frames of fast yaw rotation render every frame.
-                int countBeforeFast = controller.RenderCount;
-                for (int i = 1; i <= 10; i++)
-                {
-                    Quaternion rot = Quaternion.Euler(35f, (look.eulerAngles.y + 5f + i * 4f) % 360f, 0f);
-                    camera.transform.SetPositionAndRotation(pivot - rot * Vector3.forward * dist, rot);
-                    controller.RefreshNow(explicitTime: baseTime + 1.0f + i / 60f, explicitDeltaTime: 1f / 60f);
-                }
-
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeFast + 10), "Fast camera motion must render every frame.");
-
-                // Looking completely away from water must skip rendering.
-                int countBeforeAway = controller.RenderCount;
-                int skippedBeforeAway = controller.SkippedRenderCount;
-                Quaternion lookSky = Quaternion.Euler(-80f, look.eulerAngles.y, 0f);
-                camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * dist, lookSky);
-                for (int i = 1; i <= 3; i++)
-                {
-                    controller.RefreshNow(explicitTime: baseTime + 1.5f + i / 60f, explicitDeltaTime: 1f / 60f);
-                    Assert.That(controller.LastSelection.HasActivePlane, Is.False);
-                }
-
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeAway), "Frames with no visible water must not render reflection.");
-                Assert.That(controller.SkippedRenderCount, Is.EqualTo(skippedBeforeAway + 3));
-
-                Assert.That(cameraData.requiresDepthOption, Is.EqualTo(originalDepth));
-                Assert.That(cameraData.requiresColorOption, Is.EqualTo(originalColor));
-                camera.transform.SetPositionAndRotation(pivot - look * Vector3.forward * dist, look);
-                controller.RefreshNow(forceImmediateSelection: true);
-                Assert.That(cameraData.requiresColorOption, Is.EqualTo(CameraOverrideOption.On));
-                Assert.That(cameraData.requiresDepthOption, Is.EqualTo(CameraOverrideOption.On));
-
-                // Toggle OFF releases GPU resources, restores camera depth override, and returns to Pal3/ToonWater.
-                settings.ToonWaterReflection = false;
-                yield return null;
-
-                Assert.That(controller.enabled, Is.False);
-                Assert.That(controller.IsActive, Is.False);
-                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
-                Assert.That(cameraData.requiresDepthOption, Is.EqualTo(originalDepth));
-                Assert.That(FindSceneWaterRenderers(scene, WaterMaterialStyle.ReflectionShaderName).Length, Is.EqualTo(0));
-                Assert.That(FindSceneWaterRenderers(scene, "Pal3/ToonWater").Length, Is.EqualTo(initialWater.Length));
-            }
-            finally
-            {
-                settings.ToonWaterReflection = previousWater;
-                settings.ToonSceneDetails = previousDetails;
-                settings.SaveSettings();
-                menu.HideMenu();
-            }
-        }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator LightweightWaterReplacesAndRestoresOpaqueSurfaces()

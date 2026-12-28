@@ -16,7 +16,6 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using Script;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.TestTools;
@@ -65,15 +64,15 @@ namespace Pal3.Game.Tests
                 {
                     int beforeFavor = favor.GetFavorByActor(2);
                     Assert.That(scripts.TryAddScript(id, false, out PalScriptRunner runner), Is.True);
-                    yield return Wait(() => Field(dialogue, "_timedDialogueIndicator") is RectTransform timer && timer.gameObject.activeSelf,
+                    yield return Wait(() => DialogueTimerVisible(dialogue),
                         "real Q09 opcode76 starts its timer");
-                    var text = (TextMeshProUGUI)Field(dialogue, "_layoutText");
+                    var text = DialogueBody(dialogue);
                     Assert.That(text.text, Does.Contain("住手"));
                     var locals = (IUserVariableStore<ushort, int>)Field(runner, "_userVariableStore");
                     if (mode == "fast")
                     {
                         Assert.That((bool)Field(dialogue, "_isDialogueRenderingAnimationInProgress"), Is.False);
-                        Assert.That(text.maxVisibleCharacters, Is.GreaterThanOrEqualTo(3));
+                        Assert.That((int)Field(dialogue, "_visibleCharacterCount"), Is.GreaterThanOrEqualTo(3));
                         Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                     }
                     else if (mode == "slow")
@@ -84,12 +83,11 @@ namespace Pal3.Game.Tests
                     else if (mode == "pause")
                     {
                         states.EnterDebugState();
-                        var progress = (UnityEngine.UI.Image)Field(dialogue, "_timedDialogueProgress");
-                        float before = progress.fillAmount;
+                        float before = TimeRemainingScale(dialogue);
                         Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
                         yield return new WaitForSecondsRealtime(4.3f);
                         Assert.That(runner.IsCompleted, Is.False);
-                        Assert.That(progress.fillAmount, Is.EqualTo(before).Within(.01f));
+                        Assert.That(TimeRemainingScale(dialogue), Is.EqualTo(before).Within(.01f));
                         states.LeaveDebugState();
                     }
                     else if (mode == "reset")
@@ -97,7 +95,7 @@ namespace Pal3.Game.Tests
                         Call(scripts, "ClearScripts");
                         dialogue.Execute(new ResetGameStateCommand());
                         yield return new WaitForSecondsRealtime(4.3f);
-                        Assert.That(((RectTransform)Field(dialogue, "_timedDialogueIndicator")).gameObject.activeSelf, Is.False);
+                        Assert.That(DialogueTimerVisible(dialogue), Is.False);
                         Assert.That(locals.Get(0), Is.Zero, "canceled owner must never execute opcode77");
                         Assert.That(favor.GetFavorByActor(2), Is.EqualTo(beforeFavor));
                         continue;
@@ -106,7 +104,7 @@ namespace Pal3.Game.Tests
                     Assert.That(favor.GetFavorByActor(2) - beforeFavor, Is.EqualTo(mode is "fast" or "slow" ? 10 : 0));
                     Assert.That(locals.Get(0), Is.EqualTo(mode is "fast" or "slow" ? 1 : 0),
                         "real Q09 conditional reads this result immediately after opcode77");
-                    Assert.That(((RectTransform)Field(dialogue, "_timedDialogueIndicator")).gameObject.activeSelf, Is.False);
+                    Assert.That(DialogueTimerVisible(dialogue), Is.False);
                 }
             }
             finally
