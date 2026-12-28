@@ -466,7 +466,12 @@ namespace Pal3.BattleEditor.Tests
             int pointer = touch ? 8 : 0;
             Vector2 blank = EmptyPoint(range == BattleTargetRange.OpponentAll);
             Vector2 opposite = EmptyPoint(range != BattleTargetRange.OpponentAll);
-            if (touch)
+            if (touch && range == BattleTargetRange.OwnAll)
+            {
+                // Both halves confirm the highlighted party. Check the formerly cancelling half.
+                (blank, opposite) = (opposite, blank);
+            }
+            else if (touch)
             {
                 hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, opposite, true);
                 Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Targets));
@@ -518,6 +523,47 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Target, Is.Not.Null);
             Assert.That(hud.VisiblePointerActors(_editor.Battle), Is.EqualTo(new[] { presenter.Target }));
             return slot.SkillId;
+        }
+
+        [TestCase(6201, true)]
+        [TestCase(6201, false)]
+        [TestCase(6230, true)]
+        [TestCase(6230, false)]
+        [TestCase(6230, null)]
+        public void TouchMedicineRequiresDirectTapForPoisonDragonGall(int item, bool? emptyLeft)
+        {
+            var scenario = _editor.CapturedScenario;
+            scenario.Items.Add(new BattleItem { Id = item, Count = 2 });
+            StartBattle(scenario);
+            var hud = _canvas.Hud;
+            _canvas.Touch = true;
+            hud.Presenter.Open(BattleHudPage.Items);
+            _canvas.Paint();
+            Assert.That(hud.Presenter.ChooseAbility(item), Is.True);
+            _canvas.Paint();
+            string target = hud.Presenter.Target;
+            Assert.That(Commands, Is.Zero);
+            Vector2 point;
+            if (emptyLeft is bool left)
+                point = EmptyPoint(left);
+            else
+            {
+                var actor = _editor.Battle.Actors.Single(actor => actor.Id == target);
+                var center = BattleAnimationCatalog.UnityPosition(actor.Position);
+                _editor.Preview.View.SetCamera(center + new Vector3(9, 9, -14), center + Vector3.up, 50);
+                _canvas.Paint();
+                Assert.That(_editor.Preview.TryActorSelectionPoint(target, _canvas.Area, out point), Is.True);
+                Assert.That(_canvas.Area.Contains(point), Is.True);
+            }
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 7, point, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 7, point, true);
+            if (item == 6230 && emptyLeft.HasValue)
+            {
+                Assert.That(Commands, Is.Zero);
+                return;
+            }
+            var command = _editor.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command);
+            Assert.That((command.Action, command.Target), Is.EqualTo((BattleAction.Item, target)));
         }
 
         [Test]

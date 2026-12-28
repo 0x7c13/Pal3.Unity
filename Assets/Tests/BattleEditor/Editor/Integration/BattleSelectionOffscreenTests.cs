@@ -946,6 +946,9 @@ namespace Pal3.BattleEditor.Tests
             var companion = session.Data.CreateParticipant(BattleData.Variant == "PAL3A" ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
             companion.Vitals[0] = 0;
             scenario.Participants.Add(companion);
+            var other = session.Data.CreateParticipant(BattleData.Variant == "PAL3A" ? 103 : 106, BattleSide.Ally, BattleSlot.Wind);
+            other.Vitals[0] = 0;
+            scenario.Participants.Add(other);
             scenario.Items.Add(new BattleItem { Id = 6211, Count = 1 });
             session.StartBattle(scenario);
             var preview = session.Preview;
@@ -956,13 +959,16 @@ namespace Pal3.BattleEditor.Tests
             var hud = BoundHud(session, true, viewport);
             hud.Presenter.Open(BattleHudPage.Items);
             Assert.That(hud.Presenter.ChooseAbility(6211), Is.True);
-            Assert.That(preview.TryActorSelectionPoint(companion.InstanceId, viewport, out var point), Is.True);
-            var body = preview.View.Root.transform.Find(companion.InstanceId).GetComponentInChildren<Pal3.Game.Rendering.Renderer.Mv3ModelRenderer>();
+            string selected = hud.Presenter.Target;
+            string hidden = selected == companion.InstanceId ? other.InstanceId : companion.InstanceId;
+            Assert.That(preview.TryActorSelectionPoint(hidden, viewport, out var point), Is.True);
+            var body = preview.View.Root.transform.Find(hidden).GetComponentInChildren<Pal3.Game.Rendering.Renderer.Mv3ModelRenderer>();
             body.SetOpacity(0f);
             Assert.That(preview.PickActor(point, viewport, session.Battle.Actors.Select(actor => actor.Id)), Is.Null);
             hud.SendPointer(BattleHudIntentKind.PointerDown, 9, point);
             hud.SendPointer(BattleHudIntentKind.PointerUp, 9, point);
-            Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.Command), Is.False);
+            // Empty ground confirms the default. The hidden ally must not steal the tap.
+            Assert.That(session.Battle.Inputs.Single(input => input.Kind == BattleInputKind.Command).Target, Is.EqualTo(selected));
         }
 
         [TestCase(false)]

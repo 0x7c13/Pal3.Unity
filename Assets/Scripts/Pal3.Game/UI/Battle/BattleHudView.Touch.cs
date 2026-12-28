@@ -16,10 +16,12 @@ namespace Pal3.BattleEditor
         private BattleHudInteractionProfile _interaction;
         private Rect _touchPanel;
         private float _touchScrollLimit;
-        private const float TouchDragThreshold = 8f;
         private int? _touchCandidatePointer;
         private bool _scrollingList;
         private double? _rowPressTime;
+        private double _panTime;
+        private float _panSpeed;
+        private (double Start, float From, float To)? _glide;
         private bool _browsingRows;
         private Vector2 _touchStart, _touchPrevious;
         private BattleHudPage _touchPressedPage;
@@ -29,8 +31,14 @@ namespace Pal3.BattleEditor
 
         private float _touchPanelScale = 1;
 
-        private static bool IsTouchDrag(Vector2 start, Vector2 point) =>
-            (point - start).sqrMagnitude > TouchDragThreshold * TouchDragThreshold;
+        // Pointer positions arrive in screen pixels, even on high-resolution touch displays.
+        private float DragThreshold(bool isTouch) => isTouch && ToolkitActive ? Mathf.Max(8, 6 * _viewport.Scale) : 8;
+
+        private bool IsDrag(Vector2 start, Vector2 point, bool isTouch)
+        {
+            float threshold = DragThreshold(isTouch);
+            return (point - start).sqrMagnitude > threshold * threshold;
+        }
 
         private void RegisterTouchList(Rect list, float contentHeight)
         {
@@ -54,9 +62,16 @@ namespace Pal3.BattleEditor
             if (phase == BattleHudIntentKind.PointerDown && AbilityMenuOpen && !_presenter.CapturedPointerId.HasValue &&
                 !_touchCandidatePointer.HasValue && _touchPanel.Contains(point))
             {
+                // Pressing a moving list stops it without activating the row under the finger.
+                _scrollingList = _glide is { } glide && Mathf.Abs(glide.To - _listScroll.y) > 1f;
+                _glide = null;
+                _panTime = BattleGui.TimeSeconds;
+                _panSpeed = 0;
                 _touchCandidatePointer = pointerId;
                 _touchStart = _touchPrevious = point;
                 _touchPressedPage = _presenter.Page;
+                if (_scrollingList)
+                    return true;
                 // Keep a press separate from navigation focus. A later pan
                 // must not make its starting item the next submit target.
                 string row = HitControl(_viewport.ToCanvas(point), true, inspectAbilityRows: true);
@@ -77,15 +92,15 @@ namespace Pal3.BattleEditor
                 return false;
             }
             // Check Up as well. The OS may coalesce the last movement.
-            if (_pressedAbilityRow != null && IsTouchDrag(_touchStart, point))
+            if (_pressedAbilityRow != null && IsDrag(_touchStart, point, true))
             {
                 _pressedAbilityRow = null;
                 _abilityPreview = null;
             }
-            if (phase == BattleHudIntentKind.PointerMove)
+            if (phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp)
             {
                 float dy = point.y - _touchStart.y;
-                if (!_scrollingList && !_browsingRows && Math.Abs(dy) > TouchDragThreshold)
+                if (!_scrollingList && !_browsingRows && Math.Abs(dy) > DragThreshold(true))
                 {
                     if (_rowPressTime is double start && TouchListGesture.ShouldPreview(
                         BattleGui.TimeSeconds - start, dy < 0, _listScroll.y <= 0, _listScroll.y >= _touchScrollLimit))
@@ -98,14 +113,21 @@ namespace Pal3.BattleEditor
                 }
                 if (_browsingRows)
                 {
+                    // A finger browses without submitting. Keep the last row on lift, including
+                    // a coalesced final move. A cancelled gesture still discards the preview.
                     string row = AbilityAt(point);
                     if (_abilityPreview != row)
                     {
                         _abilityPreview = row;
                         _repaint?.Invoke();
                     }
+                    if (phase == BattleHudIntentKind.PointerUp)
+                        ResetTouchGesture(keepPressedPreview: true);
                     return true;
                 }
+            }
+            if (phase == BattleHudIntentKind.PointerMove)
+            {
                 if (_scrollingList)
                 {
                     ScrollTouchList(point, snap: false);
@@ -154,16 +176,41 @@ namespace Pal3.BattleEditor
         private void ScrollTouchList(Vector2 point, bool snap)
         {
             float offset = _listScroll.y - (point.y - _touchPrevious.y) / Math.Max(.001f, _touchPanelScale);
-            if (snap)
-                offset = Mathf.Round(offset / AbilityRowHeight) * AbilityRowHeight;
+            float previous = _listScroll.y;
             _listScroll.y = Mathf.Clamp(offset, 0, _touchScrollLimit);
+            double now = BattleGui.TimeSeconds;
+            float elapsed = (float)(now - _panTime);
+            if (elapsed > .08f)
+                _panSpeed = 0;
+            else if (elapsed > 0 && !snap)
+                _panSpeed = Mathf.Lerp(_panSpeed, (_listScroll.y - previous) / elapsed, 1 - Mathf.Exp(-30 * elapsed));
+            _panTime = now;
+            if (snap)
+            {
+                float travel = ToolkitActive ? Mathf.Clamp(_panSpeed * .09f, -2 * _rowHeight, 2 * _rowHeight) : 0;
+                float target = Mathf.Clamp(Mathf.Round((_listScroll.y + travel) / _rowHeight) * _rowHeight, 0, _touchScrollLimit);
+                if (ToolkitActive && Mathf.Abs(target - _listScroll.y) > .5f)
+                    _glide = (now, _listScroll.y, target);
+                else
+                    _listScroll.y = target;
+            }
             _repaint?.Invoke();
+        }
+
+        private void AdvanceTouchScroll()
+        {
+            if (_glide is not { } glide)
+                return;
+            float remaining = Mathf.Clamp01(1 - (float)(BattleGui.TimeSeconds - glide.Start) / .18f);
+            if (_touchPointer && !_navigationInput)
+                _listScroll.y = Mathf.Lerp(glide.To, glide.From, remaining * remaining * remaining);
+            if (remaining <= 0 || !_touchPointer || _navigationInput)
+                _glide = null;
         }
 
         private void ResetTouchGesture(bool keepPressedPreview = false)
         {
-            // Only a deliberate navigation takeover inherits a held row.
-            // A lost release or cancellation must restore the previous focus.
+            // Navigation takeover and a completed browse keep the inspected row.
             if (!keepPressedPreview && (_browsingRows || _pressedAbilityRow != null))
                 _abilityPreview = null;
             _touchCandidatePointer = null;

@@ -14,6 +14,7 @@ namespace Pal3.BattleEditor
     {
         private BattleSession _formationDragBattle;
         private string _formationDragActor;
+        private bool _formationDragged;
         private Vector2 _formationGrabOffset, _formationDragPosition, _formationDragSize;
 
         private bool FormationDragActive => _formationDragBattle == _battle &&

@@ -104,14 +104,24 @@ namespace Pal3.BattleEditor
                     }
                 }
             }
-            foreach (BattleSpiritOrbSnapshot orb in combat.SpiritOrbs)
+            DrawSpiritOrbs(combat, context);
+        }
+
+        internal void DrawSpiritOrbs(BattleSession combat, BattleHudViewport context, BattleHudView hud = null)
+        {
+            if (Event.current.type != EventType.Repaint)
+                return;
+            Rect viewport = context.Viewport;
+            for (int index = 0; index < combat.SpiritOrbCount; index++)
             {
-                Vector2 point = context.SpiritOrbPoint(orb, View.ReferenceProjectionScale(viewport));
+                BattleSpiritOrbSnapshot orb = combat.SpiritOrbAt(index);
+                Vector2 destination = hud?.SpiritTarget(orb.Element) ??
+                    context.NativeToViewport(new Vector2(orb.Destination.Center.X, orb.Destination.Center.Y));
+                Vector2 point = context.SpiritOrbPoint(orb, View.ReferenceProjectionScale(viewport), destination);
                 float size = 32 * context.Scale;
                 Texture2D glow = SpiritTexture(orb.Element);
-                if (RemasterCombat && Event.current.type == EventType.Repaint)
+                if (RemasterCombat)
                 {
-                    Vector2 destination = context.NativeToViewport(new Vector2(orb.Destination.Center.X, orb.Destination.Center.Y));
                     Vector2 backwards = (point - destination).normalized;
                     Vector2 side = new(-backwards.y, backwards.x);
                     Color previous = GUI.color;

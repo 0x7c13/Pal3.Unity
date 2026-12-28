@@ -8,6 +8,7 @@ namespace Pal3.BattleEditor
     using System;
     using System.Collections.Generic;
     using Battle.Presentation;
+    using Game.Input;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.Controls;
     using UnityEngine.InputSystem.LowLevel;
@@ -25,16 +26,16 @@ namespace Pal3.BattleEditor
         private readonly List<DeviceState> _iteration = new();
         private readonly List<PendingIntent> _ready = new();
         private readonly List<PendingIntent> _deviceChangePoints = new();
-        private Gamepad _pointingDevice;
+        private InputDevice _pointingDevice;
 
         private int _suspensionVersion;
         private DeviceState _collectingState;
         private long _eventSequence;
         private bool _disposed;
 
-        internal Gamepad PointingDevice => _pointingDevice;
+        internal InputDevice PointingDevice => _pointingDevice;
 
-        internal Gamepad DispatchingDevice
+        internal InputDevice DispatchingDevice
         {
             get; private set;
         }
@@ -44,7 +45,7 @@ namespace Pal3.BattleEditor
             public readonly DeviceState State;
             public readonly BattleEditorGamepadState Policy;
             public readonly BattleEditorGamepadIntent Intent;
-            public readonly Gamepad PointingDevice;
+            public readonly InputDevice PointingDevice;
             public readonly int NavigationVersion, SuspensionVersion;
 
             public PendingIntent(DeviceState state, BattleEditorGamepadIntent intent)
@@ -57,7 +58,7 @@ namespace Pal3.BattleEditor
                 SuspensionVersion = Policy.SuspensionVersion;
             }
 
-            public PendingIntent(Gamepad device, BattleEditorGamepadIntent intent, int suspensionVersion)
+            public PendingIntent(InputDevice device, BattleEditorGamepadIntent intent, int suspensionVersion)
             {
                 State = null;
                 Policy = null;
@@ -68,7 +69,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private PendingIntent PointingReset(Gamepad device)
+        private PendingIntent PointingReset(InputDevice device)
         {
             return new PendingIntent(device, new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.ResetPointing,
                 BattleHudDirection.Neutral, false, ++_eventSequence * 2,
@@ -77,13 +78,14 @@ namespace Pal3.BattleEditor
 
         private sealed class DeviceState
         {
-            public readonly Gamepad Device;
+            public readonly InputDevice Device;
 
             public BattleEditorGamepadState Policy
             {
                 get; private set;
             }
 
+            private readonly Vector2Control _stick;
             private bool _baselineDirty;
             private const float TriggerPress = .55f;
             private const float TriggerRelease = .30f;
@@ -94,19 +96,32 @@ namespace Pal3.BattleEditor
 
             public BattleEditorGamepadSnapshot Snapshot => new(_stickX, _stickY, (_right ? 1 : 0) - (_left ? 1 : 0), (_up ? 1 : 0) - (_down ? 1 : 0), _buttons);
 
-            public DeviceState(Gamepad device)
+            public DeviceState(InputDevice device)
             {
                 Device = device;
-                _controls = new[]
+                if (device is Joystick joystick)
                 {
-                    (device.buttonSouth, BattleEditorGamepadButtons.Confirm),
-                    (device.buttonEast, BattleEditorGamepadButtons.Cancel),
-                    (device.buttonWest, BattleEditorGamepadButtons.Primary),
-                    (device.buttonNorth, BattleEditorGamepadButtons.Repeat),
-                    (device.leftShoulder, BattleEditorGamepadButtons.PreviousSection),
-                    (device.rightShoulder, BattleEditorGamepadButtons.NextSection),
-                    (device.startButton, BattleEditorGamepadButtons.Transport)
-                };
+                    _stick = joystick.stick;
+                    var confirm = (joystick.trigger, BattleEditorGamepadButtons.Confirm);
+                    _controls = InputManager.JoystickBackButton(joystick) is { } cancel
+                        ? new[] { confirm, (cancel, BattleEditorGamepadButtons.Cancel) }
+                        : new[] { confirm };
+                }
+                else
+                {
+                    var pad = (Gamepad)device;
+                    _stick = pad.leftStick;
+                    _controls = new[]
+                    {
+                        (pad.buttonSouth, BattleEditorGamepadButtons.Confirm),
+                        (pad.buttonEast, BattleEditorGamepadButtons.Cancel),
+                        (pad.buttonWest, BattleEditorGamepadButtons.Primary),
+                        (pad.buttonNorth, BattleEditorGamepadButtons.Repeat),
+                        (pad.leftShoulder, BattleEditorGamepadButtons.PreviousSection),
+                        (pad.rightShoulder, BattleEditorGamepadButtons.NextSection),
+                        (pad.startButton, BattleEditorGamepadButtons.Transport)
+                    };
+                }
                 RebuildBaseline();
             }
 
@@ -126,14 +141,18 @@ namespace Pal3.BattleEditor
 
             private void RebuildBaseline()
             {
-                _stickX = Device.leftStick.x.ReadValue();
-                _stickY = Device.leftStick.y.ReadValue();
-                _up = Device.dpad.up.isPressed;
-                _down = Device.dpad.down.isPressed;
-                _left = Device.dpad.left.isPressed;
-                _right = Device.dpad.right.isPressed;
-                _buttons = Device.leftTrigger.ReadValue() >= TriggerPress
-                    ? BattleEditorGamepadButtons.SelectSword : BattleEditorGamepadButtons.None;
+                _stickX = _stick.x.ReadValue();
+                _stickY = _stick.y.ReadValue();
+                _buttons = BattleEditorGamepadButtons.None;
+                if (Device is Gamepad pad)
+                {
+                    _up = pad.dpad.up.isPressed;
+                    _down = pad.dpad.down.isPressed;
+                    _left = pad.dpad.left.isPressed;
+                    _right = pad.dpad.right.isPressed;
+                    if (pad.leftTrigger.ReadValue() >= TriggerPress)
+                        _buttons = BattleEditorGamepadButtons.SelectSword;
+                }
                 foreach ((ButtonControl control, BattleEditorGamepadButtons button) in _controls)
                     if (control.isPressed)
                         _buttons |= button;
@@ -145,22 +164,25 @@ namespace Pal3.BattleEditor
             {
                 // Read actual layout controls rather than assuming GPAD state
                 // memory. Partial delta events retain every absent control.
-                if (Device.leftStick.x.ReadValueFromEvent(input, out float x))
+                if (_stick.x.ReadValueFromEvent(input, out float x))
                     _stickX = x;
-                if (Device.leftStick.y.ReadValueFromEvent(input, out float y))
+                if (_stick.y.ReadValueFromEvent(input, out float y))
                     _stickY = y;
-                // Separate thresholds keep trigger noise from producing extra presses.
-                if (Device.leftTrigger.ReadValueFromEvent(input, out float trigger))
+                if (Device is Gamepad pad)
                 {
-                    if (trigger >= TriggerPress)
-                        _buttons |= BattleEditorGamepadButtons.SelectSword;
-                    else if (trigger <= TriggerRelease)
-                        _buttons &= ~BattleEditorGamepadButtons.SelectSword;
+                    // Separate thresholds keep trigger noise from producing extra presses.
+                    if (pad.leftTrigger.ReadValueFromEvent(input, out float trigger))
+                    {
+                        if (trigger >= TriggerPress)
+                            _buttons |= BattleEditorGamepadButtons.SelectSword;
+                        else if (trigger <= TriggerRelease)
+                            _buttons &= ~BattleEditorGamepadButtons.SelectSword;
+                    }
+                    ReadButton(pad.dpad.up, input, ref _up);
+                    ReadButton(pad.dpad.down, input, ref _down);
+                    ReadButton(pad.dpad.left, input, ref _left);
+                    ReadButton(pad.dpad.right, input, ref _right);
                 }
-                ReadButton(Device.dpad.up, input, ref _up);
-                ReadButton(Device.dpad.down, input, ref _down);
-                ReadButton(Device.dpad.left, input, ref _left);
-                ReadButton(Device.dpad.right, input, ref _right);
                 foreach ((ButtonControl control, BattleEditorGamepadButtons button) in _controls)
                     if (control.ReadValueFromEvent(input, out float value))
                         _buttons = control.IsValueConsideredPressed(value) ? _buttons | button : _buttons & ~button;
@@ -189,10 +211,11 @@ namespace Pal3.BattleEditor
 
         private void OnEvent(InputEventPtr input, InputDevice device)
         {
-            if (_disposed || device is not Gamepad gamepad || !gamepad.enabled || !(input.IsA<StateEvent>() || input.IsA<DeltaStateEvent>()))
+            if (_disposed || device is not (Gamepad or Joystick) || InputManager.IsTouchDevice(device) ||
+                !device.enabled || !(input.IsA<StateEvent>() || input.IsA<DeltaStateEvent>()))
                 return;
-            if (!_devices.TryGetValue(gamepad.deviceId, out DeviceState state))
-                _devices.Add(gamepad.deviceId, state = new DeviceState(gamepad));
+            if (!_devices.TryGetValue(device.deviceId, out DeviceState state))
+                _devices.Add(device.deviceId, state = new DeviceState(device));
             state.EnsureBaseline();
             BattleEditorGamepadSnapshot before = state.Snapshot;
             state.Read(input);
@@ -291,7 +314,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private bool UpdatePointingOwner(Gamepad device, BattleEditorGamepadIntent intent)
+        private bool UpdatePointingOwner(InputDevice device, BattleEditorGamepadIntent intent)
         {
             if (intent.PointingDirection is not { } direction)
                 return true;
@@ -320,23 +343,21 @@ namespace Pal3.BattleEditor
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
-            if (device is Gamepad gamepad && change is InputDeviceChange.Removed or InputDeviceChange.Disconnected or
-                InputDeviceChange.Disabled or InputDeviceChange.SoftReset or InputDeviceChange.HardReset)
-            {
-                if (_canReceive() && _devices.TryGetValue(device.deviceId, out DeviceState pendingState))
-                    pendingState.Policy.CapturePendingPointing(intent =>
-                    {
-                        // Preserve the accepted position and its original order,
-                        // but never revive a command or a list step after reset.
-                        var point = new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Point, intent.Direction,
-                            false, intent.Sequence, intent.PointingDirection);
-                        _deviceChangePoints.Add(new PendingIntent(gamepad, point, _suspensionVersion));
-                    });
-                _deviceChangePoints.Add(PointingReset(gamepad));
-            }
+            if (!InputManager.InterruptsPress(change) || !_devices.TryGetValue(device.deviceId, out DeviceState state))
+                return;
+            if (_canReceive())
+                state.Policy.CapturePendingPointing(intent =>
+                {
+                    // Preserve the accepted position and its original order,
+                    // but never revive a command or a list step after reset.
+                    var point = new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Point, intent.Direction,
+                        false, intent.Sequence, intent.PointingDirection);
+                    _deviceChangePoints.Add(new PendingIntent(device, point, _suspensionVersion));
+                });
+            _deviceChangePoints.Add(PointingReset(device));
             if (change is InputDeviceChange.Removed or InputDeviceChange.Disconnected)
                 _devices.Remove(device.deviceId);
-            else if ((change is InputDeviceChange.Disabled or InputDeviceChange.SoftReset or InputDeviceChange.HardReset) && _devices.TryGetValue(device.deviceId, out DeviceState state))
+            else
                 state.MarkReset();
         }
 

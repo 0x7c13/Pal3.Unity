@@ -64,6 +64,21 @@ namespace Pal3.BattleEditor
                 Bounds = PlaceNumber(Bounds, Anchor, safe, scale, placed, count);
             }
 
+            // A simultaneous hit rises during the miss's one-second flight. Reserve that
+            // sweep so crossing its moving edge can't switch the miss to another row.
+            internal Rect DuringMiss(float scale, Rect safe)
+            {
+                if (_hitCount == 0)
+                    return Bounds;
+                Rect path = Bounds;
+                float top = DamageLift(1) * scale;
+                float bottom = (DamageLift(0) - LaunchOffset(0)) * scale;
+                path.y = Anchor.y - top - path.height * .5f;
+                path.height += top - bottom;
+                path.y = Mathf.Clamp(path.y, 8 * scale, safe.height - path.height - 8 * scale);
+                return path;
+            }
+
             internal Vector2 HitCenter((float X, float Y) scatter, float launch)
             {
                 Rect combo = Bounds;
@@ -110,6 +125,7 @@ namespace Pal3.BattleEditor
             float scale = context.Scale;
             Rect safe = new(Vector2.zero, context.SafeRect.size);
             Span<char> buffer = stackalloc char[CaptionCapacity];
+            int firstMiss = _numberSamples.Count;
             // The newest hit owns the group's position. Older hits share its
             // rise instead of each displacing every other number by one line.
             for (int i = _numberSamples.Count - 1; i >= 0; i--)
@@ -118,9 +134,15 @@ namespace Pal3.BattleEditor
                 if (frame.Alpha == 0 ||
                     !View.Project(BattleAnimationCatalog.UnityPosition(frame.Position), context.Viewport, out Vector2 point))
                     continue;
-                if (enhanced && !context.Viewport.Contains(point))
+                if ((enhanced || frame.IsMiss) && !context.Viewport.Contains(point))
                     continue;
                 point -= context.SafeRect.position;
+                if (frame.IsMiss)
+                {
+                    firstMiss = Math.Min(firstMiss, _numberLabels.Count);
+                    _numberLabels.Add(new NumberLabel { Frame = frame, Anchor = point });
+                    continue;
+                }
                 bool damage = enhanced && frame.Color == 0x3232ffu;
                 bool healing = enhanced && frame.Color == 0x00ff00u;
                 int row = healing ? BattleNumberAtlas.SilverRow : 0;
@@ -184,13 +206,27 @@ namespace Pal3.BattleEditor
                 _numberGroups[index] = group;
             }
 
-            if (!enhanced)
-                return;
-            for (int i = 0; i < _numberGroups.Count; i++)
+            if (enhanced)
             {
-                NumberGroup group = _numberGroups[i];
-                group.Place(safe, scale, _numberGroups, i);
-                _numberGroups[i] = group;
+                for (int i = 0; i < _numberGroups.Count; i++)
+                {
+                    NumberGroup group = _numberGroups[i];
+                    group.Place(safe, scale, _numberGroups, i);
+                    _numberGroups[i] = group;
+                }
+            }
+
+            // Short-lived misses yield to longer hits so numbers stay put when a miss fades.
+            for (int i = firstMiss; i < _numberLabels.Count; i++)
+            {
+                NumberLabel label = _numberLabels[i];
+                if (!label.Frame.IsMiss)
+                    continue;
+                label.Group = _numberGroups.Count;
+                Rect path = MissPath(label.Anchor, label.Frame.OffsetX, scale);
+                path = PlaceNumber(path, label.Anchor, safe, scale, _numberGroups, enhanced ? label.Group : 0, miss: true);
+                _numberGroups.Add(new NumberGroup { Anchor = label.Anchor, Bounds = path });
+                _numberLabels[i] = label;
             }
         }
 
@@ -218,7 +254,7 @@ namespace Pal3.BattleEditor
             return bounds.center + new Vector2(radius.x * scatter.X, radius.y * scatter.Y);
         }
 
-        internal static Rect PlaceNumber(Rect bounds, Vector2 anchor, Rect safe, float scale, List<NumberGroup> placed, int count)
+        internal static Rect PlaceNumber(Rect bounds, Vector2 anchor, Rect safe, float scale, List<NumberGroup> placed, int count, bool miss = false)
         {
             float gap = 3 * scale;
             bounds.x = Mathf.Clamp(bounds.x, gap, safe.width - bounds.width - gap);
@@ -248,7 +284,7 @@ namespace Pal3.BattleEditor
                 // Each collision moves past at least one more occupied row.
                 for (int i = 0; i < count; i++)
                 {
-                    Rect occupied = placed[i].Bounds;
+                    Rect occupied = miss ? placed[i].DuringMiss(scale, safe) : placed[i].Bounds;
                     if (!bounds.Overlaps(occupied))
                         continue;
                     bounds.y = stackBelow ? occupied.yMax + gap : occupied.yMin - gap - bounds.height;
@@ -265,6 +301,51 @@ namespace Pal3.BattleEditor
 
         private static Color32 ColorOf(uint rgb) => new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
+        // Reserve the entire path so drifting lettering cannot push a neighbour into another column.
+        internal static Rect MissPath(Vector2 anchor, int offset, float scale)
+        {
+            Vector2 start = anchor + new Vector2(offset * .6f - 20, -36) * scale;
+            Vector2 size = MissSize(scale);
+            Vector2 travel = MissTravel(1) * scale;
+            return new Rect(start - size * .5f - Vector2.up * travel.y, size + travel);
+        }
+
+        private static Vector2 MissSize(float scale) =>
+            new Vector2(BattleNumberAtlas.Miss.width, BattleNumberAtlas.Miss.height) * (.28f * scale);
+
+        // One simulation second. Dart in from below left, drift while readable, then lift away.
+        private static Vector2 MissTravel(float age)
+        {
+            float remaining = 1 - Mathf.Clamp01(age / .26f);
+            float enter = 1 - remaining * remaining * remaining;
+            float exit = Mathf.SmoothStep(0, 1, (age - .66f) / .34f);
+            return new Vector2(15 * enter + 12 * age + 19 * exit, 11 * enter + 12 * age + 12 * exit);
+        }
+
+        internal static Rect MissBounds(Rect path, float age, float scale)
+        {
+            Vector2 size = MissSize(scale);
+            Vector2 travel = MissTravel(age) * scale;
+            return new Rect(path.xMin + travel.x, path.yMax - size.y - travel.y, size.x, size.y);
+        }
+
+        private void DrawMiss(Rect bounds, float age)
+        {
+            float alpha = Mathf.SmoothStep(0, 1, age / .08f) * Mathf.SmoothStep(0, 1, (1 - age) / .32f);
+            GUI.color = new Color(1, 1, 1, alpha);
+            float enter = Mathf.Clamp01(age / .29f);
+            Vector2 size = bounds.size * (.88f + .12f * enter + .08f * Mathf.Sin(enter * Mathf.PI));
+            float unit = size.x / BattleNumberAtlas.Miss.width;
+            GUI.DrawTextureWithTexCoords(new Rect(bounds.center - size * .5f, size), _numberAtlas, BattleNumberAtlas.Uv(BattleNumberAtlas.Miss), true);
+
+            // The feather dots the i. Its delayed hop stays relative to the lettering.
+            float hop = Mathf.Sin(Mathf.PI * Mathf.Clamp01((age - .16f) / .42f));
+            Vector2 center = bounds.center + new Vector2(26 + 3 * hop, -29 - 8 * hop) * unit;
+            float side = BattleNumberAtlas.Feather.width * unit * (1 + .22f * hop);
+            GUI.DrawTextureWithTexCoords(new Rect(center.x - side / 2, center.y - side / 2, side, side),
+                _numberAtlas, BattleNumberAtlas.Uv(BattleNumberAtlas.Feather), true);
+        }
+
         private void DrawNumberLabels(float scale)
         {
             Span<char> buffer = stackalloc char[CaptionCapacity];
@@ -273,6 +354,11 @@ namespace Pal3.BattleEditor
                 NumberLabel label = _numberLabels[i];
                 BattleNumberFrame frame = label.Frame;
                 NumberGroup group = _numberGroups[label.Group];
+                if (frame.IsMiss)
+                {
+                    DrawMiss(MissBounds(group.Bounds, frame.AgeSeconds, scale), frame.AgeSeconds);
+                    continue;
+                }
                 int row = label.Row;
                 Vector2 center = row != 0 ? group.HitCenter(frame.Scatter, label.Launch) : group.Bounds.center;
                 ReadOnlySpan<char> text = buffer.Slice(0, frame.WriteText(buffer));

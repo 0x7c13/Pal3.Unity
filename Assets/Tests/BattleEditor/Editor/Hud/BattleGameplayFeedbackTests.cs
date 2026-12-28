@@ -50,7 +50,7 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
-        public void TouchRevivalNeedsAnExplicitAllyPreview(string variant)
+        public void TouchRevivalImmediatelyShowsTheFallenAlly(string variant)
         {
             BattleSession session = BattleHudTests.Session(variant);
             var view = new BattleHudView();
@@ -59,8 +59,6 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(view.Presenter.ChooseAbility(6201), Is.True);
             Assert.That(view.Presenter.Target, Is.EqualTo("B"));
             typeof(BattleHudView).GetField("_touchPointer", Members).SetValue(view, true);
-            Assert.That(view.VisiblePointerActors(session), Is.Empty);
-            typeof(BattleHudView).GetField("_touchWorldPreview", Members).SetValue(view, "B");
             Assert.That(view.VisiblePointerActors(session), Is.EqualTo(new[] { "B" }));
         }
 

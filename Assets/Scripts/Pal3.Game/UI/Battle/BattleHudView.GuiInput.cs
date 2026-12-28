@@ -213,7 +213,8 @@ namespace Pal3.BattleEditor
                         ReleaseGuiPointer();
                 }
             }
-            if (AcceptGuiPointer && _inputEnabled && !ForeignGuiPointer && _presenter.Controller != null && _presenter.Page != BattleHudPage.Commands &&
+            if (AcceptGuiPointer && _inputEnabled && !ForeignGuiPointer && _presenter.Controller != null &&
+                (_presenter.Page != BattleHudPage.Commands || _fanSelection != null) &&
                 input.type == EventType.MouseDown && input.button == 1 && _viewport.SafeRect.Contains(input.mousePosition) &&
                 Dispatch(new BattleHudIntent(BattleHudIntentKind.Back)))
             {

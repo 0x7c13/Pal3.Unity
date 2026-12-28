@@ -10,7 +10,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
-    using System.IO;
+    using UnityEngine.UIElements;
     using BattleEditor;
     using Command.Extensions;
     using Core.Command.SceCommands;
@@ -30,7 +30,7 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator BattleVitalDisplayFormalOverlayUsesUiClockAndReusesPanelsAcrossBattleHosts()
+        public IEnumerator BattleToolkitVitalsFollowHealthAndReleasePanelsAcrossBattleHosts()
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
@@ -63,78 +63,45 @@ namespace Pal3.Game.Tests
                 session.SetAutomatic(Model.BattleSide.Enemy, false);
                 var overlay = (BattleGameOverlay)Field(manager, "_overlay");
                 var hud = (BattleHudView)Field(overlay, "_hud");
-                var state = (BattleHudVitalDisplay)Field(hud, "_vitalDisplay");
-                Assert.That(state, Is.SameAs(manager.VitalDisplay));
-                Model.BattleActorSnapshot ally = session.Actors.First(x => x.Side == Model.BattleSide.Ally);
-                Assert.That(state.Get(ally.Id, 0).Pixels, Is.Zero, "The isolated first host must exercise its real zero-to-target ramp.");
-                var gateSamples = new List<string>();
-                string Gates()
-                {
-                    var shown = state.Get(ally.Id, 0);
-                    var current = session.Actors.FirstOrDefault(x => x.Id == ally.Id);
-                    return $"frame={Time.frameCount} focus={Application.isFocused} runBg={Application.runInBackground} active={overlay.gameObject.activeInHierarchy} enabled={overlay.isActiveAndEnabled} " +
-                        $"present={manager.CanPresent} input={manager.CanAcceptInput} state={states.GetCurrentState()} debug={states.IsDebugging} " +
-                        $"status={session.Status} modal={session.IsModalPresentation} variant={session.Variant} " +
-                        $"hp={current?.Hp}/{current?.MaxHp} pixels={shown?.Pixels} target={shown?.Target} max={shown?.Maximum} " +
-                        $"displayVisible={Field(state, "_visible")} ownerMatches={ReferenceEquals(Field(state, "_owner"), session)} " +
-                        $"overlayManagerMatches={ReferenceEquals(Field(overlay, "_manager"), manager)} dt={Time.unscaledDeltaTime} timeScale={Time.timeScale}";
-                }
-                gateSamples.Add("before: " + Gates());
+                Assert.That(hud.ToolkitActive, Is.True);
+                var ally = session.Actors.First(x => x.Side == Model.BattleSide.Ally);
+                var canvas = (VisualElement)Field(Field(hud, "_sheet"), "_canvas");
+
+                VisualElement FindVital(VisualElement panel, string type) =>
+                    panel.childCount == 0 ? null : panel[0].Children().FirstOrDefault(child => child.GetType().Name == type);
+
                 double deadline = Time.realtimeSinceStartupAsDouble + 8;
-                int observedFrames = 0;
-                while (Math.Abs(state.Get(ally.Id, 0).Pixels - state.Get(ally.Id, 0).Target) > .0001f && Time.realtimeSinceStartupAsDouble < deadline)
-                {
+                while (FindVital(canvas, "VitalBar") == null && Time.realtimeSinceStartupAsDouble < deadline)
                     yield return null;
-                    if (++observedFrames % 60 == 0)
-                        gateSamples.Add(Gates());
-                }
-                gateSamples.Add("after: " + Gates());
-                string diagnostics = string.Join("\n", gateSamples);
-                string output = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                if (!string.IsNullOrEmpty(output))
-                {
-                    Directory.CreateDirectory(output);
-                    File.WriteAllText(Path.Combine(output, "PAL3-53-overlay-gates.txt"), diagnostics);
-                }
-                NativeVitalProgress hp = state.Get(ally.Id, 0);
-                Assert.That(hp.Pixels, Is.EqualTo(hp.Target).Within(.0001f), "Actual enabled overlay Update must advance its HUD without an IMGUI repaint.\n" + diagnostics);
-                Assert.That(hp.Target, Is.EqualTo(76f).Within(.0001f));
+                Assert.That(canvas.panel, Is.Not.Null);
+                var hp = FindVital(canvas, "VitalBar");
+                Assert.That(hp, Is.Not.Null);
+                Assert.That(Field(hp, "_actor"), Is.EqualTo(ally.Id));
+                Assert.That(Field(hp, "_slot"), Is.EqualTo(0));
+                Assert.That(Field(hp, "_fill"), Is.EqualTo(1f));
+                Assert.That(Field(FindVital(canvas, "VitalDigits"), "Value"), Is.EqualTo(ally.Hp));
                 var liveActors = (IDictionary)Field(session, "_byId");
                 SetFormationTestControllerReady(session, liveActors, ally.Id);
                 session.Step();
                 Assert.That(session.WaitingActor, Is.EqualTo(ally.Id));
                 float waitingGauge = session.Actors.First(x => x.Id == ally.Id).Gauge;
                 object live = liveActors[ally.Id];
-                live.GetType().GetField("Hp", Members).SetValue(live, Math.Max(1, ally.MaxHp / 4));
-                float originalPixels = hp.Pixels;
-                float elapsed = 0;
-                for (int i = 0; i < 5 && hp.Pixels == originalPixels; i++)
-                {
+                int damaged = Math.Max(1, ally.MaxHp / 4);
+                live.GetType().GetField("Hp", Members).SetValue(live, damaged);
+                Call(session, "MarkStateChanged");
+                float ratio = damaged / (float)ally.MaxHp;
+                deadline = Time.realtimeSinceStartupAsDouble + 2;
+                while ((float)Field(hp, "_front") != ratio && Time.realtimeSinceStartupAsDouble < deadline)
                     yield return null;
-                    elapsed += Time.unscaledDeltaTime;
-                }
-                Assert.That(session.Actors.First(x => x.Id == ally.Id).Hp, Is.EqualTo(Math.Max(1, ally.MaxHp / 4)));
-                Assert.That(hp.Pixels, Is.LessThan(originalPixels));
-                Assert.That(hp.Value, Is.GreaterThan(Math.Max(1, ally.MaxHp / 4)), "Display must lag the already committed logical value.");
-                Assert.That(originalPixels - hp.Pixels, Is.LessThanOrEqualTo(108f * elapsed + .01f));
-                Assert.That(session.WaitingActor, Is.EqualTo(ally.Id), "UI movement must continue while an ally still owns input.");
-                Assert.That(session.Actors.First(x => x.Id == ally.Id).Gauge, Is.EqualTo(waitingGauge), "Do not require stage ticks to freeze; the waiting ATB gauge is the independent domain.");
-                float frozen = hp.Pixels;
-                Call(overlay, "OnApplicationPause", true);
-                yield return null;
-                Assert.That(hp.Pixels, Is.EqualTo(frozen), "The real host pause gate stops display updates.");
-                Call(overlay, "OnApplicationPause", false);
-                hud.AdvanceVitalDisplay(session, 100f, true);
-                Assert.That(hp.Pixels, Is.EqualTo(frozen), "Resume must discard an OS-suspend delta before any new display step.");
-                Call(overlay, "OnApplicationFocus", false);
-                Call(overlay, "OnApplicationFocus", true);
-                hud.AdvanceVitalDisplay(session, 100f, true);
-                Assert.That(hp.Pixels, Is.EqualTo(frozen), "A focus event without an intervening Update must also discard the gap.");
+                Assert.That(Field(FindVital(canvas, "VitalDigits"), "Value"), Is.EqualTo(damaged));
+                Assert.That(Field(hp, "_fill"), Is.EqualTo(ratio).Within(.0001f));
+                Assert.That(Field(hp, "_front"), Is.EqualTo(ratio).Within(.0001f));
+                Assert.That(session.WaitingActor, Is.EqualTo(ally.Id));
+                Assert.That(session.Actors.First(x => x.Id == ally.Id).Gauge, Is.EqualTo(waitingGauge));
 
                 BattleGameOverlay firstOverlay = overlay;
                 Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
-                Assert.That(state.Get(ally.Id, 0), Is.Null, "Exited host must release its session/actor references.");
-                float retained = hp.Pixels;
+                Assert.That(canvas.panel, Is.Null);
                 Assert.That(states.TryGoToState(GameState.Gameplay), Is.True);
                 Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemy.Id, 0, 0, 0, 0, 0));
                 MuteRuntimeBattleAudio(manager);
@@ -144,27 +111,19 @@ namespace Pal3.Game.Tests
                 nextSession.SetAutomatic(Model.BattleSide.Enemy, false);
                 var nextOverlay = (BattleGameOverlay)Field(manager, "_overlay");
                 var nextHud = (BattleHudView)Field(nextOverlay, "_hud");
-                string nextAlly = nextSession.Actors.First(x => x.Side == Model.BattleSide.Ally).Id;
                 Assert.That(nextOverlay, Is.Not.SameAs(firstOverlay));
-                Assert.That(Field(nextHud, "_vitalDisplay"), Is.SameAs(state));
-                Assert.That(state.Get(nextAlly, 0).Pixels, Is.EqualTo(retained), "The actual second battle host must retain the native panel pixels.");
-                nextHud.AdvanceVitalDisplay(nextSession, 0f, true);
-                Assert.That(Field(state, "_visible"), Is.True);
-                // Old GameObject destruction is deferred until frame end. Its
-                // events and eventual OnDestroy must not steal the new owner.
+                var nextCanvas = (VisualElement)Field(Field(nextHud, "_sheet"), "_canvas");
+                Assert.That(nextCanvas, Is.Not.SameAs(canvas));
                 Call(firstOverlay, "OnApplicationPause", true);
                 Call(firstOverlay, "OnApplicationFocus", false);
                 Call(firstOverlay, "OnDisable");
-                Assert.That(Field(state, "_owner"), Is.SameAs(nextSession));
-                Assert.That(Field(state, "_visible"), Is.True, "Old host events must not suspend the replacement host's display.");
                 yield return null;
-                Assert.That(firstOverlay == null, Is.True, "The first host must really have completed its deferred destruction.");
-                Assert.That(Field(state, "_owner"), Is.SameAs(nextSession));
-                Assert.That(state.Get(nextAlly, 0), Is.Not.Null);
+                Assert.That(firstOverlay == null, Is.True);
+                Assert.That(nextCanvas.panel, Is.Not.Null);
+                Assert.That(manager.Session, Is.SameAs(nextSession));
                 Get<BattleCoordinator>().Execute(new ResetGameStateCommand());
                 Assert.That(manager.Session, Is.Null);
-                Assert.That(((IList)Field(state, "_panels")).Count, Is.Zero, "Actual ResetGameState must clear retained native panels.");
-                Assert.That(Field(state, "_owner"), Is.Null);
+                Assert.That(nextCanvas.panel, Is.Null);
             }
             finally
             {

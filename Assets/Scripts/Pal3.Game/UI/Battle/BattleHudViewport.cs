@@ -67,19 +67,20 @@ namespace Pal3.BattleEditor
         public Vector2 SpiritOrbPoint(BattleSpiritOrbSnapshot orb, bool expandReference) =>
             SpiritOrbPoint(orb, expandReference ? Math.Min(Viewport.width / 800, Viewport.height / 600) : Viewport.width / 800);
 
-        public Vector2 SpiritOrbPoint(BattleSpiritOrbSnapshot orb, float projectionScale) =>
+        public Vector2 SpiritOrbPoint(BattleSpiritOrbSnapshot orb, float projectionScale, Vector2? landing = null) =>
             SpiritOrbPoint(new Vector2(orb.Position.X, orb.Position.Y), new Vector2(orb.Origin.X, orb.Origin.Y),
-                new Vector2(orb.Destination.Center.X, orb.Destination.Center.Y), projectionScale);
+                new Vector2(orb.Destination.Center.X, orb.Destination.Center.Y), projectionScale, landing);
 
         public Vector2 SpiritOrbPoint(Vector2 point, Vector2 origin, Vector2 destination, bool expandReference) =>
             SpiritOrbPoint(point, origin, destination, expandReference ? Math.Min(Viewport.width / 800, Viewport.height / 600) : Viewport.width / 800);
 
-        public Vector2 SpiritOrbPoint(Vector2 point, Vector2 origin, Vector2 destination, float projectionScale)
+        public Vector2 SpiritOrbPoint(Vector2 point, Vector2 origin, Vector2 destination, float projectionScale, Vector2? landing = null)
         {
             Vector2 travel = destination - origin;
             float progress = travel.sqrMagnitude > 0 ? Mathf.Clamp01(Vector2.Dot(point - origin, travel) / travel.sqrMagnitude) : 1;
             Vector2 offset = ProjectionReferencePoint(origin, projectionScale) - NativeToViewport(origin);
-            return NativeToViewport(point) + offset * (1 - progress);
+            Vector2 endOffset = landing.HasValue ? landing.Value - NativeToViewport(destination) : Vector2.zero;
+            return NativeToViewport(point) + Vector2.Lerp(offset, endOffset, progress);
         }
 
         public Rect StateCard(int localIndex, int partyCount = 4)

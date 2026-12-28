@@ -10,7 +10,7 @@ namespace Pal3.BattleEditor
     using Battle;
 
     // UIProgressBar retains pixel progress separately from its target and max.
-    internal sealed class NativeVitalProgress
+    internal sealed class VitalProgress
     {
         internal const float Width = 76f;
         internal const float PixelsPerSecond = 108f;
@@ -53,8 +53,8 @@ namespace Pal3.BattleEditor
     // Owned by the HUD host, like the native CCBUI panels, not by the session.
     internal sealed class BattleHudVitalDisplay
     {
-        private readonly List<NativeVitalProgress[]> _panels = new();
-        private readonly Dictionary<string, NativeVitalProgress[]> _actors = new(StringComparer.Ordinal);
+        private readonly List<VitalProgress[]> _panels = new();
+        private readonly Dictionary<string, VitalProgress[]> _actors = new(StringComparer.Ordinal);
         private BattleSession _owner;
         private bool _visible;
 
@@ -73,7 +73,7 @@ namespace Pal3.BattleEditor
                 if (actor.Side != BattleSide.Ally)
                     continue;
                 if (index == _panels.Count)
-                    _panels.Add(new[] { new NativeVitalProgress(), new NativeVitalProgress(), new NativeVitalProgress() });
+                    _panels.Add(new[] { new VitalProgress(), new VitalProgress(), new VitalProgress() });
                 _actors.Add(actor.Id, _panels[index++]);
             }
             UpdateTargets(battle);
@@ -84,7 +84,7 @@ namespace Pal3.BattleEditor
             foreach (var panel in _actors)
                 if (battle.TryGetHudVitals(panel.Key, out var actor))
                 {
-                    NativeVitalProgress[] values = panel.Value;
+                    VitalProgress[] values = panel.Value;
                     values[0].SetTarget(actor.Hp, actor.MaxHp);
                     values[1].SetTarget(actor.Sp, actor.MaxSp);
                     values[2].SetTarget(actor.Mp, actor.MaxMp);
@@ -102,13 +102,13 @@ namespace Pal3.BattleEditor
             }
             UpdateTargets(battle);
             if (_visible)
-                foreach (NativeVitalProgress[] values in _actors.Values)
-                    foreach (NativeVitalProgress value in values)
+                foreach (VitalProgress[] values in _actors.Values)
+                    foreach (VitalProgress value in values)
                         value.Advance(seconds);
             _visible = true;
         }
 
-        internal NativeVitalProgress Get(string actor, int resource) => _actors.TryGetValue(actor, out NativeVitalProgress[] values) ? values[resource] : null;
+        internal VitalProgress Get(string actor, int resource) => _actors.TryGetValue(actor, out VitalProgress[] values) ? values[resource] : null;
 
         internal void Suspend(BattleSession battle)
         {

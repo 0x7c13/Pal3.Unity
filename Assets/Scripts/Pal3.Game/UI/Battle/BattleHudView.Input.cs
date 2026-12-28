@@ -9,6 +9,9 @@ namespace Pal3.BattleEditor
     using System.Collections.Generic;
     using System.Linq;
     using Battle.Presentation;
+    using Game.Settings;
+    using Game.UI;
+    using Game.UI.Toolkit;
     using UnityEngine;
     using UnityEngine.InputSystem;
 
@@ -90,6 +93,8 @@ namespace Pal3.BattleEditor
         private void ClearHitControls()
         {
             _hitControls.Clear();
+            _petalStart = -1;
+            _hoveringDisabledPetal = false;
             _paintedAbilityRevision = null;
             _paintedProtectionFocus = default;
             _spriteHitRegions.Clear();
@@ -104,7 +109,7 @@ namespace Pal3.BattleEditor
 
         private void RegisterControl(string id, Rect rect, Texture2D sprite = null)
         {
-            if (id == null || Event.current.type != EventType.Repaint)
+            if (id == null || !ToolkitActive && Event.current.type != EventType.Repaint)
                 return;
             if (sprite != null)
                 rect.size = new Vector2(Math.Min(rect.width, sprite.width), Math.Min(rect.height, sprite.height));
@@ -133,10 +138,15 @@ namespace Pal3.BattleEditor
                 if (item.Enabled || inspectAbilityRows && item.Id.StartsWith("ability:", StringComparison.Ordinal))
                     _interactiveControls.Add(item.Id);
             }
-            // Inside an ability list, padding must not turn a disabled row or
-            // scrollbar press into a neighbouring command.
-            bool expanded = isTouch && !(AbilityMenuOpen && _touchPanel.Contains(_viewport.ToViewport(point)));
+            // Resolve the entire fan by angle before touch padding can select a neighbouring element.
+            if (ToolkitActive && !slotsOnly && ElementWheelVisible(_battle, _presenter) &&
+                _battle.HasSpiritWheel && FanHit(point) is { } sector)
+                return FanExpanded && _interactiveControls.Contains(sector) ? sector : null;
+            // Toolkit tabs and rows share edges. Never expand into a disabled neighbour.
+            bool expanded = isTouch && !(AbilityMenuOpen && (ToolkitActive || _touchPanel.Contains(_viewport.ToViewport(point))));
             float padding = _interaction.HitPadding / _viewport.Scale;
+            if (_petalStart >= 0 && !slotsOnly && PetalHit(point, expanded ? padding : 0) is { } petal)
+                return _interactiveControls.Contains(petal) ? petal : null;
             // Inspector portraits are a fallback for authoring. Their padded
             // rectangles must never cover enabled battle buttons or consume
             // live-overlay input when no inspection callback exists.
@@ -147,7 +157,11 @@ namespace Pal3.BattleEditor
                 string id = null;
                 for (int i = _hitControls.Count - 1; i >= 0; i--)
                 {
+                    if (_petalStart >= 0 && i >= _petalStart && i < _petalStart + Petals.Length)
+                        continue;
                     var control = _hitControls[i];
+                    if (ToolkitActive && (control.Id == "transform" || control.Id.StartsWith("wheel:", StringComparison.Ordinal)))
+                        continue;
                     bool inspection = control.Id.StartsWith("inspect:", StringComparison.Ordinal);
                     if (inspection != (pass == 1) || !inspection && !_interactiveControls.Contains(control.Id) ||
                         slotsOnly && !control.Id.StartsWith("slot:", StringComparison.Ordinal))
@@ -155,8 +169,10 @@ namespace Pal3.BattleEditor
                     bool sprite = _spriteHitRegions.TryGetValue(control, out SpriteHitRegion region);
                     if (sprite ? region.Contains(point) : control.Rect.Contains(point))
                         return control.Id;
-                    // Repeating is a portrait tap; touch padding must not cover the adjacent vitals.
-                    if (!expanded || control.Id == "repeat" || control.Id.StartsWith("ability:", StringComparison.Ordinal))
+                    // The formation confirm button nearly touches the water slot. A tap on
+                    // an empty slot must not commit a turn through the padded hit area.
+                    if (!expanded || control.Id == "repeat" || control.Id.StartsWith("ability:", StringComparison.Ordinal) ||
+                        control.Id == "end" && _presenter.Page == BattleHudPage.Formation)
                         continue;
                     float distance = sprite ? region.DistanceSquared(point, padding) : RectangleDistanceSquared(control.Rect, point);
                     if (distance <= nearest && (id == null || distance < nearest))
@@ -174,7 +190,11 @@ namespace Pal3.BattleEditor
         private void TakePointerInput(Vector2 position, bool isTouch)
         {
             if (_navigationInput)
+            {
+                if (FanExpanded)
+                    _fanSelection = _renderFocusedId;
                 PointerTookControl?.Invoke();
+            }
             _navigationInput = false;
             _gamepadPointingDirection = null;
             _commandSelectedByButton = false;
@@ -197,7 +217,7 @@ namespace Pal3.BattleEditor
         internal bool SendPointer(BattleHudIntentKind phase, int pointerId, Vector2 viewportPoint, bool isTouch)
         {
             if (_deniedPress.Row != null && (phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerCancel ||
-                !isTouch && (_deniedPress.Pointer != pointerId || IsTouchDrag(_deniedPress.Start, viewportPoint))))
+                !isTouch && (_deniedPress.Pointer != pointerId || IsDrag(_deniedPress.Start, viewportPoint, isTouch))))
                 _deniedPress = default;
             // Mouse and touch edges can both precede the next repaint.
             if (_presenter.Page == BattleHudPage.Protection && phase is BattleHudIntentKind.PointerDown or BattleHudIntentKind.PointerUp)
@@ -245,6 +265,11 @@ namespace Pal3.BattleEditor
                 (!_lastPointer.HasValue || (_lastPointer.Value - viewportPoint).sqrMagnitude > .01f))
             {
                 TakePointerInput(viewportPoint, isTouch);
+                // A direction or confirm can arrive before the next paint.
+                if (!isTouch && _petalStart >= 0 && _presenter.Page == BattleHudPage.Commands)
+                    PreviewPetal(_viewport.ToCanvas(viewportPoint));
+                else
+                    _hoveringDisabledPetal = false;
                 if (isTouch)
                 {
                     if (phase == BattleHudIntentKind.PointerDown || !_touchCandidatePointer.HasValue)
@@ -255,10 +280,36 @@ namespace Pal3.BattleEditor
                 }
             }
             Vector2 point = _viewport.ToCanvas(viewportPoint);
+            if (ToolkitActive && phase == BattleHudIntentKind.PointerDown &&
+                ElementWheelVisible(_battle, _presenter) && _battle.HasSpiritWheel)
+            {
+                // The first tap only unfolds the fan. Never spend nine charges on that release.
+                bool expanded = FanExpanded;
+                _fanSelection = FanHit(point);
+                if (expanded && _fanSelection == null && _presenter.Page == BattleHudPage.Commands)
+                    _presenter.Back();
+                if (_fanSelection != null && (!expanded || !IsRenderFocusEnabled(_fanSelection)))
+                {
+                    _presenter.SetFocus(_fanSelection);
+                    PlayMenuSound(expanded ? "wa004" : "wa003");
+                    _retiredPointers.Add(pointerId);
+                    return true;
+                }
+            }
             _trackingTargetMouse = false;
             bool slotsOnly = FormationDragActive && _presenter.CapturedPointerId == pointerId && phase != BattleHudIntentKind.PointerDown;
             if (slotsOnly)
+            {
                 _formationDragPosition = point - _formationGrabOffset;
+                _formationDragged |= IsDrag(_buttonPressStart, viewportPoint, isTouch);
+                if (ToolkitActive && !_formationDragged && phase == BattleHudIntentKind.PointerUp)
+                {
+                    // A tap selects the source for a second tap. Only a drag drops immediately.
+                    string source = _presenter.PressedControlId;
+                    _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
+                    return Dispatch(new BattleHudIntent(BattleHudIntentKind.Confirm, source));
+                }
+            }
             string id = slotsOnly ? FormationDropControl() : null;
             string actor = null;
             // A portrait and the matching world actor share a draft selection.
@@ -293,7 +344,7 @@ namespace Pal3.BattleEditor
             // World touches and formation portraits have their own drag rules.
             if (_presenter.CapturedPointerId == pointerId && _touchWorldPointer != pointerId && !slotsOnly &&
                 phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp &&
-                (isTouch || _presenter.Page == BattleHudPage.Targets) && IsTouchDrag(_buttonPressStart, viewportPoint))
+                (isTouch || _presenter.Page == BattleHudPage.Targets) && IsDrag(_buttonPressStart, viewportPoint, isTouch))
             {
                 // Cancel on the first excursion, even if the pointer later returns.
                 _pointerTarget = null;
@@ -372,7 +423,7 @@ namespace Pal3.BattleEditor
                         _touchTargetArmed = null;
                 }
                 if (_touchWorldPointer == pointerId && phase is BattleHudIntentKind.PointerMove or BattleHudIntentKind.PointerUp &&
-                    IsTouchDrag(_touchWorldStart, viewportPoint))
+                    IsDrag(_touchWorldStart, viewportPoint, isTouch))
                     _touchWorldDragged = true;
                 if (_touchWorldPointer == pointerId && phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
@@ -415,6 +466,12 @@ namespace Pal3.BattleEditor
                 // A portrait hover must not change the command that Confirm will submit.
                 // Clicking the portrait and explicit navigation still own their normal focus paths.
                 bool focused = _presenter.FocusPointerHover(id);
+                if (_fanSelection != null)
+                {
+                    string hovered = FanHit(point);
+                    if (focused || hovered != null)
+                        _fanSelection = hovered;
+                }
                 if (inspected)
                     _changed?.Invoke();
                 else if (focused)
@@ -439,6 +496,7 @@ namespace Pal3.BattleEditor
                 {
                     if (source.Id != _presenter.PressedControlId)
                         continue;
+                    _formationDragged = false;
                     _formationDragBattle = _battle;
                     _formationDragActor = _presenter.FormationActor;
                     _formationDragSize = source.Rect.size;
@@ -535,17 +593,22 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal bool ShowGamepadHints => _navigationInput && _inputEnabled && _hintGamepad is { added: true, enabled: true };
-
-        internal string AttackButtonLabel => !ShowGamepadHints ? null : _hintGamepad.buttonWest.shortDisplayName switch
+        internal InputPromptStyle PromptStyle
         {
-            "Square" => "□",
-            "Y" => "Y",
-            "X" => "X",
-            _ => "左键"
-        };
+            get; set;
+        }
 
-        internal string SwordTriggerLabel => ShowGamepadHints ? _hintGamepad.leftTrigger.shortDisplayName ?? "LT" : null;
+        private Gamepad HintPad => _hintGamepad is { added: true, enabled: true } ? _hintGamepad : Gamepad.current;
+
+        internal bool ShowGamepadHints => _inputEnabled && (PromptStyle == InputPromptStyle.Gamepad ||
+            PromptStyle == InputPromptStyle.Automatic && _navigationInput && _hintGamepad is { added: true, enabled: true });
+
+        internal string AttackButtonLabel => ShowGamepadHints ? MenuPrompts.Button(HintPad?.buttonWest.shortDisplayName, "X") : null;
+
+        internal string SwordTriggerLabel => ShowGamepadHints ? HintPad?.leftTrigger.shortDisplayName ?? "LT" : null;
+
+        internal string RepeatButtonLabel => ShowGamepadHints ? MenuPrompts.Button(HintPad?.buttonNorth.shortDisplayName, "Y") :
+            PromptStyle == InputPromptStyle.Keyboard || PromptStyle == InputPromptStyle.Automatic && !_interaction.Touch ? "R" : null;
 
         internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&
             _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled);
@@ -575,7 +638,7 @@ namespace Pal3.BattleEditor
 
             if (accepted && input?.DispatchingDevice is { } device)
             {
-                _hintGamepad = device;
+                _hintGamepad = device as Gamepad;
             }
             else
             {
@@ -656,6 +719,25 @@ namespace Pal3.BattleEditor
         {
             if (!_inputEnabled)
                 return false;
+            // A disabled sector may be inspected. Never confirm the previous command instead.
+            if (_presenter.Page == BattleHudPage.Commands && intent.Kind == BattleHudIntentKind.Confirm && intent.ControlId == null)
+            {
+                if (_hoveringDisabledPetal)
+                {
+                    _repaint?.Invoke();
+                    return true;
+                }
+                if (_fanSelection != null)
+                    intent = new BattleHudIntent(BattleHudIntentKind.Confirm, _fanSelection);
+            }
+            if (_fanSelection != null && intent.Kind == BattleHudIntentKind.Back)
+            {
+                _fanSelection = null;
+                if (_presenter.Page == BattleHudPage.Commands)
+                    _presenter.Back();
+                PlayMenuSound(null, UiCue.Back);
+                return true;
+            }
             if (_presenter.Page == BattleHudPage.Protection && intent.Kind is BattleHudIntentKind.Confirm or BattleHudIntentKind.Primary)
             {
                 // Refresh the draft before Handle can reset it without notifying the view.
@@ -706,6 +788,13 @@ namespace Pal3.BattleEditor
                 return true;
             }
             bool accepted = _presenter.Handle(intent);
+            // Direction and Confirm may arrive before the next render clears the pointer preview.
+            if (accepted && page == BattleHudPage.Commands && intent.Kind is BattleHudIntentKind.Navigate or
+                BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious or BattleHudIntentKind.Primary or BattleHudIntentKind.SelectSword)
+            {
+                _fanSelection = null;
+                _hoveringDisabledPetal = false;
+            }
             // A hover or a complete first tap can arrive before the new page is drawn.
             if (page != _presenter.Page)
                 ClearWorldSelection();
@@ -768,7 +857,13 @@ namespace Pal3.BattleEditor
                 CancelInput();
         }
 
-        public void CancelInput() => CancelGestures(keepPressedPreview: false);
+        public void CancelInput()
+        {
+            _glide = null;
+            _hoveringDisabledPetal = false;
+            _fanSelection = null;
+            CancelGestures(keepPressedPreview: false);
+        }
 
         private void ClearWorldSelection()
         {

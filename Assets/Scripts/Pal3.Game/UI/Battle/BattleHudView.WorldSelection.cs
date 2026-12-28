@@ -20,13 +20,22 @@ namespace Pal3.BattleEditor
         private bool _trackingTargetMouse;
 
         // The whole card masks the scene and the touch shortcuts for empty ground.
-        // Only the portrait accepts a target. PAL3A faces extend below the card.
+        // The new HUD accepts the entire card for touch and mouse. Classic uses only the portrait.
         private int StateCardAt(Vector2 point, out bool portrait)
         {
             portrait = false;
             int count = _battle.HudAllyCount;
             for (int i = 0; i < count; i++)
             {
+                if (ToolkitActive)
+                {
+                    if (_partyTargets[i].Contains(point))
+                    {
+                        portrait = true;
+                        return i;
+                    }
+                    continue;
+                }
                 Rect card = _viewport.StateCard(i, count);
                 float scale = card.height / BattleHudLayout.StateCardHeight;
                 // The GP bar and status icons extend past the panel artwork.
@@ -50,7 +59,10 @@ namespace Pal3.BattleEditor
 
             if (_presenter.Page == BattleHudPage.Targets)
             {
-                int card = StateCardAt(_viewport.ToCanvas(point), out bool portrait);
+                Vector2 canvas = _viewport.ToCanvas(point);
+                if (ToolkitActive && ShowTargetBack && TargetBackBounds.Contains(canvas))
+                    return null;
+                int card = StateCardAt(canvas, out bool portrait);
                 if (card >= 0)
                 {
                     // Cards always display the party. Own/Opponent ranges are
@@ -77,6 +89,9 @@ namespace Pal3.BattleEditor
                 if (viewportClick)
                     return hit;
                 var actor = FindActor(targets, hit);
+                if (actor == null && isTouch && TouchCanConfirmAllies &&
+                    FindActor(candidates, hit)?.Side == BattleSide.Enemy)
+                    return FindActor(targets, _presenter.Target)?.Id;
                 return actor != null && CanPickWorldActor(actor) ? hit : null;
             }
 
@@ -111,11 +126,13 @@ namespace Pal3.BattleEditor
         {
             if (_presenter.Page != BattleHudPage.Targets || targets.Count == 0 || !_viewport.SafeRect.Contains(point))
                 return false;
+            if (isTouch && TouchCanConfirmAllies)
+                return true;
             // Manual enemy turns reverse the caster, not the sides of the field.
             bool left = point.x < _viewport.SafeRect.center.x;
             if (left != (targets[0].Side == BattleSide.Enemy))
                 return false;
-            return isTouch ? TouchCanConfirmFocusedOpponent || TouchCanConfirmAllies : SelectingSingleEnemySpell;
+            return isTouch ? TouchCanConfirmFocusedOpponent : SelectingSingleEnemySpell;
         }
 
         // The camera, pose and legal recipients can change under a stationary
@@ -165,7 +182,11 @@ namespace Pal3.BattleEditor
         private bool SelectingAll => _presenter.Page == BattleHudPage.Targets && _presenter.Target != null &&
             _presenter.Range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll;
 
-        private bool TouchCanConfirmAllies => SelectingAll && _presenter.Range == BattleTargetRange.OwnAll;
+        // Poison Dragon Gall kills an unpoisoned recipient. Require a direct tap on the intended ally.
+        private bool TouchCanConfirmAllies => _presenter.Page == BattleHudPage.Targets && _presenter.Target != null &&
+            _presenter.Range is BattleTargetRange.OwnSingle or BattleTargetRange.OwnAll &&
+            (_presenter.Command.Action != BattleAction.Item ||
+                _battle.Definitions.Items[_presenter.Command.AbilityId].Handler != BattleSpecialHandler.PoisonDragonGall);
 
         private bool TouchCanConfirmFocusedOpponent => _presenter.Page == BattleHudPage.Targets &&
             _presenter.Target != null && _presenter.Range is

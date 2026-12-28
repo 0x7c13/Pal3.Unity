@@ -15,7 +15,9 @@ namespace Pal3.BattleEditor.Tests
         {
             var atlas = Resources.Load<Texture2D>(BattleNumberAtlas.Path);
             Assert.That(atlas, Is.Not.Null);
-            foreach (char c in "0123456789-MIS蛊蠱文钱錢")
+            Assert.That(BattleNumberAtlas.Miss.xMax, Is.LessThanOrEqualTo(BattleNumberAtlas.Feather.xMin));
+            Assert.That(BattleNumberAtlas.Feather.xMax, Is.LessThanOrEqualTo(BattleNumberAtlas.Glyph('蛊', 0).xMin));
+            foreach (char c in "0123456789-蛊蠱文钱錢")
             {
                 Assert.That(BattleGui.GameFont.HasCharacter(c), Is.True, "Missing menu glyph " + c);
                 RectInt cell = BattleNumberAtlas.Glyph(c, 0);

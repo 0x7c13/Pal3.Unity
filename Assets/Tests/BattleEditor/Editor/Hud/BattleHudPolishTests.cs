@@ -509,6 +509,15 @@ namespace Pal3.BattleEditor.Tests
             var dragged = ReadRows("drag-down");
             hud.SendPointer(BattleHudIntentKind.PointerCancel, 9, third, true);
             Assert.That(ReadRows("cancel"), Is.EqualTo(focused));
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 9, second, true);
+            typeof(BattleHudView).GetField("_rowPressTime", Members).SetValue(hud, BattleGui.TimeSeconds - .2);
+            hud.SendPointer(BattleHudIntentKind.PointerMove, 9, third, true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 9, third, true);
+            Assert.That(ReadRows("lift"), Is.EqualTo(dragged));
+            Assert.That(presenter.Page, Is.EqualTo(page));
+            Assert.That(presenter.FocusedId, Is.EqualTo(rows[1].ControlId));
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 9, third, true);
+            hud.SendPointer(BattleHudIntentKind.PointerCancel, 9, third, true);
             hud.AcceptGuiPointer = true;
             Assert.That(ReadRows("idle-mouse"), Is.EqualTo(focused));
 
@@ -596,7 +605,12 @@ namespace Pal3.BattleEditor.Tests
             hud.SendPointer(BattleHudIntentKind.PointerUp, 7, ControlCenter(rows[1].ControlId), true);
             Assert.That(hud.Presenter.ActivatedControl, Is.Null);
             Assert.That(hud.Presenter.FocusedId, Is.EqualTo(original));
-            Assert.That(Field<string>("_abilityPreview"), Is.Null);
+            _canvas.Paint();
+            Assert.That(Field<string>("_abilityPreview"), Is.EqualTo(rows[1].ControlId));
+            Assert.That(Field<string>("_descriptionText"), Is.EqualTo(previous));
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 7, ControlCenter(rows[1].ControlId), true);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 7, ControlCenter(rows[1].ControlId), true);
+            Assert.That(hud.Presenter.ActivatedControl, Is.EqualTo(rows[1].ControlId));
         }
 
         [TestCase(false, false)]

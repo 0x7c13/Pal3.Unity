@@ -330,7 +330,10 @@ namespace Pal3.Game.GameSystems.Battle
         internal void StopAutomaticBattle()
         {
             if (Session != null)
+            {
+                UI.UiSound.Play(UI.UiCue.Off);
                 _progress.DisableAutomaticProfiles(Session);
+            }
         }
 
         public void Dispose()
@@ -340,6 +343,8 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
             InvalidateTitleProgress();
 #endif
+            if (_view != null)
+                _view.View.ReuseBattleObjects = false;
             ExitBattle(restoreOverworld: false);
             if (_battleCamera != null)
                 UnityEngine.Object.Destroy(_battleCamera.gameObject);
@@ -354,6 +359,8 @@ namespace Pal3.Game.GameSystems.Battle
             BattleModel.BattleSession session = Session ?? throw new InvalidOperationException("No active battle to settle.");
             _progress.Settle(session, () =>
             {
+                if (session.StolenFrom.Count > 0)
+                    _progress.RecordThefts(session.StolenFrom, _resources.GetCombatActorInfos());
 #if PAL3A
                 _titleBinding?.MarkInventoryDelivered(session);
 #endif
@@ -372,14 +379,22 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal BattleModel.BattleResultPresentation Results => _results;
 
+        // Render between the fixed 50 Hz settlement ticks without advancing the sequence.
+        internal float ResultFrameOffset => (float)_resultTime;
+
         internal bool ShowingGameOver => _results is { Completed: true } && Session.Result.GameOver;
 
-        internal void ConfirmGameOver() => _gameOverConfirmed = true;
+        internal void ConfirmGameOver()
+        {
+            UI.UiSound.Play(UI.UiCue.Confirm);
+            _gameOverConfirmed = true;
+        }
 
         internal bool SkipResultStep()
         {
             if (_results?.SkipCurrent() != true)
                 return false;
+            UI.UiSound.Play(UI.UiCue.Confirm);
             ApplyResultPresentation(animate: false);
             return true;
         }
@@ -431,13 +446,18 @@ namespace Pal3.Game.GameSystems.Battle
                 _view.Audio.SetSfxGain(_settings.SfxVolume);
                 if (_results != null)
                 {
-                    _view.WarmVictoryCard(_results);
+                    if (_overlay == null || !_overlay.ToolkitActive)
+                        _view.WarmVictoryCard(_results);
                     _resultTime += Math.Min(deltaTime, 0.25);
                     while (_resultTime >= BattleModel.BattleSession.StepSeconds && !_results.Completed)
                     {
                         _resultTime -= BattleModel.BattleSession.StepSeconds;
                         _view.PrepareResultBodyPass();
+                        bool entering = !_results.HasExecuted;
                         _results.Step();
+                        if (entering && _results.HasExecuted &&
+                            _results.Current?.Kind is BattleModel.BattleResultStepKind.WinBanner or BattleModel.BattleResultStepKind.LoseBanner)
+                            _audio.PlayEffect(UI.UiEffect.Result);
                         ApplyResultPresentation(animate: true);
                     }
                     if (!_results.Completed)

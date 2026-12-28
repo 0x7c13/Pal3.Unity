@@ -255,7 +255,8 @@ namespace Pal3.BattleEditor
             string healthText,
             BattleActorSnapshot actor,
             List<SelectedStatusIcon> statusIcons,
-            Vector2? measuredHealthSize = null)
+            Vector2? measuredHealthSize = null,
+            bool aboveMarker = false)
         {
             statusIcons?.Clear();
 
@@ -289,9 +290,11 @@ namespace Pal3.BattleEditor
             }
 
             float totalHeight = healthHeight + (rowHeight > 0f ? SelectedStatusRowGap + rowHeight : 0f);
-            float maxHealthY = Math.Max(0f, canvasSize.y - totalHeight);
-            float healthY = Mathf.Clamp(canvasPoint.y - healthHeight, 0f, maxHealthY);
-            float healthX = Mathf.Clamp(canvasPoint.x, 0f, Math.Max(0f, canvasSize.x - healthWidth));
+            float margin = aboveMarker ? 8f : 0f;
+            float top = aboveMarker ? canvasPoint.y - totalHeight - 18f : canvasPoint.y - healthHeight;
+            float left = aboveMarker ? canvasPoint.x - healthWidth * .5f : canvasPoint.x;
+            float healthY = Mathf.Clamp(top, margin, Math.Max(margin, canvasSize.y - totalHeight - margin));
+            float healthX = Mathf.Clamp(left, margin, Math.Max(margin, canvasSize.x - healthWidth - margin));
             Rect healthBounds = new(healthX, healthY, healthWidth, healthHeight);
 
             if (statusCount == 0)
@@ -299,7 +302,8 @@ namespace Pal3.BattleEditor
 
             // Original ShowSpecState(nX, nY, true) starts below the HP text at nX;
             // clamp the row horizontally so multi-icon rows stay inside the right canvas edge.
-            float statusX = Mathf.Clamp(healthBounds.x, 0f, Math.Max(0f, canvasSize.x - rowWidth));
+            float rowLeft = aboveMarker ? healthBounds.center.x - rowWidth * .5f : healthBounds.x;
+            float statusX = Mathf.Clamp(rowLeft, margin, Math.Max(margin, canvasSize.x - rowWidth - margin));
             float statusY = healthBounds.yMax + SelectedStatusRowGap;
             if (statusIcons != null)
             {

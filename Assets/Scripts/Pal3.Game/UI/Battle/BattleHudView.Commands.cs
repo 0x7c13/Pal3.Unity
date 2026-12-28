@@ -227,7 +227,7 @@ namespace Pal3.BattleEditor
                             GUI.Label(new Rect(rect.x + nameWidth, rect.y, rect.width - nameWidth, rect.height), cost.ToString(), style);
                         }
                         if (index == hoveredIndex && row.Denied != null)
-                            GUI.tooltip = BattleHudDenialText.ForAbility(_battle, _presenter, row, detailed: true);
+                            GUI.tooltip = BattleHudDenialText.ForAbility(_battle, _presenter, row, detailed: true, traditional: Traditional);
                     }
                     LastDrawnAbilityRowCount = drawnRows;
                 }
@@ -245,7 +245,7 @@ namespace Pal3.BattleEditor
             {
                 BattleHudAbility described = highlightedIndex >= 0 ? abilities[highlightedIndex] : null;
                 string description = abilities.Count == 0 ? "此分类没有可用条目" : described != null ? Description(described) : "";
-                string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described, detailed: true) ?? description : description;
+                string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described, detailed: true, traditional: Traditional) ?? description : description;
                 DrawDescription(description, tooltip, panel, item || described?.Denied != null);
             }
         }
@@ -299,11 +299,11 @@ namespace Pal3.BattleEditor
         private string Description(BattleHudAbility row)
         {
             BattleAbilityDefinition ability = row.Definition;
-            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
+            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row, traditional: Traditional);
             if (denied != null)
                 return denied;
             if (ability.IsEquipmentThrow)
-                return BattleHudText.EquipmentThrowDescription(ability.EquipmentThrowHpDelta);
+                return BattleHudText.EquipmentThrowDescription(ability.EquipmentThrowHpDelta, Traditional);
             string text = ability.IsItem ? _data.Database.GameItemInfos.TryGetValue(ability.Id, out var item) ? item.Description : "" :
                 _data.Database.SkillInfos.TryGetValue(ability.Id, out var skill) ? skill.Description : "";
             return BattleHudText.Description(text);

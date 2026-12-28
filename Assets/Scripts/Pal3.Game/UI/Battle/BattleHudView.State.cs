@@ -231,7 +231,7 @@ namespace Pal3.BattleEditor
             return new StateNameGlyphBounds(minX, minY, maxX - minX + 1, maxY - minY + 1);
         }
 
-        private void DrawVital(float x, float y, int value, int maximum, string name, float scale, NativeVitalProgress display = null)
+        private void DrawVital(float x, float y, int value, int maximum, string name, float scale, VitalProgress display = null)
         {
             Rect track = new(x, y, 85, 12);
             Sprite("state/ProgBar", track, scale);
@@ -272,17 +272,22 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawSequencePortrait(BattleActorSnapshot actor, float extraWidth, bool isPointerActor)
+        private string SequenceSprite(BattleActorSnapshot actor)
         {
-            Vector2 point = _layout.AttackPortrait(actor);
-            point.x += extraWidth;
-            Rect rect = new(point.x, point.y, 64, 64);
             string model = _preview.ActorModel(actor.Id);
             if (model != null && !_sequenceSprites.TryGetValue(model, out _))
             {
                 string path = $"basedata.cpk\\ui\\combat\\attacksequen\\{model}.tga";
                 _sequenceSprites[model] = _data.Resources.Find(path) != null ? "attacksequen/" + model : null;
             }
+            return model != null ? _sequenceSprites[model] : null;
+        }
+
+        private void DrawSequencePortrait(BattleActorSnapshot actor, float extraWidth, bool isPointerActor)
+        {
+            Vector2 point = _layout.AttackPortrait(actor);
+            point.x += extraWidth;
+            Rect rect = new(point.x, point.y, 64, 64);
             Color previous = GUI.color;
             if (isPointerActor)
             {
@@ -290,7 +295,7 @@ namespace Pal3.BattleEditor
                 GUI.color *= actor.Side == BattleSide.Enemy ? new Color(1, (126 + wave * 125) / 255f, (126 + wave * 125) / 255f, 1) :
                     new Color((200 + wave * 50) / 255f, (200 + wave * 50) / 255f, (200 + wave * 50) / 255f, 1);
             }
-            if (model != null && _sequenceSprites[model] is { } sprite)
+            if (SequenceSprite(actor) is { } sprite)
                 Sprite(sprite, rect);
             else
                 GUI.Label(new Rect(point.x + 8, point.y + 9, 48, 28), ActorName(actor), Small);

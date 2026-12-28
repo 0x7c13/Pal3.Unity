@@ -7,6 +7,7 @@ namespace Pal3.Game.GameSystems.Battle
 {
     using System;
     using System.Collections.Generic;
+    using System.IO;
     using BattleEditor;
     using Engine.Services;
     using Game.Input;
@@ -14,18 +15,23 @@ namespace Pal3.Game.GameSystems.Battle
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.EnhancedTouch;
-    using UnityEngine.UI;
+    using UI;
+    using UI.Toolkit;
+    using Image = UnityEngine.UIElements.Image;
     using Touch = UnityEngine.InputSystem.EnhancedTouch.Touch;
 
     internal sealed class BattleGameOverlay : MonoBehaviour
     {
-        // Keep paused battle presentation on a ScreenSpaceOverlay Canvas sorted
+        // Keep paused battle presentation on a Toolkit layer sorted
         // strictly below IngameDebugConsole (1001) so IMGUI never paints over it.
         private const int DebugPresentationCanvasSortingOrder = 100;
+        private bool _gameOverArtChecked;
+        private Texture _gameOverArt;
+
         private const string GameOverImagePath = "basedata.cpk\\ui\\GameOver\\di.tga";
 
         // Both games store the lettering in the bottom 600 rows of a padded 256 x 1024 texture.
-        private static readonly Rect GameOverUv = new(0, 0, 1, 600f / 1024);
+        internal static readonly Rect GameOverUv = new(0, 0, 1, 600f / 1024);
 
         private static readonly float AutomaticToggleY = new BattleHudLayout(BattleData.Variant).AttackSequenceY - 4;
 
@@ -37,10 +43,8 @@ namespace Pal3.Game.GameSystems.Battle
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
         private Settings.MotionVectorRequest _displayMotion;
-        private GameObject _debugPresentationRoot;
-        private Canvas _debugPresentationCanvas;
-        private Image _debugPresentationBackdrop;
-        private RawImage _debugPresentationImage;
+        private VisualOverlay _debugPresentation;
+        private Image _debugPresentationImage;
         private BattleEditorGamepadInput _gamepad;
         private GUIStyle _automaticToggleStyle;
         private GUIStyle _automaticToggleSource;
@@ -58,11 +62,7 @@ namespace Pal3.Game.GameSystems.Battle
         private int _pendingAutomaticToggleReleaseControl;
         private double? _frozenPointerSeconds;
 
-        internal Canvas DebugPresentationCanvas => _debugPresentationCanvas;
-
-        internal Image DebugPresentationBackdrop => _debugPresentationBackdrop;
-
-        internal RawImage DebugPresentationImage => _debugPresentationImage;
+        internal bool ToolkitActive => _hud.ToolkitActive;
 
         private bool OwnsAutomaticToggleHotControl => _automaticToggleHotControl != 0 &&
             GUIUtility.hotControl == _automaticToggleHotControl;
@@ -156,10 +156,14 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void Bind(BattleManager manager, BattleData data, BattlePreview view)
         {
+            _gameOverArtChecked = false;
+            _gameOverArt = null;
             _manager = manager;
             _observedDebugExitGeneration = manager.DebugExitGeneration;
             _suppressInputThroughFrame = -1;
+            _hud.PromptStyle = ServiceLocator.GetExisting<Settings.GameSettings>()?.InputPrompts ?? Settings.InputPromptStyle.Automatic;
             _hud.UseVitalDisplay(manager.VitalDisplay);
+            _hud.Attach(ServiceLocator.GetExisting<UI.TouchControlUIManager>()?.Hud);
             _hud.Presenter.AllowToolAiEditing = false;
             _hud.BindBattle(manager.Session, data, view, null, null);
             _hud.Presenter.RestoreMenuMemory(manager.MenuMemory);
@@ -202,6 +206,8 @@ namespace Pal3.Game.GameSystems.Battle
         {
             var page = _hud.Presenter.Page;
             var handling = _manager.RouteRepeat();
+            if (handling != BattleManager.RepeatHandling.PassToHud)
+                UiSound.Play(handling == BattleManager.RepeatHandling.Queued ? UiCue.Wheel : UiCue.Deny);
             // A queued R replaces the current draft, just like an immediate R.
             // Return to the wheel so a fresh manual choice can still cancel it.
             if (handling == BattleManager.RepeatHandling.Queued && page != BattleHudPage.Commands)
@@ -235,7 +241,10 @@ namespace Pal3.Game.GameSystems.Battle
                 {
                     RecordGamepad();
                     if (input.Kind == BattleEditorGamepadIntentKind.Cancel && results.StatisticsVisible)
+                    {
+                        UiSound.Play(UiCue.Back);
                         results.CloseStatistics();
+                    }
                     else
                         _manager.SkipResultStep();
                 }
@@ -288,7 +297,7 @@ namespace Pal3.Game.GameSystems.Battle
                 if (handling == BattleManager.RepeatHandling.Queued)
                 {
                     RecordGamepad();
-                    _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
+                    _hud.SetInitialGamepad(_gamepad?.DispatchingDevice as Gamepad);
                     _hud.TakeGamepadInput(_manager.Session);
                     return;
                 }
@@ -467,8 +476,9 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void Update()
         {
-            _hud.AdvanceVitalDisplay(_manager?.Session, Time.unscaledDeltaTime,
-                !_applicationPaused && _manager?.CanAcceptInput == true);
+            if (!_hud.ToolkitActive)
+                _hud.AdvanceVitalDisplay(_manager?.Session, Time.unscaledDeltaTime,
+                    !_applicationPaused && _manager?.CanAcceptInput == true);
             SyncGamepadBlock();
             bool canAcceptBattleInput = CanAcceptBattleInput();
             if (_manager?.CanPresent != true || _manager.CanAcceptInput)
@@ -527,6 +537,7 @@ namespace Pal3.Game.GameSystems.Battle
             IsSuppressingDebugExitInput();
             if (_manager?.CanPresent != true || _view == null)
             {
+                _hud.HideSheet();
                 HideDebugPresentation();
                 return;
             }
@@ -548,9 +559,20 @@ namespace Pal3.Game.GameSystems.Battle
 
             RenderTexture prepared = _view.View.PrepareFrame(Mathf.CeilToInt(viewport.width), Mathf.CeilToInt(viewport.height));
             if (_manager.CanAcceptInput)
+            {
                 HideDebugPresentation();
+                if (_hud.ToolkitActive)
+                {
+                    var layout = new BattleHudViewport(viewport, SafeInsets(viewport));
+                    Texture gameOver = _manager.Results != null && _manager.Session.Result.GameOver ? GameOverArt() : null;
+                    _hud.Present(prepared, layout, _touchLayout, CanToggleAutomatic ? ToggleBounds(layout) : default, _manager.Results, gameOver, _manager.ResultFrameOffset);
+                }
+            }
             else
+            {
+                _hud.HideSheet();
                 ShowDebugPresentation(viewport, prepared);
+            }
         }
 
         internal static (Vector2 AnchorMin, Vector2 AnchorMax) ViewportAnchors(Rect viewport, float screenWidth, float screenHeight)
@@ -567,106 +589,41 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void EnsureDebugPresentation()
         {
-            if (_debugPresentationRoot != null)
+            if (_debugPresentation != null)
                 return;
-
-            _debugPresentationRoot = new GameObject("Battle Debug Presentation", typeof(RectTransform), typeof(Canvas));
-            _debugPresentationRoot.transform.SetParent(transform, false);
-
-            _debugPresentationCanvas = _debugPresentationRoot.GetComponent<Canvas>();
-            _debugPresentationCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _debugPresentationCanvas.sortingOrder = DebugPresentationCanvasSortingOrder;
-
-            var backdropObject = new GameObject("Backdrop", typeof(RectTransform), typeof(Image));
-            backdropObject.transform.SetParent(_debugPresentationRoot.transform, false);
-            var backdropRect = (RectTransform)backdropObject.transform;
-            backdropRect.anchorMin = Vector2.zero;
-            backdropRect.anchorMax = Vector2.one;
-            backdropRect.offsetMin = Vector2.zero;
-            backdropRect.offsetMax = Vector2.zero;
-            _debugPresentationBackdrop = backdropObject.GetComponent<Image>();
-            _debugPresentationBackdrop.color = Color.black;
-            _debugPresentationBackdrop.raycastTarget = false;
-
-            var imageObject = new GameObject("Battlefield", typeof(RectTransform), typeof(RawImage));
-            imageObject.transform.SetParent(_debugPresentationRoot.transform, false);
-            var imageRect = (RectTransform)imageObject.transform;
-            imageRect.anchorMin = Vector2.zero;
-            imageRect.anchorMax = Vector2.one;
-            imageRect.offsetMin = Vector2.zero;
-            imageRect.offsetMax = Vector2.zero;
-            _debugPresentationImage = imageObject.GetComponent<RawImage>();
-            _debugPresentationImage.color = Color.white;
-            _debugPresentationImage.uvRect = new Rect(0, 0, 1, 1);
-            _debugPresentationImage.raycastTarget = false;
+            _debugPresentation = VisualOverlay.Create(transform, "Paused battle", DebugPresentationCanvasSortingOrder);
+            _debugPresentation.Root.style.backgroundColor = Color.black;
+            _debugPresentationImage = MenuPage.Add(_debugPresentation.Root, new Image { scaleMode = ScaleMode.StretchToFill }, default);
         }
 
         private void ShowDebugPresentation(Rect viewport, RenderTexture prepared)
         {
             EnsureDebugPresentation();
 
-            Texture texture;
-            Rect targetRect;
-            if (_manager.ShowingGameOver)
-            {
-                if (_data?.Resources.Find(GameOverImagePath) != null)
-                {
-                    texture = _view.View.GetTexture(GameOverImagePath);
-                    targetRect = GameOverRect(viewport);
-                }
-                else
-                {
-                    texture = null;
-                    targetRect = viewport;
-                }
-            }
-            else
-            {
-                texture = prepared;
-                targetRect = viewport;
-            }
+            Texture texture = _manager.ShowingGameOver ? GameOverArt() : prepared;
+            Rect targetRect = _manager.ShowingGameOver && texture != null ? GameOverRect(viewport) : viewport;
 
-            (Vector2 anchorMin, Vector2 anchorMax) = ViewportAnchors(targetRect, Screen.width, Screen.height);
-            RectTransform imageRect = _debugPresentationImage.rectTransform;
-            imageRect.anchorMin = anchorMin;
-            imageRect.anchorMax = anchorMax;
-            imageRect.offsetMin = Vector2.zero;
-            imageRect.offsetMax = Vector2.zero;
-
-            _debugPresentationImage.uvRect = _manager.ShowingGameOver ? GameOverUv : new Rect(0, 0, 1, 1);
-            _debugPresentationImage.texture = texture;
-            _debugPresentationImage.enabled = texture != null;
-            _debugPresentationCanvas.enabled = true;
-            if (!_debugPresentationRoot.activeSelf)
-                _debugPresentationRoot.SetActive(true);
+            MenuScreen.Place(_debugPresentationImage, targetRect.x, targetRect.y, targetRect.width, targetRect.height);
+            _debugPresentationImage.uv = _manager.ShowingGameOver ? GameOverUv : new Rect(0, 0, 1, 1);
+            _debugPresentationImage.image = texture;
+            _debugPresentation.Root.visible = true;
         }
 
         private void HideDebugPresentation()
         {
-            if (_debugPresentationImage != null)
-            {
-                _debugPresentationImage.texture = null;
-                _debugPresentationImage.enabled = false;
-            }
-
-            if (_debugPresentationCanvas != null)
-                _debugPresentationCanvas.enabled = false;
-
-            if (_debugPresentationRoot != null && _debugPresentationRoot.activeSelf)
-                _debugPresentationRoot.SetActive(false);
+            if (_debugPresentation == null)
+                return;
+            _debugPresentationImage.image = null;
+            _debugPresentation.Root.visible = false;
         }
 
         private void DestroyDebugPresentation()
         {
+            if (_debugPresentation == null)
+                return;
             HideDebugPresentation();
-            if (_debugPresentationRoot != null)
-            {
-                Destroy(_debugPresentationRoot);
-                _debugPresentationRoot = null;
-            }
-
-            _debugPresentationCanvas = null;
-            _debugPresentationBackdrop = null;
+            _debugPresentation.Close();
+            _debugPresentation = null;
             _debugPresentationImage = null;
         }
 
@@ -753,6 +710,7 @@ namespace Pal3.Game.GameSystems.Battle
             _gamepad?.Dispose();
             _gamepad = null;
             _hud.Release();
+            _gameOverArt = null;
             _view = null;
             _manager = null;
             enabled = false;
@@ -762,15 +720,34 @@ namespace Pal3.Game.GameSystems.Battle
         {
             _repeatKeyDown = false;
             _hud.SuspendVitalDisplay();
+            _hud.HideSheet();
             HideDebugPresentation();
         }
 
         private void OnDestroy() => Release();
 
-        private static Rect GameOverRect(Rect viewport)
+        internal static Rect GameOverRect(Rect viewport)
         {
             Vector2 size = new Vector2(256, 600) * (viewport.height * .8f / 600);
             return new Rect(viewport.center - size / 2, size);
+        }
+
+        // The preview owns the texture. A missing or unreadable image must not block the exit prompt.
+        private Texture GameOverArt()
+        {
+            if (_gameOverArtChecked)
+                return _gameOverArt;
+            _gameOverArtChecked = true;
+            try
+            {
+                if (_data?.Resources.Find(GameOverImagePath) != null)
+                    _gameOverArt = _view.View.GetTexture(GameOverImagePath);
+            }
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or OverflowException or ArgumentException)
+            {
+                Debug.LogWarning($"Unable to display game over art: {error.Message}");
+            }
+            return _gameOverArt;
         }
 
         private void DrawGameOverArt(Rect rect, float opacity)
@@ -778,9 +755,9 @@ namespace Pal3.Game.GameSystems.Battle
             if (Event.current.type != EventType.Repaint)
                 return;
             BattleGui.Fill(rect, new Color(0, 0, 0, .55f * opacity));
-            if (_data.Resources.Find(GameOverImagePath) == null)
+            Texture texture = GameOverArt();
+            if (texture == null)
                 return;
-            Texture texture = _view.View.GetTexture(GameOverImagePath);
             Color previous = GUI.color;
             GUI.color = previous * new Color(1, 1, 1, opacity);
             GUI.DrawTextureWithTexCoords(GameOverRect(rect), texture, GameOverUv);
@@ -789,10 +766,13 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void DrawGameOver(Rect rect, Event input, bool confirm)
         {
-            _view.View.DrawPrepared(rect);
-            DrawGameOverArt(rect, 1);
-            var style = new GUIStyle(BattleGui.Label) { alignment = TextAnchor.MiddleCenter, fontSize = 21 };
-            GUI.Label(new Rect(rect.x, rect.yMax - 62, rect.width, 40), "游戏结束   ·   返回标题", style);
+            if (!_hud.ToolkitActive)
+            {
+                _view.View.DrawPrepared(rect);
+                DrawGameOverArt(rect, 1);
+                var style = new GUIStyle(BattleGui.Label) { alignment = TextAnchor.MiddleCenter, fontSize = 21 };
+                GUI.Label(new Rect(rect.x, rect.yMax - 62, rect.width, 40), _data.Resources.Codepage == 950 ? "遊戲結束   ·   返回標題" : "游戏结束   ·   返回标题", style);
+            }
             if (confirm)
             {
                 _manager.ConfirmGameOver();
@@ -805,7 +785,7 @@ namespace Pal3.Game.GameSystems.Battle
 
         private static Vector4 SafeInsets(Rect viewport)
         {
-            Rect safe = Screen.safeArea;
+            Rect safe = GameViewport.Bounds;
             return new Vector4(Math.Max(0, safe.xMin - viewport.xMin),
                 Math.Max(0, Screen.height - safe.yMax - viewport.yMin),
                 Math.Max(0, viewport.xMax - safe.xMax),
@@ -821,7 +801,7 @@ namespace Pal3.Game.GameSystems.Battle
         private static Rect ToggleBounds(BattleHudViewport layout)
         {
             return new Rect(layout.SafeRect.xMin + 8 * layout.Scale,
-                layout.SafeRect.yMin + AutomaticToggleY * layout.Scale, 148 * layout.Scale, 40 * layout.Scale);
+                layout.SafeRect.yMin + AutomaticToggleY * layout.Scale, 168 * layout.Scale, 40 * layout.Scale);
         }
 
         private void OnGUI()
@@ -843,7 +823,7 @@ namespace Pal3.Game.GameSystems.Battle
                 // Skip IMGUI painting while debug owns input: URP renders
                 // Overlay IMGUI after ScreenSpaceOverlay UGUI, so any OnGUI
                 // paint here would cover IngameDebugConsole. LateUpdate keeps
-                // the paused battlefield visible on _debugPresentationCanvas
+                // the paused battlefield visible on the paused overlay
                 // below the console's sorting order instead.
                 IsSuppressingDebugExitInput();
                 ReleaseAutomaticToggleHotControl();
@@ -882,7 +862,8 @@ namespace Pal3.Game.GameSystems.Battle
                 Rect rect = FitViewport(screen);
                 Vector4 insets = SafeInsets(rect);
                 _view.View.SetViewportContext(rect);
-                BattleGui.Fill(screen, Color.black);
+                if (!_hud.ToolkitActive)
+                    BattleGui.Fill(screen, Color.black);
                 // An existing HUD or native scrollbar drag still needs its mouse events
                 // when an unrelated touch moves or lifts during the gesture.
                 bool continuingMouseGesture = allowUserInput && OwnsAnyGuiHotControl && input.button == 0 &&
@@ -943,7 +924,10 @@ namespace Pal3.Game.GameSystems.Battle
                 if (_manager.Results is { Completed: false } results && (clicked || key))
                 {
                     if (clicked && input.button == 1 && results.StatisticsVisible)
+                    {
+                        UiSound.Play(UiCue.Back);
                         results.CloseStatistics();
+                    }
                     else
                         _manager.SkipResultStep();
                     input.Use();
@@ -994,23 +978,31 @@ namespace Pal3.Game.GameSystems.Battle
                     }
                 }
 
-                if (!repaint)
+                // Mobile touch goes through the Toolkit HUD prepared in LateUpdate.
+                // Keep IMGUI keyboard input for attached keyboards.
+                bool mobileHud = Application.isMobilePlatform && _hud.ToolkitActive;
+                if (!repaint && (!mobileHud || input.isKey))
                     DrawHud();
                 // LateUpdate already rendered the 3D pointers into this texture.
                 _hud.CompleteGuiInput(input, rect);
-                _view.View.DrawPrepared(rect);
+                if (!_hud.ToolkitActive)
+                    _view.View.DrawPrepared(rect);
                 if (battle.IsPreparingPresentation)
                 {
-                    GUI.Label(rect, "正在准备战斗影片…", BattleGui.Label);
+                    if (!_hud.ToolkitActive)
+                        GUI.Label(rect, "正在准备战斗影片…", BattleGui.Label);
                     return;
                 }
 
                 bool wheelVisible = BattleHudView.ElementWheelVisible(battle, _hud.Presenter);
-                _view.DrawBattleOverlay(battle, rect, insets, wheelVisible, wheelVisible ? _hud.NavigationFocusedControl : null);
+                if (!_hud.ToolkitActive)
+                    _view.DrawBattleOverlay(battle, rect, insets, wheelVisible, wheelVisible ? _hud.NavigationFocusedControl : null);
+                else if (battle.HasSpiritWheel && !battle.IsModalPresentation && battle.Status == global::Pal3.Battle.BattleSessionStatus.Running)
+                    _view.DrawSpiritOrbs(battle, new BattleHudViewport(rect, insets), _hud);
                 _view.DrawBattleNumbers(battle, rect, insets);
-                if (repaint)
+                if (repaint && !mobileHud)
                     DrawHud();
-                if (CanToggleAutomatic && (!input.isMouse || input.button == 0))
+                if (!mobileHud && CanToggleAutomatic && (!input.isMouse || input.button == 0))
                 {
                     Rect toggle = AutomaticToggleRect();
                     GUIStyle source = GUI.skin.button;
@@ -1027,8 +1019,8 @@ namespace Pal3.Game.GameSystems.Battle
                     {
                         drewAutomaticToggle = allowUserInput && GUI.enabled;
                         int previousHotControl = GUIUtility.hotControl;
-                        string label = _hud.ShowGamepadHints ? "关闭自动 (Start)" : "关闭自动战斗";
-                        bool pressed = GUI.Button(toggle, label, _automaticToggleStyle);
+                        bool pressed = _hud.ToolkitActive ? GUI.Button(toggle, GUIContent.none, GUIStyle.none) :
+                            GUI.Button(toggle, _hud.AutomaticToggleLabel, _automaticToggleStyle);
                         if (allowUserInput)
                         {
                             if (previousHotControl == 0 && GUIUtility.hotControl != 0)
@@ -1052,17 +1044,20 @@ namespace Pal3.Game.GameSystems.Battle
                         GUI.enabled = wasEnabled;
                     }
                 }
-                _view.DrawBattleMessages(battle, rect, insets);
-                _view.DrawSwordSparks(rect, insets);
+                if (!_hud.ToolkitActive)
+                {
+                    _view.DrawBattleMessages(battle, rect, insets);
+                    _view.DrawSwordSparks(rect, insets, _hud.SwordBar);
+                }
                 if (battle.CoAttackScreenOpacity > 0)
                 {
                     uint color = battle.CoAttackScreenColor;
                     BattleGui.Fill(rect, new Color((color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f,
                         (color & 255) / 255f, battle.CoAttackScreenOpacity));
                 }
-                if (_manager.Results is { ScreenOpacity: > 0 } fade && battle.Result.GameOver)
+                if (!_hud.ToolkitActive && _manager.Results is { ScreenOpacity: > 0 } fade && battle.Result.GameOver)
                     DrawGameOverArt(rect, fade.ScreenOpacity);
-                else if (_manager.Results != null)
+                else if (_manager.Results != null && !_hud.ToolkitActive)
                     _view.DrawResultOverlay(_manager.Results, rect, insets);
             }
             finally

@@ -33,7 +33,7 @@ namespace Pal3.BattleEditor
         private BattleHudViewport _viewport;
         private Vector2 _pageOffset;
         private float _pageScale = 1;
-        private System.Collections.Generic.IReadOnlyList<BattleHudFocus> _renderFocus = Array.Empty<BattleHudFocus>();
+        private IReadOnlyList<BattleHudFocus> _renderFocus = Array.Empty<BattleHudFocus>();
         private string _renderFocusedId;
         private bool _hasInputFocus = true;
         private BattleHudPage _layoutPage;
@@ -55,6 +55,26 @@ namespace Pal3.BattleEditor
 
         public void Release()
         {
+            _sheet?.Release();
+            _sheet = null;
+#if PAL3
+            if (_swordIcon != null)
+            {
+                _swordIcon.Release();
+                UnityEngine.Object.Destroy(_swordIcon);
+                _swordIcon = null;
+            }
+#endif
+            _faces.Clear();
+            _verticalNames.Clear();
+            _fan = null;
+            _fanSelection = null;
+            _detailRows = null;
+            _details.Clear();
+            _battleIcons.Clear();
+            SwordBar = null;
+            _activeActor = null;
+            _rowHeight = AbilityRowHeight;
             ReleaseNativeScrollbar();
             CancelInput();
             ReleasePointers();
@@ -180,26 +200,15 @@ namespace Pal3.BattleEditor
                     TakePointerInput(Event.current.mousePosition, isTouch: false);
                 }
                 HandleGuiInput(Event.current, content);
+                if (ToolkitActive)
+                {
+                    HandleListScroll(Event.current);
+                    return;
+                }
                 if (Event.current.type == EventType.Repaint)
                     ClearHitControls();
-                if (_layoutPage != _presenter.Page || _layoutCategory != _presenter.Category ||
-                    _layoutMenuRevision != _presenter.MenuViewRevision)
-                {
-                    ReleaseNativeScrollbarControl();
-                    _layoutPage = _presenter.Page;
-                    _layoutCategory = _presenter.Category;
-                    _layoutMenuRevision = _presenter.MenuViewRevision;
-                    _abilityPreview = null;
-                    _listScroll = Vector2.zero;
-                    _touchPanel = default;
-                    _touchScrollLimit = 0;
-                    _scrollFocus = null;
-                    ResetTouchGesture();
-                }
-                // Target markers use the synchronized candidates. No command list is drawn.
-                var menu = _presenter.Page == BattleHudPage.Targets ? default : _presenter.CaptureMenuView();
-                _renderFocus = menu.Focus ?? Array.Empty<BattleHudFocus>();
-                _renderFocusedId = menu.FocusedId;
+                UpdateMenuLayout();
+                var abilities = CaptureVisibleMenu();
                 // Repaint can retain the last tap after the touch has opened another page.
                 // A touch-capable desktop can still return to mouse input without changing layout.
                 bool canHover = _inputEnabled && AcceptGuiPointer && !_navigationInput && !_touchPointer &&
@@ -220,7 +229,7 @@ namespace Pal3.BattleEditor
                     DrawSelectedHealth(actors, selected);
                 }
                 if (_presenter.Controller != null && _presenter.Page != BattleHudPage.Targets)
-                    DrawCommandPage(menu.Abilities, actors);
+                    DrawCommandPage(abilities, actors);
                 using (new BattleHudCanvas(_viewport))
                 {
                     if (Event.current.type == EventType.Repaint)
@@ -229,7 +238,7 @@ namespace Pal3.BattleEditor
                     {
                         Rect layout = _viewport.BottomControls;
                         GUI.Label(new Rect(layout.x + 210, layout.yMax - 148, Math.Max(100, layout.width - 220), 36),
-                            BattleHudDenialText.Format(_presenter.Message, detailed: true), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
+                            BattleHudDenialText.Format(_presenter.Message, detailed: true, traditional: Traditional), BattleHudCanvas.LabelStyle(13, Color.white, wrap: true));
                     }
                 }
             }
@@ -238,6 +247,17 @@ namespace Pal3.BattleEditor
                 if (!_nativeScrollbarDrawnInPass)
                     ReleaseNativeScrollbarControl();
             }
+        }
+
+        private IReadOnlyList<BattleHudAbility> CaptureVisibleMenu()
+        {
+            // Target markers use the synchronized candidates. No command list is drawn.
+            var menu = _presenter.Page == BattleHudPage.Targets ? default : _presenter.CaptureMenuView();
+            _renderFocus = menu.Focus ?? Array.Empty<BattleHudFocus>();
+            if (_renderFocusedId != menu.FocusedId)
+                _litAt = BattleGui.TimeSeconds;
+            _renderFocusedId = menu.FocusedId;
+            return menu.Abilities;
         }
 
         private void DrawCommandPage(IReadOnlyList<BattleHudAbility> abilities, IReadOnlyList<BattleActorSnapshot> actors)

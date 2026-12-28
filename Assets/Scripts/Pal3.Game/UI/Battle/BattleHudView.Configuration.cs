@@ -20,8 +20,11 @@ namespace Pal3.BattleEditor
             ("control/AI/skill", "特技", new Vector2(7, 73)),
             ("control/AI/item", "物品", new Vector2(78, 48)),
             ("control/AI/affirmative", "全力／万全", new Vector2(7, 98)),
-            ("control/AI/ai", "自动", new Vector2(78, 98))
+            ("control/AI/ai", "AI自动", new Vector2(78, 98))
         };
+
+        private static readonly string[] StrategyOn = System.Array.ConvertAll(AiButtons, b => "◆  " + b.Label);
+        private static readonly string[] StrategyOff = System.Array.ConvertAll(AiButtons, b => "◇  " + b.Label);
 
         private static readonly BattleSlot[] FormationSlots = (BattleSlot[])Enum.GetValues(typeof(BattleSlot));
         private static readonly string[] FormationSlotIds = Array.ConvertAll(FormationSlots, slot => "slot:" + (int)slot);
@@ -33,8 +36,8 @@ namespace Pal3.BattleEditor
             Sprite("control/Lineup/back", new Rect(origin.x, origin.y, 230, 250));
             GUI.Label(new Rect(FormationPanelBounds.position, new Vector2(FormationPanelBounds.width, 36)),
                 _battle.HasFormationChanges
-                    ? "阵法 · 拖动头像换位\n确认换位消耗本回合，复原后可取消"
-                    : "阵法 · 拖动头像换位\n点击右侧空白取消，原阵型不耗条", Small);
+                    ? "阵法 · 拖动头像换位\n确认消耗本回合，点外部撤销"
+                    : "阵法 · 拖动头像换位\n点击面板外取消，不消耗回合", Small);
             for (int i = 0; i < FormationSlots.Length; i++)
             {
                 Vector2 point = origin + BattleHudLayout.FormationPosition(FormationSlots[i]);

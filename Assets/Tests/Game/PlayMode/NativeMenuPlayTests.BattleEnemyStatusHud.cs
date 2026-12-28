@@ -8,7 +8,6 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using System.Collections.Generic;
-    using System.IO;
     using System.Linq;
     using System.Reflection;
     using BattleEditor;
@@ -26,6 +25,7 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using UnityEngine.UIElements;
     using BattlePresentation = global::Pal3.Battle.Presentation;
     using Model = global::Pal3.Battle;
     using Object = UnityEngine.Object;
@@ -57,7 +57,7 @@ namespace Pal3.Game.Tests
         public IEnumerator SelectedEnemyPersistentStatusesRenderOnRealBattleHudAndTrackTransitions()
         {
 #if !UNITY_EDITOR
-            Assert.Ignore("Requires Unity Editor detached IMGUI harness for batchmode PlayMode HUD readback.");
+            Assert.Ignore("Requires Unity Editor battle presentation.");
             yield break;
 #else
             yield return BootAndEnter();
@@ -196,16 +196,8 @@ namespace Pal3.Game.Tests
                 Assert.That(hud, Is.Not.Null);
                 Assert.That(preview, Is.Not.Null);
 
-                Vector2 screenSize = new(Screen.width, Screen.height);
-                using var gui = new RuntimePersistentGuiHarness(() =>
-                {
-                    if (overlay != null && overlay.enabled)
-                        Call(overlay, "OnGUI");
-                });
-
                 // Prime HUD focus for headless batchmode where Application.isFocused is false.
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
                 if (!Application.isFocused)
                     hud.SetInputFocus(true);
 
@@ -216,12 +208,10 @@ namespace Pal3.Game.Tests
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
 
                 Assert.That(hud.VisiblePointerActors(session), Is.EqualTo(new[] { normalEnemyId }));
-                AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, normalEnemyId,
-                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier },
-                    captureName: "C03-enemy-status-single");
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier });
 
                 // 2. Switch target to Boss with hidden HP + Barrier + DefenseIncrease + PoisonResist.
                 Model.BattleActorSnapshot bossSnapshot = session.Actors.Single(actor => actor.Id == bossEnemyId);
@@ -229,20 +219,17 @@ namespace Pal3.Game.Tests
                 string mask = new('?', Math.Clamp(bossSnapshot.MaxHp.ToString().Length, 3, 6));
                 Assert.That(BattleHudView.HealthText(bossSnapshot, boss: true, session.ConcealsHealth(bossEnemyId)), Is.EqualTo($"{mask}/{mask}"));
                 Assert.That(hud.Presenter.HoverTarget(bossEnemyId), Is.True);
-                // A GUI event after LateUpdate cannot change the rendered battlefield.
-                gui.Paint(screenSize);
+                // Changing selection alone cannot change the prepared battlefield.
                 Assert.That(hud.TryGetPreparedPointerWorldPosition(normalEnemyId, out _), Is.True);
                 Assert.That(hud.TryGetPreparedPointerWorldPosition(bossEnemyId, out _), Is.False);
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
 
                 Assert.That(hud.TryGetPreparedPointerWorldPosition(bossEnemyId, out _), Is.True);
                 Assert.That(hud.VisiblePointerActors(session), Is.EqualTo(new[] { bossEnemyId }));
-                AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, bossEnemyId,
-                    new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState },
-                    captureName: "C03-enemy-status-boss-hidden-hp");
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, bossEnemyId,
+                    new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState });
 
                 // 3. Multi-target OpponentAll magic displays persistent statuses on both enemies simultaneously.
                 hud.Presenter.Back();
@@ -276,15 +263,12 @@ namespace Pal3.Game.Tests
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
 
                 Assert.That(hud.VisiblePointerActors(session), Is.EquivalentTo(new[] { normalEnemyId, bossEnemyId }));
-                AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, normalEnemyId,
-                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier },
-                    captureName: "C03-enemy-status-multi-target");
-                AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, bossEnemyId,
-                    new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState },
-                    captureName: null);
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier });
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, bossEnemyId,
+                    new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState });
                 hud.Presenter.Back();
                 hud.Presenter.Back();
 
@@ -295,59 +279,25 @@ namespace Pal3.Game.Tests
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
 
-                var beforeRemovalIcons = new List<BattleHudLayout.SelectedStatusIcon>();
-                BattleHudLayout.SelectedTargetLayout beforeRemovalLayout = ComputeSelectedLayout(
-                    preview, session, hud, normalEnemyId, beforeRemovalIcons, out BattleHudViewport removalViewport);
-                Rect barrierIconRect = beforeRemovalIcons.Single(icon => icon.State == Model.BattleState.Barrier).Rect;
-                BattleHudLayout.SelectedStatusIcon[] expectedRemainingIcons = beforeRemovalIcons
-                    .Where(icon => icon.State is Model.BattleState.AttackIncrease or Model.BattleState.SpeedIncrease)
-                    .ToArray();
-                Assert.That(expectedRemainingIcons.Length, Is.EqualTo(2));
-
-                Color32[] beforeRemovalPixels = ReadHudPixels(gui, out int removalWidth, out int removalHeight, captureName: null);
-                Color32[] noStatusBaselinePixels = CaptureWithoutActorStatusesInMemory(
-                    gui, screenSize, preview, session, hud, normalEnemyId, beforeRemovalLayout.HealthBounds,
-                    out int baseWidth, out int baseHeight);
-                Assert.That((baseWidth, baseHeight), Is.EqualTo((removalWidth, removalHeight)));
-                Assert.That(CountChangedPixels(beforeRemovalPixels, noStatusBaselinePixels, removalWidth, removalHeight,
-                        removalViewport, barrierIconRect),
-                    Is.GreaterThanOrEqualTo(15),
-                    $"Expected Barrier icon to alter pixels inside {barrierIconRect} before removal.");
-
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                    new[] { Model.BattleState.Barrier, Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease });
                 ApplyBattleStatusForQa(session, normalEnemyId, Model.BattleState.Barrier, remove: true);
                 Model.BattleActorSnapshot updatedNormal = session.Actors.Single(actor => actor.Id == normalEnemyId);
                 Assert.That(updatedNormal.States.Any(status => status.State == Model.BattleState.Barrier), Is.False);
 
-                // Repaint over the exact same frozen prepared 3D background without calling LateUpdate or Step.
-                gui.Paint(screenSize);
-                Color32[] afterRemovalPixels = ReadHudPixels(gui, out int afterWidth, out int afterHeight, captureName: null);
-                Assert.That((afterWidth, afterHeight), Is.EqualTo((removalWidth, removalHeight)));
-                Assert.That(CountChangedPixels(beforeRemovalPixels, afterRemovalPixels, removalWidth, removalHeight,
-                        removalViewport, barrierIconRect),
-                    Is.GreaterThanOrEqualTo(15),
-                    $"Removing Barrier must change pixels inside its former rect {barrierIconRect}.");
-                Assert.That(CountChangedPixels(afterRemovalPixels, noStatusBaselinePixels, removalWidth, removalHeight,
-                        removalViewport, barrierIconRect),
-                    Is.Zero,
-                    $"Removed Barrier icon left lingering pixels inside {barrierIconRect} compared to same-background baseline.");
-                foreach (BattleHudLayout.SelectedStatusIcon remaining in expectedRemainingIcons)
-                {
-                    Assert.That(CountChangedPixels(afterRemovalPixels, noStatusBaselinePixels, removalWidth, removalHeight,
-                            removalViewport, remaining.Rect),
-                        Is.GreaterThanOrEqualTo(15),
-                        $"Remaining status icon {remaining.State} must stay visibly rendered inside {remaining.Rect}.");
-                }
+                Call(overlay, "LateUpdate");
+                var barrier = (Texture)Call(hud, "SpriteTexture", BattleHudView.StateSpritePath(Model.BattleState.Barrier));
+                Assert.That(HudSectionAfterParty(hud, 1).Query<Image>().ToList().Any(image => image.image == barrier), Is.False);
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease });
 
                 // Also verify remaining icons continue to render across normal live frames after Barrier removal.
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
-                AssertEnemyStatusVisibleOnRealHud(gui, screenSize, preview, session, hud, normalEnemyId,
-                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease },
-                    captureName: null);
+                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                    new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease });
 
                 // Kill the normal enemy and verify dead enemy no longer appears in targets or renders status icons.
                 KillBattleEnemyForQa(session, normalEnemyId);
@@ -355,7 +305,6 @@ namespace Pal3.Game.Tests
                 yield return null;
                 yield return null;
                 Call(overlay, "LateUpdate");
-                gui.Paint(screenSize);
 
                 Model.BattleActorSnapshot deadNormal = session.Actors.Single(actor => actor.Id == normalEnemyId);
                 Assert.That(deadNormal.Alive, Is.False);
@@ -368,7 +317,7 @@ namespace Pal3.Game.Tests
                 hud.Presenter.Back();
                 hud.Presenter.Open(BattlePresentation.BattleHudPage.Magic);
                 Assert.That(hud.Presenter.ChooseAbility(aoeAbility.Id), Is.True);
-                gui.Paint(screenSize);
+                Call(overlay, "LateUpdate");
                 hud.SetInputFocus(true);
                 Rect fieldRect = ((BattleHudViewport)Field(hud, "_viewport")).Viewport;
                 string[] actorIds = session.Actors.Select(actor => actor.Id).ToArray();
@@ -431,15 +380,10 @@ namespace Pal3.Game.Tests
             requestEnd.Invoke(session, new object[] { actor });
         }
 
-        private static BattleHudLayout.SelectedTargetLayout ComputeSelectedLayout(
-            BattlePreview preview,
-            Model.BattleSession session,
-            BattleHudView hud,
-            string actorId,
-            List<BattleHudLayout.SelectedStatusIcon> icons,
-            out BattleHudViewport viewport)
+        private static void AssertEnemyStatusVisibleOnRealHud(BattlePreview preview, Model.BattleSession session,
+            BattleHudView hud, string actorId, Model.BattleState[] requiredStates)
         {
-            viewport = (BattleHudViewport)Field(hud, "_viewport");
+            var viewport = (BattleHudViewport)Field(hud, "_viewport");
             Model.BattleActorSnapshot actor = session.Actors.Single(entry => entry.Id == actorId);
             Assert.That(hud.TrySelectedHealthAnchor(session, preview, viewport.Viewport, actorId, out Vector2 screenPoint), Is.True,
                 $"Expected actor {actorId} head pointer to project into battle viewport.");
@@ -448,164 +392,23 @@ namespace Pal3.Game.Tests
             Assert.That(screenPoint.y, Is.LessThan(centerPoint.y),
                 $"Expected selected HP anchor for {actorId} to float above actor center.");
 
-            GUIStyle healthStyle = BattleHudView.SelectedHealthStyle();
-            Assert.That(healthStyle.alignment, Is.EqualTo(TextAnchor.LowerLeft));
-            Assert.That(healthStyle.normal.textColor, Is.EqualTo(Color.white));
-            Assert.That(healthStyle.normal.background, Is.Null);
-
             bool boss = session.Definitions.Actors[actorId].Boss;
             string healthText = BattleHudView.HealthText(actor, boss, session.ConcealsHealth(actorId));
-            Vector2? measured = BattleHudView.TryGetMeasuredSelectedHealthSize(healthText, out Vector2 cachedSize) ? cachedSize : null;
-            return BattleHudLayout.LayoutSelectedTarget(
-                viewport.ToCanvas(screenPoint), viewport.CanvasSize, healthText, actor, icons, measured);
-        }
-
-        private static Color32[] ReadHudPixels(
-            RuntimePersistentGuiHarness gui,
-            out int width,
-            out int height,
-            string captureName)
-        {
-            RenderTexture buffer = gui.RenderTarget;
-            Assert.That(buffer, Is.Not.Null, "Real PlayMode HUD capture requires a GPU RenderTexture.");
-            width = buffer.width;
-            height = buffer.height;
-
-            var image = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            RenderTexture previous = RenderTexture.active;
-            try
-            {
-                RenderTexture.active = buffer;
-                image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
-                image.Apply();
-
-                if (!string.IsNullOrEmpty(captureName))
-                {
-                    string directory = Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS");
-                    if (string.IsNullOrWhiteSpace(directory))
-                        directory = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
-                    if (!string.IsNullOrWhiteSpace(directory))
-                    {
-                        Directory.CreateDirectory(directory);
-                        string fileName = Constants.GameConstants.AppName + "-" + captureName + ".png";
-                        File.WriteAllBytes(Path.Combine(directory, fileName), image.EncodeToPNG());
-                    }
-                }
-
-                return image.GetPixels32();
-            }
-            finally
-            {
-                RenderTexture.active = previous;
-                Object.DestroyImmediate(image);
-            }
-        }
-
-        private static Color32[] CaptureWithoutActorStatusesInMemory(
-            RuntimePersistentGuiHarness gui,
-            Vector2 screenSize,
-            BattlePreview preview,
-            Model.BattleSession session,
-            BattleHudView hud,
-            string actorId,
-            Rect expectedHealthBounds,
-            out int width,
-            out int height)
-        {
-            var liveById = (IDictionary)Field(session, "_byId");
-            object liveActor = liveById[actorId];
-            var liveStates = (Dictionary<Model.BattleState, Model.BattleStatusInstance>)Field(liveActor, "States");
-            var saved = new List<KeyValuePair<Model.BattleState, Model.BattleStatusInstance>>(liveStates);
-            try
-            {
-                liveStates.Clear();
-                gui.Paint(screenSize);
-                BattleHudLayout.SelectedTargetLayout baselineLayout = ComputeSelectedLayout(
-                    preview, session, hud, actorId, new List<BattleHudLayout.SelectedStatusIcon>(), out _);
-                Assert.That(baselineLayout.HealthBounds, Is.EqualTo(expectedHealthBounds),
-                    $"Baseline HealthBounds must remain stationary for {actorId} so icon-rect diffs isolate status icons.");
-                return ReadHudPixels(gui, out width, out height, captureName: null);
-            }
-            finally
-            {
-                liveStates.Clear();
-                foreach (KeyValuePair<Model.BattleState, Model.BattleStatusInstance> entry in saved)
-                    liveStates.Add(entry.Key, entry.Value);
-                gui.Paint(screenSize);
-            }
-        }
-
-        private static int CountChangedPixels(
-            Color32[] first,
-            Color32[] second,
-            int width,
-            int height,
-            BattleHudViewport viewport,
-            Rect canvasRect)
-        {
-            Vector2 origin = viewport.ToViewport(canvasRect.position);
-            Vector2 size = canvasRect.size * viewport.Scale;
-            Vector2 scale = new(width / (float)Screen.width, height / (float)Screen.height);
-            int minX = Mathf.Max(0, Mathf.FloorToInt(origin.x * scale.x));
-            int maxX = Mathf.Min(width, Mathf.CeilToInt((origin.x + size.x) * scale.x));
-            int minY = Mathf.Max(0, Mathf.FloorToInt(origin.y * scale.y));
-            int maxY = Mathf.Min(height, Mathf.CeilToInt((origin.y + size.y) * scale.y));
-
-            int changed = 0;
-            for (int y = minY; y < maxY; y++)
-            {
-                int row = (height - 1 - y) * width;
-                for (int x = minX; x < maxX; x++)
-                {
-                    Color32 a = first[row + x];
-                    Color32 b = second[row + x];
-                    int diff = Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b);
-                    if (diff >= 24)
-                        changed++;
-                }
-            }
-
-            return changed;
-        }
-
-        private static void AssertEnemyStatusVisibleOnRealHud(
-            RuntimePersistentGuiHarness gui,
-            Vector2 screenSize,
-            BattlePreview preview,
-            Model.BattleSession session,
-            BattleHudView hud,
-            string actorId,
-            Model.BattleState[] requiredStates,
-            string captureName)
-        {
-            gui.Paint(screenSize);
             var icons = new List<BattleHudLayout.SelectedStatusIcon>();
-            BattleHudLayout.SelectedTargetLayout layout = ComputeSelectedLayout(
-                preview, session, hud, actorId, icons, out BattleHudViewport viewport);
-            Assert.That(layout.StatusCount, Is.GreaterThanOrEqualTo(requiredStates.Length));
-            foreach (Model.BattleState expected in requiredStates)
+            var layout = BattleHudLayout.LayoutSelectedTarget(viewport.ToCanvas(screenPoint), viewport.CanvasSize,
+                healthText, actor, icons, aboveMarker: true);
+            var section = HudSectionAfterParty(hud, 1);
+            Assert.That(section.Query<Label>().ToList().Any(label => label.text == healthText &&
+                Vector2.Distance(HudElementRect(label).center, layout.HealthBounds.center) < 1), Is.True, actorId);
+            var images = section.Query<Image>().ToList();
+            foreach (var state in requiredStates)
             {
-                Assert.That(icons.Any(icon => icon.State == expected), Is.True,
-                    $"Expected status icon {expected} in selected layout for {actorId}.");
-            }
-
-            Color32[] withStatuses = ReadHudPixels(gui, out int width, out int height, captureName);
-            Assert.That(withStatuses.Select(c => (c.r, c.g, c.b)).Distinct().Take(65).Count(), Is.GreaterThan(64),
-                "Real PlayMode battle HUD frame must contain the rendered 3D battlefield and HUD.");
-
-            // Compare against an in-memory no-status baseline painted over the exact same
-            // frozen prepared 3D scene (no LateUpdate/Step), proving each icon actually paints
-            // pixels inside its rect rather than passing on background brightness.
-            Color32[] withoutStatuses = CaptureWithoutActorStatusesInMemory(
-                gui, screenSize, preview, session, hud, actorId, layout.HealthBounds, out int baseWidth, out int baseHeight);
-            Assert.That((baseWidth, baseHeight), Is.EqualTo((width, height)));
-
-            foreach (Model.BattleState expected in requiredStates)
-            {
-                BattleHudLayout.SelectedStatusIcon icon = icons.Single(entry => entry.State == expected);
-                int changed = CountChangedPixels(withStatuses, withoutStatuses, width, height, viewport, icon.Rect);
-                Assert.That(changed, Is.GreaterThanOrEqualTo(15),
-                    $"Expected status icon {expected} to alter rendered pixels inside {icon.Rect} vs same-background baseline for {actorId} (changed={changed}).");
+                var icon = icons.Single(entry => entry.State == state);
+                var texture = (Texture)Call(hud, "SpriteTexture", BattleHudView.StateSpritePath(state));
+                Assert.That(texture, Is.Not.Null);
+                Assert.That(images.Any(image => image.image == texture && image.tintColor.a > 0 &&
+                    Vector2.Distance(HudElementRect(image).center, icon.Rect.center) < 1 &&
+                    HudElementRect(image).size == icon.Rect.size), Is.True, $"{actorId} · {state}");
             }
         }
 #endif

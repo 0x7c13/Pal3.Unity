@@ -42,6 +42,8 @@ namespace Pal3.BattleEditor
 
         private Rect CommandPanelViewport(Rect bounds)
         {
+            if (ToolkitActive)
+                return new Rect(_viewport.ToViewport(_menuBounds.position), _menuBounds.size * _viewport.Scale);
             float scale = CommandPageScale;
             return new Rect(_viewport.ToViewport(CommandPageOrigin(scale) + bounds.position * scale), bounds.size * (scale * _viewport.Scale));
         }
@@ -50,18 +52,12 @@ namespace Pal3.BattleEditor
         {
             if (!_viewport.Viewport.Contains(point))
                 return false;
+            if (_presenter.Page == BattleHudPage.Sword)
+                return !CommandPanelViewport(_menuBounds).Contains(point);
             if (AbilityMenuOpen)
                 return !AbilityMenuViewport().Contains(point);
             if (_presenter.Page == BattleHudPage.Formation)
-            {
-                // Back commits a changed lineup when no actor is selected. A stray
-                // tap must never spend the turn, even if the lineup changed mid-tap.
-                return _viewport.SafeRect.Contains(point) && point.x >= _viewport.SafeRect.center.x &&
-                    _viewport.ToCanvas(point).y < _viewport.CanvasSize.y - 118 &&
-                    !CommandPanelViewport(FormationPanelBounds).Contains(point) &&
-                    HitControl(_viewport.ToCanvas(point), isTouch) == null &&
-                    (_presenter.FormationActor != null || !_battle.HasFormationChanges);
-            }
+                return !CommandPanelViewport(FormationPanelBounds).Contains(point);
             if (isTouch && _presenter.Page == BattleHudPage.Targets)
                 return control == null;
             bool passive = control == null || control.StartsWith("inspect:", StringComparison.Ordinal);
@@ -83,7 +79,7 @@ namespace Pal3.BattleEditor
                     _retiredPointers.Add(pointer);
                     return true;
                 }
-                if (IsTouchDrag(_outsideStart, point))
+                if (IsDrag(_outsideStart, point, isTouch))
                     _outsideDragged = true;
                 if (phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
