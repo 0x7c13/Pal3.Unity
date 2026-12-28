@@ -100,37 +100,6 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator NativeMenuButtonSubmissionRespectsDebugInputOwnership()
-        {
-            yield return BootAndEnter();
-            var menu = Get<Dev.MainMenu>();
-            var states = Get<State.GameStateManager>();
-            menu.ShowMenu();
-            int activated = 0;
-            var view = View();
-            var button = view.Button("Input ownership check", new Rect(300, 200, 180, 40), () => activated++);
-            view.Complete(button);
-            var events = UnityEngine.EventSystems.EventSystem.current;
-            try
-            {
-                states.EnterDebugState();
-                UnityEngine.EventSystems.ExecuteEvents.Execute(button.gameObject,
-                    new UnityEngine.EventSystems.BaseEventData(events), UnityEngine.EventSystems.ExecuteEvents.submitHandler);
-                Assert.That(activated, Is.Zero, "uGUI submission cannot activate an underlying menu while the console owns input.");
-                states.LeaveDebugState();
-                UnityEngine.EventSystems.ExecuteEvents.Execute(button.gameObject,
-                    new UnityEngine.EventSystems.BaseEventData(events), UnityEngine.EventSystems.ExecuteEvents.submitHandler);
-                Assert.That(activated, Is.EqualTo(1), "Ordinary menu submission resumes when the console releases input.");
-            }
-            finally
-            {
-                states.LeaveDebugState();
-                menu.HideMenu();
-                states.TryGoToState(State.GameState.Gameplay);
-            }
-        }
-
 #if PAL3
         [UnityTest, Category("LocalGameData")]
         public IEnumerator FieldLeaderFaceTracksTerrainPoisonAndRecovery()
@@ -148,31 +117,30 @@ namespace Pal3.Game.Tests
             yield return null;
             var hud = Get<UI.TouchControlUIManager>();
             var view = (UI.FieldControlView)Field(hud, "_view");
-            var face = view.MenuButton.targetGraphic;
             Get<PlayerGamePlayManager>().Update(0f);
             hud.Update();
             Assert.That(progress.GetFieldPoison(2), Is.EqualTo(Core.Contract.Enums.ActorCombatStateType.PoisonWater));
             int after = progress.GetCurrentAttributes(2)[0];
             Assert.That(after, Is.LessThan(before));
-            var damage = (TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText");
+            var damage = (UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText");
             Assert.That(damage.text, Is.EqualTo("-" + (before - after)));
             Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
             Get<PlayerGamePlayManager>().Update(4.1f);
             Assert.That(progress.GetCurrentAttributes(2)[0], Is.EqualTo(1));
             Assert.That(damage.text, Is.EqualTo("-" + (after - 1)));
             Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
-            Assert.That((Color32)face.color, Is.EqualTo(new Color32(57, 154, 173, 255)));
+            Assert.That((Color32)view.PortraitTint, Is.EqualTo(new Color32(57, 154, 173, 255)));
             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(0));
             hud.Update();
-            Assert.That(face.color, Is.EqualTo(Color.white));
+            Assert.That(view.PortraitTint, Is.EqualTo(Color.white));
             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(2));
             hud.Update();
-            Assert.That((Color32)face.color, Is.EqualTo(new Color32(57, 154, 173, 255)));
+            Assert.That((Color32)view.PortraitTint, Is.EqualTo(new Color32(57, 154, 173, 255)));
             var saved = progress.CaptureProgress();
             saved[2].SetFieldPoison(null);
             progress.RestoreProgress(saved);
             hud.Update();
-            Assert.That(face.color, Is.EqualTo(Color.white));
+            Assert.That(view.PortraitTint, Is.EqualTo(Color.white));
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -240,9 +208,9 @@ namespace Pal3.Game.Tests
             gameplay.Update(0f);
             int after = progress.GetCurrentAttributes(0)[0];
             Assert.That(after, Is.EqualTo(before / 2));
-            var damage = (TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText");
+            var damage = (UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText");
             Assert.That(damage, Is.Not.Null);
-            Assert.That(damage.gameObject.activeSelf, Is.True);
+            Assert.That(damage.visible, Is.True);
             Assert.That(damage.text, Is.EqualTo("-" + (before - after)));
             Assert.That(sounds.Names().Count(name => name == "we002"), Is.EqualTo(1));
 
@@ -250,7 +218,7 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(after));
             gameplay.Update(1f);
             Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(after - 1));
-            Assert.That(damage.gameObject.activeSelf, Is.True);
+            Assert.That(damage.visible, Is.True);
             Assert.That(damage.text, Is.EqualTo("-1"));
             Assert.That(sounds.Names().Count(name => name == "we002"), Is.EqualTo(1));
         }

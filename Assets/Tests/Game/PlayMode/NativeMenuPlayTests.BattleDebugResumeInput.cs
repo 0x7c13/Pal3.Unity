@@ -177,9 +177,9 @@ namespace Pal3.Game.Tests
                         pointerId = 5,
                         position = new Vector2(Screen.width * .25f, Screen.height * .5f),
                     };
-                    view.Joystick.OnPointerDown(pointer);
+                    view.Joystick.Begin(pointer.pointerId, pointer.position, true);
                     pointer.position += Vector2.right * 90;
-                    view.Joystick.OnDrag(pointer);
+                    view.Joystick.Move(pointer.position);
                     InputSystem.Update();
                     Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(view.Joystick.control.device));
                 }
@@ -199,36 +199,48 @@ namespace Pal3.Game.Tests
                 using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
                 Vector2 size = new(Screen.width, Screen.height);
 
-                Rect PaintAttack()
+                // OnGUI handles device changes. Toolkit updates the actual hit areas in LateUpdate.
+                void PaintHud()
                 {
                     gui.Paint(size);
+                    Call(overlay, "LateUpdate");
+                }
+
+                Rect PaintAttack()
+                {
+                    PaintHud();
                     var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)Field(hud, "_hitControls");
                     return controls.Single(control => control.Id == "attack").Rect;
                 }
 
+                Rect initial = PaintAttack();
+                bool touchAtEntry = Application.isMobilePlatform || InputManager.HasEnabledTouchscreen;
+                Assert.That(((BattleHudInteractionProfile)Field(hud, "_interaction")).Touch, Is.EqualTo(touchAtEntry));
                 if (entry == BattleTouchEntry.LateScreen)
                 {
-                    float initialScale = InputSystem.devices.Any(device => device is Touchscreen && device.enabled) ? 1.2f : 1f;
-                    Assert.That(PaintAttack().width, Is.EqualTo(46 * initialScale).Within(.001f));
                     gui.RunOutsidePass(() => GUIUtility.hotControl = 137);
                     screen = CreateTestDevice<Touchscreen>();
-                    Assert.That(PaintAttack().width, Is.EqualTo(46 * initialScale).Within(.001f),
+                    Assert.That(PaintAttack(), Is.EqualTo(initial),
                         "A new screen must wait for the pressed control to be released.");
                     gui.RunOutsidePass(() => GUIUtility.hotControl = 0);
                 }
 
                 Rect attack = PaintAttack();
-                Assert.That(attack.width, Is.EqualTo(46 * 1.2f).Within(.001f));
+                Assert.That(((BattleHudInteractionProfile)Field(hud, "_interaction")).Touch, Is.True);
+                if (touchAtEntry)
+                    Assert.That(attack, Is.EqualTo(initial));
+                else
+                    Assert.That(attack.width, Is.GreaterThan(initial.width));
                 input.RecordActiveDevice(pad);
                 Assert.That(PaintAttack(), Is.EqualTo(attack), "A gamepad must not resize or move the wheel.");
                 Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(pad));
 
                 hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
-                gui.Paint(size);
+                PaintHud();
                 var panel = (Rect)Field(hud, "_touchPanel");
                 Assert.That(panel.width, Is.GreaterThan(0));
                 input.RecordActiveDevice(screen);
-                gui.Paint(size);
+                PaintHud();
                 Assert.That(Field(hud, "_touchPanel"), Is.EqualTo(panel));
                 Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(screen));
 

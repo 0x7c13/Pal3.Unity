@@ -24,8 +24,6 @@ namespace Pal3.Game.Tests
     using NUnit.Framework;
     using Scene;
     using Scene.SceneObjects;
-    using Script;
-    using Settings;
     using State;
     using UI;
     using UnityEngine;
@@ -351,7 +349,6 @@ namespace Pal3.Game.Tests
             var playerManager = Get<PlayerActorManager>();
             var touchUi = Get<TouchControlUIManager>();
             var touchView = (FieldControlView)Field(touchUi, "_view");
-            var roleCanvas = (Canvas)Field(touchView, "_roleCanvas");
             var menu = Get<MainMenu>();
             var worldMap = Get<WorldMapManager>();
             float previousCaptureDelta = Time.captureDeltaTime;
@@ -391,9 +388,8 @@ namespace Pal3.Game.Tests
                     string[] enabledAssetMaps = actions.asset.actionMaps.Where(map => map.enabled).Select(map => map.name).ToArray();
                     Assert.That(enabledAssetMaps, Is.EqualTo(new[] { actions.Cutscene.Get().name }));
                     Assert.That(inputManager.IsClimbCameraOrbitMapEnabled, Is.True);
-                    Assert.That(roleCanvas.enabled, Is.False, "Field menu HUD must stay hidden during climb.");
                     Assert.That(touchView.TouchVisible, Is.False, "Touch joystick/interaction overlay must stay hidden during climb.");
-                    Assert.That(touchView.MenuButton.interactable, Is.False);
+                    Assert.That(touchView.MenuButton.Enabled, Is.False);
 
                     Vector3 anchorPosition = player.Transform.Position;
                     float yBefore = anchorPosition.y;
@@ -461,7 +457,7 @@ namespace Pal3.Game.Tests
                         Assert.That(worldMap.IsVisible(), Is.False, "World map must stay closed during climb.");
                         Assert.That(playerManager.GetPlayerActorId(), Is.EqualTo(actorIdBefore),
                             "Role switching must stay disabled during climb.");
-                        Assert.That(roleCanvas.enabled, Is.False);
+                        Assert.That(touchView.MenuButton.Enabled, Is.False);
                         Assert.That(touchView.TouchVisible, Is.False);
 
                         Vector3 afterBlockedInputs = player.Transform.Position;
@@ -1240,7 +1236,6 @@ namespace Pal3.Game.Tests
         private static IEnumerator CaptureClimbSceneFrame(Vector2Int size, string name)
         {
             Action restoreSize = SetRenderSize(size);
-            Canvas menuCanvas = View().Viewport.GetComponentInParent<Canvas>();
             UnityEngine.Camera camera = UnityEngine.Camera.main;
             int previousMask = camera != null ? camera.cullingMask : 0;
             var overlayRestore = new List<(Canvas Canvas, RenderMode Mode, UnityEngine.Camera WorldCamera, float PlaneDistance)>();
@@ -1254,7 +1249,7 @@ namespace Pal3.Game.Tests
                     foreach (Canvas canvas in UnityEngine.Object.FindObjectsByType<Canvas>(
                                  FindObjectsInactive.Exclude))
                     {
-                        if (canvas == menuCanvas || !canvas.isActiveAndEnabled ||
+                        if (!canvas.isActiveAndEnabled ||
                             canvas.renderMode != RenderMode.ScreenSpaceOverlay)
                             continue;
 
@@ -1267,7 +1262,7 @@ namespace Pal3.Game.Tests
                 }
 
                 Canvas.ForceUpdateCanvases();
-                Capture(View(), name);
+                Capture(name);
             }
             finally
             {

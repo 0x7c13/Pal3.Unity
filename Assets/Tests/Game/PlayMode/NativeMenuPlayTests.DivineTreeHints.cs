@@ -22,6 +22,12 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        private static System.Collections.Generic.List<(UnityEngine.UIElements.VisualElement Band, float Age, bool Note, bool Field)> Notices(UI.Field.FieldHud.Notices notices) =>
+            (System.Collections.Generic.List<(UnityEngine.UIElements.VisualElement, float, bool, bool)>)Field(notices, "_items");
+
+        private static string NoticeText(UnityEngine.UIElements.VisualElement band) =>
+            ((UnityEngine.UIElements.Label)band[0]).text;
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator ContextNotesPreserveMapNamesAndNewerMessages()
         {

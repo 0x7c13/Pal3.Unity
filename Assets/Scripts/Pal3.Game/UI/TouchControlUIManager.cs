@@ -13,9 +13,9 @@ namespace Pal3.Game.UI
     using Data;
     using Engine.Utilities;
     using GamePlay;
+    using Input;
     using Scene;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
 
@@ -34,6 +34,9 @@ namespace Pal3.Game.UI
         private readonly PlayerActorManager _player;
         private readonly GameSystems.Team.PlayerProgressManager _progress;
         private readonly FieldControlView _view;
+
+        internal Field.FieldHud Hud => _view.Hud;
+
         private readonly bool _isTouchSupported;
         private SaveManager _saveManager;
         private bool _keyboardOrGamepad;
@@ -41,7 +44,7 @@ namespace Pal3.Game.UI
 
         public TouchControlUIManager(GameResourceProvider resources, SceneManager sceneManager,
             GameStateManager state, PlayerActorManager player, GameSystems.Team.PlayerProgressManager progress,
-            Canvas touchControlUI, TMP_FontAsset font = null)
+            Transform owner)
         {
             _sceneManager = sceneManager;
             _state = state;
@@ -53,10 +56,11 @@ namespace Pal3.Game.UI
 #else
             _isTouchSupported = UnityEngineUtility.IsHandheldDevice();
 #endif
-            _view = new FieldControlView(resources, touchControlUI, _isTouchSupported, font);
+            _view = new FieldControlView(resources, owner, _isTouchSupported);
+            _state.DebugStateLeft += _view.InteractionArea.Cancel;
             _view.InteractionArea.Clicked += Interact;
             _view.Joystick.Tapped += TapSavingPoint;
-            _view.MenuButton.onClick.AddListener(OpenMenu);
+            _view.MenuButton.Clicked += OpenMenu;
             _view.MenuButton.Held = OpenLeaderPicker;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
@@ -93,12 +97,12 @@ namespace Pal3.Game.UI
             if (visible)
             {
                 int actor = _player.GetPlayerActorId();
-                _view.SetActor(actor, _sceneManager.GetCurrentScene().GetActor(actor)?.Name);
                 int identity = actor;
 #if PAL3A
                 if (identity == 5)
                     identity = 2;
 #endif
+                _view.SetActor(identity);
                 bool hasActor = _progress.TryGetActor(identity, out _);
 #if PAL3
                 _view.SetLeaderPoison(hasActor ? _progress.GetFieldPoison(identity) : null);
@@ -165,7 +169,7 @@ namespace Pal3.Game.UI
 
         public void Execute(ActiveInputDeviceChangedNotification notification)
         {
-            _keyboardOrGamepad = notification.Device is Keyboard or Mouse or Gamepad;
+            _keyboardOrGamepad = notification.Device is Mouse || InputManager.IsNavigationDevice(notification.Device);
             Update();
         }
 
@@ -197,9 +201,10 @@ namespace Pal3.Game.UI
         public void Dispose()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            _state.DebugStateLeft -= _view.InteractionArea.Cancel;
             _view.InteractionArea.Clicked -= Interact;
             _view.Joystick.Tapped -= TapSavingPoint;
-            _view.MenuButton.onClick.RemoveListener(OpenMenu);
+            _view.MenuButton.Clicked -= OpenMenu;
             _view.MenuButton.Held = null;
             _view.SetVisible(false, false);
             _view.Dispose();

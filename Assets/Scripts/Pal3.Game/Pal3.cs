@@ -310,7 +310,7 @@ namespace Pal3.Game
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
                 new TouchControlUIManager(_gameResourceProvider, _sceneManager,
-                    _gameStateManager, _playerActorManager, _playerProgressManager, touchControlUI, menuFont)
+                    _gameStateManager, _playerActorManager, _playerProgressManager, transform)
             );
 
             ServiceLocator.Instance.Register(_favorManager =
@@ -651,7 +651,8 @@ namespace Pal3.Game
 
 #if PAL3
             ServiceLocator.Instance.Register(_sceneChallenges = new GameSystems.Special.SceneChallengeManager(
-                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager, CreateSceneChallengeHud(), _gameSettings.Progress));
+                _sceneManager, _scriptManager, _gameStateManager, _playerActorManager, _inventoryManager,
+                _gameSettings.Progress, _touchControlUIManager.Hud.Messages));
             ServiceLocator.Instance.Register(_mainMenu.TitleReplays = new TitleReplayManager(
                 _gameResourceProvider, _gameStateManager, _scriptManager, _sceneManager, _teamManager,
                 _playerGamePlayManager, _sceneChallenges, _saveManager, _audioManager, _gameSettings.Progress, menuFont, eventSystem));

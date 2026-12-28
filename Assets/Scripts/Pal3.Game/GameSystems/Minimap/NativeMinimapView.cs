@@ -120,7 +120,6 @@ namespace Pal3.Game.GameSystems.Minimap
                 _compass.rectTransform.anchoredPosition = compassCenter;
                 probeImage.raycastTarget = true;
                 Probe = probeImage.gameObject.AddComponent<MenuTapButton>();
-                Probe.gameObject.AddComponent<FieldJoystickRelay>();
                 Probe.targetGraphic = probeImage;
                 Probe.transition = Selectable.Transition.SpriteSwap;
                 Probe.spriteState = new SpriteState

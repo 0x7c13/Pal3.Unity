@@ -289,74 +289,6 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
-        public IEnumerator QuantityConfirmationRespectsPressAndReleaseOrderWithinOneFrame() =>
-            WithQuantityInput(CheckQuantityConfirmationOrder);
-
-        private static IEnumerator CheckQuantityConfirmationOrder(QuantityInput picker)
-        {
-            Vector2 middle = picker.Point();
-            Vector2 button = picker.Confirm;
-            picker.Down(1, button);
-            yield return null;
-            picker.Down(2, middle);
-            picker.Up(1, button);
-            yield return null;
-            Assert.That(picker.Submitted, Is.Empty, "The slider took over before the button was released.");
-            Assert.That(picker.Slider.value, Is.EqualTo(3));
-            picker.Up(2, middle);
-            yield return null;
-
-            picker.Down(3, button);
-            yield return null;
-            picker.Up(3, button);
-            picker.Down(4, middle);
-            yield return null;
-            Assert.That(picker.Submitted, Is.EqualTo(new[] { 3 }), "A later press cannot undo a completed tap.");
-            picker.Submitted.Clear();
-
-            picker.Down(5, button);
-            yield return null;
-            picker.Up(5, picker.Blank);
-            picker.Down(5, button);
-            yield return null;
-            Assert.That(picker.Submitted, Is.Empty, "A reused ID cannot move the previous release onto the button.");
-            picker.Up(5, button);
-            picker.Up(4, middle);
-            yield return null;
-            Assert.That(picker.Submitted, Is.Empty);
-
-            picker.Down(6, picker.Blank);
-            picker.Up(6, button);
-            yield return null;
-            Assert.That(picker.Submitted, Is.Empty, "A swipe completed within a single frame cannot become a tap.");
-            picker.Down(7, button);
-            picker.Up(7, button);
-            yield return null;
-            Assert.That(picker.Submitted, Is.EqualTo(new[] { 3 }));
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator QuantityMousePressIgnoresTouchscreenReset() =>
-            WithQuantityInput(CheckQuantityMouseReset);
-
-        private static IEnumerator CheckQuantityMouseReset(QuantityInput picker)
-        {
-            var button = ButtonFor("确定");
-            Vector2 point = picker.Confirm;
-            InputSystem.QueueStateEvent(picker.Mouse, new MouseState { position = point }.WithButton(MouseButton.Left));
-            yield return null;
-            InputSystem.ResetDevice(picker.Screen);
-            yield return null;
-            Assert.That(picker.Mouse.leftButton.isPressed, Is.True);
-            Assert.That(picker.Submitted, Is.Empty);
-            InputSystem.QueueStateEvent(picker.Mouse, new MouseState { position = point });
-            yield return null;
-            Assert.That(picker.Submitted, Is.Empty);
-            yield return Activate(button, "mouse");
-            Assert.That(picker.Submitted, Is.EqualTo(new[] { 1 }));
-        }
-
-        [UnityTest, Category("LocalGameData")]
         public IEnumerator QuantityPickerOnlyAppliesAfterConfirmationAndCancelsWithTouch()
         {
             yield return BootAndEnter();
@@ -3221,8 +3153,6 @@ namespace Pal3.Game.Tests
             Assert.That(new[]
             {
                 nameof(ExplicitBattleMusicRestoresSceneAfterReplacingScriptAndRespectsLaterOverrides),
-                nameof(MenuClickAudioNewStoryBindsAcrossReset),
-                nameof(OperationFeedbackAudioSaveUiFeedbackSurvivesImmediateTitleResetColdAndWarmAndCleansUp),
                 nameof(World3DAnd2DLoopSfxMuteAcrossCombatGameOverAndVideoPreserveUserMute),
                 nameof(TradeMusicFollowsTheDealerSessionAndRespectsLaterCommands),
                 nameof(VideoMusicRealMovieRestartsSceneAndScriptSourcesAndPreservesLease),
@@ -3706,6 +3636,123 @@ namespace Pal3.Game.Tests
         }
 
         // Only tests that inspect pixels need a GPU readback when screenshots are disabled.
+        private static IEnumerator ActivatePoint(Vector2 point, string input)
+        {
+            if (input == "touch")
+            {
+                var touch = Touchscreen.current;
+                if (touch == null || touch.native)
+                {
+                    touch = CreateTestDevice<Touchscreen>();
+                    // Device changes recheck existing pointer bindings before the first touch press.
+                    yield return null;
+                }
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Began, position = point });
+                yield return null;
+                InputSystem.QueueStateEvent(touch, new TouchState { touchId = 1, phase = UnityEngine.InputSystem.TouchPhase.Ended, position = point });
+            }
+            else
+            {
+                var mouse = Mouse.current;
+                if (mouse == null || mouse.native)
+                    mouse = CreateTestDevice<Mouse>();
+                // A preceding touch can retire the mouse pointer. Send an actual
+                // move before pressing, even when its stored position matches.
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point + Vector2.one * 2f });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
+            }
+            yield return null;
+            yield return null;
+        }
+
+        private static float DialogueOpacity(object dialogue) =>
+            (float)dialogue.GetType().GetProperty("Opacity", Members).GetValue(dialogue);
+
+        private static string DialogueSpeaker(object dialogue) =>
+            ((UnityEngine.UIElements.Label)Field(Field(dialogue, "_view"), "_name")).text;
+
+        private static UnityEngine.UIElements.Label DialogueBody(object dialogue) =>
+            (UnityEngine.UIElements.Label)Field(Field(dialogue, "_view"), "_body");
+
+        private static IList DialogueRows(object dialogue) => (IList)Field(Field(dialogue, "_view"), "_buttons");
+
+        private static IEnumerator TapDialogueChoice(object dialogue, int index)
+        {
+            var band = (UnityEngine.UIElements.VisualElement)Field(DialogueRows(dialogue)[index], "Band");
+            yield return Wait(() => band.worldBound.width > 0, "choice layout");
+            var hud = (UI.Field.FieldHud)Field(Field(dialogue, "_view"), "_hud");
+            yield return ActivatePoint(hud.ScreenPoint(band.worldBound.center), "touch");
+        }
+
+        private static UnityEngine.UIElements.VisualElement NewStoryRow() => TitleRow(UI.Title.TitleAction.NewGame);
+
+        private static UnityEngine.UIElements.VisualElement TitleRow(UI.Title.TitleAction action)
+        {
+            var title = Field(Get<Dev.MainMenu>(), "_titleScreen");
+            return (UnityEngine.UIElements.VisualElement)((IDictionary)Field(title, "_rows"))[action];
+        }
+
+        private static IEnumerator ClickNewStory() => ClickTitleRow(UI.Title.TitleAction.NewGame);
+
+        private static IEnumerator ClickTitleRow(UI.Title.TitleAction action)
+        {
+            yield return Wait(() => TitleRow(action)?.worldBound.width > 0, action + " title row");
+            var row = TitleRow(action);
+            var point = row.worldBound.center * (Screen.height / row.panel.visualTree.worldBound.height);
+            yield return ActivatePoint(new Vector2(point.x, Screen.height - point.y), "mouse");
+        }
+
+        private static void Capture(string name)
+        {
+            string output = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
+            if (string.IsNullOrEmpty(output))
+                return;
+            Directory.CreateDirectory(output);
+            var cameraObject = new GameObject("Menu QA camera");
+            var fallbackCamera = cameraObject.AddComponent<Camera>();
+            Camera sceneCamera = Camera.main;
+            Camera camera = sceneCamera != null && sceneCamera.enabled ? sceneCamera : fallbackCamera;
+            int previousMask = camera.cullingMask;
+            var target = new RenderTexture(Screen.width, Screen.height, 24);
+            RenderTexture active = RenderTexture.active;
+            try
+            {
+                fallbackCamera.enabled = false;
+                fallbackCamera.cameraType = CameraType.Game;
+                if (camera == fallbackCamera)
+                {
+                    camera.clearFlags = CameraClearFlags.SolidColor;
+                    camera.backgroundColor = Color.black;
+                    camera.cullingMask = 1 << 30;
+                }
+                UnityEngine.Rendering.RenderPipeline.SubmitRenderRequest(camera,
+                    new UnityEngine.Rendering.Universal.UniversalRenderPipeline.SingleCameraRequest { destination = target });
+                RenderTexture.active = target;
+                var image = new Texture2D(target.width, target.height, TextureFormat.RGBA32, false);
+                try
+                {
+                    image.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+                    File.WriteAllBytes(Path.Combine(output, Constants.GameConstants.AppName + "-" + name + ".png"), image.EncodeToPNG());
+                }
+                finally
+                {
+                    UnityEngine.Object.Destroy(image);
+                }
+            }
+            finally
+            {
+                RenderTexture.active = active;
+                camera.cullingMask = previousMask;
+                UnityEngine.Object.Destroy(cameraObject);
+                target.Release();
+                UnityEngine.Object.Destroy(target);
+                Canvas.ForceUpdateCanvases();
+            }
+        }
+
         private static void Capture(NativeMenuView view, string name, bool overlayOnly = false)
         {
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES")))

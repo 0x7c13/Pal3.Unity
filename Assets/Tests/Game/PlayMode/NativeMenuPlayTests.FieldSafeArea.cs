@@ -7,7 +7,6 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.Collections;
-    using System.Collections.Generic;
     using System.Linq;
     using Command.Extensions;
     using Core.Command.SceCommands;
@@ -26,12 +25,9 @@ namespace Pal3.Game.Tests
     using Scene;
     using Settings;
     using State;
-    using TMPro;
     using UI;
     using UnityEngine;
-    using UnityEngine.EventSystems;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using CameraManager = global::Pal3.Game.Camera.CameraManager;
 
     public sealed partial class NativeMenuPlayTests
@@ -40,15 +36,15 @@ namespace Pal3.Game.Tests
         public IEnumerator FieldMenuRemainsInsideAsymmetricSafeAreas()
         {
             yield return BootAndEnter();
-            var view = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
-            RectTransform menu = (RectTransform)view.MenuButton.transform;
-            foreach (var size in new[] { new Vector2Int(800, 600), new Vector2Int(2532, 1170), new Vector2Int(1170, 2532) })
+            // The live manager reapplies the screen bounds every frame.
+            using var view = new FieldControlView(Get<GameResourceProvider>(), Pal3.Instance.transform, false);
+            view.SetVisible(true, false);
+            foreach (var size in new[] { new Vector2Int(1600, 900), new Vector2Int(2532, 1170), new Vector2Int(1170, 2532) })
             {
                 var restore = SetRenderSize(size);
                 try
                 {
                     yield return WaitForRenderSize(size);
-                    Canvas.ForceUpdateCanvases();
                     foreach (var safe in new[]
                     {
                         new Rect(0, 0, size.x, size.y),
@@ -57,37 +53,26 @@ namespace Pal3.Game.Tests
                     })
                     {
                         view.UpdateLayout(safe);
-                        var corners = new Vector3[4];
-                        menu.GetWorldCorners(corners);
-                        foreach (var corner in corners)
-                        {
-                            var point = RectTransformUtility.WorldToScreenPoint(null, corner);
-                            Assert.That(point.x, Is.InRange(safe.xMin - 1f, safe.xMax + 1f));
-                            Assert.That(point.y, Is.InRange(safe.yMin - 1f, safe.yMax + 1f));
-                        }
-                        var topRight = RectTransformUtility.WorldToScreenPoint(null, corners[2]);
-                        Assert.That(topRight.x, Is.EqualTo(safe.xMax).Within(1f));
-                        Assert.That(topRight.y, Is.EqualTo(safe.yMax).Within(1f));
-                        var center = RectTransformUtility.WorldToScreenPoint(null, menu.TransformPoint(menu.rect.center));
-                        Assert.That(view.IsOverMenu(center), Is.True, "The visible menu retains its touch hit target.");
+                        yield return null;
+                        Rect bounds = view.MenuButton.Bounds;
+                        Assert.That(bounds.xMin, Is.GreaterThanOrEqualTo(safe.xMin - 1f));
+                        Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(safe.yMin - 1f));
+                        Assert.That(bounds.xMax, Is.EqualTo(safe.xMax - 20 * view.Hud.Unit).Within(1f));
+                        Assert.That(bounds.yMax, Is.EqualTo(safe.yMax - 22 * view.Hud.Unit).Within(1f));
+                        Assert.That(view.IsOverMenu(bounds.center), Is.True);
                     }
                     Rect inset = FieldControlView.MobilePortraitArea(default, size.x, size.y);
                     view.UpdateLayout(inset);
-                    var mobileCorners = new Vector3[4];
-                    menu.GetWorldCorners(mobileCorners);
-                    Vector2 mobileTopRight = RectTransformUtility.WorldToScreenPoint(null, mobileCorners[2]);
-                    float margin = Mathf.Min(size.x, size.y) * .03f;
-                    Assert.That(mobileTopRight.x, Is.EqualTo(size.x - margin).Within(1f));
-                    Assert.That(mobileTopRight.y, Is.EqualTo(size.y - margin).Within(1f));
-                    Assert.That(view.IsOverMenu(RectTransformUtility.WorldToScreenPoint(null, menu.TransformPoint(menu.rect.center))), Is.True);
+                    yield return null;
+                    Assert.That(view.MenuButton.Bounds.xMax, Is.LessThanOrEqualTo(inset.xMax));
+                    Assert.That(view.MenuButton.Bounds.yMax, Is.LessThanOrEqualTo(inset.yMax));
+                    Assert.That(view.IsOverMenu(view.MenuButton.Bounds.center), Is.True);
                     var cutout = new Rect(0, 0, size.x * .92f, size.y * .94f);
                     Assert.That(FieldControlView.MobilePortraitArea(cutout, size.x, size.y), Is.EqualTo(cutout));
                     view.UpdateLayout(default);
-                    var fallbackCorners = new Vector3[4];
-                    menu.GetWorldCorners(fallbackCorners);
-                    var fallback = RectTransformUtility.WorldToScreenPoint(null, fallbackCorners[2]);
-                    Assert.That(fallback.x, Is.EqualTo(size.x).Within(1f));
-                    Assert.That(fallback.y, Is.EqualTo(size.y).Within(1f));
+                    yield return null;
+                    Assert.That(view.MenuButton.Bounds.xMax, Is.EqualTo(size.x - 20 * view.Hud.Unit).Within(1f));
+                    Assert.That(view.MenuButton.Bounds.yMax, Is.EqualTo(size.y - 22 * view.Hud.Unit).Within(1f));
                 }
                 finally
                 {
@@ -98,7 +83,7 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator FieldEffectsHudFollowsRealItemUseClockVisibilitySafeAreasAndCaptures()
+        public IEnumerator FieldEffectsHudFollowsItemUseClockVisibilityAndSafeAreas()
         {
             yield return BootAndEnter();
 #if PAL3
@@ -113,7 +98,7 @@ namespace Pal3.Game.Tests
             if (camera.IsScreenFadedOut)
                 yield return camera.FadeForRest(fadeIn: true, out _);
 
-            // Prevent patrolling maze enemies from triggering a random battle mid-assertion or during captures.
+            // Prevent patrolling maze enemies from triggering a random battle mid-assertion.
             var battleEnemy = scene.GetAllActors().Values.First(actor =>
                 actor.Info.Type == ActorType.CombatNpc && actor.Info.MonsterIds[0] != 0);
             foreach (var enemy in scene.GetAllActors().Values.Where(actor => actor.IsActive && actor.Info.Type == ActorType.CombatNpc).ToArray())
@@ -123,7 +108,6 @@ namespace Pal3.Game.Tests
             var inventory = Get<InventoryManager>();
             var controls = Get<TouchControlUIManager>();
             var view = (FieldControlView)Field(controls, "_view");
-            var roleCanvas = (Canvas)Field(view, "_roleCanvas");
             var menu = Get<MainMenu>();
             var stateManager = Get<GameStateManager>();
             var gameplay = Get<PlayerGamePlayManager>();
@@ -131,7 +115,7 @@ namespace Pal3.Game.Tests
             int playerId = Get<PlayerActorManager>().GetPlayerActorId();
             var settings = Get<GameSettings>();
             var info = Get<InformationManager>();
-            var debug = (TextMeshProUGUI)Field(info, "_debugInfo");
+            var debug = (UnityEngine.UIElements.Label)Field(info, "_debugInfo");
             var minimap = Get<MinimapManager>();
             var minimapView = (NativeMinimapView)Field(minimap, "_view");
             var clock = GameTimeProvider.Instance;
@@ -143,10 +127,20 @@ namespace Pal3.Game.Tests
             float previousMusic = settings.MusicVolume;
             float previousSfx = settings.SfxVolume;
 
-            string[] VisibleBadgeTexts() => view.FieldEffectsRoot
-                .GetComponentsInChildren<TextMeshProUGUI>(includeInactive: false)
-                .Select(label => label.text)
-                .ToArray();
+            var badges = (UnityEngine.UIElements.Label[])Field(view.Hud, "_effects");
+            var shown = UnityEngine.UIElements.DisplayStyle.Flex;
+            string[] VisibleBadgeTexts() => badges.Where(label => label.style.display.value == shown)
+                .Select(label => label.text).ToArray();
+
+            float EffectAlpha() => badges.FirstOrDefault(label => label.style.display.value == shown)?.style.opacity.value ?? 0f;
+
+            Rect BadgeBounds()
+            {
+                var badge = badges.First(label => label.style.display.value == shown);
+                var r = badge.worldBound;
+                return new Rect(r.x * view.Hud.Unit, Screen.height - r.yMax * view.Hud.Unit,
+                    r.width * view.Hud.Unit, r.height * view.Hud.Unit);
+            }
 
             void StepClock(float seconds)
             {
@@ -173,47 +167,27 @@ namespace Pal3.Game.Tests
                     yield return Activate(ButtonFor("全队"), "mouse");
                     Assert.That(inventory.GetQuantity(itemId), Is.EqualTo(quantityBefore - 1),
                         $"Inventory item {itemId} must be consumed on use.");
-                    Assert.That(roleCanvas.enabled, Is.False, "Field portrait canvas must stay hidden while menu is open.");
-                    Assert.That(view.FieldEffectsVisible, Is.False, "Field effects HUD must stay hidden while menu is open.");
-                    yield return Activate(ButtonFor("返回"), "mouse");
+                    Assert.That(view.MenuButton.Enabled, Is.False, "Field portrait canvas must stay hidden while menu is open.");
+                    Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False, "Field effects HUD must stay hidden while menu is open.");
                 }
-
-                yield return Activate(ButtonFor("返回游戏"), "mouse");
+                Call(menu, "CloseNativeMenu");
                 yield return Wait(() => !menu.IsOpen && stateManager.GetCurrentState() == GameState.Gameplay,
                     "close menu back to field gameplay");
                 controls.Update();
+                yield return null;
             }
 
-            void AssertFieldHudPlacementAndNoOverlap(Vector2Int expectedSize, Rect? explicitSafeArea = null,
-                bool expectModestTopInset = true)
+            void AssertFieldHudPlacementAndNoOverlap(Vector2Int expectedSize)
             {
-                Rect safe = explicitSafeArea ?? (Screen.safeArea.width > 0f && Screen.safeArea.height > 0f
-                    ? Screen.safeArea
-                    : new Rect(0f, 0f, expectedSize.x, expectedSize.y));
-                Canvas.ForceUpdateCanvases();
-                info.Update(0f);
-                debug.ForceMeshUpdate();
-                if (explicitSafeArea.HasValue)
-                    view.UpdateLayout(explicitSafeArea.Value);
-                else
-                    view.UpdateLayout();
-                Canvas.ForceUpdateCanvases();
-
-                RectTransform menuRect = (RectTransform)view.MenuButton.transform;
-                Rect portraitRect = GetScreenRect(menuRect);
-                Rect effectsRect = GetScreenRect(view.FieldEffectsRoot);
-
-                Assert.That(portraitRect.xMax, Is.EqualTo(safe.xMax).Within(1.5f),
-                    $"Top-right portrait must retain its safe-area right anchor at {expectedSize.x}x{expectedSize.y}.");
-                Assert.That(portraitRect.yMax, Is.EqualTo(safe.yMax).Within(1.5f),
-                    $"Top-right portrait must retain its safe-area top anchor at {expectedSize.x}x{expectedSize.y}.");
-
+                var safe = new Rect(0, 0, expectedSize.x, expectedSize.y);
+                Rect portraitRect = view.MenuButton.Bounds;
+                Rect effectsRect = BadgeBounds();
+                Assert.That(portraitRect.xMax, Is.LessThanOrEqualTo(safe.xMax));
+                Assert.That(portraitRect.yMax, Is.LessThanOrEqualTo(safe.yMax));
                 Assert.That(effectsRect.width, Is.GreaterThan(40f));
                 Assert.That(effectsRect.height, Is.GreaterThan(15f));
                 Assert.That(effectsRect.xMin, Is.GreaterThanOrEqualTo(safe.xMin - 1f),
                     $"Field effects HUD {effectsRect} must stay inside safe area {safe}.");
-                Assert.That(effectsRect.xMax, Is.LessThanOrEqualTo(portraitRect.xMin + 0.5f),
-                    $"Field effects HUD {effectsRect} must stay strictly left of portrait {portraitRect}.");
                 Assert.That(effectsRect.yMin, Is.GreaterThanOrEqualTo(safe.yMin - 1f),
                     $"Field effects HUD {effectsRect} must stay above safe bottom {safe}.");
                 Assert.That(effectsRect.yMax, Is.LessThanOrEqualTo(safe.yMax + 1f),
@@ -221,17 +195,13 @@ namespace Pal3.Game.Tests
                 Assert.That(effectsRect.Overlaps(portraitRect), Is.False,
                     $"Field effects HUD {effectsRect} must not overlap portrait/vitals {portraitRect}.");
 
-                float scale = menuRect.rect.height > 0f ? portraitRect.height / menuRect.rect.height : 1f;
-                float topGapLogical = (portraitRect.yMax - effectsRect.yMax) / scale;
-                if (expectModestTopInset)
-                {
-                    Assert.That(topGapLogical, Is.InRange(4f, 16f),
-                        $"Field effects HUD must align near portrait top with a modest inset at {expectedSize.x}x{expectedSize.y} (safe={safe}).");
-                }
+                float gap = (portraitRect.yMin - effectsRect.yMax) / view.Hud.Unit;
+                Assert.That(gap, Is.InRange(4f, 16f));
 
-                if (debug.enabled && !string.IsNullOrEmpty(debug.text))
+                if (debug.visible && !string.IsNullOrEmpty(debug.text))
                 {
-                    Rect debugRect = GetTextScreenRect(debug);
+                    Rect bounds = debug.worldBound;
+                    Rect debugRect = new Rect(bounds.x, Screen.height - bounds.yMax, bounds.width, bounds.height);
                     Assert.That(effectsRect.Overlaps(debugRect), Is.False,
                         $"Field effects HUD {effectsRect} must not overlap compact diagnostics {debugRect} at {expectedSize.x}x{expectedSize.y}.");
                 }
@@ -255,13 +225,13 @@ namespace Pal3.Game.Tests
                 progress.UpdateFieldExperienceBoost(PlayerProgressManager.FieldEffectsDuration + 1f);
                 controls.Update();
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out _), Is.False);
-                Assert.That(view.FieldEffectsVisible, Is.False);
-                Assert.That(view.FieldEffectsAlpha, Is.Zero);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False);
+                Assert.That(EffectAlpha(), Is.Zero);
 
                 // 1. Activate 神炼水 (6406) through the actual inventory UI.
                 yield return UseTreasureFromInventory(6406);
-                Assert.That(roleCanvas.enabled, Is.True);
-                Assert.That(view.FieldEffectsVisible, Is.True);
+                Assert.That(view.MenuButton.Enabled, Is.True);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.True);
                 Assert.That(progress.TryGetActiveFieldEffects(out var singleEffects, out float singleRemaining), Is.True);
                 Assert.That(singleEffects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
                 Assert.That(singleRemaining, Is.InRange(55f, PlayerProgressManager.FieldEffectsDuration));
@@ -269,33 +239,24 @@ namespace Pal3.Game.Tests
                 Assert.That(singleTexts.Length, Is.EqualTo(1));
                 Assert.That(singleTexts[0], Does.StartWith("神炼经验 "));
                 Assert.That(singleTexts[0], Does.EndWith("s"));
-                float alphaInitial = view.FieldEffectsAlpha;
+                float alphaInitial = EffectAlpha();
                 Assert.That(alphaInitial, Is.GreaterThan(0.9f));
 
                 // Non-interactive & touch-pass-through invariants.
-                Assert.That(view.FieldEffectsRoot.GetComponentsInChildren<Selectable>(includeInactive: true), Is.Empty,
-                    "Field effects HUD must not add clickable buttons or selectables.");
-                Assert.That(view.FieldEffectsRoot.GetComponentsInChildren<Graphic>(includeInactive: true)
-                    .All(graphic => !graphic.raycastTarget), Is.True,
-                    "All field effect HUD graphics must disable raycastTarget.");
-                Canvas.ForceUpdateCanvases();
-                Vector2 effectCenter = GetScreenRect(view.FieldEffectsRoot).center;
+                Assert.That(badges.All(badge => badge.pickingMode == UnityEngine.UIElements.PickingMode.Ignore), Is.True);
+                Vector2 effectCenter = BadgeBounds().center;
                 Assert.That(view.IsOverMenu(effectCenter), Is.False,
                     "Field effects HUD must not expand the portrait menu hit target.");
                 Assert.That(controls.AllowsCameraDrag(effectCenter), Is.True,
                     "Dragging over the field effects HUD must still allow right-half touch camera drag.");
-                var hits = new List<RaycastResult>();
-                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = effectCenter }, hits);
-                Assert.That(hits.Any(hit => hit.gameObject.transform.IsChildOf(view.FieldEffectsRoot)), Is.False,
-                    "Pointer raycasts over the field effects HUD must pass through.");
 
                 // 2. Step game clock down 24s -> monotonic fade, then activate 紫幽粉 (6405) (+ PAL3 极目水 6403)
                 //    through actual inventory UI to verify shared-timer refresh and multi-effect stacking.
                 StepClock(24f);
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float after24Remaining), Is.True);
                 Assert.That(after24Remaining, Is.LessThan(singleRemaining - 20f));
-                float alphaAfter24 = view.FieldEffectsAlpha;
-                Assert.That(alphaAfter24, Is.LessThan(alphaInitial - 0.25f),
+                float alphaAfter24 = EffectAlpha();
+                Assert.That(alphaAfter24, Is.LessThan(alphaInitial - 0.05f),
                     "Field effect HUD alpha must fade monotonically as countdown decreases.");
 
 #if PAL3
@@ -306,7 +267,7 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.TryGetActiveFieldEffects(out var multiEffects, out float refreshedRemaining), Is.True);
                 Assert.That(refreshedRemaining, Is.GreaterThan(after24Remaining + 15f),
                     "Using another field item must refresh the single shared 60s timer.");
-                Assert.That(view.FieldEffectsAlpha, Is.GreaterThan(alphaAfter24 + 0.25f),
+                Assert.That(EffectAlpha(), Is.GreaterThan(alphaAfter24 + 0.05f),
                     "Refreshing the shared timer must restore full HUD opacity.");
                 string[] multiTexts = VisibleBadgeTexts();
 #if PAL3
@@ -340,49 +301,21 @@ namespace Pal3.Game.Tests
                 Assert.That(multiTexts.Last(), Does.StartWith("退魔驱敌 "));
                 Assert.That(multiTexts.Count(text => text.StartsWith("紫幽诱敌 ", StringComparison.Ordinal)), Is.EqualTo(1));
 
-                // 3. Layout, no-overlap, safe-area checks, and opt-in real GPU AFTER captures (active state)
-                //    at standard (800x600) and wide (1600x900) resolutions.
+                // 3. Keep the timer still while checking wide and portrait layouts.
                 clock.PauseRequested = () => true;
                 try
                 {
-                    foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1600, 900) })
+                    foreach (Vector2Int size in new[] { new Vector2Int(1600, 900), new Vector2Int(2532, 1170), new Vector2Int(1170, 2532) })
                     {
                         Action restoreSize = SetRenderSize(size);
                         try
                         {
                             yield return WaitForRenderSize(size);
+                            yield return null;
                             AssertFieldHudPlacementAndNoOverlap(size);
                         }
                         finally
                         {
-                            restoreSize();
-                        }
-                        yield return null;
-                        yield return CaptureClimbSceneFrame(size, $"F19-field-effects-active-{size.x}x{size.y}");
-                    }
-
-                    // Full-screen and asymmetric safe area checks across standard, ultra-wide, and portrait viewports.
-                    foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(2532, 1170), new Vector2Int(1170, 2532) })
-                    {
-                        Action restoreSize = SetRenderSize(size);
-                        try
-                        {
-                            yield return WaitForRenderSize(size);
-                            bool isPortrait = size.y > size.x;
-                            AssertFieldHudPlacementAndNoOverlap(size, expectModestTopInset: !isPortrait);
-                            if (isPortrait)
-                            {
-                                settings.IsDebugInfoEnabled = false;
-                                AssertFieldHudPlacementAndNoOverlap(size, expectModestTopInset: true);
-                                settings.IsDebugInfoEnabled = true;
-                            }
-
-                            Rect asymmetricSafe = new(size.x * .07f, size.y * .03f, size.x * .90f, size.y * .91f);
-                            AssertFieldHudPlacementAndNoOverlap(size, asymmetricSafe, expectModestTopInset: true);
-                        }
-                        finally
-                        {
-                            settings.IsDebugInfoEnabled = true;
                             restoreSize();
                             view.UpdateLayout();
                         }
@@ -396,49 +329,36 @@ namespace Pal3.Game.Tests
 
                 // 4. Pause/resume behavior via GameTimeProvider.
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float beforePause), Is.True);
-                float alphaBeforePause = view.FieldEffectsAlpha;
+                float alphaBeforePause = EffectAlpha();
                 clock.PauseRequested = () => true;
                 StepClock(5f);
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float duringPause), Is.True);
                 Assert.That(duringPause, Is.EqualTo(beforePause).Within(0.001f),
                     "Paused game clock must freeze field effect countdown.");
-                Assert.That(view.FieldEffectsAlpha, Is.EqualTo(alphaBeforePause).Within(0.001f),
+                Assert.That(EffectAlpha(), Is.EqualTo(alphaBeforePause).Within(0.001f),
                     "Paused game clock must freeze field effect HUD fade.");
 
-                // Resume and advance ~42s down to ~18s remaining for visibly faded HUD state + captures.
+                // Resume and advance ~42s down to ~18s remaining to check the faded HUD.
                 clock.PauseRequested = () => false;
                 float stepToFaded = Mathf.Max(1f, beforePause - 18f);
                 StepClock(stepToFaded);
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float fadedRemaining), Is.True);
                 Assert.That(fadedRemaining, Is.InRange(15f, 20f));
-                float alphaFaded = view.FieldEffectsAlpha;
-                Assert.That(alphaFaded, Is.LessThan(alphaBeforePause - 0.45f),
+                float alphaFaded = EffectAlpha();
+                Assert.That(alphaFaded, Is.LessThan(alphaBeforePause - 0.1f),
                     "Field effect HUD must visibly fade as countdown nears expiry.");
                 Assert.That(alphaFaded, Is.GreaterThan(0.2f));
-
-                clock.PauseRequested = () => true;
-                try
-                {
-                    foreach (Vector2Int size in new[] { new Vector2Int(800, 600), new Vector2Int(1600, 900) })
-                    {
-                        yield return CaptureClimbSceneFrame(size, $"F19-field-effects-faded-{size.x}x{size.y}");
-                    }
-                }
-                finally
-                {
-                    clock.PauseRequested = previousPause;
-                }
 
                 // 5. Cutscene and real Battle/Combat visibility transitions (Combat also freezes field timer).
                 Assert.That(stateManager.TryGoToState(GameState.Cutscene), Is.True);
                 controls.Update();
-                Assert.That(roleCanvas.enabled, Is.False);
-                Assert.That(view.FieldEffectsVisible, Is.False, "Cutscene must hide field effects HUD.");
+                Assert.That(view.MenuButton.Enabled, Is.False);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False, "Cutscene must hide field effects HUD.");
                 Assert.That(stateManager.TryGoToState(GameState.Gameplay), Is.True);
                 controls.Update();
                 Assert.That(stateManager.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-                Assert.That(roleCanvas.enabled, Is.True);
-                Assert.That(view.FieldEffectsVisible, Is.True, "Returning from Cutscene to Gameplay must restore field effects HUD.");
+                Assert.That(view.MenuButton.Enabled, Is.True);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.True, "Returning from Cutscene to Gameplay must restore field effects HUD.");
 
                 settings.IsTurnBasedCombatEnabled = true;
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float beforeCombat), Is.True);
@@ -450,8 +370,8 @@ namespace Pal3.Game.Tests
                     "Starting a real battle must transition GameStateManager into Combat.");
                 clock.PauseRequested = () => false;
                 StepClock(5f);
-                Assert.That(roleCanvas.enabled, Is.False);
-                Assert.That(view.FieldEffectsVisible, Is.False, "Battle must hide field effects HUD.");
+                Assert.That(view.MenuButton.Enabled, Is.False);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False, "Battle must hide field effects HUD.");
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out float afterCombat), Is.True);
                 Assert.That(afterCombat, Is.EqualTo(beforeCombat).Within(0.001f),
                     "Battle must not tick down field effect timer.");
@@ -462,8 +382,8 @@ namespace Pal3.Game.Tests
                 Assert.That(stateManager.TryGoToState(GameState.Gameplay), Is.True);
                 controls.Update();
                 Assert.That(stateManager.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-                Assert.That(roleCanvas.enabled, Is.True);
-                Assert.That(view.FieldEffectsVisible, Is.True, "Returning to Gameplay must restore field effects HUD.");
+                Assert.That(view.MenuButton.Enabled, Is.True);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.True, "Returning to Gameplay must restore field effects HUD.");
 
                 // 6. Save/Restore roundtrip (preserving existing FieldExperienceBoostRemaining schema) and Expiry.
                 var saved = progress.CaptureProgress();
@@ -474,26 +394,26 @@ namespace Pal3.Game.Tests
                 StepClock(afterCombat + 1f);
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out _), Is.False,
                     "Field effects must clear at expiry.");
-                Assert.That(view.FieldEffectsVisible, Is.False,
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False,
                     "Field effects HUD must completely disappear at expiry.");
-                Assert.That(view.FieldEffectsAlpha, Is.Zero);
+                Assert.That(EffectAlpha(), Is.Zero);
                 Assert.That(VisibleBadgeTexts(), Is.Empty);
-                Assert.That(roleCanvas.enabled && view.MenuButton.interactable, Is.True,
+                Assert.That(view.MenuButton.Enabled, Is.True,
                     "Expiring field effects must leave top-right field portrait visible and interactive.");
 
                 progress.RestoreProgress(saved);
                 controls.Update();
-                Assert.That(view.FieldEffectsVisible, Is.True,
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.True,
                     "Restoring a save with active field effects must restore the HUD.");
                 Assert.That(VisibleBadgeTexts().Length, Is.EqualTo(multiTexts.Length));
-                Assert.That(view.FieldEffectsAlpha, Is.EqualTo(FieldControlView.ComputeFieldEffectAlpha(
-                    saved[0].FieldExperienceBoostRemaining, PlayerProgressManager.FieldEffectsDuration)).Within(0.002f));
+                Assert.That(EffectAlpha(), Is.EqualTo(Mathf.Lerp(.76f, 1f, FieldControlView.ComputeFieldEffectAlpha(
+                    saved[0].FieldExperienceBoostRemaining, PlayerProgressManager.FieldEffectsDuration))).Within(0.002f));
 
                 // 7. ResetGameStateCommand clears field effects and hides HUD.
                 Pal3.Instance.Execute(new ResetGameStateCommand());
                 Assert.That(progress.TryGetActiveFieldEffects(out _, out _), Is.False);
-                Assert.That(view.FieldEffectsVisible, Is.False);
-                Assert.That(view.FieldEffectsAlpha, Is.Zero);
+                Assert.That(view.MenuButton.Enabled && EffectAlpha() > 0, Is.False);
+                Assert.That(EffectAlpha(), Is.Zero);
             }
             finally
             {

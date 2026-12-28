@@ -26,12 +26,10 @@ namespace Pal3.Game.Tests
     using UI;
     using NUnit.Framework;
     using UnityEngine;
-    using UnityEngine.Events;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem.UI;
     using UnityEngine.Rendering;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -220,9 +218,8 @@ namespace Pal3.Game.Tests
             var cameraManager = Get<global::Pal3.Game.Camera.CameraManager>();
             float originalFov = cameraManager.GetFieldOfView();
             bool originalFollow = (bool)Field(cameraManager, "_cameraFollowPlayer");
-            EventTrigger pointerProbe = null;
-            UnityAction clickProbe = null;
-            Button menuButton = null;
+            System.Action clickProbe = null;
+            UI.FieldHudButton menuButton = null;
             try
             {
                 sailing.Execute(new MiniGameStartSailingCommand(0, 0));
@@ -277,7 +274,7 @@ namespace Pal3.Game.Tests
                 var controls = Get<TouchControlUIManager>();
                 controls.Update();
                 var view = (FieldControlView)Field(controls, "_view");
-                Assert.That(view.MenuButton.interactable, Is.True);
+                Assert.That(view.MenuButton.Enabled, Is.True);
                 Assert.That(Get<GamePlay.PlayerActorManager>().IsPlayerActorControlEnabled(), Is.False,
                     "The menu entry must not release the boat's normal movement lock.");
                 Assert.That(view.TouchVisible, Is.False);
@@ -313,44 +310,29 @@ namespace Pal3.Game.Tests
                     Assert.That(projected.y, Is.InRange(.17f, .95f), "The full boat must remain above the lower sailing controls.");
                 }
                 menuButton = view.MenuButton;
-                int downs = 0, ups = 0, clicks = 0, buttonClicks = 0;
+                int buttonClicks = 0;
                 string MenuState()
                 {
                     var module = EventSystem.current.GetComponent<InputSystemUIInputModule>();
                     var menu = Get<MainMenu>();
                     return $"frame={Time.frameCount} state={states.GetCurrentState()} running={sailing.IsRunning} ready={Field(sailing, "_ready")} " +
-                        $"canMenu={sailing.CanOpenMenu} enabled={menuButton.interactable} focus={Application.isFocused}/{EventSystem.current.isFocused} " +
+                        $"canMenu={sailing.CanOpenMenu} enabled={menuButton.Enabled} focus={Application.isFocused}/{EventSystem.current.isFocused} " +
                         $"menuOpen={menu.IsOpen} init={menu.IsInInitView} service={menu.IsServiceMenuOpen} " +
                         $"pointAction={module.point?.action?.enabled} clickAction={module.leftClick?.action?.enabled} " +
                         $"touchPressed={UnityEngine.InputSystem.Touchscreen.current?.primaryTouch.press.isPressed}";
                 }
-                pointerProbe = menuButton.gameObject.AddComponent<EventTrigger>();
-                void Probe(EventTriggerType phase, System.Action count)
-                {
-                    var entry = new EventTrigger.Entry { eventID = phase };
-                    entry.callback.AddListener(data =>
-                    {
-                        count();
-                        var pointer = (PointerEventData)data;
-                        Debug.Log($"Sailing menu {phase} pointer={pointer.pointerId} point={pointer.position}: {MenuState()}");
-                    });
-                    pointerProbe.triggers.Add(entry);
-                }
-                Probe(EventTriggerType.PointerDown, () => downs++);
-                Probe(EventTriggerType.PointerUp, () => ups++);
-                Probe(EventTriggerType.PointerClick, () => clicks++);
                 clickProbe = () =>
                 {
                     buttonClicks++;
                     Debug.Log("Sailing menu Button.onClick: " + MenuState());
                 };
-                menuButton.onClick.AddListener(clickProbe);
+                menuButton.Clicked += clickProbe;
                 Assert.That(sailing.CanOpenMenu, Is.True, MenuState());
                 Debug.Log("Sailing menu before first tap: " + MenuState());
-                yield return Activate(menuButton, "touch");
-                Debug.Log($"Sailing menu after first tap down={downs} up={ups} click={clicks} button={buttonClicks}: {MenuState()}");
+                yield return ActivatePoint(menuButton.Bounds.center, "touch");
+                Debug.Log($"Sailing menu after first tap button={buttonClicks}: {MenuState()}");
                 Assert.That(Get<MainMenu>().IsOpen, Is.True,
-                    $"First tap must open inventory; down={downs} up={ups} click={clicks} button={buttonClicks}; {MenuState()}");
+                    $"First tap must open inventory; button={buttonClicks}; {MenuState()}");
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.UI));
                 Vector3 position = (Vector3)Field(sailing, "_position");
                 int health = sailing.ShipHealth;
@@ -374,9 +356,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 if (menuButton != null && clickProbe != null)
-                    menuButton.onClick.RemoveListener(clickProbe);
-                if (pointerProbe != null)
-                    UnityEngine.Object.Destroy(pointerProbe);
+                    menuButton.Clicked -= clickProbe;
                 Get<MainMenu>().HideMenu();
                 Call(sailing, "Stop");
                 Call(scripts, "ClearScripts");
@@ -527,7 +507,7 @@ namespace Pal3.Game.Tests
             var scenes = Get<Scene.SceneManager>();
             var story = Get<IUserVariableStore<ushort, int>>();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
-            var curtain = (Image)Field(camera, "_curtainImage");
+            var curtain = (UnityEngine.UIElements.VisualElement)Field(camera, "_curtainImage");
             float previousDelta = Time.captureDeltaTime;
             int previous = story.Get(ScriptConstants.MainStoryVariableId);
             try
@@ -545,7 +525,7 @@ namespace Pal3.Game.Tests
                 sailing.Update(1f / 60);
                 yield return Wait(() => scenes.GetCurrentScene() != scene, "sea docking script");
                 Assert.That(scenes.GetCurrentScene().GetSceneInfo().Is("m06", "1"), Is.True);
-                Assert.That(curtain.color.a, Is.EqualTo(1f), "Hide the old sea view from the first frame in Penglai.");
+                Assert.That(curtain.style.backgroundColor.value.a, Is.EqualTo(1f), "Hide the old sea view from the first frame in Penglai.");
                 var boat = scenes.GetCurrentScene().GetSceneObject(10);
                 var dock = Get<Data.GameResourceProvider>().GetGameResourceFile<Core.DataReader.Scn.ScnFile>(
                     FileConstants.GetScnFileVirtualPath("m06", "1")).ObjectInfos.Single(info => info.Id == 10);
@@ -557,9 +537,9 @@ namespace Pal3.Game.Tests
                     Assert.That(Time.deltaTime, Is.GreaterThanOrEqualTo(.2f));
                     Time.captureDeltaTime = 1f / 64;
                 }
-                yield return Wait(() => curtain.color.a < 1f, "Penglai fade-in");
+                yield return Wait(() => curtain.style.backgroundColor.value.a < 1f, "Penglai fade-in");
                 Assert.That(Vector3.Distance(camera.GetCameraTransform().Position, seaCamera), Is.GreaterThan(1f));
-                yield return Wait(() => curtain.color.a == 0f, "visible dock");
+                yield return Wait(() => curtain.style.backgroundColor.value.a == 0f, "visible dock");
                 Assert.That(boat.HasPendingScriptMovement, Is.True);
                 yield return Wait(() => !boat.HasPendingScriptMovement, "boat reaches the pier");
                 Assert.That(boat.ObjectInfo.GameBoxPosition.X, Is.EqualTo(dock.GameBoxPosition.X).Within(.01f));

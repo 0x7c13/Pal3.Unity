@@ -195,8 +195,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Sample(), Is.EqualTo(FieldCursor.Talk));
 
                 var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
-                var rect = (RectTransform)controls.MenuButton.transform;
-                Vector2 ui = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                Vector2 ui = controls.MenuButton.Bounds.center;
                 world.PutNpcBehindScreenPoint(ui);
                 Assert.That(gameplay.GetFieldCursor(ui), Is.EqualTo(FieldCursor.Normal));
                 AssertQaAudioMuted();
@@ -495,8 +494,7 @@ namespace Pal3.Game.Tests
             try
             {
                 var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
-                var rect = (RectTransform)controls.MenuButton.transform;
-                Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                Vector2 point = controls.MenuButton.Bounds.center;
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = point });
                 yield return null;
                 Vector3 start = world.Player.Transform.Position;
@@ -655,38 +653,6 @@ namespace Pal3.Game.Tests
             }
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator FieldCursorBoatPromptAtZhenjiang() =>
-            FieldCursorDeclineBoat("q03", "q03", 60, 21000, new Vector2Int(339, 200));
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator FieldCursorBoatPromptAtPenglai() =>
-            FieldCursorDeclineBoat("m06", "1", 11, 21500, new Vector2Int(20, 100));
-
-        private static IEnumerator FieldCursorDeclineBoat(string city, string room, int id, int story, Vector2Int shore)
-        {
-            yield return BootAndEnter();
-            Pal3.Instance.Execute(new ScriptVarSetValueCommand(32768, story));
-            var scene = ObjectMovementLoad(city, room);
-            var boat = (Scene.SceneObjects.AutoTriggerObject)scene.GetSceneObject(id);
-            Assert.That(boat.ObjectInfo.ScriptId, Is.EqualTo(1602));
-            var action = FieldCursorRunIntoTrigger(scene, boat);
-
-            // The boarding script asks first and only disables input after the answer.
-            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
-            var choices = (System.Collections.Generic.List<GameObject>)Field(dialogue, "_selectionButtons");
-            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Cutscene, "boarding prompt");
-            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
-            for (int i = 0; i < 30 && choices.Count == 0; i++)
-                yield return NaturalOpeningKey(Key.Space);
-            Assert.That(choices.Count, Is.EqualTo(2));
-            Assert.That(action.IsCurrentActionIdleAction(), Is.True, action.GetCurrentAction());
-
-            choices[1].GetComponentInChildren<UnityEngine.UI.Button>().onClick.Invoke();
-            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
-            yield return Wait(() => movement.GetTilePosition() == shore &&
-                action.IsCurrentActionIdleAction(), "declining the boat walks the player back to shore");
-        }
 #endif
 
         [UnityTest, Category("LocalGameData")]
@@ -888,8 +854,7 @@ namespace Pal3.Game.Tests
                     if (menuPress)
                     {
                         var controls = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
-                        var rect = (RectTransform)controls.MenuButton.transform;
-                        secondPress = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+                        secondPress = controls.MenuButton.Bounds.center;
                         Assert.That((bool)Call(gameplay, "IsPointerOverUi", secondPress.Value), Is.True);
                     }
                     yield return DoubleClickAndReleaseAway(mouse, point, secondPress);

@@ -25,7 +25,6 @@ namespace Pal3.Game.Tests
     using Input;
     using NUnit.Framework;
     using Scene;
-    using Scene.SceneObjects;
     using Script;
     using State;
     using UI;
@@ -34,7 +33,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -747,16 +745,13 @@ namespace Pal3.Game.Tests
             using var events = new NpcPointerEvents(world.Script, world.Speaker);
             var controls = Get<TouchControlUIManager>();
             var view = (FieldControlView)Field(controls, "_view");
-            Button menuButton = view.MenuButton;
+            var menuButton = view.MenuButton;
             yield return null;
             Canvas.ForceUpdateCanvases();
-            Assert.That(menuButton.isActiveAndEnabled && menuButton.interactable, Is.True);
-            var rect = (RectTransform)menuButton.transform;
-            Vector2 point = RectTransformUtility.WorldToScreenPoint(null, rect.TransformPoint(rect.rect.center));
+            Assert.That(menuButton.Enabled, Is.True);
+            Vector2 point = menuButton.Bounds.center;
             world.PutNpcBehindScreenPoint(point);
-            var hits = new List<RaycastResult>();
-            EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = point }, hits);
-            Assert.That(hits.FirstOrDefault().gameObject?.GetComponentInParent<Button>(), Is.SameAs(menuButton));
+            Assert.That(view.IsOverMenu(point), Is.True);
             Vector3 before = world.Player.Transform.Position;
             yield return NpcPointerMouseClick(point);
             yield return Wait(() => Get<MainMenu>().IsOpen, "the actual role HUD button opens the normal menu");
@@ -926,8 +921,9 @@ namespace Pal3.Game.Tests
         private static bool NpcPointerDialogueVisible(string speaker)
         {
             var dialogue = Get<DialogueManager>();
-            return ((CanvasGroup)Field(dialogue, "_dialogueCanvasGroup")).alpha > .9f &&
-                ((string)Field(dialogue, "_visibleDialogueText")).Contains(speaker, StringComparison.Ordinal);
+            return DialogueOpacity(dialogue) > .9f &&
+                (DialogueSpeaker(dialogue).Contains(speaker, StringComparison.Ordinal) ||
+                    DialogueBody(dialogue).text.Contains(speaker, StringComparison.Ordinal));
         }
 
         private static IEnumerator NpcPointerFinishDialogue(NpcPointerEvents events, int completed)

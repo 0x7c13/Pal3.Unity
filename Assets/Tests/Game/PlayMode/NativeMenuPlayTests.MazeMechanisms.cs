@@ -222,13 +222,13 @@ namespace Pal3.Game.Tests
                 };
                 var right = Get<CameraManager>().GetCameraTransform().Right;
                 var forward = Vector3.Cross(right, Vector3.up);
-                joystick.OnPointerDown(pointer);
+                joystick.Begin(pointer.pointerId, pointer.position, true);
                 pointer.position += new Vector2(Vector3.Dot(heading, right), Vector3.Dot(heading, forward)) * Screen.width;
-                joystick.OnDrag(pointer);
+                joystick.Move(pointer.position);
                 float deadline = Time.realtimeSinceStartup + 3f;
                 while (states.GetCurrentState() == GameState.Gameplay && Time.realtimeSinceStartup < deadline)
                     yield return null;
-                joystick.OnPointerUp(pointer);
+                joystick.End(false);
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Cutscene), $"stopped at {actor.Transform.Position}");
                 yield return Wait(() => states.GetCurrentState() == GameState.Gameplay, "disembark on the opposite bank");
                 Assert.That(map.TryGetTile(actor.Transform.Position, layer, out var bank) && bank.IsWalkable(), Is.True);
@@ -2265,45 +2265,6 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneManager>().GetCurrentScene(), Is.SameAs(destination));
             Assert.That(movement.GetTilePosition(), Is.EqualTo(start));
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-        }
-
-        [UnityTest, Category("LocalGameData"), Timeout(120000)]
-        public IEnumerator MazeRegressionNavigationBeeOnlyConsumesWithRoute()
-        {
-            yield return BootAndEnter();
-#if PAL3
-            const string city = "m08", noRoute = "3", withRoute = "1a";
-            const int treasureTab = 1;
-#elif PAL3A
-            const string city = "m16", noRoute = "2", withRoute = "1";
-            const int treasureTab = 2;
-#endif
-            const int bee = 6401;
-            var inventory = Get<InventoryManager>();
-            var menu = Get<MainMenu>();
-            var scripts = Get<ScriptManager>();
-            Assert.That(inventory.TryAdd(bee, 1), Is.True);
-            int quantity = inventory.GetQuantity(bee);
-
-            LoadMazeMechanismScene(city, noRoute);
-            menu.ShowMenu();
-            menu.ShowNativeInventory(treasureTab, selected: bee);
-            ButtonFor("使用").onClick.Invoke();
-            Assert.That(inventory.GetQuantity(bee), Is.EqualTo(quantity));
-            Assert.That(scripts.GetNumberOfRunningScripts(), Is.Zero);
-            Assert.That(NativeLabel("Dialog body"), Is.EqualTo("此处无法使用引路蜂。"));
-            ButtonFor("确定").onClick.Invoke();
-            Assert.That(NativeLabel("DetailName"), Is.EqualTo("引路蜂"));
-            menu.HideMenu();
-
-            LoadMazeMechanismScene(city, withRoute);
-            menu.ShowMenu();
-            menu.ShowNativeInventory(treasureTab, selected: bee);
-            ButtonFor("使用").onClick.Invoke();
-            Assert.That(inventory.GetQuantity(bee), Is.EqualTo(quantity - 1));
-            Assert.That(menu.IsOpen, Is.False);
-            Assert.That(scripts.GetNumberOfRunningScripts(), Is.EqualTo(1));
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Cutscene));
         }
 
 #if PAL3

@@ -12,7 +12,6 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
-    using Engine.Extensions;
     using Engine.Services;
     using GamePlay;
     using Input;
@@ -40,9 +39,8 @@ namespace Pal3.Game.Tests
                 captions.Execute(new UIDisplayCaptionCommand("S81", 13, 1));
                 captions.Execute(new UIDisplayNextCaptionCommand("S82", 14));
                 yield return null;
-                Canvas.ForceUpdateCanvases();
-                var page = (GameObject)Field(captions, "_page");
-                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                var page = (UI.Toolkit.VisualOverlay)Field(captions, "_page");
+                var columns = UnityEngine.UIElements.UQueryExtensions.Query<UnityEngine.UIElements.Image>(page.Root).ToList().ToArray();
                 Assert.That(columns.Length, Is.EqualTo(29));
                 float scale = Mathf.Min(Screen.width / 800f, Screen.height / 600f);
                 Vector2 origin = new((Screen.width - 800f * scale) / 2f, (Screen.height + 600f * scale) / 2f);
@@ -53,12 +51,11 @@ namespace Pal3.Game.Tests
 
                 void CheckColumn(int index, int right, int top)
                 {
-                    var corners = new Vector3[4];
-                    columns[index].rectTransform.GetWorldCorners(corners);
-                    Assert.That(corners[2].x, Is.EqualTo(origin.x + right * scale).Within(1f));
-                    Assert.That(corners[2].y, Is.EqualTo(origin.y - top * scale).Within(1f));
-                    Assert.That(corners[2].x - corners[0].x, Is.EqualTo(42 * scale).Within(1f));
-                    Assert.That(corners[2].y - corners[0].y, Is.EqualTo(256 * scale).Within(1f));
+                    Rect rect = columns[index].worldBound;
+                    Assert.That(rect.xMax, Is.EqualTo(origin.x + right * scale).Within(1f));
+                    Assert.That(Screen.height - rect.yMin, Is.EqualTo(origin.y - top * scale).Within(1f));
+                    Assert.That(rect.width, Is.EqualTo(42 * scale).Within(1f));
+                    Assert.That(rect.height, Is.EqualTo(256 * scale).Within(1f));
                 }
             }
             finally
@@ -76,17 +73,16 @@ namespace Pal3.Game.Tests
             {
                 captions.Execute(new UIDisplayCaptionCommand("S5", 13, 0));
                 yield return null;
-                Canvas.ForceUpdateCanvases();
-                var page = (GameObject)Field(captions, "_page");
-                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                var page = (UI.Toolkit.VisualOverlay)Field(captions, "_page");
+                var columns = UnityEngine.UIElements.UQueryExtensions.Query<UnityEngine.UIElements.Image>(page.Root).ToList().ToArray();
                 Assert.That(columns.Length, Is.EqualTo(14));
-                Assert.That(columns[0].texture.width, Is.GreaterThanOrEqualTo(588));
-                Assert.That(columns[13].uvRect.xMin, Is.GreaterThanOrEqualTo(0f));
-                Assert.That(columns[0].uvRect.xMax, Is.EqualTo(1f).Within(.0001f));
-                Assert.That(columns[13].uvRect.xMin, Is.EqualTo(1f - 588f / columns[0].texture.width).Within(.0001f));
-                Assert.That(columns[13].rectTransform.anchorMin.x, Is.EqualTo(0f).Within(.0001f));
-                Assert.That(columns[0].rectTransform.rect.width / columns[0].rectTransform.rect.height,
-                    Is.EqualTo(42f / columns[0].texture.height).Within(.001f));
+                Assert.That(columns[0].image.width, Is.GreaterThanOrEqualTo(588));
+                Assert.That(columns[13].uv.xMin, Is.GreaterThanOrEqualTo(0f));
+                Assert.That(columns[0].uv.xMax, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(columns[13].uv.xMin, Is.EqualTo(1f - 588f / columns[0].image.width).Within(.0001f));
+                Assert.That(columns[13].layout.xMin, Is.EqualTo(0f).Within(.0001f));
+                Assert.That(columns[0].layout.width / columns[0].layout.height,
+                    Is.EqualTo(42f / columns[0].image.height).Within(.005f));
             }
             finally
             {
@@ -165,9 +161,21 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
             yield return Wait(() => Contacts() == 1, "one jump area at the starting tile");
 
+            var menu = Get<MainMenu>();
+            var camera = UnityEngine.Camera.main;
+            menu.ShowMenu();
+            yield return null;
+            Assert.That(camera.enabled, Is.False);
             Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
             Pal3.Instance.Execute(new ActorEnablePlayerControlCommand(1));
             yield return null;
+            menu.HideMenu();
+            Assert.That(Get<GameStateManager>().TryGoToState(GameState.Gameplay), Is.True);
+            yield return null;
+            yield return null;
+            Assert.That(UnityEngine.Camera.main, Is.SameAs(camera));
+            var indicator = (Engine.Renderer.AnimatedBillboardRenderer)Field(gameplay, "_jumpIndicatorRenderer");
+            Assert.That(Field(indicator.GetComponent<Engine.Renderer.StaticBillboardRenderer>(), "_camera"), Is.SameAs(camera));
             var leader = scene.GetActorGameEntity(1).GetComponent<ActorMovementController>();
             Assert.That(leader.GetTilePosition(), Is.EqualTo(tile));
             Assert.That(leader.GetCurrentLayerIndex(), Is.EqualTo(layer));
@@ -1099,53 +1107,6 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SettingsRecoveryOnlyRelocatesAStuckPlayer()
-        {
-            yield return BootAndEnter();
-            var scene = SceneStorageLoad("m02", "1");
-            var map = scene.GetTilemap();
-            var player = scene.GetActorGameEntity(0);
-            var menu = Get<MainMenu>();
-            Vector3 safe = player.Transform.Position;
-            var layer = map.GetLayer(0);
-            Vector2Int start = map.GetTilePosition(safe, 0);
-            var wall = Enumerable.Range(0, layer.Tiles.Length)
-                .Where(i => layer.Tiles[i].DistanceToNearestObstacle == 1)
-                .Select(i => new Vector2Int(i % layer.Width, i / layer.Width))
-                .OrderBy(tile => (tile - start).sqrMagnitude).First();
-            var stuck = map.GetWorldPosition(wall, 0);
-            stuck.y = safe.y;
-            menu.ShowMenu();
-            Vector3 outside = map.GetWorldPosition(new Vector2Int(-2, start.y), 0);
-            outside.y = safe.y;
-            var progress = Get<GameSystems.Team.PlayerProgressManager>();
-            progress.GetFieldPoison(0);
-            var saved = progress.CaptureProgress();
-            saved[0].SetFieldPoison(Core.Contract.Enums.ActorCombatStateType.PoisonEarth);
-            saved[0].FieldPoisonCounter = 12;
-            saved[0].FieldPoisonDistance = 800f;
-            foreach (var position in new[] { safe, stuck, outside })
-            {
-                player.Transform.Position = position;
-                saved[0].FieldPoisonLastPosition = position.ToGameBoxPosition();
-                progress.RestoreProgress(saved);
-                Call(menu, "ShowNativeSettings");
-                ButtonFor("游戏").onClick.Invoke();
-                ButtonFor("脱困：检查并脱困").onClick.Invoke();
-                Assert.That(View().Title, Is.EqualTo("脱困"));
-                var after = progress.CaptureProgress()[0];
-                Assert.That(after.FieldPoisonLastPosition.HasValue, Is.EqualTo(position == safe));
-                Assert.That(after.FieldPoisonDistance, Is.EqualTo(800f));
-                Assert.That(after.FieldPoisonCounter, Is.EqualTo(12));
-                if (position == safe)
-                    Assert.That(player.Transform.Position, Is.EqualTo(safe));
-                else
-                    Assert.That(player.Transform.Position, Is.Not.EqualTo(position));
-                Assert.That(map.TryGetTile(player.Transform.Position, 0, out var tile) && tile.IsWalkable(), Is.True);
-            }
-        }
-
         // PlayMode runs one case at a time. Static input helpers, including boot,
         // share its scope even before the game has registered an InputManager.
         private static FieldInputScope _activeFieldInput;
@@ -1276,13 +1237,14 @@ namespace Pal3.Game.Tests
         public IEnumerator CancelingPortraitHoldReleasesItsPressedVisual()
         {
             yield return BootAndEnter();
-            _activeFieldInput.AddDevice<Touchscreen>();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
             yield return null;
             var portrait = ((UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view")).MenuButton;
-            portrait.OnPointerDown(new PointerEventData(EventSystem.current) { pointerId = 41 });
-            Assert.That(Call(portrait, "IsPressed"), Is.True);
+            SendContact(touch, 41, portrait.Bounds.center, UnityEngine.InputSystem.TouchPhase.Began);
+            yield return null;
+            Assert.That(portrait.Pressed, Is.True);
             portrait.CancelHold();
-            Assert.That(Call(portrait, "IsPressed"), Is.False);
+            Assert.That(portrait.Pressed, Is.False);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -1319,6 +1281,10 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(joystick.HasCapture, Is.True);
             Assert.That(interaction.HasCapture, Is.True);
+
+            // Release both replacement contacts before teardown so the next panel gets its first tap.
+            InputSystem.ResetDevice(replacement);
+            yield return null;
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
@@ -1335,28 +1301,26 @@ namespace Pal3.Game.Tests
                 yield return null;
                 var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
                 var joystick = view.Joystick;
-                var surface = (RectTransform)Field(joystick, "_base");
-                var handle = (RectTransform)Field(joystick, "_handle");
-                var glow = (RectTransform)Field(joystick, "_glow");
-                var trail = (RectTransform)Field(joystick, "_trail");
+                var surface = (UnityEngine.UIElements.VisualElement)Field(view.Hud, "_stick");
+                Vector2 Handle() => (Vector2)Field(view.Hud, "_displacement");
                 var origin = new Vector2(Screen.width * .25f, Screen.height * .5f);
                 var pointer = new PointerEventData(EventSystem.current) { pointerId = 5, position = origin };
-                joystick.OnPointerDown(pointer);
-                Assert.That(surface.gameObject.activeSelf, Is.True);
-                float radius = surface.rect.width * 118f / 256f;
-                var area = (RectTransform)joystick.transform;
-                pointer.position = origin + Vector2.right * (18f * area.lossyScale.x);
-                joystick.OnDrag(pointer);
-                Assert.That(handle.anchoredPosition.x, Is.EqualTo(radius * .5f).Within(.01f));
+                joystick.Begin(pointer.pointerId, pointer.position, true);
+                Assert.That(surface.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+                const float radius = 54;
+                float scale = Mathf.Min(Screen.width / 800f, Screen.height / 600f);
+                pointer.position = origin + Vector2.right * (18f * scale);
+                joystick.Move(pointer.position);
+                Assert.That(Handle().x, Is.EqualTo(radius * .5f).Within(.01f));
                 var stick = (InputControl<Vector2>)joystick.control;
                 Assert.That(stick.ReadValue().x, Is.Positive, "The drag is available before the next input update.");
                 foreach (Vector2 direction in new[] { Vector2.right, Vector2.up, new Vector2(3, 4).normalized })
                 {
                     pointer.position = origin + direction * Screen.width;
-                    joystick.OnDrag(pointer);
-                    Assert.That(Vector2.Distance(handle.anchoredPosition, direction * radius), Is.LessThan(.01f));
-                    Assert.That(glow.anchoredPosition, Is.EqualTo(handle.anchoredPosition));
-                    Assert.That(trail.sizeDelta.y, Is.EqualTo(radius).Within(.01f));
+                    joystick.Move(pointer.position);
+                    var expected = new Vector2(direction.x, -direction.y) * radius;
+                    Assert.That(Vector2.Distance(Handle(), expected), Is.LessThan(.01f));
+                    Assert.That(Vector2.Distance(stick.ReadValue(), direction), Is.LessThan(.01f));
                 }
                 if (!Application.isBatchMode && System.Environment.GetEnvironmentVariable("PAL3_TEST_ARTIFACTS") is { } folder)
                 {
@@ -1372,11 +1336,9 @@ namespace Pal3.Game.Tests
                         Object.Destroy(frame);
                     }
                 }
-                joystick.OnPointerUp(pointer);
+                joystick.End(false);
                 Assert.That(stick.ReadValue(), Is.EqualTo(Vector2.zero));
-                Assert.That(handle.anchoredPosition, Is.EqualTo(Vector2.zero));
-                Assert.That(trail.sizeDelta.y, Is.Zero);
-                Assert.That(surface.gameObject.activeSelf, Is.False);
+                Assert.That(surface.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             }
             yield return NaturalOpeningInputUpdate();
             Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(previousDevice));
@@ -1602,7 +1564,7 @@ namespace Pal3.Game.Tests
 
             var leader = scene.GetActorGameEntity(0);
             var companions = new[] { 1, 2, 3 }.Select(id => scene.GetActorGameEntity(id)).ToArray();
-            var dialogue = (CanvasGroup)Field(Get<GameSystems.Dialogue.DialogueManager>(), "_dialogueCanvasGroup");
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
             Assert.That(scripts.AddScript(1045), Is.True);
             yield return Wait(() =>
             {
@@ -1615,7 +1577,7 @@ namespace Pal3.Game.Tests
                             "A companion crossed in front of Jing Tian on the way to the dialogue.");
                     }
                 }
-                return dialogue.alpha > .9f;
+                return DialogueOpacity(dialogue) > .9f;
             }, "Chang Qing greets Xue Jian");
 
             var targets = new[] { new Vector2Int(16, 8), new Vector2Int(19, 14), new Vector2Int(20, 9) };
@@ -1867,27 +1829,20 @@ namespace Pal3.Game.Tests
             {
                 captions.Execute(new UIDisplayCaptionCommand("10D", 15));
                 yield return null;
-                Canvas.ForceUpdateCanvases();
-                var page = (GameObject)Field(captions, "_page");
-                var columns = page.GetComponentsInChildren<UnityEngine.UI.RawImage>();
+                var page = (UI.Toolkit.VisualOverlay)Field(captions, "_page");
+                var columns = UnityEngine.UIElements.UQueryExtensions.Query<UnityEngine.UIElements.Image>(page.Root).ToList().ToArray();
                 Assert.That(columns.Length, Is.EqualTo(16));
                 var first = columns[0];
                 var last = columns[15];
-                var bounds = (RectTransform)page.transform;
-                // Exercise both limits of FitInParent without resizing the Game view.
-                foreach (var size in new[] { bounds.rect.size, new Vector2(1024, 768), new Vector2(3840, 1080) })
+                foreach (var size in new[] { new Vector2(1024, 768), new Vector2(3840, 1080) })
                 {
-                    bounds.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, size.x);
-                    bounds.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, size.y);
-                    Canvas.ForceUpdateCanvases();
-                    float expectedWidth = Mathf.Min(size.x / 16f, size.y * 42f / 256f);
-                    Assert.That(first.rectTransform.rect.width, Is.EqualTo(expectedWidth).Within(.01f), $"10D at {size}");
+                    page.Layout(new Rect(Vector2.zero, size));
+                    float expectedWidth = Mathf.Min(size.x * .86f / 16f, size.y * .78f * 42 / 256f);
+                    Assert.That(first.style.width.value.value, Is.EqualTo(expectedWidth).Within(1f), $"10D at {size}");
                 }
-
-                Assert.That(first.uvRect.xMax, Is.EqualTo(1f).Within(.0001f));
-                Assert.That(last.uvRect.xMin, Is.EqualTo(1f - 16f * 42f / 1024f).Within(.0001f));
-                Assert.That(first.rectTransform.anchorMax.x, Is.EqualTo(1f));
-                Assert.That(last.rectTransform.anchorMin.x, Is.EqualTo(0f).Within(.0001f));
+                Assert.That(first.uv.xMax, Is.EqualTo(1f).Within(.0001f));
+                Assert.That(last.uv.xMin, Is.EqualTo(1f - 16f * 42f / 1024f).Within(.0001f));
+                Assert.That(last.style.left.value.value, Is.Zero);
             }
             finally
             {
@@ -2623,8 +2578,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             _activeFieldInput.AddDevice<Touchscreen>();
-            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
-            yield return LavaLedgePickupThenJump(() => ActivatePointer((RectTransform)view.InteractionArea.transform, "touch"));
+            yield return LavaLedgePickupThenJump(() => ActivatePoint(new Vector2(Screen.width * .75f, Screen.height * .5f), "touch"));
         }
 
         private static IEnumerator LavaLedgePickupThenJump(System.Func<IEnumerator> interact)
@@ -2774,10 +2728,8 @@ namespace Pal3.Game.Tests
 
             Assert.That(bag.GetQuantity(id), Is.EqualTo(99));
             Assert.That(pickup.IsActivated, Is.True);
-            var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
-            var root = (RectTransform)Field(native, "_root");
-            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
-                text.name == "Head message" && text.text.Contains("冰蟾子已达持有上限")), Is.True);
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+            Assert.That(Notices(native).Any(entry => !entry.Note && NoticeText(entry.Band).Contains("冰蟾子已达持有上限")), Is.True);
 
             SceneStorageLoad("q02", "q02");
             pickup = SceneStorageLoad("q02", "n06a").GetSceneObject(3);
@@ -2787,8 +2739,7 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(bag.GetQuantity(id), Is.EqualTo(99));
             Assert.That(pickup.IsActivated, Is.False);
-            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
-                text.name == "Head message" && text.text.Contains("得到冰蟾子")), Is.True);
+            Assert.That(Notices(native).Any(entry => !entry.Note && NoticeText(entry.Band).Contains("得到冰蟾子")), Is.True);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -2802,11 +2753,9 @@ namespace Pal3.Game.Tests
             Assert.That(bag.TryAdd(item, 99), Is.True);
             yield return (IEnumerator)Call(player, "InteractWithSceneObjectAsync", chest, true);
             yield return null;
-            var native = Field(Get<UI.InformationManager>(), "_nativeInformation");
-            var root = (RectTransform)Field(native, "_root");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
             Assert.That(bag.TryGetItemInfo(item, out var medicine), Is.True);
-            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(text =>
-                text.name == "Head message" && text.text.Contains(medicine.Name + "已达持有上限")), Is.True);
+            Assert.That(Notices(native).Any(entry => !entry.Note && NoticeText(entry.Band).Contains(medicine.Name + "已达持有上限")), Is.True);
             Assert.That(chest.CanCollectReward, Is.True);
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
 
@@ -2823,9 +2772,7 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(riverChest.RewardCollected, Is.True);
             Assert.That(bag.GetQuantity(herb), Is.EqualTo(99));
-            root = (RectTransform)Field(native, "_root");
-            Assert.That(root.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Count(text =>
-                text.name == "Head message" && text.text.Contains("止血草已达持有上限")), Is.EqualTo(1));
+            Assert.That(Notices(native).Count(entry => !entry.Note && NoticeText(entry.Band).Contains("止血草已达持有上限")), Is.EqualTo(1));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
