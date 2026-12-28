@@ -573,9 +573,7 @@ namespace Pal3.Game
                 }
 
 #if !UNITY_EDITOR && UNITY_ANDROID
-                // On Android 10+, the result is a content URI of the selected folder in
-                // SAF (Storage Access Framework) format, so we need to copy it to the
-                // persistent data path in order to use it with System.IO APIs
+                // Copy system-picked folders into persistent storage for System.IO access.
                 if (FileBrowserHelpers.ShouldUseSAFForPath(selectedPath))
                 {
                     string target = Path.Combine(Application.persistentDataPath, GameConstants.AppName);

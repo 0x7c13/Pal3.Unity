@@ -8,7 +8,6 @@
         "Pal3.Battle.Presentation",
         "Engine",
         "IngameDebugConsole.Runtime",
-        "SimpleFileBrowser.Runtime",
         "Unity.InputSystem",
         "Unity.TextMeshPro",
         "UnityEngine.UI",
