@@ -69,6 +69,7 @@ namespace Pal3.Game.Data
         private ITextureCache _textureCache;
 
         private readonly Dictionary<string, ISprite> _spriteCache = new();
+        private readonly Dictionary<string, ITexture2D> _partyPortraits = new();
         private readonly Dictionary<string, AudioClip> _audioClipCache = new();
 
         private readonly Dictionary<Type, Dictionary<string, object>> _gameResourceFileCache = new();
@@ -127,6 +128,9 @@ namespace Pal3.Game.Data
                 sprite.Destroy();
             }
             _spriteCache.Clear();
+            foreach (var portrait in _partyPortraits.Values)
+                portrait.Destroy();
+            _partyPortraits.Clear();
 
             foreach (AudioClip audioClip in _audioClipCache.Values)
             {
@@ -388,8 +392,28 @@ namespace Pal3.Game.Data
                 0.5f, 0.5f);
         }
 
-        private ITexture2D GetActorAvatarTexture(string actorName, string avatarTextureName)
+        // The status screen and dialogue share these five textures across city changes.
+        // Keep their ownership separate from the scene texture cache.
+        internal void WarmPartyPortraits()
         {
+            foreach (var actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+            {
+                string name = ActorConstants.MainActorNameMap[actor];
+                if (_partyPortraits.ContainsKey(name))
+                    continue;
+                var provider = CreateTextureResourceProvider(FileConstants.GetActorFolderVirtualPath(name),
+                    useCache: false, usage: TextureUsage.Sprite);
+                if (provider.GetTexture(name + "a.tga") is { } texture)
+                    _partyPortraits.Add(name, texture);
+            }
+        }
+
+        internal ITexture2D GetActorAvatarTexture(string actorName, string avatarTextureName)
+        {
+            if (_partyPortraits.TryGetValue(actorName, out var portrait) && avatarTextureName == actorName + "a" &&
+                !portrait.IsNativeObjectDisposed)
+                return portrait;
+
             string roleAvatarTextureRelativePath = FileConstants.GetActorFolderVirtualPath(actorName);
             ITextureResourceProvider textureProvider = CreateTextureResourceProvider(roleAvatarTextureRelativePath, usage: TextureUsage.Sprite);
             return textureProvider.GetTexture($"{avatarTextureName}.tga");
@@ -534,6 +558,10 @@ namespace Pal3.Game.Data
             string actorConfigFilePath = FileConstants.GetActorFolderVirtualPath(actorName) + configFileName;
 
             actorConfigFilePath = actorConfigFilePath.ToLower();
+            if (TryGetFile(actorConfigFilePath, out Mv3ActionConfig mv3))
+                return mv3;
+            if (TryGetFile(actorConfigFilePath, out MovActionConfig mov))
+                return mov;
 
             if (!FileExists(actorConfigFilePath))
             {
@@ -541,7 +569,7 @@ namespace Pal3.Game.Data
             }
 
             byte[] configData = _fileSystem.ReadAllBytes(actorConfigFilePath);
-            string configHeaderStr = Encoding.ASCII.GetString(configData[..MV3_ACTOR_CONFIG_HEADER.Length]);
+            string configHeaderStr = Encoding.ASCII.GetString(configData, 0, MV3_ACTOR_CONFIG_HEADER.Length);
 
             if (string.Equals(MV3_ACTOR_CONFIG_HEADER, configHeaderStr))
             {

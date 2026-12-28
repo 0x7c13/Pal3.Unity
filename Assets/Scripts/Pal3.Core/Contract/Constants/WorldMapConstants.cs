@@ -17,7 +17,7 @@ namespace Pal3.Core.Contract.Constants
             "安宁村",
             "安溪",
             "宾化",
-            "壁山",
+            "璧山",
             "冰风谷",
             "草海",
             "船长江",
