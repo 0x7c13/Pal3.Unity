@@ -427,6 +427,38 @@ namespace Pal3.Game.Tests
             Assert.That(progress.FillEmptyEquipmentSlots(0), Is.Zero);
         }
 
+        [TestCase(2, 0)]
+        [TestCase(3, 11)]
+        [TestCase(4, 5)]
+        public void RestoredMagicKeepsItsSavedRankAndUseCount(int rank, int uses)
+        {
+            var skills = new Dictionary<int, SkillInfo>
+            {
+                [301] = new()
+                {
+                    Id = 301,
+                    Type = SkillType.RecoverMagic,
+                    ApplicableActors = new HashSet<PlayerActorId> { (PlayerActorId)0 },
+                    CumulativeUseThresholds = new byte[] { 0, 10, 20, 30 }
+                }
+            };
+            using var progress = Create(new Dictionary<int, GameItemInfo>(), skills: skills);
+            var restored = progress.CreateInitialProgress(0);
+            restored.SkillUses[301] = uses;
+            restored.BattleSkills[301] = new()
+            {
+                Id = 301,
+                Mastered = true,
+                Level = rank,
+                Uses = uses
+            };
+            Assert.That(progress.IsValidProgress(0, restored), Is.True);
+            progress.RestoreProgress(new Dictionary<int, PlayerProgressManager.ActorProgress> { [0] = restored });
+            var learned = progress.GetSkills(0).Single(skill => skill.Id == 301);
+            Assert.That(learned.Proficiency, Is.EqualTo(rank));
+            Assert.That(learned.Uses, Is.EqualTo(uses));
+        }
+
         [Test]
         public void RestoredTechniquesFollowDatabaseSlotsWithoutReorderingSpellsOrBattleSkills()
         {

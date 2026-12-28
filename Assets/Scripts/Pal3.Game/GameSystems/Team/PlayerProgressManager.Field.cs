@@ -97,8 +97,12 @@ namespace Pal3.Game.GameSystems.Team
 
         internal bool TryGetSkillInfo(int id, out SkillInfo skill) => _skills.TryGetValue(id, out skill);
 
-        internal bool CanUseFieldItem(int itemId, PlayerActorId? target)
+        internal bool CanUseFieldItem(int itemId, PlayerActorId? target) =>
+            TryPreviewFieldItem(itemId, target, out _);
+
+        internal bool TryPreviewFieldItem(int itemId, PlayerActorId? target, out int[] after)
         {
+            after = null;
             if (!TryGetFieldItem(itemId, out var item) || _inventory.GetQuantity(itemId) == 0)
                 return false;
 
@@ -106,10 +110,23 @@ namespace Pal3.Game.GameSystems.Team
                 return !target.HasValue;
 
             int taughtSkill = GetTaughtSkill(item.ItemSpecialType);
-            return taughtSkill != 0
-                ? CanLearnFieldSkill(taughtSkill, target)
-                : CanUsePermanentItem(item, target) || ItemRecovery(item, target).Count > 0 ||
-                    FieldItemPoisonTargets(item, target).Any();
+            if (taughtSkill != 0)
+                return CanLearnFieldSkill(taughtSkill, target);
+            if (CanUsePermanentItem(item, target))
+                return true;
+            var changes = ItemRecovery(item, target);
+            if (target.HasValue)
+                changes.TryGetValue(target.Value, out after);
+            return changes.Count > 0 || FieldItemPoisonTargets(item, target).Any();
+        }
+
+        // Quick recovery is strictly single-target. Use the same clamped plan as the actual item use.
+        internal bool TryPreviewMedicine(int id, PlayerActorId actor, out GameItemInfo item, out int[] after)
+        {
+            after = null;
+            return _items.TryGetValue(id, out item) && item.Type == ItemType.Healing &&
+                item.TargetRangeType == TargetRangeType.FirstPartySingle &&
+                TryPreviewFieldItem(id, actor, out after);
         }
 
         internal bool TryUseFieldItem(int itemId, PlayerActorId? target)
@@ -386,13 +403,24 @@ namespace Pal3.Game.GameSystems.Team
                 item.CombatStates.TryGetValue(poison, out ItemCombatStateValue effect) && effect.Value >= 2);
         }
 
+        // Single-target previews already know the actor. Only party-wide effects need formation order.
+        private IEnumerable<PlayerActorId> FieldTargets(TargetRangeType range, PlayerActorId? target)
+        {
+            if (range == TargetRangeType.FirstPartyAll)
+            {
+                foreach (var actor in _team.GetActorsInTeam())
+                    yield return actor;
+            }
+            else if (target is { } member && _team.IsActorInTeam(member))
+                yield return member;
+        }
+
         private IEnumerable<PlayerActorId> FieldPoisonTargets(TargetRangeType range, PlayerActorId? target,
             Func<ActorCombatStateType, bool> removesPoison)
         {
-            foreach (PlayerActorId actor in _team.GetActorsInTeam())
+            foreach (PlayerActorId actor in FieldTargets(range, target))
             {
-                if ((range == TargetRangeType.FirstPartyAll || actor == target) &&
-                    GetRolePoison((int)actor) is { } poison && removesPoison(poison))
+                if (GetRolePoison((int)actor) is { } poison && removesPoison(poison))
                 {
                     yield return actor;
                 }
@@ -491,7 +519,7 @@ namespace Pal3.Game.GameSystems.Team
                 current[(int)ActorAttributeType.Mp] >= Math.Max(0, skill.MpConsumeValue);
         }
 
-        private static int GetTaughtSkill(ItemSpecialType type) => type switch
+        internal static int GetTaughtSkill(ItemSpecialType type) => type switch
         {
             ItemSpecialType.LearnFireMagic => 306,
             ItemSpecialType.LearnThunderMagic => 311,
@@ -573,7 +601,7 @@ namespace Pal3.Game.GameSystems.Team
             if (!HasFieldSkillCost(caster, skill))
                 return null;
 
-            int level = GetLevel((int)caster);
+            int level = FieldSkillLevel(skill, GetLevel((int)caster));
             if (IsMoneyRecoverySkill(skill))
             {
                 var changes = PlanMoneyRecovery(level, out moneyCost);
@@ -584,10 +612,6 @@ namespace Pal3.Game.GameSystems.Team
             }
 
             bool revives = skill.CombatStateImpactTypes?.GetValueOrDefault(ActorCombatStateType.Death) == CombatStateImpactType.Remove;
-#if PAL3A
-            if (skill.TargetRangeType == TargetRangeType.FirstPartySingle)
-                level++;
-#endif
             var recovery = PlanRecovery(skill.TargetRangeType, skill.AttributeImpacts, target, revives, level, rollPower);
             if (IsPoisonRecoveryTechnique(skill))
             {
@@ -597,19 +621,51 @@ namespace Pal3.Game.GameSystems.Team
             return recovery.Count > 0 || poisonTargets.Length > 0 ? recovery : null;
         }
 
-        private static bool IsPoisonRecoveryTechnique(SkillInfo skill) =>
+        private static int FieldSkillLevel(SkillInfo skill, int level)
+        {
+#if PAL3A
+            // MagicUI 0x4862c3 adds one only on the single-target path.
+            if (skill.TargetRangeType == TargetRangeType.FirstPartySingle)
+                return level + 1;
+#endif
+            return level;
+        }
+
+        // Forecasts never advance the random stream. Actual casts still validate and roll in PlanFieldSkill.
+        internal static (int Min, int Max) FieldRecoveryRange(SkillInfo skill, int level, ActorAttributeType attribute, int missing)
+        {
+            if (missing <= 0)
+                return default;
+            if (IsMoneyRecoverySkill(skill) && attribute == ActorAttributeType.Hp)
+            {
+                int amount = Math.Min(missing, MoneyRecoveryLimit(level));
+                return (amount, amount);
+            }
+            if (skill.AttributeImpacts == null || !skill.AttributeImpacts.TryGetValue(attribute, out var impact) ||
+                !IsVitalRecovery(attribute, impact))
+                return default;
+
+            var (power, spread) = FieldSpellPower(impact.Value, FieldSkillLevel(skill, level));
+            if (spread == 0)
+                return default;
+            return ((int)Math.Min(missing, power - spread + 1), (int)Math.Min(missing, power + spread - 1));
+        }
+
+        internal static bool IsPoisonRecoveryTechnique(SkillInfo skill) =>
             skill.Id == PoisonRecoverySkillId && skill.Type == SkillType.Technique &&
             skill.SpecialConsumeType == -1 && skill.TargetRangeType == TargetRangeType.FirstPartySingle;
 
-        private static bool IsMoneyRecoverySkill(SkillInfo skill) =>
+        internal static bool IsMoneyRecoverySkill(SkillInfo skill) =>
             skill.Id == MoneyRecoverySkillId && skill.SpecialConsumeType == 10 &&
             skill.SpecialConsumeImpactType == AttributeImpactType.Absolute &&
             skill.TargetRangeType == TargetRangeType.FirstPartyAll;
 
+        private static int MoneyRecoveryLimit(int level) => 40 + 2 * level;
+
         private Dictionary<PlayerActorId, int[]> PlanMoneyRecovery(int level, out int moneyCost)
         {
             var changes = new Dictionary<PlayerActorId, int[]>();
-            int recoverableHp = 40 + 2 * level;
+            int recoverableHp = MoneyRecoveryLimit(level);
             const int hp = (int)ActorAttributeType.Hp;
             moneyCost = 0;
 
@@ -639,13 +695,10 @@ namespace Pal3.Game.GameSystems.Team
             if (effects == null)
                 return result;
 
-            foreach (PlayerActorId actor in _team.GetActorsInTeam())
+            foreach (PlayerActorId actor in FieldTargets(range, target))
             {
-                if (range == TargetRangeType.FirstPartySingle && actor != target)
-                    continue;
-
                 int[] current = GetCurrentAttributes((int)actor);
-                int[] maximum = GetMaximumAttributes((int)actor);
+                int[] maximum = MaximumAttributes((int)actor, Get((int)actor));
                 bool affected = false;
                 foreach ((ActorAttributeType attribute, AttributeImpact impact) in effects)
                 {
@@ -689,10 +742,15 @@ namespace Pal3.Game.GameSystems.Team
             return result;
         }
 
-        private static long RollFieldSpellPower(int power, int level)
+        private static (long Amount, int Spread) FieldSpellPower(int power, int level)
         {
             long amount = (long)(power * (level / 20f) * 1.5f);
-            int spread = (int)MathF.Round(amount * 0.1f);
+            return (amount, (int)MathF.Round(amount * 0.1f));
+        }
+
+        private static long RollFieldSpellPower(int power, int level)
+        {
+            var (amount, spread) = FieldSpellPower(power, level);
             if (spread == 0)
                 return 0;
 
@@ -716,7 +774,7 @@ namespace Pal3.Game.GameSystems.Team
         private static bool HasVitalEffect(Dictionary<ActorAttributeType, AttributeImpact> effects) =>
             effects?.Any(effect => IsVitalRecovery(effect.Key, effect.Value)) == true;
 
-        private static bool IsVitalRecovery(ActorAttributeType attribute, AttributeImpact impact) =>
+        internal static bool IsVitalRecovery(ActorAttributeType attribute, AttributeImpact impact) =>
             attribute is >= ActorAttributeType.Hp and <= ActorAttributeType.Mp &&
             impact.Type is AttributeImpactType.Absolute or AttributeImpactType.Percentage or AttributeImpactType.RecoverToMax &&
             (impact.Value > 0 || impact.Type == AttributeImpactType.RecoverToMax);
