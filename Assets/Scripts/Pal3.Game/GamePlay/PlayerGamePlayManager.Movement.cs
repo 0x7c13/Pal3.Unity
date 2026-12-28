@@ -116,6 +116,9 @@ namespace Pal3.Game.GamePlay
 
         private bool IsPointerOverUi(Vector2 point)
         {
+            var hud = Engine.Services.ServiceLocator.GetExisting<UI.TouchControlUIManager>()?.Hud;
+            if (hud?.ContainsControl(point) == true)
+                return true;
             EventSystem events = EventSystem.current;
             if (events == null)
                 return false;

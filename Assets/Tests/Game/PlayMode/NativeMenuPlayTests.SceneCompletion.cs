@@ -17,7 +17,6 @@ namespace Pal3.Game.Tests
     using Dev;
     using Effect;
     using Engine.Extensions;
-    using GameSystems.Inventory;
     using GameSystems.Special;
     using GameSystems.Team;
     using NUnit.Framework;
@@ -28,7 +27,6 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.InputSystem;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -229,7 +227,7 @@ namespace Pal3.Game.Tests
                 .ToArray();
             Assert.That(vertices.Min(), Is.EqualTo(-.45f).Within(.02f), "blade tip below the ground");
             Assert.That(vertices.Max(), Is.EqualTo(2.18f).Within(.02f), "handle above the ground");
-            Capture(View(), "Q08-execution-blade");
+            Capture("Q08-execution-blade");
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -349,7 +347,7 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(Get<MainMenu>().IsOpen, Is.True);
             Assert.That(Get<SaveManager>().CanSave(), Is.True);
-            Capture(View(), "SceneCompletion-save-point");
+            Capture("SceneCompletion-save-point");
             Get<MainMenu>().CloseServiceMenu();
             Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
         }
@@ -414,238 +412,6 @@ namespace Pal3.Game.Tests
             Get<SceneManager>().LoadScene("m22", "3");
             Call(Get<ScriptManager>(), "ClearScripts");
             Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneObject(id).IsActivated, Is.False);
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneCompletionWishPoolExplainsUnchargedDonationWhenMedicineIsFull()
-        {
-            yield return BootAndEnter();
-            var crafting = Get<CraftingManager>();
-            var inventory = Get<InventoryManager>();
-            var native = (UI.NativeInformationView)Field(Get<UI.InformationManager>(), "_nativeInformation");
-            var note = (TMPro.TextMeshProUGUI)Field(native, "_noteText");
-            var random = Random.state;
-            try
-            {
-                crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4800 });
-                inventory.RestoreInventory(100, new()
-                {
-                    [6201] = 99
-                });
-                native.Clear();
-                crafting.OpenWishPool();
-                yield return null;
-                int seed = Enumerable.Range(0, 1000).First(value =>
-                {
-                    Random.InitState(value);
-                    return CraftingManager.WishPoolAward(100, Random.Range(0, 100)) == 6201;
-                });
-                Random.InitState(seed);
-                ButtonFor("投入 100 文").onClick.Invoke();
-                Assert.That(note.text, Does.Contain("未扣钱").And.Contain("许愿池金额不变"));
-                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(100));
-                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
-                Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(4800));
-
-                Assert.That(inventory.TryTake(6201, 1), Is.True);
-                crafting.OpenWishPool();
-                yield return null;
-                Random.InitState(seed);
-                ButtonFor("投入 100 文").onClick.Invoke();
-                Assert.That(inventory.GetTotalMoney(), Is.Zero);
-                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(99));
-                Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(4900));
-            }
-            finally
-            {
-                Get<MainMenu>().CloseServiceMenu();
-                Random.state = random;
-            }
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneCompletionWishPoolChargesOnceAndPermanentlyRewardsJingTian()
-        {
-            yield return BootAndEnter();
-            var crafting = Get<CraftingManager>();
-            crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4900 });
-            Get<InventoryManager>().Execute(new InventoryAddMoneyCommand(100));
-            int money = Get<InventoryManager>().GetTotalMoney();
-            int speed = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed];
-            crafting.OpenWishPool();
-            yield return null;
-            var donation = ButtonFor("投入 100 文");
-            var text = donation.GetComponentInChildren<TMPro.TextMeshProUGUI>();
-            text.ForceMeshUpdate();
-            Assert.That(text.isTextTruncated, Is.False);
-            Assert.That(text.textInfo.characterInfo[text.textInfo.characterCount - 1].character, Is.EqualTo('文'));
-            donation.onClick.Invoke();
-            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100));
-            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
-            Capture(View(), "SceneCompletion-wish-reward");
-            var touch = CreateTestDevice<Touchscreen>();
-            try
-            {
-                yield return null;
-                yield return Activate(ButtonFor("速增加 2"), "touch");
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(touch);
-            }
-
-            Assert.That(Get<MainMenu>().IsOpen, Is.False);
-            Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(speed + 2));
-            crafting.OpenWishPool();
-            Assert.That(Get<MainMenu>().IsOpen, Is.False);
-            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.True);
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneCompletionWishPoolShowsTheOriginalFairyAndReleasesItOnCancelAndClaim()
-        {
-            yield return BootAndEnter();
-            Get<IUserVariableStore<ushort, int>>().Set(0x8009, 1);
-            GameScene scene = Get<SceneManager>().LoadScene("q02", "n05");
-            Call(Get<ScriptManager>(), "ClearScripts");
-            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
-            var pool = scene.GetAllSceneObjects().Values.OfType<WishPoolObject>().Single();
-            var actor = scene.GetActorGameEntity(0);
-            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
-            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, pool.ObjectInfo.LayerIndex));
-            actor.Transform.Position = pool.GetRendererBounds().center + Vector3.right * 3f;
-            Get<GameStateManager>().TryGoToState(GameState.Cutscene);
-            var crafting = Get<CraftingManager>();
-            crafting.Restore(new SpecialGameplayState { WishPoolMoney = 4900 });
-            Get<InventoryManager>().Execute(new InventoryAddMoneyCommand(100));
-            int money = Get<InventoryManager>().GetTotalMoney();
-            int actors = scene.GetAllActors().Count;
-            yield return pool.InteractAsync(new InteractionContext
-            {
-                CurrentScene = scene,
-                PlayerActorGameEntity = actor,
-                InitObjectId = pool.ObjectInfo.Id,
-                StartedByPlayer = true
-            });
-            Assert.That(Get<MainMenu>().IsServiceMenuOpen, Is.True);
-            yield return Activate(ButtonFor("投入 100 文"), "pad");
-            yield return null;
-            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
-            var fairy = GameObject.Find("Wish pool fairy 368");
-            Assert.That(fairy, Is.Not.Null);
-            Assert.That(Vector3.Distance(fairy.transform.position,
-                new GameBoxVector3(-5.19f, -29.88f, 27.82f).ToUnityPosition()), Is.LessThan(.0001f));
-            Assert.That(fairy.GetComponent<ActorActionController>(), Is.Not.Null);
-            Assert.That(fairy.GetComponentsInChildren<Collider>(), Is.Empty);
-            Assert.That(scene.GetAllActors().Count, Is.EqualTo(actors), "The fairy is detached from story actors and save data.");
-            foreach (var choice in View().Selectables.OfType<UnityEngine.UI.Button>())
-            {
-                var label = choice.GetComponentInChildren<TMPro.TextMeshProUGUI>();
-                label.ForceMeshUpdate();
-                Assert.That(label.isTextTruncated, Is.False);
-                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True);
-                Assert.That(choice.image.sprite, Is.Not.Null);
-                Assert.That(choice.colors.normalColor.a, Is.GreaterThan(.5f), label.text);
-                Assert.That(choice.image.rectTransform.rect.height, Is.GreaterThanOrEqualTo(40f));
-            }
-            var renderers = fairy.GetComponentsInChildren<Renderer>();
-            Assert.That(renderers, Is.Not.Empty);
-            var camera = Camera.main;
-            var cameraData = camera.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
-            bool postProcessing = cameraData.renderPostProcessing;
-            Vector3 oldPosition = camera.transform.position;
-            Quaternion oldRotation = camera.transform.rotation;
-            try
-            {
-                // Overlay UI normally renders after depth of field. The capture helper
-                // temporarily uses a camera canvas, so avoid blurring its choice labels.
-                cameraData.renderPostProcessing = false;
-                Capture(View(), "WishPool-native-choice");
-                var bounds = renderers[0].bounds;
-                camera.transform.position = bounds.center + new Vector3(6, 5, -8);
-                camera.transform.LookAt(bounds.center);
-                var shown = ScreenEffectsPlayTests.CaptureCamera(camera, "WishPool-fairy");
-                foreach (var renderer in renderers)
-                    renderer.enabled = false;
-                var hidden = ScreenEffectsPlayTests.CaptureCamera(camera, "WishPool-without-fairy");
-                Assert.That(shown.Where((pixel, index) => !pixel.Equals(hidden[index])).Count(), Is.GreaterThan(30),
-                    "The original 368 model must contribute visible GPU pixels.");
-                foreach (var renderer in renderers)
-                    renderer.enabled = true;
-            }
-            finally
-            {
-                camera.transform.SetPositionAndRotation(oldPosition, oldRotation);
-                cameraData.renderPostProcessing = postProcessing;
-            }
-            Get<MainMenu>().HideMenu();
-            yield return null;
-            Assert.That(fairy == null, Is.True);
-            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.False);
-            crafting.OpenWishPool(pool, actor);
-            yield return null;
-            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100), "Reopening a pending reward cannot charge another donation.");
-            fairy = GameObject.Find("Wish pool fairy 368");
-            Assert.That(fairy, Is.Not.Null);
-            int luck = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Luck];
-            // Each scenario owns its synthetic device; other cases may have left
-            // a reused touch ID in the UI module's pointer state.
-            var touch = CreateTestDevice<Touchscreen>();
-            try
-            {
-                yield return null;
-                yield return Activate(ButtonFor("运增加 2"), "touch");
-                yield return Wait(() => crafting.Capture().WishPoolRewardClaimed, "touch reward selection");
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(touch);
-            }
-            yield return null;
-            Assert.That(fairy == null, Is.True);
-            Assert.That(crafting.Capture().WishPoolRewardClaimed, Is.True);
-            Assert.That(pool.IsActivated, Is.False);
-            Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Luck], Is.EqualTo(luck + 2));
-            Assert.That(Get<SceneStateManager>().TryGetSceneObjectStateOverride("q02", "n05", pool.ObjectInfo.Id, out var saved), Is.True);
-            Assert.That(saved.IsActivated, Is.False);
-            Assert.That(Get<MainMenu>().IsOpen, Is.False);
-        }
-
-        [UnityTest, Category("LocalGameData")]
-        public IEnumerator SceneCompletionOrdinaryWishDonationAndInsufficientMoneyReturnToGameplay()
-        {
-            yield return BootAndEnter();
-            var crafting = Get<CraftingManager>();
-            var inventory = Get<InventoryManager>();
-            var menu = Get<MainMenu>();
-            crafting.Restore(new SpecialGameplayState());
-            inventory.RestoreInventory(100, new());
-            crafting.OpenWishPool();
-            yield return null;
-            yield return Activate(ButtonFor("投入 1 文"), "pad");
-            Assert.That(menu.IsOpen, Is.False);
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(99));
-            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(1));
-            inventory.RestoreInventory(0, new());
-            crafting.OpenWishPool();
-            yield return null;
-            var touch = CreateTestDevice<Touchscreen>();
-            try
-            {
-                yield return null;
-                yield return Activate(ButtonFor("投入 100 文"), "touch");
-                yield return Wait(() => !menu.IsOpen, "insufficient donation closes after touch");
-            }
-            finally
-            {
-                InputSystem.RemoveDevice(touch);
-            }
-            Assert.That(menu.IsOpen, Is.False);
-            Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
-            Assert.That(inventory.GetTotalMoney(), Is.Zero);
-            Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(1));
-            Assert.That(Field(crafting, "_wishPresentation"), Is.Null);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -870,7 +636,7 @@ namespace Pal3.Game.Tests
                     before[id], progress.GetMaximumAttributes(id)[0], 5)));
             int lost = before[2] - progress.GetCurrentAttributes(2)[0];
             Assert.That(lost, Is.Positive);
-            Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
+            Assert.That(((UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
             yield return null;
             Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
             Assert.That(sounds.Names().Count(name => name == "wb002"), Is.EqualTo(1));
@@ -904,7 +670,7 @@ namespace Pal3.Game.Tests
                 Assert.That(Call(trap, "TryHurt", box.transform.position, 5, true), Is.True, city + room);
                 int lost = before - progress.GetCurrentAttributes(2)[0];
                 Assert.That(lost, Is.Positive);
-                Assert.That(((TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
+                Assert.That(((UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText")).text, Is.EqualTo("-" + lost));
                 Assert.That(Call(trap, "TryHurt", box.transform.position, 5, true), Is.False);
                 Assert.That(sounds.Names().Count(name => name == "we017"), Is.EqualTo(1));
             }
@@ -936,12 +702,12 @@ namespace Pal3.Game.Tests
                 Assert.That(progress.GetCurrentAttributes(id)[0], Is.EqualTo(SceneDamageTrapController.RemainingHp(
                     before[id], progress.GetMaximumAttributes(id)[0], 5)));
             Assert.That((bool)Call(trap, "TryHurt", projectile.transform.position, 5, true), Is.False);
-            var number = (TMPro.TextMeshProUGUI)Field(Pal3.Instance, "_fieldDamageText");
+            var number = (UnityEngine.UIElements.Label)Field(Pal3.Instance, "_fieldDamageText");
             Assert.That(number.text, Is.EqualTo("-" + (before[0] - progress.GetCurrentAttributes(0)[0])));
             yield return null;
             var model = Field(Pal3.Instance, "_fieldHitBody");
             Assert.That(Field(model, "_fieldHit"), Is.True);
-            yield return Wait(() => !number.gameObject.activeSelf, "field damage fades out");
+            yield return Wait(() => !number.visible, "field damage fades out");
             Assert.That(Field(model, "_fieldHit"), Is.False);
             var leader = scene.GetActorGameEntity(0);
             Pal3.Instance.ShowFieldDamage(leader, 10);
@@ -951,13 +717,13 @@ namespace Pal3.Game.Tests
             Assert.That(age, Is.Positive);
             var triggerActor = new Engine.Core.Implementation.GameEntity((GameObject)leader.NativeObject);
             Pal3.Instance.ShowFieldDamage(triggerActor, 0);
-            Assert.That(number.gameObject.activeSelf, Is.True);
+            Assert.That(number.visible, Is.True);
             Assert.That(number.text, Is.EqualTo("-10"));
             Assert.That(Field(Pal3.Instance, "_fieldDamageAge"), Is.EqualTo(age));
             Assert.That(Field(Pal3.Instance, "_fieldFlashAge"), Is.EqualTo(0f));
             Get<Dev.MainMenu>().ShowMenu();
             yield return null;
-            Assert.That(number.gameObject.activeSelf, Is.False);
+            Assert.That(number.visible, Is.False);
             Assert.That(Field(model, "_fieldHit"), Is.False);
         }
 

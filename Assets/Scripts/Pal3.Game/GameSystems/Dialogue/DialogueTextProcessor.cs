@@ -7,6 +7,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 {
     using System;
     using System.Collections.Generic;
+    using System.Text;
 
     public static class DialogueTextProcessor
     {
@@ -40,7 +41,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         }
 
         /// <summary>
-        /// Returns the display text with information text color used by TextMeshProUGUI.
+        /// Returns the display text with information text color.
         /// </summary>
         /// <param name="text">The input text.</param>
         /// <param name="informationTextColorHex">The hex code for the information text color.</param>
@@ -62,7 +63,8 @@ namespace Pal3.Game.GameSystems.Dialogue
         /// <returns>The display text for the selection string.</returns>
         public static string GetSelectionDisplayText(string selectionText)
         {
-            if (selectionText.EndsWith("；") || selectionText.EndsWith("。")) selectionText = selectionText[..^1];
+            if (selectionText.EndsWith("；") || selectionText.EndsWith("。"))
+                selectionText = selectionText[..^1];
 
             if (selectionText.Contains('.'))
             {
@@ -110,32 +112,33 @@ namespace Pal3.Game.GameSystems.Dialogue
             string charStartPattern,
             string charEndPattern)
         {
-            string newStr = string.Empty;
+            int start = text.IndexOf(startPattern, StringComparison.Ordinal);
+            if (start < 0)
+                return text;
 
-            int currentIndex = 0;
-            int startOfInformation = text.IndexOf(startPattern, StringComparison.Ordinal);
-            while (startOfInformation != -1)
+            var result = new StringBuilder(text.Length);
+            int cursor = 0;
+            while (start >= 0)
             {
-                int endOfInformation = text.IndexOf(endPattern, startOfInformation, StringComparison.Ordinal);
+                int content = start + startPattern.Length;
+                int end = text.IndexOf(endPattern, content, StringComparison.Ordinal);
+                if (end < 0)
+                    break;
 
-                newStr += text.Substring(currentIndex, startOfInformation - currentIndex);
-
-                foreach (char ch in text.Substring(
-                             startOfInformation + startPattern.Length,
-                             endOfInformation - startOfInformation - startPattern.Length))
+                result.Append(text, cursor, start - cursor);
+                // A page break must never split a color tag from its closing tag.
+                for (int i = content; i < end; i++)
                 {
-                    // A page break must never split a TMP color tag from its closing tag.
-                    newStr += ch == '\n' ? "\n" : $"{charStartPattern}{ch}{charEndPattern}";
+                    if (text[i] == '\n')
+                        result.Append('\n');
+                    else
+                        result.Append(charStartPattern).Append(text[i]).Append(charEndPattern);
                 }
 
-                currentIndex = endOfInformation + endPattern.Length;
-                startOfInformation = text.IndexOf(
-                    startPattern, currentIndex, StringComparison.Ordinal);
+                cursor = end + endPattern.Length;
+                start = text.IndexOf(startPattern, cursor, StringComparison.Ordinal);
             }
-
-            newStr += text.Substring(currentIndex, text.Length - currentIndex);
-
-            return newStr;
+            return result.Append(text, cursor, text.Length - cursor).ToString();
         }
     }
 }

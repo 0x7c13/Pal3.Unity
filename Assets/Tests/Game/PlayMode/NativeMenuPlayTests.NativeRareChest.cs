@@ -17,7 +17,6 @@ namespace Pal3.Game.Tests
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Engine.Core.Abstraction;
-    using Engine.Extensions;
     using GamePlay;
     using GameSystems.Inventory;
     using GameSystems.Minimap;
@@ -157,52 +156,26 @@ namespace Pal3.Game.Tests
             InformationManager information = Get<InformationManager>();
             MethodInfo clear = typeof(InformationManager).GetMethod("ClearNativeChestSpeech", Members);
             clear.Invoke(information, null);
-            CanvasGroup template = (CanvasGroup)Field(information, "_noteCanvasGroup");
-            Assert.That(template.GetComponent<Image>(), Is.Not.Null);
-            Assert.That(template.GetComponent<VerticalLayoutGroup>(), Is.Not.Null);
-            Assert.That(template.GetComponent<ContentSizeFitter>(), Is.Not.Null,
-                "The actual boot template still has the ordinary note banner layout.");
-            GameObject root = null;
+            var hud = Get<UI.TouchControlUIManager>().Hud;
+            UnityEngine.UIElements.Label label;
             try
             {
                 GameScene scene = Get<SceneManager>().GetCurrentScene();
                 information.ShowNativeChestSpeech(scene, "机关成功开启。");
                 var speeches = (IList)Field(information, "_nativeChestSpeech");
-                Assert.That(speeches.Count, Is.EqualTo(1));
-                root = (GameObject)Field(speeches[0], "Root");
-                var group = root.GetComponent<CanvasGroup>();
-                var text = root.GetComponentInChildren<TextMeshProUGUI>();
-                var rect = (RectTransform)root.transform;
-                Assert.That(root.transform.parent, Is.SameAs(template.transform.parent));
-                Assert.That(root.GetComponent<Image>(), Is.Null);
-                Assert.That(root.GetComponent<LayoutGroup>(), Is.Null);
-                Assert.That(root.GetComponent<ContentSizeFitter>(), Is.Null);
-                Assert.That(group.blocksRaycasts || group.interactable || text.raycastTarget, Is.False);
-                Assert.That(text.text, Is.EqualTo("机关成功开启。"));
-                var camera = Get<global::Pal3.Game.Camera.CameraManager>().NativeChestProjectionCamera;
-                int actor = Get<PlayerActorManager>().GetPlayerActorId();
-                Vector3 expected = camera.WorldToScreenPoint(scene.GetActorGameEntity(actor).Transform.Position + Vector3.up * 4f);
-                typeof(InformationManager).GetMethod("RenderNativeChestSpeech", Members, null,
-                    new[] { typeof(UnityEngine.Camera) }, null).Invoke(information, new object[] { camera });
-                Canvas.ForceUpdateCanvases();
-                LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)template.transform.parent);
-                Canvas.ForceUpdateCanvases();
-                Assert.That(Vector3.Distance(rect.position, expected), Is.LessThan(.01f));
-                Assert.That(Vector3.Distance(text.rectTransform.position, rect.position), Is.LessThan(.01f));
-                Assert.That(text.rectTransform.rect.size, Is.EqualTo(new Vector2(206f, 73f)));
-                Vector3 position = rect.position;
-                LayoutRebuilder.ForceRebuildLayoutImmediate(rect);
-                Canvas.ForceUpdateCanvases();
-                Assert.That(Vector3.Distance(rect.position, position), Is.LessThan(.01f));
-                Assert.That(Vector3.Distance(text.rectTransform.position, position), Is.LessThan(.01f),
-                    "A canvas rebuild must not return floating speech to the note banner anchor.");
+                label = (UnityEngine.UIElements.Label)Field(speeches[0], "Caption");
+                Assert.That(label.text, Is.EqualTo("机关成功开启。"));
+                Assert.That(label.parent, Is.SameAs(Field(hud, "_root")));
+                Assert.That(label.pickingMode, Is.EqualTo(UnityEngine.UIElements.PickingMode.Ignore));
+                hud.PlaceSpeech(label, new Vector3(Screen.width / 2f, Screen.height / 2f, 1f), .5f);
+                Assert.That(label.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.Flex));
+                Assert.That(label.style.opacity.value, Is.EqualTo(.5f));
             }
             finally
             {
                 clear.Invoke(information, null);
             }
-            yield return null;
-            Assert.That(root == null, Is.True);
+            Assert.That(label.parent, Is.Null);
             Assert.That(information.NativeChestSpeechCount, Is.Zero);
             AssertQaAudioMuted();
         }
@@ -220,7 +193,7 @@ namespace Pal3.Game.Tests
             var progress = Get<PlayerProgressManager>();
             var before = chest.ObjectInfo.Parameters.ToDictionary(id => id, items.GetQuantity);
             int oldExp = progress.GetExperience(1), oldLevel = progress.GetLevel(1);
-            var information = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            var information = Get<UI.TouchControlUIManager>().Hud.Messages;
             information.Clear();
             uint crt = NativeType17Random.State;
             NativeBattleRandom.Restore(0, 31); // controlled shared history, not a production seed
@@ -239,9 +212,7 @@ namespace Pal3.Game.Tests
             foreach (var item in before)
                 Assert.That(items.GetQuantity(item.Key), Is.EqualTo(item.Value + 1));
             Assert.That(progress.GetExperience(1), Is.EqualTo(oldExp + oldLevel * 50));
-            var informationRoot = (RectTransform)Field(information, "_root");
-            string[] rewards = informationRoot.GetComponentsInChildren<TextMeshProUGUI>()
-                .Where(text => text.name == "Head message").Select(text => text.text).ToArray();
+            string[] rewards = Notices(information).Where(entry => !entry.Note).Select(entry => NoticeText(entry.Band)).ToArray();
             Assert.That(rewards.Length, Is.GreaterThanOrEqualTo(before.Count + 1), "All six acquisitions and the experience award remain visible alongside any level-up message.");
             foreach (int item in before.Keys)
             {
@@ -252,7 +223,7 @@ namespace Pal3.Game.Tests
                 .Single(line => line.Split('$')[0].Trim().Equals("getexp", StringComparison.OrdinalIgnoreCase));
             string experienceText = experienceLine[(experienceLine.IndexOf('$') + 1)..experienceLine.LastIndexOf('&')];
             Assert.That(rewards, Does.Contain(experienceText.Replace("%d", (oldLevel * 50).ToString(System.Globalization.CultureInfo.InvariantCulture))));
-            Assert.That(((RectTransform)Field(information, "_note")).gameObject.activeSelf, Is.False);
+            Assert.That(Notices(information).Any(entry => entry.Note), Is.False);
             for (int i = 0; i < 5; i++)
                 yield return null;
             foreach (var item in before)

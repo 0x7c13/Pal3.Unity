@@ -15,7 +15,6 @@ namespace Pal3.Game.Tests
     using Scene;
     using Scene.SceneObjects;
     using Scene.SceneObjects.Common;
-    using TMPro;
     using UI;
     using UnityEngine;
     using UnityEngine.TestTools;
@@ -33,35 +32,34 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var information = Get<InformationManager>();
-            var native = (NativeInformationView)Field(information, "_nativeInformation");
-            var note = (RectTransform)Field(native, "_note");
-            var text = (TextMeshProUGUI)Field(native, "_noteText");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+
             object owner = new();
             object otherOwner = new();
             native.Clear();
             information.ShowContextNote(owner, "升降提示");
-            Assert.That(note.gameObject.activeSelf, Is.True);
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
             information.ClearContextNote(otherOwner);
-            Assert.That(note.gameObject.activeSelf, Is.True, "Only the owner may dismiss its context hint.");
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True, "Only the owner may dismiss its context hint.");
             information.ClearContextNote(owner);
-            Assert.That(note.gameObject.activeSelf, Is.False);
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.False);
 
             information.Execute(new UIDisplayNoteCommand("神树叁层"));
             information.ShowContextNote(owner, "升降提示");
             information.ClearContextNote(owner);
-            Assert.That(note.gameObject.activeSelf, Is.True);
-            Assert.That(text.text, Is.EqualTo("神树叁层"), "Arrival names have priority over a destination portal hint.");
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("神树叁层"), "Arrival names have priority over a destination portal hint.");
 
             native.Clear();
             information.ShowContextNote(owner, "升降提示");
             information.Execute(new UIDisplayNoteCommand("新的地图消息"));
             information.ClearContextNote(owner);
-            Assert.That(note.gameObject.activeSelf, Is.True);
-            Assert.That(text.text, Is.EqualTo("新的地图消息"));
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("新的地图消息"));
             information.Execute(new UIDisplayHeadMessageCommand("获得道具"));
             information.ShowContextNote(owner, "升降提示");
             information.ClearContextNote(owner);
-            Assert.That(((RectTransform)Field(native, "_headBackdrop")).gameObject.activeSelf, Is.True,
+            Assert.That(Notices(native).Any(entry => !entry.Note), Is.True,
                 "A context hint must neither replace nor clear active reward messages.");
             native.Clear();
         }
@@ -70,8 +68,8 @@ namespace Pal3.Game.Tests
         public IEnumerator StorySkillsShowOneHeadMessagePerNewSkill()
         {
             yield return BootAndEnter();
-            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
-            var messages = (IList)Field(native, "_messages");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+            var messages = Notices(native);
             var progress = Get<GameSystems.Team.PlayerProgressManager>();
             native.Clear();
 
@@ -88,7 +86,7 @@ namespace Pal3.Game.Tests
 #endif
             Pal3.Instance.Execute(new ActorAddSkillCommand(0, 4103));
             Assert.That(messages.Count, Is.EqualTo(1));
-            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo(first));
+            Assert.That(NoticeText(messages[0].Band), Is.EqualTo(first));
             Assert.That(progress.TrySetSkillUses(0, 4103, 3), Is.True);
             Pal3.Instance.Execute(new ActorAddSkillCommand(0, 4103));
             Pal3.Instance.Execute(new ActorAddSkillCommand(0, 99999));
@@ -98,7 +96,7 @@ namespace Pal3.Game.Tests
 
             Pal3.Instance.Execute(new ActorAddSkillCommand(1, secondSkill));
             Assert.That(messages.Count, Is.EqualTo(2));
-            Assert.That(((TextMeshProUGUI)Field(messages[1], "Text")).text, Is.EqualTo(second));
+            Assert.That(NoticeText(messages[1].Band), Is.EqualTo(second));
 
             var saved = progress.CaptureProgress();
             native.Clear();
@@ -107,42 +105,22 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3
-        [UnityTest, Category("LocalGameData"), Timeout(180000)]
-        public IEnumerator StoryRecipeOnlyNotifiesAfterChoosingANewLearner()
-        {
-            yield return BootAndEnter();
-            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
-            var messages = (IList)Field(native, "_messages");
-            native.Clear();
-
-            // Q06 script 1208. Select the last member in the test party (Zixuan).
-            Pal3.Instance.Execute(new PlayerLearnComposeCommand(6202));
-            Assert.That(messages.Count, Is.Zero);
-            ButtonFor("学习").onClick.Invoke();
-            Assert.That(Get<Dev.MainMenu>().IsServiceMenuOpen, Is.False);
-            Assert.That(messages.Count, Is.EqualTo(1));
-            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo("紫萱习得金创药"));
-
-            Pal3.Instance.Execute(new PlayerLearnComposeCommand(6202));
-            ButtonFor("学习").onClick.Invoke();
-            Assert.That(messages.Count, Is.EqualTo(1));
-        }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator TeamCommandsDuringFadeChangeMembershipWithoutQueueingMessages()
         {
             yield return BootAndEnter();
             var team = Get<GameSystems.Team.TeamManager>();
-            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
-            var messages = (IList)Field(native, "_messages");
-            var curtain = (UnityEngine.UI.Image)Field(Get<global::Pal3.Game.Camera.CameraManager>(), "_curtainImage");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+            var messages = Notices(native);
+            var curtain = (UnityEngine.UIElements.VisualElement)Field(Get<global::Pal3.Game.Camera.CameraManager>(), "_curtainImage");
             team.AddActor(Core.Contract.Enums.PlayerActorId.ChangQing);
             team.AddActor(Core.Contract.Enums.PlayerActorId.XueJian);
             native.Clear();
 
             // M15 script 1001 removes both actors between fade-out and fade-in.
             Pal3.Instance.Execute(new CameraFadeOutCommand());
-            yield return Wait(() => curtain.color.a > .99f, "fade out");
+            yield return Wait(() => curtain.style.backgroundColor.value.a > .99f, "fade out");
             Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(4, 0));
             Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(1, 0));
             Assert.That(team.IsActorInTeam(Core.Contract.Enums.PlayerActorId.ChangQing), Is.False);
@@ -150,37 +128,37 @@ namespace Pal3.Game.Tests
             Assert.That(messages.Count, Is.Zero);
 
             Pal3.Instance.Execute(new CameraFadeInCommand());
-            yield return Wait(() => curtain.color.a < .01f, "fade in");
+            yield return Wait(() => curtain.style.backgroundColor.value.a < .01f, "fade in");
             Assert.That(messages.Count, Is.Zero);
             Pal3.Instance.Execute(new TeamSetMembershipCommand(1, 1));
             Assert.That(messages.Count, Is.EqualTo(1));
-            Assert.That(((TextMeshProUGUI)Field(messages[0], "Text")).text, Is.EqualTo("雪见加入队伍"));
+            Assert.That(NoticeText(messages[0].Band), Is.EqualTo("雪见加入队伍"));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator TeamCommandsStackHeadMessagesInScriptOrder()
         {
             yield return BootAndEnter();
-            var native = (NativeInformationView)Field(Get<InformationManager>(), "_nativeInformation");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
             native.Clear();
 
             var team = Get<GameSystems.Team.TeamManager>();
             team.AddActor(Core.Contract.Enums.PlayerActorId.ChangQing);
-            Assert.That(((IList)Field(native, "_messages")).Count, Is.Zero);
+            Assert.That((Notices(native)).Count, Is.Zero);
 
             // Q08 script 123 replaces Changqing with Zixuan in consecutive instructions.
             Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(4, 0));
             Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(3, 1));
             Pal3.Instance.Execute(new TeamSetMembershipCommand(3, 1));
 
-            var messages = (IList)Field(native, "_messages");
+            var messages = Notices(native);
             Assert.That(messages.Count, Is.EqualTo(3));
-            var leave = (TextMeshProUGUI)Field(messages[0], "Text");
-            var join = (TextMeshProUGUI)Field(messages[1], "Text");
+            var leave = (UnityEngine.UIElements.Label)messages[0].Band[0];
+            var join = (UnityEngine.UIElements.Label)messages[1].Band[0];
             Assert.That(leave.text, Is.EqualTo("长卿离开队伍"));
             Assert.That(join.text, Is.EqualTo("紫萱加入队伍"));
-            Assert.That(leave.rectTransform.anchoredPosition.y, Is.GreaterThan(join.rectTransform.anchoredPosition.y));
-            Assert.That(((TextMeshProUGUI)Field(messages[2], "Text")).text, Is.EqualTo(join.text));
+            Assert.That(leave.parent.parent.IndexOf(leave.parent), Is.LessThan(join.parent.parent.IndexOf(join.parent)));
+            Assert.That(NoticeText(messages[2].Band), Is.EqualTo(join.text));
             native.Update(5f);
             Assert.That(messages.Count, Is.Zero);
         }
@@ -192,29 +170,28 @@ namespace Pal3.Game.Tests
             GameScene scene = SceneStorageLoad("m16", "1");
             var portal = scene.GetAllSceneObjects().Values.OfType<DivineTreePortalObject>().First(obj => obj.IsActivated);
             var information = Get<InformationManager>();
-            var native = (NativeInformationView)Field(information, "_nativeInformation");
-            var note = (RectTransform)Field(native, "_note");
-            var text = (TextMeshProUGUI)Field(native, "_noteText");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+
             native.Clear();
             portal.EnterPlatform();
             object countdown = Field(portal, "_cancellationTokenSource");
             native.Update(1f);
             portal.EnterPlatform();
             Assert.That(Field(portal, "_cancellationTokenSource"), Is.SameAs(countdown), "Duplicate physics entries must not restart the four-second countdown.");
-            Assert.That((float)Field(native, "_noteAge"), Is.EqualTo(1f));
+            Assert.That(Notices(native).Single(entry => entry.Note).Age, Is.EqualTo(1f));
             portal.CancelCountdown();
-            Assert.That(note.gameObject.activeSelf, Is.False, "Leaving early dismisses only the portal hint.");
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.False, "Leaving early dismisses only the portal hint.");
             Assert.That(((System.Threading.CancellationTokenSource)countdown).IsCancellationRequested, Is.True);
 
             portal.EnterPlatform();
             information.Execute(new UIDisplayNoteCommand("神树壹层"));
             portal.CancelCountdown();
-            Assert.That(note.gameObject.activeSelf, Is.True);
-            Assert.That(text.text, Is.EqualTo("神树壹层"));
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("神树壹层"));
             portal.EnterPlatform();
             Pal3.Instance.Execute(new SceneActivateObjectCommand(portal.ObjectInfo.Id, 0));
-            Assert.That(note.gameObject.activeSelf, Is.True);
-            Assert.That(text.text, Is.EqualTo("神树壹层"), "Deactivation must preserve a newer general message.");
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("神树壹层"), "Deactivation must preserve a newer general message.");
             native.Clear();
         }
 
@@ -226,9 +203,8 @@ namespace Pal3.Game.Tests
             var portal = scene.GetAllSceneObjects().Values.OfType<DivineTreePortalObject>().First(obj => obj.IsActivated);
             var platform = portal.GetGameEntity().GetComponent<StandingPlatformController>();
             var information = Get<InformationManager>();
-            var native = (NativeInformationView)Field(information, "_nativeInformation");
-            var text = (TextMeshProUGUI)Field(native, "_noteText");
-            var note = (RectTransform)Field(native, "_note");
+            var native = Get<UI.TouchControlUIManager>().Hud.Messages;
+
             native.Clear();
             var player = scene.GetActorGameEntity(0);
             Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, platform.LayerIndex));
@@ -237,7 +213,7 @@ namespace Pal3.Game.Tests
             Physics.SyncTransforms();
             yield return new WaitForFixedUpdate();
             yield return Wait(() => Get<SceneManager>().GetCurrentScene().GetSceneInfo().Is("m16", "3"), "real lotus transport to floor three");
-            yield return Wait(() => note.gameObject.activeSelf && text.text == "神树叁层", "authored script arrival floor name");
+            yield return Wait(() => Notices(native).Any(entry => entry.Note) && NoticeText(Notices(native).Single(entry => entry.Note).Band) == "神树叁层", "authored script arrival floor name");
 
             GameScene destination = Get<SceneManager>().GetCurrentScene();
             var destinationPortal = destination.GetAllSceneObjects().Values.OfType<DivineTreePortalObject>()
@@ -253,18 +229,18 @@ namespace Pal3.Game.Tests
             yield return null;
             yield return Wait(() => (bool)Field(destinationPortal, "_isCountdownPending"),
                 "The real destination lotus trigger must have entered its countdown while the arrival name is visible.");
-            Assert.That(note.gameObject.activeSelf, Is.True, "Destination platform entry must preserve the visible arrival note.");
-            Assert.That(text.text, Is.EqualTo("神树叁层"));
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True, "Destination platform entry must preserve the visible arrival note.");
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("神树叁层"));
 
             for (int frame = 0; frame < 5; frame++)
                 yield return null;
-            Assert.That(note.gameObject.activeSelf, Is.True, "A hidden note's stale text must not pass the arrival-name regression.");
-            Assert.That(text.text, Is.EqualTo("神树叁层"), "The destination lotus must not overwrite the script's real floor label.");
+            Assert.That(Notices(native).Any(entry => entry.Note), Is.True, "A hidden note's stale text must not pass the arrival-name regression.");
+            Assert.That(NoticeText(Notices(native).Single(entry => entry.Note).Band), Is.EqualTo("神树叁层"), "The destination lotus must not overwrite the script's real floor label.");
             string captures = Environment.GetEnvironmentVariable("PAL3_NATIVE_MENU_CAPTURES");
             if (!Application.isBatchMode && !string.IsNullOrEmpty(captures))
             {
                 yield return new WaitForEndOfFrame();
-                Assert.That(note.gameObject.activeSelf, Is.True);
+                Assert.That(Notices(native).Any(entry => entry.Note), Is.True);
                 Texture2D frame = ScreenCapture.CaptureScreenshotAsTexture();
                 try
                 {

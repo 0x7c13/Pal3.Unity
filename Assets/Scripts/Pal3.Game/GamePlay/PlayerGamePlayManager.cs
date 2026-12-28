@@ -236,7 +236,8 @@ namespace Pal3.Game.GamePlay
 
             _playerActorManager.LastKnownLayerIndex = layerIndex;
 
-            string currentAction = _playerActorActionController.GetCurrentAction();
+            // The map freezes the walk animation without cancelling the player's route.
+            string currentAction = GameTimeProvider.Instance.IsPaused ? string.Empty : _playerActorActionController.GetCurrentAction();
             if (currentAction != _lastKnownPlayerActorAction)
             {
                 _lastKnownPlayerActorAction = currentAction;
@@ -262,8 +263,8 @@ namespace Pal3.Game.GamePlay
 
         private void MovementCanceled(InputAction.CallbackContext _)
         {
-            // Removing an on-screen device can cancel input after scene actors have been disabled.
-            if (_gameStateManager.GetCurrentState() == GameState.Gameplay)
+            // Opening the map disables the movement action after the state has already changed to UI.
+            if (_gameStateManager.GetCurrentState() is GameState.Gameplay or GameState.UI)
                 StopPlayerLocomotion(cancelTap: false);
         }
 

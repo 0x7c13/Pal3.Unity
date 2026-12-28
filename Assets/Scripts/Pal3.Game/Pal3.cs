@@ -530,10 +530,7 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(_informationManager =
                 new InformationManager(_gameSettings,
                     fpsCounter,
-                    noteCanvasGroup,
-                    noteText,
-                    debugInfo,
-                    _gameResourceProvider,
+                    _touchControlUIManager.Hud,
                     IsMiniGameActive)
             );
 
@@ -542,17 +539,7 @@ namespace Pal3.Game
                     _gameStateManager,
                     _sceneManager,
                     _scriptManager,
-                    _inputManager,
-                    eventSystem,
-                    dialogueCanvasGroup,
-                    dialogueBackgroundImage,
-                    dialogueAvatarImageLeft,
-                    dialogueAvatarImageRight,
-                    dialogueTextLeft,
-                    dialogueTextRight,
-                    dialogueTextDefault,
-                    dialogueSelectionButtonsCanvas,
-                    dialogueSelectionButtonPrefab)
+                    _inputManager)
             );
 
             ServiceLocator.Instance.Register(_battleManager =
@@ -925,13 +912,6 @@ namespace Pal3.Game
                 isWorldClockPaused: _gameTimeProvider.IsPaused);
         }
 
-#if PAL3
-        private void OnGUI()
-        {
-            _playerGamePlayManager?.DrawFieldMonsterCounts();
-        }
-#endif
-
         /// <summary>
         /// Main game late update loop.
         /// </summary>
@@ -940,12 +920,18 @@ namespace Pal3.Game
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3
             _sceneChallenges?.LateUpdate();
+            var fieldHud = _touchControlUIManager?.Hud;
+            fieldHud?.BeginCounts();
             _sailingMiniGame?.LateUpdate();
 #endif
             if (_gameTimeProvider.IsPaused)
             {
+#if PAL3
+                fieldHud?.EndCounts();
+#endif
                 if (_fieldHitBody is not null)
                     ClearFieldDamage();
+                _dialogueManager?.Present();
                 _wasCameraSuspendedByPause = true;
                 _cursorManager?.Update(_playerGamePlayManager, allowHover: false);
                 return;
@@ -976,6 +962,14 @@ namespace Pal3.Game
                 }
                 _minimapManager.LateUpdate(deltaTime);
             }
+#if PAL3
+            if (fieldHud != null)
+            {
+                _playerGamePlayManager?.DrawFieldMonsterCounts(fieldHud);
+                fieldHud.EndCounts();
+            }
+#endif
+            _dialogueManager?.Present();
             UpdateFieldDamage(currentState, deltaTime);
             _cursorManager?.Update(_playerGamePlayManager, allowHover: Application.isFocused);
 #if PAL3A

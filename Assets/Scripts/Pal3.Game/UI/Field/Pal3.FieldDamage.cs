@@ -9,13 +9,15 @@ namespace Pal3.Game
     using Engine.Extensions;
     using Rendering.Renderer;
     using State;
-    using TMPro;
+    using UI.Toolkit;
+    using UI.Field;
+    using UnityEngine.UIElements;
     using UnityEngine;
 
     public sealed partial class Pal3
     {
         private Mv3ModelRenderer _fieldHitBody;
-        private TextMeshProUGUI _fieldDamageText;
+        private Label _fieldDamageText;
         private const float FieldFlashDuration = .35f;
         private const float FieldLabelDuration = .85f;
         private float _fieldFlashAge;
@@ -55,28 +57,23 @@ namespace Pal3.Game
             if (lost <= 0)
                 return;
             _fieldDamageAge = 0;
+            ShowDamageNumber(lost);
+        }
+
+        private void ShowDamageNumber(int lost)
+        {
             if (_fieldDamageText == null)
             {
-                var overlay = new GameObject("Field damage", typeof(RectTransform), typeof(Canvas));
-                overlay.transform.SetParent(transform, false);
-                overlay.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-                var label = new GameObject("HP loss", typeof(RectTransform), typeof(TextMeshProUGUI));
-                label.transform.SetParent(overlay.transform, false);
-                _fieldDamageText = label.GetComponent<TextMeshProUGUI>();
-                _fieldDamageText.font = menuFont;
-                _fieldDamageText.raycastTarget = false;
-                _fieldDamageText.alignment = TextAlignmentOptions.Center;
-                _fieldDamageText.fontStyle = FontStyles.Bold;
-                _fieldDamageText.outlineColor = new Color32(54, 6, 4, 255);
-                _fieldDamageText.outlineWidth = .24f;
-                _fieldDamageText.colorGradient = new VertexGradient(
-                    new Color32(255, 164, 99, 255), new Color32(255, 164, 99, 255),
-                    new Color32(255, 43, 20, 255), new Color32(255, 43, 20, 255));
-                _fieldDamageText.enableVertexGradient = true;
+                _fieldDamageText = FieldHud.Caption(_touchControlUIManager.Hud.Root, "", default, 42);
+                _fieldDamageText.name = "HP loss";
+                _fieldDamageText.style.unityFontStyleAndWeight = FontStyle.Bold;
+                _fieldDamageText.style.unityTextOutlineColor = (Color)new Color32(61, 13, 8, 245);
+                _fieldDamageText.style.unityTextOutlineWidth = 2;
+                _fieldDamageText.style.textShadow = new TextShadow { offset = new Vector2(0, 2), blurRadius = 5, color = new Color(.21f, .02f, 0, .9f) };
             }
-            _fieldDamageText.alpha = 0;
-            _fieldDamageText.SetText("-{0}", (float)lost);
-            _fieldDamageText.gameObject.SetActive(true);
+            _fieldDamageText.style.opacity = 0;
+            _fieldDamageText.text = "-" + lost;
+            _fieldDamageText.visible = true;
         }
 
         private void UpdateFieldDamage(GameState state, float deltaTime)
@@ -96,27 +93,38 @@ namespace Pal3.Game
             _fieldHitBody.SetFieldHit(flash < .13f || flash is >= .21f and < FieldFlashDuration);
             float age = _fieldDamageAge;
             _fieldDamageAge += deltaTime;
-            if (_fieldDamageText == null || !_fieldDamageText.gameObject.activeSelf)
+            if (_fieldDamageText == null || !_fieldDamageText.visible)
                 return;
             if (age >= FieldLabelDuration)
             {
-                _fieldDamageText.gameObject.SetActive(false);
+                _fieldDamageText.visible = false;
                 return;
             }
             if (!_fieldHitBody.IsInitialized)
             {
-                _fieldDamageText.alpha = 0;
+                _fieldDamageText.style.opacity = 0;
                 return;
             }
 
             Bounds bounds = _fieldHitBody.GetRendererBounds();
             Vector3 screen = mainCamera.WorldToScreenPoint(bounds.center + Vector3.up * bounds.extents.y);
-            _fieldDamageText.alpha = screen.z > 0 ? 1f - Mathf.InverseLerp(.53f, FieldLabelDuration, age) : 0;
-            float size = Mathf.Max(15, Screen.height * .047f);
-            _fieldDamageText.fontSize = size;
-            _fieldDamageText.rectTransform.sizeDelta = new Vector2(size * 7, size * 1.6f);
-            _fieldDamageText.rectTransform.position = new Vector3(screen.x,
-                Mathf.Min(Screen.safeArea.yMax - size, screen.y + size * (.55f + 1.6f * age)), 0);
+            PositionDamageNumber(screen, age);
+        }
+
+        private void PositionDamageNumber(Vector3 screen, float age)
+        {
+            _fieldDamageText.style.opacity = screen.z > 0 ? 1f - Mathf.InverseLerp(.53f, FieldLabelDuration, age) : 0;
+            float unit = _touchControlUIManager.Hud.Unit;
+            float phase = Mathf.Clamp01(age / FieldLabelDuration);
+            float rise = 1 - Mathf.Pow(1 - phase, 3);
+            float pop = 1 + .16f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(age / .2f));
+            _fieldDamageText.style.color = Color.Lerp(new Color(1, .8f, .54f), new Color(1, .32f, .21f), rise);
+            _fieldDamageText.style.scale = new Scale(new Vector3(pop, pop, 1));
+            var safe = GameViewport.Bounds;
+            float x = Mathf.Clamp(screen.x / unit, safe.xMin / unit + 75, safe.xMax / unit - 75);
+            float y = Mathf.Clamp((Screen.height - screen.y) / unit - 25 - rise * 64,
+                (Screen.height - safe.yMax) / unit + 34, (Screen.height - safe.yMin) / unit - 34);
+            MenuScreen.PlaceMoving(_fieldDamageText, x - 135, y - 34, 270, 68);
         }
 
         private void ClearFieldDamage()
@@ -125,7 +133,7 @@ namespace Pal3.Game
                 _fieldHitBody.SetFieldHit(false);
             _fieldHitBody = null;
             if (_fieldDamageText != null)
-                _fieldDamageText.gameObject.SetActive(false);
+                _fieldDamageText.visible = false;
         }
     }
 }

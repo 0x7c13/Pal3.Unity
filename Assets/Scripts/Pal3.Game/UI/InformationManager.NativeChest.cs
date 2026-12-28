@@ -12,7 +12,6 @@ namespace Pal3.Game.UI
     using Engine.Services;
     using GamePlay;
     using Scene;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.Rendering;
 
@@ -22,10 +21,9 @@ namespace Pal3.Game.UI
         {
             internal readonly NativeChestSpeechState State = new();
             internal GameScene Scene;
-            internal GameObject Root;
-            internal CanvasGroup Group;
-            internal TextMeshProUGUI Text;
             internal int LastFrame = -1;
+            internal UnityEngine.UIElements.Label Caption;
+
         }
 
         private readonly List<NativeChestSpeech> _nativeChestSpeech = new();
@@ -41,38 +39,7 @@ namespace Pal3.Game.UI
                 RenderPipelineManager.beginCameraRendering += RenderNativeChestSpeech;
                 _nativeChestSpeechSubscribed = true;
             }
-            var root = new GameObject("NativeChestSpeech", typeof(RectTransform), typeof(CanvasGroup));
-            root.layer = _noteCanvasGroup.gameObject.layer;
-            var rect = (RectTransform)root.transform;
-            rect.SetParent(_noteCanvasGroup.transform.parent, false);
-            rect.anchorMin = rect.anchorMax = Vector2.one * .5f;
-            rect.pivot = new Vector2(0f, 1f);
-            rect.sizeDelta = new Vector2(206f, 73f);
-            TextMeshProUGUI textView = Object.Instantiate(_noteText, rect, false);
-            textView.rectTransform.anchorMin = textView.rectTransform.anchorMax = new Vector2(0f, 1f);
-            textView.rectTransform.pivot = new Vector2(0f, 1f);
-            textView.rectTransform.anchoredPosition3D = Vector3.zero;
-            textView.rectTransform.localScale = Vector3.one;
-            textView.rectTransform.localRotation = Quaternion.identity;
-            textView.enabled = true;
-            textView.raycastTarget = false;
-            textView.gameObject.SetActive(true);
-            var speech = new NativeChestSpeech
-            {
-                Scene = scene,
-                Root = root,
-                Group = root.GetComponent<CanvasGroup>(),
-                Text = textView,
-            };
-            speech.Group.alpha = 1f;
-            speech.Group.interactable = false;
-            speech.Group.blocksRaycasts = false;
-            speech.Text.text = text;
-            speech.Text.color = new Color32(255, 255, 50, 255);
-            speech.Text.alignment = TextAlignmentOptions.TopLeft;
-            speech.Text.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, 206f);
-            speech.Text.rectTransform.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 73f);
-            _nativeChestSpeech.Add(speech);
+            _nativeChestSpeech.Add(new NativeChestSpeech { Scene = scene, Caption = _hud.ChestSpeech(text) });
         }
 
         private void UpdateNativeChestSpeech(float delta)
@@ -82,12 +49,14 @@ namespace Pal3.Game.UI
                 NativeChestSpeech speech = _nativeChestSpeech[i];
                 if (!speech.State.Active || !ReferenceEquals(ServiceLocator.Instance.Get<SceneManager>().GetCurrentScene(), speech.Scene))
                 {
-                    Object.Destroy(speech.Root);
+                    speech.Caption.RemoveFromHierarchy();
                     _nativeChestSpeech.RemoveAt(i);
                 }
                 else
                     speech.State.Update(delta);
             }
+            if (_nativeChestSpeechSubscribed && _nativeChestSpeech.Count == 0)
+                ClearNativeChestSpeech();
         }
 
         private void RenderNativeChestSpeech(ScriptableRenderContext context, UnityEngine.Camera camera) => RenderNativeChestSpeech(camera);
@@ -106,22 +75,17 @@ namespace Pal3.Game.UI
                 if (actor.IsNullOrDisposed())
                     continue;
                 speech.State.Render();
-                speech.Group.alpha = speech.State.Alpha / 255f;
+                float alpha = speech.State.Alpha / 255f;
                 Vector3 point = camera.WorldToScreenPoint(actor.Transform.Position + Vector3.up * 4f);
-                speech.Root.transform.position = point;
+                _hud.PlaceSpeech(speech.Caption, point, alpha);
             }
         }
 
         private void ClearNativeChestSpeech()
         {
             foreach (NativeChestSpeech speech in _nativeChestSpeech)
-                Object.Destroy(speech.Root);
+                speech.Caption.RemoveFromHierarchy();
             _nativeChestSpeech.Clear();
-        }
-
-        private void DisposeNativeChestSpeech()
-        {
-            ClearNativeChestSpeech();
             if (!_nativeChestSpeechSubscribed)
                 return;
             UnityEngine.Camera.onPreCull -= RenderNativeChestSpeech;

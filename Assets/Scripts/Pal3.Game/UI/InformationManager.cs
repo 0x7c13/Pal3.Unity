@@ -6,22 +6,19 @@
 namespace Pal3.Game.UI
 {
     using System;
-    using System.Collections;
     using System.Runtime.InteropServices;
     using Command;
     using Command.Extensions;
     using Constants;
-    using Data;
-    using Dev;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Utilities;
-    using Engine.Coroutine;
     using Engine.Services;
     using Engine.Utilities;
     using Settings;
     using State;
-    using TMPro;
+    using Toolkit;
+    using UnityEngine.UIElements;
     using UnityEngine;
     using UnityEngine.Profiling;
 
@@ -32,69 +29,43 @@ namespace Pal3.Game.UI
         ICommandExecutor<SettingChangedNotification>,
         ICommandExecutor<GameStateChangedNotification>
     {
-        private const float NOTE_LAST_TIME_IN_SECONDS = 2.5f;
-        private const float NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS = 1f;
         private const float COMPACT_DEBUG_HEADER_GAP = 12f;
 
         private readonly GameSettings _gameSettings;
-        private readonly CanvasGroup _noteCanvasGroup;
-        private readonly TextMeshProUGUI _noteText;
-        private readonly TextMeshProUGUI _debugInfo;
+        private readonly Label _debugInfo;
+        private readonly VisualOverlay _debugOverlay;
 
         private readonly Func<bool> _isMiniGameActive;
         private readonly FpsCounter _fpsCounter;
         private readonly string _debugInfoStringFormat;
         private readonly string _compactDebugInfoStringFormat;
-        private readonly TextAlignmentOptions _detailedDebugInfoAlignment;
-        private readonly Vector2 _detailedDebugInfoOffsetMin;
-        private readonly Vector2 _detailedDebugInfoOffsetMax;
-        private readonly Canvas _debugInfoCanvas;
-        private readonly RectTransform _debugInfoParentRect;
-        private readonly Vector3[] _parentWorldCorners = new Vector3[4];
-        private readonly Vector3[] _debugTextLocalCorners = new Vector3[4];
-        private bool _hasCompactDebugInfo;
-        private float _lastCompactFps;
-        private int _lastCompactWidth;
-        private int _lastCompactHeight;
+        private (bool Detailed, float Fps, int Width, int Height) _lastDebugInfo;
 
-        private Coroutine _noteAnimation;
         private object _contextNoteOwner;
-        private readonly NativeInformationView _nativeInformation;
+        private readonly Field.FieldHud _hud;
 
         private double _heapSizeLastQueryTime;
         private float _heapSize;
         private float _totalAllocatedMemorySize;
         private float _totalReservedMemorySize;
 
-        private bool _isNoteShowingEnabled = true;
-
         private readonly string _defaultText;
-        private MainMenu _mainMenu;
         private bool _videoPlaying;
 
-        public InformationManager(GameSettings gameSettings,
+        internal InformationManager(GameSettings gameSettings,
             FpsCounter fpsCounter,
-            CanvasGroup noteCanvasGroup,
-            TextMeshProUGUI noteText,
-            TextMeshProUGUI debugInfo,
-            GameResourceProvider resources = null,
+            Field.FieldHud hud,
             Func<bool> isMiniGameActive = null)
         {
             _isMiniGameActive = isMiniGameActive;
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
             _fpsCounter = Requires.IsNotNull(fpsCounter, nameof(fpsCounter));
-            _noteCanvasGroup = Requires.IsNotNull(noteCanvasGroup, nameof(noteCanvasGroup));
-            _noteText = Requires.IsNotNull(noteText, nameof(noteText));
-            _debugInfo = Requires.IsNotNull(debugInfo, nameof(debugInfo));
-            _detailedDebugInfoAlignment = _debugInfo.alignment;
-            _detailedDebugInfoOffsetMin = _debugInfo.rectTransform.offsetMin;
-            _detailedDebugInfoOffsetMax = _debugInfo.rectTransform.offsetMax;
-            _debugInfoCanvas = _debugInfo.GetComponentInParent<Canvas>();
-            _debugInfoParentRect = _debugInfo.rectTransform.parent as RectTransform;
-
-            _noteCanvasGroup.alpha = 0f;
-            if (resources != null)
-                _nativeInformation = new NativeInformationView(resources, noteCanvasGroup, noteText);
+            _debugOverlay = VisualOverlay.Create(Pal3.Instance.transform, "Runtime information", 1000);
+            _debugInfo = MenuPage.Add(_debugOverlay.Root, new GameLabel(), default);
+            _debugInfo.style.color = Color.white;
+            _debugInfo.style.textShadow = new TextShadow { color = Color.black, offset = Vector2.one, blurRadius = 3 };
+            _debugInfo.enableRichText = false;
+            _hud = hud;
             _heapSize = GC.GetTotalMemory(false) / (1024f * 1024f);
             _heapSizeLastQueryTime = GameTimeProvider.Instance.RealTimeSinceStartup;
 
@@ -109,7 +80,6 @@ namespace Pal3.Game.UI
                 $"({Application.platform}-{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}-{scriptingBackend})" +
                 " · {0:0} fps · {1:0}×{2:0}" +
                 $" · {GameConstants.ContactChannels}";
-            _debugInfo.SetText(_defaultText);
 
 #if UNITY_2022_1_OR_NEWER
             int refreshRate = (int)Screen.currentResolution.refreshRateRatio.value;
@@ -132,18 +102,17 @@ namespace Pal3.Game.UI
 
         public void Dispose()
         {
-            _nativeInformation?.Dispose();
+            _debugOverlay.Close();
+            _hud.Messages.Clear();
 #if PAL3A
-            DisposeNativeChestSpeech();
+            ClearNativeChestSpeech();
 #endif
-            if (_noteAnimation != null)
-                Pal3.Instance.StopCoroutine(_noteAnimation);
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
         public void Update(float deltaTime)
         {
-            _nativeInformation?.Update(deltaTime);
+            _hud.Messages.Update(deltaTime);
 #if PAL3A
             UpdateNativeChestSpeech(deltaTime);
 #endif
@@ -152,121 +121,43 @@ namespace Pal3.Game.UI
 
         private void RefreshDebugInfo()
         {
-            _debugInfo.enabled = _gameSettings.IsDebugInfoEnabled && !_videoPlaying && _isMiniGameActive?.Invoke() != true;
+            _debugInfo.visible = _gameSettings.IsDebugInfoEnabled && !_videoPlaying && _isMiniGameActive?.Invoke() != true;
             if (!_gameSettings.IsDebugInfoEnabled)
             {
-                _hasCompactDebugInfo = false;
-                ResetDebugInfoBounds();
+                _lastDebugInfo = default;
                 _debugInfo.text = string.Empty;
                 return;
             }
-            if (!_debugInfo.enabled)
+            if (!_debugInfo.visible)
                 return;
-            if (!_gameSettings.IsDebugInfoDetailed)
+            bool detailed = _gameSettings.IsDebugInfoDetailed;
+            float fps = MathF.Ceiling(_fpsCounter.GetFps());
+            var info = (detailed, fps, Screen.width, Screen.height);
+            double currentTime = GameTimeProvider.Instance.RealTimeSinceStartup;
+            bool sampleMemory = detailed && currentTime - _heapSizeLastQueryTime > 5f;
+            if (_lastDebugInfo == info && !sampleMemory)
+                return;
+            _lastDebugInfo = info;
+            float size = Mathf.Min(Screen.width / 88f, Screen.height / 62f);
+            _debugInfo.style.fontSize = size;
+            _debugInfo.style.unityTextAlign = detailed ? TextAnchor.UpperLeft : TextAnchor.UpperCenter;
+            _debugInfo.style.whiteSpace = detailed ? WhiteSpace.Normal : WhiteSpace.NoWrap;
+            MenuScreen.Place(_debugInfo, 12, 6, Screen.width - 24, detailed ? size * 12 : size * 1.6f);
+            if (!detailed)
             {
-                _debugInfo.textWrappingMode = TextWrappingModes.NoWrap;
-                _debugInfo.alignment = TextAlignmentOptions.Top;
-                UpdateCompactDebugInfoBounds();
-                float fps = MathF.Ceiling(_fpsCounter.GetFps());
-                if (!_hasCompactDebugInfo || _lastCompactFps != fps ||
-                    _lastCompactWidth != Screen.width || _lastCompactHeight != Screen.height)
-                {
-                    _lastCompactFps = fps;
-                    _lastCompactWidth = Screen.width;
-                    _lastCompactHeight = Screen.height;
-                    _hasCompactDebugInfo = true;
-                    _debugInfo.SetText(_compactDebugInfoStringFormat, fps, Screen.width, Screen.height);
-                }
+                _debugInfo.text = string.Format(_compactDebugInfoStringFormat, fps, Screen.width, Screen.height);
                 return;
             }
-            _hasCompactDebugInfo = false;
-            ResetDebugInfoBounds();
-            _debugInfo.textWrappingMode = TextWrappingModes.Normal;
-            _debugInfo.alignment = _detailedDebugInfoAlignment;
-            double currentTime = GameTimeProvider.Instance.RealTimeSinceStartup;
-            if (currentTime - _heapSizeLastQueryTime > 5f)
+
+            if (sampleMemory)
             {
                 _heapSize = GC.GetTotalMemory(false) / (1024f * 1024f);
                 _totalAllocatedMemorySize = Profiler.GetTotalAllocatedMemoryLong() / (1024f * 1024f);
                 _totalReservedMemorySize = Profiler.GetTotalReservedMemoryLong() / (1024f * 1024f);
                 _heapSizeLastQueryTime = currentTime;
             }
-            _debugInfo.SetText(_debugInfoStringFormat, _heapSize, _totalAllocatedMemorySize,
-                _totalReservedMemorySize, MathF.Ceiling(_fpsCounter.GetFps()), Screen.width, Screen.height);
-        }
-
-        private void ResetDebugInfoBounds()
-        {
-            RectTransform rect = _debugInfo.rectTransform;
-            if (rect.offsetMin != _detailedDebugInfoOffsetMin)
-            {
-                rect.offsetMin = _detailedDebugInfoOffsetMin;
-            }
-
-            if (rect.offsetMax != _detailedDebugInfoOffsetMax)
-            {
-                rect.offsetMax = _detailedDebugInfoOffsetMax;
-            }
-        }
-
-        private void UpdateCompactDebugInfoBounds()
-        {
-            _mainMenu ??= ServiceLocator.GetExisting<MainMenu>();
-            if (_mainMenu == null ||
-                _debugInfoParentRect == null ||
-                !_mainMenu.TryGetTopRightHeaderScreenRect(out Rect headerScreenRect))
-            {
-                ResetDebugInfoBounds();
-                return;
-            }
-
-            Camera canvasCamera = _debugInfoCanvas != null &&
-                _debugInfoCanvas.renderMode != RenderMode.ScreenSpaceOverlay
-                ? _debugInfoCanvas.worldCamera
-                : null;
-            _debugInfoParentRect.GetWorldCorners(_parentWorldCorners);
-            Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[0]);
-            Vector2 topLeft = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[1]);
-            Vector2 topRight = RectTransformUtility.WorldToScreenPoint(canvasCamera, _parentWorldCorners[2]);
-
-            float parentScreenWidth = topRight.x - bottomLeft.x;
-            float parentLocalWidth = _debugInfoParentRect.rect.width;
-            if (parentScreenWidth <= 0f || parentLocalWidth <= 0f)
-            {
-                ResetDebugInfoBounds();
-                return;
-            }
-
-            float pixelsPerUnit = parentScreenWidth / parentLocalWidth;
-            float baseLeftScreenX = bottomLeft.x + _detailedDebugInfoOffsetMin.x * pixelsPerUnit;
-            float baseRightScreenX = topRight.x + _detailedDebugInfoOffsetMax.x * pixelsPerUnit;
-            float compactTopScreenY = topLeft.y + _detailedDebugInfoOffsetMax.y * pixelsPerUnit;
-            float compactBottomScreenY = compactTopScreenY - _debugInfo.fontSize * 1.5f * pixelsPerUnit;
-
-            bool verticallyOverlaps = compactTopScreenY > headerScreenRect.yMin &&
-                compactBottomScreenY < headerScreenRect.yMax;
-            if (!verticallyOverlaps)
-            {
-                ResetDebugInfoBounds();
-                return;
-            }
-
-            float usableRightScreenX = headerScreenRect.xMin - COMPACT_DEBUG_HEADER_GAP * pixelsPerUnit;
-            float rightInsetScreenPx = Mathf.Max(0f, baseRightScreenX - usableRightScreenX);
-            float maxInsetUnits = Mathf.Max(0f, (baseRightScreenX - baseLeftScreenX) / pixelsPerUnit - 1f);
-            float rightInsetUnits = Mathf.Clamp(rightInsetScreenPx / pixelsPerUnit, 0f, maxInsetUnits);
-
-            Vector2 targetOffsetMax = new(_detailedDebugInfoOffsetMax.x - rightInsetUnits, _detailedDebugInfoOffsetMax.y);
-            RectTransform rect = _debugInfo.rectTransform;
-            if (rect.offsetMin != _detailedDebugInfoOffsetMin)
-            {
-                rect.offsetMin = _detailedDebugInfoOffsetMin;
-            }
-
-            if ((rect.offsetMax - targetOffsetMax).sqrMagnitude > 0.0001f)
-            {
-                rect.offsetMax = targetOffsetMax;
-            }
+            _debugInfo.text = string.Format(_debugInfoStringFormat, _heapSize, _totalAllocatedMemorySize,
+                _totalReservedMemorySize, fps, Screen.width, Screen.height);
         }
 
         internal bool TryGetCompactDebugInfoScreenRect(out Rect screenRect)
@@ -274,74 +165,24 @@ namespace Pal3.Game.UI
             if (!_gameSettings.IsDebugInfoEnabled ||
                 _gameSettings.IsDebugInfoDetailed ||
                 _videoPlaying ||
-                !_debugInfo.enabled ||
-                !_hasCompactDebugInfo)
+                !_debugInfo.visible ||
+                _lastDebugInfo.Width == 0)
             {
                 screenRect = default;
                 return false;
             }
 
-            if (_debugInfo.havePropertiesChanged || _debugInfo.textBounds.size.x <= 0f || _debugInfo.textBounds.size.y <= 0f)
-            {
-                _debugInfo.ForceMeshUpdate();
-            }
-
-            Bounds bounds = _debugInfo.textBounds;
-            if (bounds.size.x <= 0f || bounds.size.y <= 0f)
-            {
-                screenRect = default;
-                return false;
-            }
-
-            Camera canvasCamera = _debugInfoCanvas != null &&
-                _debugInfoCanvas.renderMode != RenderMode.ScreenSpaceOverlay
-                ? _debugInfoCanvas.worldCamera
-                : null;
-            Vector3 minLocal = bounds.min;
-            Vector3 maxLocal = bounds.max;
-            _debugTextLocalCorners[0] = new Vector3(minLocal.x, minLocal.y, 0f);
-            _debugTextLocalCorners[1] = new Vector3(minLocal.x, maxLocal.y, 0f);
-            _debugTextLocalCorners[2] = new Vector3(maxLocal.x, maxLocal.y, 0f);
-            _debugTextLocalCorners[3] = new Vector3(maxLocal.x, minLocal.y, 0f);
-
-            Vector2 min = new(float.PositiveInfinity, float.PositiveInfinity);
-            Vector2 max = new(float.NegativeInfinity, float.NegativeInfinity);
-            for (int i = 0; i < 4; i++)
-            {
-                Vector3 world = _debugInfo.rectTransform.TransformPoint(_debugTextLocalCorners[i]);
-                Vector2 point = RectTransformUtility.WorldToScreenPoint(canvasCamera, world);
-                min = Vector2.Min(min, point);
-                max = Vector2.Max(max, point);
-            }
-
-            screenRect = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
-            return true;
-        }
-
-        private IEnumerator AnimateNoteUIAsync()
-        {
-            _noteCanvasGroup.alpha = 1f;
-            yield return CoroutineYieldInstruction.WaitForSeconds(NOTE_LAST_TIME_IN_SECONDS);
-            float elapsed = 0f;
-            while (elapsed < NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS)
-            {
-                _noteCanvasGroup.alpha = 1f - Mathf.Clamp01(elapsed / NOTE_DISAPPEAR_ANIMATION_TIME_IN_SECONDS);
-                elapsed += Time.unscaledDeltaTime;
-                yield return null;
-            }
-            _noteCanvasGroup.alpha = 0f;
-        }
-
-        public void EnableNoteDisplay(bool enable)
-        {
-            _isNoteShowingEnabled = enable;
+            float height = _debugInfo.style.fontSize.value.value * 1.6f;
+            float width = _debugInfo.MeasureTextSize(_debugInfo.text, 0, VisualElement.MeasureMode.Undefined, 0, VisualElement.MeasureMode.Undefined).x;
+            screenRect = new Rect((Screen.width - width) / 2, Screen.height - height - 6, width, height);
+            return width > 0;
         }
 
         // Context help must not replace a map name, reward, or other active message.
         internal void ShowContextNote(object owner, string text)
         {
-            if (!_isNoteShowingEnabled || owner == null || string.IsNullOrWhiteSpace(text) ||
-                (_nativeInformation?.HasActiveMessages ?? _noteCanvasGroup.alpha > 0f))
+            if (owner == null || string.IsNullOrWhiteSpace(text) ||
+                _hud.Messages.HasActiveMessages)
                 return;
 
             Execute(new UIDisplayNoteCommand(text));
@@ -354,76 +195,31 @@ namespace Pal3.Game.UI
                 return;
 
             _contextNoteOwner = null;
-            _nativeInformation?.ClearNote();
-            if (_noteAnimation != null)
-            {
-                Pal3.Instance.StopCoroutine(_noteAnimation);
-                _noteAnimation = null;
-            }
-            _noteCanvasGroup.alpha = 0f;
-            _noteText.text = string.Empty;
+            _hud.Messages.ClearNote();
         }
 
         public void Execute(UIDisplayNoteCommand command)
         {
-            if (!_isNoteShowingEnabled)
-                return;
 
             if (_contextNoteOwner != null)
                 ClearContextNote(_contextNoteOwner);
-            if (_nativeInformation != null)
-            {
-                _nativeInformation.Note(command.Note);
-                return;
-            }
-
-            if (_noteCanvasGroup.alpha > 0f)
-            {
-                string currentText = _noteText.text;
-                if (_noteAnimation != null)
-                {
-                    Pal3.Instance.StopCoroutine(_noteAnimation);
-                }
-
-                if (!string.Equals(currentText, command.Note) &&
-                    !string.Equals(currentText.Split('\n')[^1], command.Note))
-                {
-                    _noteText.text = currentText + '\n' + command.Note;
-                }
-            }
-            else
-            {
-                _noteText.text = command.Note;
-            }
-
-            _noteAnimation = Pal3.Instance.StartCoroutine(AnimateNoteUIAsync());
+            _hud.Messages.Note(command.Note);
         }
 
         public void Execute(UIDisplayHeadMessageCommand command)
         {
-            if (!_isNoteShowingEnabled)
-                return;
             if (_contextNoteOwner != null)
                 ClearContextNote(_contextNoteOwner);
-            if (_nativeInformation != null)
-                _nativeInformation.Head(command.Text);
-            else
-                Execute(new UIDisplayNoteCommand(command.Text));
+            _hud.Messages.Head(command.Text);
         }
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
         {
             _contextNoteOwner = null;
-            _nativeInformation?.Clear();
+            _hud.Messages.Clear();
 #if PAL3A
             ClearNativeChestSpeech();
 #endif
-            if (_noteAnimation != null)
-            {
-                Pal3.Instance.StopCoroutine(_noteAnimation);
-            }
-            _noteCanvasGroup.alpha = 0f;
-            _noteText.text = string.Empty;
         }
 
         public void Execute(SettingChangedNotification command)
@@ -434,6 +230,12 @@ namespace Pal3.Game.UI
 
         public void Execute(GameStateChangedNotification command)
         {
+#if PAL3A
+            // World-anchored speech belongs to the field. Menu feedback shares the notice stack.
+            if (command.NewState is not (GameState.Gameplay or GameState.Cutscene))
+                ClearNativeChestSpeech();
+#endif
+            _hud.Messages.SetMenu(command.NewState == GameState.UI);
             _videoPlaying = command.NewState == GameState.VideoPlaying;
             RefreshDebugInfo();
         }

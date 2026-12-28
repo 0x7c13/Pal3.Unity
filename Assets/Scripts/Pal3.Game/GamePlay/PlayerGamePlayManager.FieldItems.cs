@@ -831,7 +831,6 @@ namespace Pal3.Game.GamePlay
         private readonly Guid _seekingMouseLocker = Guid.NewGuid();
         private GameScene _seekingMouseScene;
         private IGameEntity _seekingMouse;
-        private GUIStyle _fieldMonsterCountStyle;
 
         internal bool TryShowSeekingMouse()
         {
@@ -891,24 +890,12 @@ namespace Pal3.Game.GamePlay
             }
         }
 
-        internal void DrawFieldMonsterCounts()
+        internal void DrawFieldMonsterCounts(UI.Field.FieldHud hud)
         {
-            if (Event.current.type != EventType.Repaint ||
-                _gameStateManager.GetCurrentState() is not (GameState.Gameplay or GameState.Cutscene) ||
+            if (_gameStateManager.GetCurrentState() is not (GameState.Gameplay or GameState.Cutscene) ||
                 !_progress.HasFieldEffect(FieldEffects.RevealEnemyCount) ||
                 _sceneManager.GetCurrentScene() is not { } scene || UnityEngine.Camera.main is not { } camera)
                 return;
-
-            _fieldMonsterCountStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                font = BattleEditor.BattleGui.GameFont,
-                alignment = TextAnchor.MiddleCenter,
-                fontStyle = FontStyle.Bold,
-                normal = { textColor = new UnityEngine.Color32(153, 235, 255, 255) },
-            };
-            int fontSize = Mathf.Max(16, Mathf.RoundToInt(Screen.height * 0.03f));
-            _fieldMonsterCountStyle.fontSize = fontSize;
-            float size = Mathf.Ceil(fontSize * 1.4f);
 
             foreach ((int id, GameActor actor) in scene.GetAllActors())
             {
@@ -923,14 +910,8 @@ namespace Pal3.Game.GamePlay
                     continue;
 
                 Vector3 screen = camera.WorldToScreenPoint(head);
-                var rect = new Rect(
-                    Mathf.Clamp(screen.x - size * 0.5f, 0f, Screen.width - size),
-                    Mathf.Max(0f, Screen.height - screen.y - size),
-                    size,
-                    size);
                 uint count = _progress.GetContactEncounterCount(actor.Info.NumberOfMonsters);
-                BattleEditor.BattleGui.Fill(rect, new UnityEngine.Color32(9, 22, 35, 196));
-                GUI.Label(rect, count.ToString(), _fieldMonsterCountStyle);
+                hud.Count(screen, count);
             }
         }
 #endif

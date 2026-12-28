@@ -40,7 +40,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 
         internal bool TryQueueStarForestDialogue(string text, Func<bool> commit = null)
         {
-            if (HasPendingDialogue || _selectionButtons.Count != 0 ||
+            if (HasPendingDialogue || _view.ChoiceCount != 0 ||
                 _gameStateManager.GetCurrentState() != GameState.Gameplay ||
                 !_gameStateManager.TryGoToState(GameState.Cutscene))
                 return false;
