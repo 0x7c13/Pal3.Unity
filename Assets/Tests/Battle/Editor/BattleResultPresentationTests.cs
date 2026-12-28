@@ -13,12 +13,14 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed class BattleResultPresentationTests
     {
-        private static BattleSession Finished(string variant, bool win = true)
+        private static BattleSession Finished(string variant, bool win = true, bool nearLimit = false)
         {
             BattleScenario scenario = BattleSessionTests.Scenario();
             scenario.Variant = variant;
             scenario.DataFingerprint = "fixture";
-            scenario.Money = 100;
+            scenario.Money = nearLimit ? int.MaxValue - 1 : 100;
+            if (nearLimit)
+                scenario.Items.Add(new BattleItem { Id = 9001, Count = 98 });
             scenario.Participants[win ? 1 : 0].Vitals[0] = 0;
             BattleParticipant secondEnemy = scenario.Participants[1].Copy();
             secondEnemy.InstanceId = "Enemy2";
@@ -35,6 +37,17 @@ namespace Pal3.BattleEditor.Tests
                 session.Step();
             Assert.That(session.Status, Is.EqualTo(BattleSessionStatus.Completed));
             return session;
+        }
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void CappedRewardsShowOnlyTheAmountReceived(string variant)
+        {
+            var combat = Finished(variant, nearLimit: true);
+            var steps = new BattleResultPresentation(variant, combat.Result, combat.Events).Sequence;
+            Assert.That(steps.Single(step => step.Kind == BattleResultStepKind.Money).Value, Is.EqualTo(1));
+            Assert.That(steps.Where(step => step.Kind == BattleResultStepKind.Item).Select(step => step.Value),
+                Is.EqualTo(new[] { 1, 0 }));
         }
 
         [TestCase("PAL3")]

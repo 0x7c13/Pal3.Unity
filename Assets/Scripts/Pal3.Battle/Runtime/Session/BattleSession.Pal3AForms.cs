@@ -26,6 +26,8 @@ namespace Pal3.Battle
         private int _pal3AHpLoss, _pal3AMpLoss;
         private int _spiritWheelUseCount;
 
+        public int SpiritCharge(int element) => _spiritWheel.Charges[element];
+
         public BattlePal3AStateSnapshot Pal3AState => new(_spiritWheel, _preserveLiaoRiLosses, _pal3AHpLoss, _pal3AMpLoss, _spiritVisualRandom.State, _spiritWheelUseCount);
 
         public bool NangongAbilitiesEnabled => _scenario.Variant == "PAL3A" && _scenario.Pal3A.NangongAbilitiesEnabled;

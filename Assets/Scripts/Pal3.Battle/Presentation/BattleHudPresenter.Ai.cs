@@ -19,7 +19,7 @@ namespace Pal3.Battle.Presentation
             AiActor = Controller;
         }
 
-        public bool AiControlConsumesGauges => Controller != null && _session.Actors.First(actor => actor.Id == Controller).Side == BattleSide.Ally &&
+        public bool AiControlConsumesGauges => Controller != null && _session.TryGetHudActor(Controller, out var actor) && actor.Side == BattleSide.Ally &&
             BattleAiControlRules.ConsumesGauges(_session.GetConfiguredAiProfile(Controller), AiFlags(Controller));
 
         // F and repeat can clear the live attack bit without changing the player's strategy.

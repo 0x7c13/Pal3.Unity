@@ -12,7 +12,7 @@ namespace Pal3.Battle.Presentation
 
     public enum BattleHudPage
     {
-        Commands, Skills, Magic, Items, Targets, Formation, Protection, Ai
+        Commands, Skills, Magic, Items, Targets, Formation, Protection, Ai, Sword
     }
 
     public sealed class BattleHudAbility
@@ -250,6 +250,9 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
+        public string ProtectionConfirmation => ProtectionSelection == null && _session.ProtectionTarget != null
+            ? "取消援护 · 消耗本回合" : "确认援护";
+
         public string ProtectionSelection
         {
             get; private set;
@@ -391,7 +394,8 @@ namespace Pal3.Battle.Presentation
         {
             if (Controller == null)
                 return;
-            SetProtectionDraft(page == BattleHudPage.Protection ? _session.ProtectionTarget : null);
+            string target = page == BattleHudPage.Protection ? _session.ProtectionTarget : null;
+            SetProtectionDraft(target != null && _session.TryGetHudVitals(target, out var vitals) && vitals.Hp > 0 ? target : null);
             if (page == BattleHudPage.Ai)
                 BeginAiDraft();
             else if (Page == BattleHudPage.Ai)
@@ -783,11 +787,13 @@ namespace Pal3.Battle.Presentation
             return true;
         }
 
-        public bool CommitFormation()
+        public bool CommitFormation() => CloseFormation(cancel: false);
+
+        private bool CloseFormation(bool cancel)
         {
             if (Page != BattleHudPage.Formation || Controller == null || _session.WaitingActor != Controller)
                 return false;
-            bool ended = _session.EndFormation(Controller);
+            bool ended = _session.EndFormation(Controller, cancel);
             Reset();
             Synchronize(_session);
             return ended;
@@ -889,15 +895,9 @@ namespace Pal3.Battle.Presentation
 
         public bool Back()
         {
-            if (Page == BattleHudPage.Formation && FormationActor != null)
-            {
-                FormationActor = null;
-                ResetFocus();
-                return false;
-            }
-            _aiDraft.Clear();
             if (Page == BattleHudPage.Formation)
-                return CommitFormation();
+                return CloseFormation(cancel: true);
+            _aiDraft.Clear();
             ProtectionSelection = null;
             Page = Page == BattleHudPage.Targets ? _returnPage : BattleHudPage.Commands;
             Target = null;

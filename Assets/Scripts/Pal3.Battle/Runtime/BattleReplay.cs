@@ -149,7 +149,8 @@ namespace Pal3.Battle
                                 throw new InvalidOperationException("Replay cannot skip a missing battle movie at " + session.Tick);
                             break;
                         case BattleInputKind.EndFormation:
-                            if (!session.EndFormation(input.Actor))
+                        case BattleInputKind.CancelFormation:
+                            if (!session.EndFormation(input.Actor, cancel: input.Kind == BattleInputKind.CancelFormation))
                                 throw new InvalidOperationException("Replay formation closing rejected at " + session.Tick);
                             break;
                         default:

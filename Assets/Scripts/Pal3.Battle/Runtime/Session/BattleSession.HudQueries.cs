@@ -488,18 +488,7 @@ namespace Pal3.Battle
             {
                 BattleAbilityDefinition ability = Ability(command);
                 if (ability != null)
-                {
-                    var cure = candidates.FirstOrDefault(actor => ability.States.Any(effect => effect.Remove && AiBadState(effect.State) &&
-                        (effect.State == BattleState.Death ? !actor.Alive : Has(_byId[actor.Id], effect.State))));
-                    if (cure != null)
-                        return cure.Id;
-                    if (ability.IsItem && ability.ItemType == 1 && RecoversResource(ability, 2) && !RecoversResource(ability, 0))
-                    {
-                        string lowestMp = LowestResourceTarget(candidates, mp: true);
-                        if (lowestMp != null)
-                            return lowestMp;
-                    }
-                }
+                    return FriendlyTarget(command.Actor, ability, candidates);
             }
             else if (candidates[0].Side == BattleSide.Enemy)
             {
@@ -517,14 +506,62 @@ namespace Pal3.Battle
                 if (selected != null)
                     return selected.Id;
             }
-            return LowestResourceTarget(candidates, mp: false) ?? candidates[0].Id;
+            return LowestHpRatioTarget(candidates) ?? candidates[0].Id;
+        }
+
+        private string FriendlyTarget(string source, BattleAbilityDefinition ability, IReadOnlyList<BattleActorSnapshot> candidates)
+        {
+            // A barrier rejects even friendly magic. Keep manual targeting and item use unrestricted.
+            bool avoidBarrier = ability.IsMagic && ability.Range == BattleTargetRange.OwnSingle &&
+                candidates.Any(actor => (actor.Alive || ability.Revives) && !Has(_byId[actor.Id], BattleState.Barrier));
+            BattleActorSnapshot first = null;
+            BattleActorSnapshot self = null;
+            BattleActorSnapshot cure = null;
+            BattleActorSnapshot hurt = null;
+            BattleActorSnapshot lowMp = null;
+            BattleActorSnapshot lowSp = null;
+            foreach (var actor in candidates)
+            {
+                if (avoidBarrier && Has(_byId[actor.Id], BattleState.Barrier))
+                    continue;
+                if (!actor.Alive)
+                {
+                    if (ability.Revives)
+                        return actor.Id;
+                    continue;
+                }
+                first ??= actor;
+                // PAL3 healing herbs clear Dying as part of HP recovery, not as a separate cure.
+                if (cure == null && ability.States.Any(effect => effect.Remove && effect.State != BattleState.Dying &&
+                    AiBadState(effect.State) && Has(_byId[actor.Id], effect.State)))
+                    cure = actor;
+                if (actor.Id == source)
+                    self = actor;
+                if (actor.Hp < actor.MaxHp && (hurt == null || actor.Hp < hurt.Hp))
+                    hurt = actor;
+                if (actor.Mp < actor.MaxMp && (lowMp == null || actor.Mp < lowMp.Mp))
+                    lowMp = actor;
+                if (actor.Sp < actor.MaxSp && (lowSp == null || actor.Sp < lowSp.Sp))
+                    lowSp = actor;
+            }
+
+            // Prefer a curable condition, then the lowest non-full value of a restored resource.
+            if (cure != null)
+                return cure.Id;
+            if (hurt != null && RecoversResource(ability, 0))
+                return hurt.Id;
+            if (lowMp != null && RecoversResource(ability, 2))
+                return lowMp.Id;
+            if (lowSp != null && RecoversResource(ability, 1))
+                return lowSp.Id;
+            return self?.Id ?? first?.Id ?? candidates[0].Id;
         }
 
         private static bool RecoversResource(BattleAbilityDefinition ability, int resource) => ability.Attributes.Any(effect =>
             effect.Attribute == resource && (effect.Mode == BattleValueMode.RecoverToMax ||
                 effect.Mode is BattleValueMode.Absolute or BattleValueMode.Percentage && effect.Value > 0));
 
-        private static string LowestResourceTarget(IReadOnlyList<BattleActorSnapshot> candidates, bool mp)
+        private static string LowestHpRatioTarget(IReadOnlyList<BattleActorSnapshot> candidates)
         {
             float lowest = 1f;
             string best = null;
@@ -533,8 +570,8 @@ namespace Pal3.Battle
                 if (!actor.Alive)
                     continue;
                 // The original compares its x87 division to the previous single-precision minimum.
-                double ratio = mp ? actor.Mp / (double)actor.MaxMp : actor.Hp / (double)actor.MaxHp;
-                if (!(mp ? ratio >= lowest : ratio > lowest))
+                double ratio = actor.Hp / (double)actor.MaxHp;
+                if (ratio <= lowest)
                 {
                     lowest = (float)ratio;
                     best = actor.Id;

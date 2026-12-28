@@ -12,7 +12,7 @@ namespace Pal3.Battle
     public sealed partial class BattleSession
     {
         private string _formationController;
-        private Dictionary<string, BattleSlot> _formationInitialSlots;
+        private Dictionary<string, (BattleSlot Slot, BattleMovementPoint Home)> _formationInitialSlots;
 
         public string ActiveFormationController => _formationController;
 
@@ -49,7 +49,7 @@ namespace Pal3.Battle
             _formationController = controller;
             _manualController = controller;
             _formationInitialSlots = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally)
-                .ToDictionary(actor => actor.Initial.InstanceId, actor => actor.Slot, StringComparer.Ordinal);
+                .ToDictionary(actor => actor.Initial.InstanceId, actor => (actor.Slot, actor.Home), StringComparer.Ordinal);
             _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.BeginFormation, Actor = controller });
             Add(BattleEventKind.FormationOpened, controller);
             MarkStateChanged();
@@ -131,20 +131,30 @@ namespace Pal3.Battle
                 foreach (var actor in _actors)
                 {
                     if (actor.Initial.Side == BattleSide.Ally &&
-                        _formationInitialSlots.TryGetValue(actor.Initial.InstanceId, out BattleSlot original) && original != actor.Slot)
+                        _formationInitialSlots.TryGetValue(actor.Initial.InstanceId, out var original) && original.Slot != actor.Slot)
                         return true;
                 }
                 return false;
             }
         }
 
-        public bool EndFormation(string controller)
+        public bool EndFormation(string controller, bool cancel = false)
         {
             EnsureOutsideProgressCallback();
             if (_formationController == null || controller != _formationController || Status != BattleSessionStatus.Running || IsBattleInputSuspended)
                 return false;
+            if (cancel)
+            {
+                // Swaps exchange actual homes, which can differ from the default slot coordinates.
+                foreach (var entry in _formationInitialSlots)
+                {
+                    Actor ally = _byId[entry.Key];
+                    (ally.Slot, ally.Home) = entry.Value;
+                }
+                RefreshPendingAbilityTargets();
+            }
             bool changed = HasFormationChanges;
-            ReleaseFormationBodies();
+            ReleaseFormationBodies(cancel);
             if (changed)
             {
                 Actor actor = _byId[controller];
@@ -152,7 +162,8 @@ namespace Pal3.Battle
                 actor.Gauge = actor.CastGauge = 0;
                 actor.Ready = false;
             }
-            _inputs.Add(new BattleInput { Tick = Tick, Kind = BattleInputKind.EndFormation, Actor = controller });
+            var kind = cancel ? BattleInputKind.CancelFormation : BattleInputKind.EndFormation;
+            _inputs.Add(new BattleInput { Tick = Tick, Kind = kind, Actor = controller });
             _formationController = null;
             _formationInitialSlots = null;
             ReleaseManualControlIfInvalid();
@@ -302,14 +313,19 @@ namespace Pal3.Battle
             return x * x + y * y + z * z <= 13d * 13d;
         }
 
-        private void ReleaseFormationBodies()
+        private void ReleaseFormationBodies(bool cancel = false)
         {
             var geometry = (IBattleStageGeometry)_catalog;
+            // Keep Jingtian and Changqing on separate paths when undoing their swap.
+            bool crossing = cancel && _scenario.Variant == "PAL3" &&
+                ActorAtNativeIndex(0) is { } jingTian && ActorAtNativeIndex(4) is { } changQing &&
+                IsWithinHome(jingTian.Position, changQing.Home) && IsWithinHome(changQing.Position, jingTian.Home);
             // Validate every return before releasing any body ownership.
             var returns = _actors.Where(actor => actor.Initial.Side == BattleSide.Ally)
                 .OrderBy(NativeActorIndex).Select(actor => (Actor: actor,
                     Moves: IsWithinHome(actor.Position, actor.Home) ? null :
-                        ValidateMovementPlans(geometry.PlanFormationMove(actor.Initial.InstanceId, actor.Position, actor.Home, false), actor.Position, actor.Home)))
+                        ValidateMovementPlans(geometry.PlanFormationMove(actor.Initial.InstanceId, actor.Position, actor.Home,
+                            crossing && actor.NativeIndex is 0 or 4), actor.Position, actor.Home)))
                 .ToArray();
             foreach (var (actor, moves) in returns)
             {
@@ -323,7 +339,11 @@ namespace Pal3.Battle
                 if (moves != null && QueueReturnHomeStage(actor))
                     QueueFormationMoves(actor, moves, restoreFacing: true);
                 else if (moves == null && hadFormationMovement && actor.Alive && !actor.Escaped)
+                {
+                    if (cancel)
+                        SetActorPosition(actor, actor.Home);
                     ResetActorFacing(actor);
+                }
             }
         }
 

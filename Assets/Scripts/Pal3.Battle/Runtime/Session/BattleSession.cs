@@ -432,6 +432,10 @@ namespace Pal3.Battle
             if (definitions != null)
                 FixNativeState();
             _hudAllies = AssignNativeActorIndices();
+            // PAL3A copies the lineup selection at battle start. This is not a combat action.
+            if (_scenario.Variant == "PAL3A" && _scenario.Pal3A?.ProtectionTarget is 1 or 2 &&
+                ActorAtNativeIndex(0) != null && ActorAtNativeIndex(_scenario.Pal3A.ProtectionTarget) != null)
+                _physicalProtectionTarget = _scenario.Pal3A.ProtectionTarget;
             InitializePal3AForms();
             InitializeAi();
             InitializeStartupSpecials();

@@ -27,6 +27,7 @@ namespace Pal3.Battle
         public BattleSpiritWheel SpiritWheel = new();
         public int SpiritVisualSeed = 1;
         public int SpiritWheelUseCount;
+        public int ProtectionTarget = -1;
         public bool NangongAbilitiesEnabled = true;
         public bool PengxuTransformEnabled = true;
         public bool NangongStartsTransformed;
@@ -40,6 +41,7 @@ namespace Pal3.Battle
             SpiritWheel = SpiritWheel?.Copy(),
             SpiritVisualSeed = SpiritVisualSeed,
             SpiritWheelUseCount = SpiritWheelUseCount,
+            ProtectionTarget = ProtectionTarget,
             NangongAbilitiesEnabled = NangongAbilitiesEnabled,
             PengxuTransformEnabled = PengxuTransformEnabled,
             NangongStartsTransformed = NangongStartsTransformed,
