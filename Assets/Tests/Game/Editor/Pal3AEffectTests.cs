@@ -124,6 +124,8 @@ namespace Pal3.Game.Tests
                 Matrix4x4 view = camera.worldToCameraMatrix;
                 camera.transform.rotation = Quaternion.identity;
                 camera.worldToCameraMatrix = view;
+                // Scaling the effect must leave local billboard vertices unchanged.
+                root.transform.localScale = Vector3.one * .4f;
                 node.Render(camera);
                 var scripted = mesh.vertices;
                 Assert.That(scripted.Length, Is.EqualTo(rotated.Length));

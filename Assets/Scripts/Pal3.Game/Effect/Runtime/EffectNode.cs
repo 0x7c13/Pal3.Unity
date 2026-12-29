@@ -195,9 +195,17 @@ namespace Pal3.Game.Effect.Runtime
         // Effects build their vertices before the render callbacks synchronize
         // a scripted view with the camera transform. Columns 0, 1 and 3 give
         // the eye's right, up and position in the effect's own coordinates.
-        protected Matrix4x4 ViewToLocal(Camera camera) => camera != null
-            ? Root.transform.worldToLocalMatrix * camera.cameraToWorldMatrix
-            : Matrix4x4.Translate(new Vector3(0, 0, -10));
+        protected Matrix4x4 ViewToLocal(Camera camera)
+        {
+            if (camera == null)
+                return Matrix4x4.Translate(new Vector3(0, 0, -10));
+
+            var view = Root.transform.worldToLocalMatrix * camera.cameraToWorldMatrix;
+            // Keep the local eye position, but don't let inverse scale cancel the billboard size.
+            view.SetColumn(0, view.GetColumn(0).normalized);
+            view.SetColumn(1, view.GetColumn(1).normalized);
+            return view;
+        }
 
         public abstract void Render(Camera camera);
 

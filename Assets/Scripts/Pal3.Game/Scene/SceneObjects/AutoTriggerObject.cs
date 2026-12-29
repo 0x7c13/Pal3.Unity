@@ -120,8 +120,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override bool ShouldGoToCutsceneWhenInteractionStarted()
         {
-            // If object has a linked object, we should go to cutscene
-            // else we should not.
+#if PAL3A
+            // M14/1402 fades out before loading Shidong. Only Q10/2001 disables input.
+            if (ObjectInfo.ScriptId == 1402 && SceneInfo.Is("m14", "4"))
+                return true;
+#endif
             return ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID;
         }
 

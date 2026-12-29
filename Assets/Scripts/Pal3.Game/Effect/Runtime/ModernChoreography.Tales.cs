@@ -403,14 +403,6 @@ namespace Pal3.Game.Effect.Runtime
                         DriftBank(Indigo, .69f, 1.31f, 2.52f);
                         SoulWake(Orchid, 5, 1.44f, .37f, .81f);
                         break;
-                    case 322:
-                        SoulWake(Indigo, 2, -1.32f, .72f, -.86f);
-                        SoulLens(Orchid, .42f, .89f, true);
-                        break;
-                    case 323:
-                        Vault(Orchid, 5, .41f, .84f);
-                        SoulLens(Indigo, .57f, .61f, true);
-                        break;
                     case 325:
                         Vault(Orchid, 11, .71f, 1.49f);
                         Shatter(Orchid, .22f, .29f, .94f);

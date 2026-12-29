@@ -55,10 +55,14 @@ namespace Pal3.BattleEditor
             if (!_data.TryActionPath(actor, clipName, out string path))
                 return null;
             BattleAnimationMetadata clip = _data.GetAnimationMetadata(path);
-            if (!clip.HasBounds)
+            BattleAnimationMetadata bounds = clip;
+#if PAL3A
+            // You Niang's t1 extends far beyond her body. Use her idle reach for incoming close attacks.
+            if (actor.ActorId == 714 && string.Equals(clipName, "t1", StringComparison.OrdinalIgnoreCase))
+                bounds = _data.GetAnimationMetadata(_data.ActionPath(actor, _data.IdleAction(actor)));
+#endif
+            if (!bounds.HasBounds)
                 throw new NotSupportedException($"Actor {actor.ActorId}, clip {clipName}: original collision bounds are missing.");
-            float minimum = clip.MinimumZ;
-            float maximum = clip.MaximumZ;
             var markers = new List<BattlePhysicalMarker>();
             foreach (Mv3AnimationEvent marker in clip.AnimationEvents)
             {
@@ -67,7 +71,7 @@ namespace Pal3.BattleEditor
                 markers.Add(new BattlePhysicalMarker(tick, PhysicalMarkerKind(marker.Name), marker.GameBoxTick, marker.Name));
             }
             int duration = ToTicks(clip.TotalGameBoxTicks / (double)UnityPrimitivesConvertor.GameBoxTicksPerSecond / ActivePlaybackRate);
-            return new BattlePhysicalAnimation(clipName, duration, (maximum - minimum) / 2f, markers, clip.TotalGameBoxTicks);
+            return new BattlePhysicalAnimation(clipName, duration, (bounds.MaximumZ - bounds.MinimumZ) / 2f, markers, clip.TotalGameBoxTicks);
         }
 
         private static BattlePhysicalMarkerKind PhysicalMarkerKind(string name) => name.ToLowerInvariant() switch

@@ -206,12 +206,20 @@ namespace Pal3.Game.Effect.Runtime
                 bool free = Matches(270, 322);
                 Color core = converge ? Ember : free ? Frost : new Color(1, .05f, .74f);
                 float power = _fade * Ramp(_time, 0, .23f);
+                // M14 hands the wraith from each party member to You Niang after two seconds.
+                // Keep the spiral close to its actor and let the original sprites finish alone.
+                bool transfer = _pal3A && (free || converge);
+                if (transfer && free)
+                    power *= 1 - Ramp(_time, 1.45f, 2f);
+                if (power <= 0)
+                    return;
                 for (int i = 0; i < 13; i++)
                 {
                     float phase = Repeat(.43f * _time + Sample(i), 1);
                     float u = converge ? 1 - phase : phase;
                     float a = GoldenAngle * i + u * 2.1f;
-                    Vector3 p = Radial(a) * (.18f + .33f * Sin(PI * u)) + Up * (.06f + 1.16f * u);
+                    float radius = transfer ? .08f + .12f * Sin(PI * u) : .18f + .33f * Sin(PI * u);
+                    Vector3 p = Radial(a) * radius + Up * (.06f + 1.16f * u);
                     float alpha = power * Sin(PI * u);
                     Haze(p, .24f, 1.4f, Ink(new Color(.078f, .018f, .117f), .49f * alpha), _time * .53f + i);
                     Glow(p, .064f, Ink(core, alpha * .66f));
@@ -220,7 +228,7 @@ namespace Pal3.Game.Effect.Runtime
                     {
                         float t = k / 9f;
                         float trail = (converge ? 1 : -1) * t;
-                        Vector3 q = Radial(a + trail * .67f) * (.18f + .33f * Sin(PI * u));
+                        Vector3 q = Radial(a + trail * .67f) * radius;
                         q.y = Max(.018f, p.y + trail * .35f);
                         Stroke(last, q, .019f * (10 - k) / 9f, Ink(core, alpha * .49f), (9 - k) / (10f - k));
                         last = q;

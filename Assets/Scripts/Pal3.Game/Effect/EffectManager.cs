@@ -89,15 +89,21 @@ namespace Pal3.Game.Effect
         {
             if (_sceneManager.GetCurrentScene() is not { } currentScene)
                 return;
+            float scale = 1f;
 #if PAL3A
             if (_attachedActor is { } attach &&
                 !currentScene.GetActorGameEntity(attach.ActorId).IsNullOrDisposed())
+            {
                 HandleNanGongHuangTransformEffect(attach, command, currentScene);
+                // Wen Hui is a small snake directly in front of Nan Gong Huang in this shot.
+                if (command.EffectGroupId == 322 && attach.ActorId == 15 && currentScene.GetSceneInfo().Is("m14", "4"))
+                    scale = .4f;
+            }
 #endif
             // Both games retain the last position when cmd_CEft_Role cannot find
             // its actor. Playback uses that snapshot even if the actor is gone.
             _effects.Play(command.EffectGroupId,
-                _sceneManager.GetSceneRootGameEntity(), _originalPosition);
+                _sceneManager.GetSceneRootGameEntity(), _originalPosition, scale);
         }
 
 #if PAL3A
