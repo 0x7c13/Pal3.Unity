@@ -200,11 +200,7 @@ namespace Pal3.Game.Tests
                 Physics.SyncTransforms();
                 yield return Wait(() => coordinator.HasActiveBattle, "real fox contact");
                 Assert.That(((BattleContext)Field(coordinator, "_activeBattle")).MazeActorId, Is.EqualTo(25));
-                manager.Session.Fault("repeated encounter recovery regression");
-                manager.Update(0f);
-                string expectedFault = _menuExceptions.Single(message => message.StartsWith("[BattleManager] Battle fault at tick ") &&
-                    message.Contains(": repeated encounter recovery regression\n"));
-                _menuExceptions.Remove(expectedFault);
+                FaultEncounter(manager, "repeated encounter recovery regression");
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 Assert.That(scene.GetActor(25).IsActive, Is.True);
                 Assert.That(Get<PlayerActorManager>().IsPlayerInputEnabled(), Is.True);

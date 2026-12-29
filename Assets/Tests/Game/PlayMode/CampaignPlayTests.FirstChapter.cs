@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.IO;
     using System.Linq;
+    using Actor.Controllers;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using UI;
@@ -54,7 +55,12 @@ namespace Pal3.Game.Tests
             var bed = scenes.GetCurrentScene().GetSceneObject(3);
             Assert.That(bed.ObjectInfo.ScriptId, Is.EqualTo(1002));
             Assert.That(bed.IsActivated, Is.True);
-            yield return FirstChapterWalkWithKeyboard(bed.GetRendererBounds().center, 1.8f, events);
+            // The bed's center is behind collision. Space checks reach against its nearest surface.
+            var player = scenes.GetCurrentScene().GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId());
+            var action = player.GetComponent<ActorActionController>();
+            Bounds bounds = bed.GetRendererBounds();
+            yield return FirstChapterWalkWithKeyboard(bounds.center, events,
+                () => bed.IsDirectlyInteractable(Mathf.Sqrt(bounds.SqrDistance(action.GetRendererBounds().center))));
             Assert.That(NaturalOpeningCanControl(), Is.True);
             yield return NaturalOpeningKey(Key.Space);
             const int completedStory = 10201;
@@ -68,7 +74,7 @@ namespace Pal3.Game.Tests
             Assert.That(rectangle.IsEmpty, Is.False);
             var targetTile = new Vector2Int((rectangle.Left + rectangle.Right) / 2, (rectangle.Top + rectangle.Bottom) / 2);
             Vector3 target = scenes.GetCurrentScene().GetTilemap().GetWorldPosition(targetTile, trigger.ObjectInfo.LayerIndex);
-            yield return FirstChapterWalkWithKeyboard(target, .1f, events);
+            yield return FirstChapterWalkWithKeyboard(target, events);
             const int completedStory = 10102;
             const string completedRoom = "q01";
 #endif
@@ -130,7 +136,7 @@ namespace Pal3.Game.Tests
                 yield return continuation();
         }
 
-        private static IEnumerator FirstChapterWalkWithKeyboard(Vector3 target, float range, NaturalOpeningEvents events)
+        private static IEnumerator FirstChapterWalkWithKeyboard(Vector3 target, NaturalOpeningEvents events, Func<bool> inReach = null)
         {
             var actor = Get<SceneManager>().GetCurrentScene().GetActorGameEntity(Get<PlayerActorManager>().GetPlayerActorId());
             float deadline = Time.realtimeSinceStartup + 60f;
@@ -141,7 +147,7 @@ namespace Pal3.Game.Tests
                 {
                     Vector3 direction = target - actor.Transform.Position;
                     direction.y = 0f;
-                    if (direction.magnitude <= range)
+                    if (inReach?.Invoke() ?? (direction.magnitude <= .1f))
                         break;
                     if (Time.realtimeSinceStartup >= nextTrace)
                     {

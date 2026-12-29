@@ -18,7 +18,7 @@ namespace Pal3.Game.UI.Field
             private const float BandSpacing = 14;
             private readonly VisualElement _stack;
             private readonly List<(VisualElement Band, float Age, bool Note, bool Field)> _items = new();
-            private bool _inMenu;
+            private bool _fieldPaused;
 #if PAL3
             private readonly Label _challenge;
 #endif
@@ -58,18 +58,18 @@ namespace Pal3.Game.UI.Field
 
             public bool HasActiveMessages => _items.Count != 0;
 
-            internal void SetMenu(bool inMenu)
+            internal void SetFieldPaused(bool paused)
             {
-                if (_inMenu == inMenu)
+                if (_fieldPaused == paused)
                     return;
-                _inMenu = inMenu;
-                // Preserve pending pickups while menu feedback uses the same notice layer.
+                _fieldPaused = paused;
+                // Keep pending pickups for the field while a menu or battle is active.
                 for (int i = _items.Count - 1; i >= 0; i--)
                 {
                     var entry = _items[i];
                     if (entry.Field)
-                        entry.Band.style.display = inMenu ? DisplayStyle.None : DisplayStyle.Flex;
-                    else if (!inMenu && entry.Note && entry.Age >= 1f)
+                        entry.Band.style.display = paused ? DisplayStyle.None : DisplayStyle.Flex;
+                    else if (!paused && entry.Note && entry.Age >= 1f)
                     {
                         // A result posted just before closing (e.g. saving) still needs time to be read.
                         entry.Band.RemoveFromHierarchy();
@@ -137,7 +137,7 @@ namespace Pal3.Game.UI.Field
                 item.style.marginBottom = BandSpacing;
                 item.style.opacity = 0;
                 item.generateVisualContent += DrawBand;
-                _items.Add((item, 0, note, !_inMenu));
+                _items.Add((item, 0, note, !_fieldPaused));
             }
 
             private static void DrawBand(MeshGenerationContext c)
@@ -162,7 +162,7 @@ namespace Pal3.Game.UI.Field
                 for (int i = _items.Count - 1; i >= 0; i--)
                 {
                     var (item, age, note, field) = _items[i];
-                    if (field && _inMenu)
+                    if (field && _fieldPaused)
                         continue;
                     age += Mathf.Max(0, deltaTime);
                     _items[i] = (item, age, note, field);

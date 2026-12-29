@@ -1041,8 +1041,15 @@ namespace Pal3.Game.Tests
                     hud.SetInputFocus(true);
 
                 hud.Presenter.Synchronize(session);
-                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
-                gui.Paint(screenSize);
+                void OpenItems()
+                {
+                    hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                    // Toolkit lays out the scrollable rows before IMGUI handles the slider.
+                    Call(activeOverlay, "LateUpdate");
+                    gui.Paint(screenSize);
+                }
+
+                OpenItems();
                 Assert.That((float)Field(hud, "_touchScrollLimit"), Is.GreaterThan(0f));
 
                 Rect listRect = (Rect)Field(hud, "_touchPanel");
@@ -1080,8 +1087,7 @@ namespace Pal3.Game.Tests
                 gui.RunOutsidePass(() => Assert.That(hud.CanReceiveTouch, Is.True));
 
                 // (b) Grab scrollbar again, then enter debug state before MouseUp.
-                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
-                gui.Paint(screenSize);
+                OpenItems();
                 gui.SendEvent(new Event
                 {
                     type = EventType.MouseDown,
@@ -1107,8 +1113,7 @@ namespace Pal3.Game.Tests
                     hud.SetInputFocus(true);
 
                 // (c) Grab scrollbar again, then defeat all allies so the list disappears mid-drag.
-                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
-                gui.Paint(screenSize);
+                OpenItems();
                 gui.SendEvent(new Event
                 {
                     type = EventType.MouseDown,
@@ -1149,8 +1154,7 @@ namespace Pal3.Game.Tests
 
                 Assert.That(gui.HotControl, Is.Zero);
                 gui.RunOutsidePass(() => Assert.That(hud.CanReceiveTouch, Is.True));
-                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
-                gui.Paint(screenSize);
+                OpenItems();
                 gui.SendEvent(new Event
                 {
                     type = EventType.KeyDown,

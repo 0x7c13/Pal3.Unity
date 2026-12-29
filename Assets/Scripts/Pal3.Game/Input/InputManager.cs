@@ -273,7 +273,9 @@ namespace Pal3.Game.Input
                 TouchPhase.Ended => PointerPhase.Ended,
                 _ => PointerPhase.Canceled
             };
-            Pointers.Record(Time.frameCount, key, edge, position, dragged, distanceSquared);
+            int slot = phase is TouchPhase.Ended or TouchPhase.Canceled
+                ? ((Touchscreen)touch.device).touches.IndexOfReference(touch) : -1;
+            Pointers.Record(Time.frameCount, key, edge, position, dragged, distanceSquared, slot);
             if (phase is TouchPhase.Ended or TouchPhase.Canceled)
                 _draggedTouches.Remove(key);
         }

@@ -119,13 +119,13 @@ namespace Pal3.Game.UI.Saves
                     SystemOptions();
                     break;
                 case SavePage.Import:
-                    ConfirmLeave(header, T("导入存档", "匯入存檔"), T("单个存档会立即读取", "單個存檔會立即讀取"), T("选择文件", "選擇檔案"));
+                    ConfirmImport(header);
                     break;
                 case SavePage.ReturnTitle:
-                    ConfirmReturnTitle(safe);
+                    ConfirmLeave(safe, T("返回标题", "返回標題"));
                     break;
                 case SavePage.Quit:
-                    ConfirmLeave(header, T("退出游戏", "退出遊戲"), T("游戏将关闭", "遊戲將關閉"));
+                    ConfirmLeave(safe, T("退出游戏", "退出遊戲"));
                     break;
                 case SavePage.System:
                     if (BlockTabs)
@@ -341,7 +341,7 @@ namespace Pal3.Game.UI.Saves
                 key.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
                 key.text = _prompts.Confirm;
                 button.Q<Label>(className: "caption").style.paddingRight =
-                    visible && _model.Page != SavePage.ReturnTitle ? _unit * 3.7f : 0;
+                    visible && _model.Page is not (SavePage.ReturnTitle or SavePage.Quit) ? _unit * 3.7f : 0;
             }
             if (_manage != null)
                 _manage.text = (_portrait ? "" : _prompts.Shortcut + "  ") + T("存档管理", "存檔管理");

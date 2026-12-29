@@ -24,6 +24,8 @@ namespace Pal3.BattleEditor
             ApplyMessages(combat);
             var messages = _messageProjection.Messages;
             double now = BattleGui.TimeSeconds;
+            // Anchor the short-lived ribbons to the safe area, independent of the timeline and menus.
+            float bannerTop = 16;
             for (int side = 0; side < _banners.Length; side++)
             {
                 ref var banner = ref _banners[side];
@@ -52,18 +54,15 @@ namespace Pal3.BattleEditor
                 float enter = MenuMotion.EaseOut(age / .18f);
                 float fade = banner.End.HasValue ? Mathf.SmoothStep(0, 1, (float)(banner.End.Value - now) / .16f) : 1;
                 float width = Mathf.Clamp(118 + text.Length * 33, 246, canvas.x * .78f);
-                // Reserve the whole vertical sweep so clearing the wheel mid-animation cannot shift X.
-                Rect box = new((canvas.x - width) / 2, top - 5, width, 42 + 5 + 7);
-                AvoidMenu(ref box, menu, canvas.x);
-                box.y = top + (1 - enter) * 7 - (1 - fade) * 5;
-                box.height = 42;
+                float y = bannerTop + (1 - enter) * 7 - (1 - fade) * 5;
+                Rect box = new((canvas.x - width) / 2, y, width, 42);
                 Color tint = message.Side == BattleSide.Ally ? Gold : new Color32(255, 169, 149, 255);
                 sheet.BeginZoom(box, box.center, .84f + .16f * enter, enter * fade);
                 sheet.Ribbon(box, Ink, tint);
                 sheet.Stars(new Rect(box.x, box.y - 12, box.width, 66), tint, age * 1.6f, burst: true);
                 sheet.Text(box, text, Mathf.Min(22, box.width * .58f / Mathf.Max(1, text.Length)), tint);
                 sheet.EndLayer();
-                top += 52;
+                bannerTop += 52;
             }
             if (_messageProjection.ResultMessage is { } result)
             {

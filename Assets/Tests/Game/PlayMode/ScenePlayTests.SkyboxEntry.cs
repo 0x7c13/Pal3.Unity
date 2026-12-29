@@ -593,7 +593,7 @@ namespace Pal3.Game.Tests
             internal SkyboxGpu(SkyboxEffectManager manager, object effect)
             {
                 _effect = effect;
-                Camera = ((Transform)Field(manager, "_camera")).GetComponent<Camera>();
+                Camera = (Camera)Field(manager, "_camera");
                 Assert.That(Camera, Is.Not.Null);
                 Renderer = SkyboxValue<MeshRenderer>(effect, "Renderer");
                 _position = Camera.transform.position;

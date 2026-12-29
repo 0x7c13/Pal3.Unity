@@ -278,11 +278,11 @@ namespace Pal3.Game.Tests
                 var restoreSize = SetRenderSize(size);
                 try
                 {
+                    yield return WaitForRenderSize(size);
                     foreach (string name in names)
                     {
                         manager.Execute(new PlayVideoCommand(name));
                         yield return null;
-                        Canvas.ForceUpdateCanvases();
                         var playback = Field(manager, "_playback");
                         Assert.That(playback, Is.Not.Null, name);
                         var bink = (BinkVideoPlayer)Field(playback, "BinkPlayer");

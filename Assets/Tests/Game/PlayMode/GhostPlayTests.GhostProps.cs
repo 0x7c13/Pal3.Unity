@@ -114,8 +114,8 @@ namespace Pal3.Game.Tests
             // Observe this actual camera/NAV provider to choose distinguishable
             // pointer samples. This is controlled cursor placement, not a claim
             // that every screen pixel hits y01's NAV mesh.
-            // The full-screen board shares pixels with the controls. In 4:3 the
-            // old (-.6, -.4) sample hits the right direction button first.
+            // The gaps between the direction buttons also belong to the pad.
+            // Toolkit can pick the board there even though aiming ignores the point.
             Canvas.ForceUpdateCanvases();
             var screen = GhostScreen(round);
             Vector2[] candidates = { Vector2.zero, new(-.6f, -.4f), new(.6f, .4f), new(-.375f, -.25f),
@@ -124,7 +124,8 @@ namespace Pal3.Game.Tests
             foreach (Vector2 sample in candidates)
             {
                 Vector2 point = GhostPropsPointer(round, sample);
-                if (screen.Board.panel.Pick(new Vector2(point.x, Screen.height - point.y) / screen.Hud.Scale) == screen.Board)
+                if (screen.Board.panel.Pick(new Vector2(point.x, Screen.height - point.y) / screen.Hud.Scale) == screen.Board &&
+                    !(bool)Call(round, "IsOverControl", point))
                     samples.Add(sample);
             }
             GameBoxVector3 player = GhostPosePlayer(round).Render;

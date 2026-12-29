@@ -34,7 +34,7 @@ namespace Pal3.Game.Tests
     public abstract partial class PlayTestBase
     {
         private protected const BindingFlags Members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        private protected readonly List<string> _menuExceptions = new();
+        private readonly List<string> _menuExceptions = new();
         private uint _crtBeforeTest;
         private uint _battleRandomBeforeTest;
         private uint _battleRandomCallsBeforeTest;

@@ -21,6 +21,7 @@ namespace Pal3.Game.UI
         private int _pointer = -1;
         private Vector2 _origin;
         private bool _dragged;
+        private (int Frame, int Down, int Up) _lastInteraction;
 
         internal event Action Clicked;
 
@@ -40,7 +41,7 @@ namespace Pal3.Game.UI
             _surface.RegisterCallback<PointerMoveEvent>(Move);
             _surface.RegisterCallback<PointerUpEvent>(Up);
             _surface.RegisterCallback<PointerCancelEvent>(e => Release(e.pointerId, false));
-            _surface.RegisterCallback<PointerCaptureOutEvent>(e => Release(e.pointerId, false));
+            _surface.RegisterCallback<PointerCaptureOutEvent>(CaptureOut);
         }
 
         internal static PointerFrame Gesture((int Device, int Touch) key)
@@ -78,6 +79,10 @@ namespace Pal3.Game.UI
             if (frame.Canceled || _hud.ContainsControl(origin))
                 return;
             bool left = origin.x < Screen.width * .5f;
+            // A second finger that started before the previous one lifted is not a new tap.
+            if (!left && _lastInteraction.Frame == frame.Frame &&
+                _lastInteraction.Down < frame.Down && frame.Down < _lastInteraction.Up)
+                return;
             int owner = left ? _stick.Pointer : _pointer;
             if (owner >= 0)
             {
@@ -117,16 +122,46 @@ namespace Pal3.Game.UI
         {
             if (e.button != 0)
                 return;
-            var frame = Contact(e.pointerId);
+            var frame = _hud.ReleaseContact(e.pointerId, out bool keepPress);
+            if (keepPress)
+            {
+                if (_pointer != e.pointerId)
+                    return;
+                // A coalesced Move can still belong to the old swipe. The new contact
+                // retains its own physical drag history in the input timeline.
+                _dragged = false;
+                if (frame.Released && IsTap(frame))
+                {
+                    Vector2 start = frame.Changes[frame.Down].Position;
+                    if (start.x >= Screen.width * .5f && !_hud.ContainsControl(start) &&
+                        frame.Changes[frame.Up].Position.x >= Screen.width * .5f)
+                        Clicked?.Invoke();
+                }
+                return;
+            }
+
             Vector2 point = frame.Released ? frame.Changes[frame.Up].Position : _hud.ScreenPoint(e.position);
             Finish(e.pointerId, frame, point);
+        }
+
+        private void CaptureOut(PointerCaptureOutEvent e)
+        {
+            // The old release must not cancel the new finger's capture.
+            if ((_pointer == e.pointerId || _stick.Pointer == e.pointerId) &&
+                e.relatedTarget == null && _hud.HasHandoff(e.pointerId))
+                _surface.CapturePointer(e.pointerId);
+            else
+                Release(e.pointerId, false);
         }
 
         private void Finish(int id, PointerFrame frame, Vector2 point)
         {
             bool tap = (frame.Serial == 0 || frame.Released) && IsTap(frame);
             if (_pointer == id)
+            {
+                _lastInteraction = (frame.Frame, frame.Down, frame.Up);
                 tap &= !_dragged && point.x >= Screen.width * .5f && (point - _origin).sqrMagnitude <= 100;
+            }
             if (_stick.Pointer == id)
                 _stick.Move(point);
             Release(id, tap);

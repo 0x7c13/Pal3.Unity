@@ -209,7 +209,6 @@ namespace Pal3.Game.Tests
             using var slots = new SceneStorageSlotScope();
             using var compatibility = new LegacyCompatibilityScope();
             using var world = new LegacyCheckpointWorldScope();
-            using var paused = new Native17PausedWorld();
             var scenes = Get<SceneManager>();
             var sample = WorldFireCandle();
             var (scene, owner, renderer) = WorldFireLoad(sample);
@@ -266,7 +265,13 @@ namespace Pal3.Game.Tests
                 Call(scene, "LateUpdate");
                 Assert.That(light.shadows, Is.EqualTo(LightShadows.Soft), "Re-enabling fire shadows must wake selection.");
 
-                scene.DeactivateSceneObject(sample.Id);
+                using (new Native17PausedWorld())
+                {
+                    scene.DeactivateSceneObject(sample.Id);
+                    Call(scene, "LateUpdate");
+                    Assert.That((float)Field(scene, "_nextFireUpdate"), Is.Zero, "Selection waits for the world to resume.");
+                }
+
                 Call(scene, "LateUpdate");
                 Assert.That((float)Field(scene, "_nextFireUpdate"), Is.EqualTo(float.PositiveInfinity),
                     "The scene must enter the no-lights sleep path before the new candle is added.");

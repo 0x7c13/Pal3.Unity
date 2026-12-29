@@ -6,6 +6,7 @@
 namespace Pal3.Game.UI.Field
 {
     using System;
+    using Input;
     using Toolkit;
     using UnityEngine;
     using UnityEngine.UIElements;
@@ -24,6 +25,7 @@ namespace Pal3.Game.UI.Field
         internal const MenuPalette Palette = MenuPalette.Rose;
 #endif
         internal static readonly Color Gold = new Color32(255, 221, 153, 255);
+        private readonly (int Frame, int Next)[] _releases = new (int, int)[PointerId.touchPointerCount];
         private readonly PanelSettings _panel;
         private readonly GameObject _owner;
         private readonly VisualElement _root;
@@ -59,6 +61,38 @@ namespace Pal3.Game.UI.Field
         internal FieldHudButton Compass
         {
             get; private set;
+        }
+
+        // Toolkit can dispatch a new Down before an older Up on the same slot.
+        // Match each Up once, even when other fingers moved between the two presses.
+        internal PointerFrame ReleaseContact(int id, out bool keepPress)
+        {
+            keepPress = false;
+            var current = FieldTouchInteractionArea.Contact(id);
+            int slot = id - PointerId.touchPointerIdBase;
+            if ((uint)slot >= _releases.Length || current.Down <= 0)
+                return current;
+
+            ref var cursor = ref _releases[slot];
+            var changes = current.Changes;
+            for (int i = cursor.Frame == current.Frame ? cursor.Next : 0; i < current.Down; i++)
+            {
+                var change = changes[i];
+                if (change.TouchSlot != slot || change.Key.Device != current.Key.Device)
+                    continue;
+                cursor = (current.Frame, i + 1);
+                var earlier = FieldTouchInteractionArea.Gesture(change.Key);
+                // A press held from the previous frame still owns its original capture.
+                keepPress = earlier.Down >= 0 && current.Up < 0;
+                return earlier;
+            }
+            return current;
+        }
+
+        internal bool HasHandoff(int id)
+        {
+            int slot = id - PointerId.touchPointerIdBase;
+            return (uint)slot < _releases.Length && _releases[slot].Frame == Time.frameCount;
         }
 
         internal VisualElement Root => _root;

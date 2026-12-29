@@ -38,6 +38,7 @@ namespace Pal3.BattleEditor
             internal Vector2 Anchor;
             internal Rect Bounds;
             internal bool Damage;
+            internal bool Miss;
             private int _hitCount;
             private bool _scattered;
             private float _minLaunch;
@@ -217,6 +218,7 @@ namespace Pal3.BattleEditor
             }
 
             // Short-lived misses yield to longer hits so numbers stay put when a miss fades.
+            int firstGroup = enhanced ? 0 : _numberGroups.Count;
             for (int i = firstMiss; i < _numberLabels.Count; i++)
             {
                 NumberLabel label = _numberLabels[i];
@@ -224,8 +226,8 @@ namespace Pal3.BattleEditor
                     continue;
                 label.Group = _numberGroups.Count;
                 Rect path = MissPath(label.Anchor, label.Frame.OffsetX, scale);
-                path = PlaceNumber(path, label.Anchor, safe, scale, _numberGroups, enhanced ? label.Group : 0, miss: true);
-                _numberGroups.Add(new NumberGroup { Anchor = label.Anchor, Bounds = path });
+                path = PlaceNumber(path, label.Anchor, safe, scale, _numberGroups, label.Group, miss: true, first: firstGroup);
+                _numberGroups.Add(new NumberGroup { Anchor = label.Anchor, Bounds = path, Miss = true });
                 _numberLabels[i] = label;
             }
         }
@@ -254,7 +256,8 @@ namespace Pal3.BattleEditor
             return bounds.center + new Vector2(radius.x * scatter.X, radius.y * scatter.Y);
         }
 
-        internal static Rect PlaceNumber(Rect bounds, Vector2 anchor, Rect safe, float scale, List<NumberGroup> placed, int count, bool miss = false)
+        internal static Rect PlaceNumber(Rect bounds, Vector2 anchor, Rect safe, float scale, List<NumberGroup> placed,
+            int count, bool miss = false, int first = 0)
         {
             float gap = 3 * scale;
             bounds.x = Mathf.Clamp(bounds.x, gap, safe.width - bounds.width - gap);
@@ -262,7 +265,7 @@ namespace Pal3.BattleEditor
             bounds.y = Mathf.Clamp(bounds.y, margin, safe.height - bounds.height - margin);
             // Keep nearby targets in separate columns. Compare the frozen hit
             // anchors, so rising or shrinking digits cannot swap the columns.
-            for (int j = 0; j < count; j++)
+            for (int j = first; j < count; j++)
             {
                 NumberGroup other = placed[j];
                 Vector2 delta = anchor - other.Anchor;
@@ -274,23 +277,33 @@ namespace Pal3.BattleEditor
                     bounds.x = left;
             }
 
-            // Select the stacking direction before applying the animated rise.
-            // A row near the top must never jump to the opposite side mid-flight.
-            bool stackBelow = anchor.y < 180 * scale;
+            // Hits need room to rise. Miss bounds already include the entire flight,
+            // so stack older misses upward until the path actually reaches the top.
+            bool stackBelow = !miss && anchor.y < 180 * scale;
             Rect original = bounds;
             for (int pass = 0; pass < 2; pass++)
             {
                 bounds = original;
                 // Each collision moves past at least one more occupied row.
-                for (int i = 0; i < count; i++)
+                for (int i = first; i < count; i++)
                 {
                     Rect occupied = miss ? placed[i].DuringMiss(scale, safe) : placed[i].Bounds;
                     if (!bounds.Overlaps(occupied))
                         continue;
-                    bounds.y = stackBelow ? occupied.yMax + gap : occupied.yMin - gap - bounds.height;
+                    if (miss && placed[i].Miss && placed[i].Anchor == anchor)
+                    {
+                        // Repeated dodges share a frozen anchor. Space the letters, not their full flight paths.
+                        float step = MissSize(scale).y * .6f;
+                        // Rect rounds to float. Rechecking a snapped row must not place it again.
+                        if (Mathf.Abs(bounds.y - occupied.y) >= step - .01f)
+                            continue;
+                        bounds.y = stackBelow ? occupied.y + step : occupied.y - step;
+                    }
+                    else
+                        bounds.y = stackBelow ? occupied.yMax + gap : occupied.yMin - gap - bounds.height;
                     if (bounds.yMin < gap || bounds.yMax > safe.height - gap)
                         break;
-                    i = -1;
+                    i = first - 1;
                 }
                 if (bounds.yMin >= gap && bounds.yMax <= safe.height - gap)
                     return bounds;
@@ -304,7 +317,7 @@ namespace Pal3.BattleEditor
         // Reserve the entire path so drifting lettering cannot push a neighbour into another column.
         internal static Rect MissPath(Vector2 anchor, int offset, float scale)
         {
-            Vector2 start = anchor + new Vector2(offset * .6f - 20, -36) * scale;
+            Vector2 start = anchor + new Vector2(offset * .45f - 12, 13) * scale;
             Vector2 size = MissSize(scale);
             Vector2 travel = MissTravel(1) * scale;
             return new Rect(start - size * .5f - Vector2.up * travel.y, size + travel);
@@ -319,7 +332,7 @@ namespace Pal3.BattleEditor
             float remaining = 1 - Mathf.Clamp01(age / .26f);
             float enter = 1 - remaining * remaining * remaining;
             float exit = Mathf.SmoothStep(0, 1, (age - .66f) / .34f);
-            return new Vector2(15 * enter + 12 * age + 19 * exit, 11 * enter + 12 * age + 12 * exit);
+            return new Vector2(8 * enter + 7 * age + 10 * exit, 6 * enter + 7 * age + 6 * exit);
         }
 
         internal static Rect MissBounds(Rect path, float age, float scale)

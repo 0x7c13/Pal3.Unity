@@ -585,7 +585,7 @@ namespace Pal3.Game.Tests
             Assert.That(playback, Is.Not.Null);
             Assert.That(playback.TimeScale, Is.EqualTo(2f));
             Assert.That(chest.ScriptMovementSpecialState, Is.EqualTo(2), "87 has no native Door type guard.");
-            yield return Wait(() => playback.RootTime > .05d, "real non-Door CVD owner advances after87");
+            yield return Native17WaitForRendered(() => playback.RootTime > .05d, "real non-Door CVD owner advances after87");
             double before = playback.RootTime;
             Assert.That(chest.GetCvdModelRenderer().GetCurrentAnimationTime(), Is.EqualTo((float)before).Within(.001f));
             Pal3.Instance.Execute(new SceneActivateObjectCommand(objectId, 0));

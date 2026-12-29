@@ -477,14 +477,17 @@ namespace Pal3.Game.Tests
                 scene.GetActorGameEntity(0).Transform.Position = start;
                 var saves = Get<SaveManager>();
                 var legacy = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+                // Visiting the previous maze adds v6 history that a v2 checkpoint never contained.
+                legacy.Minimap.MazeHistory.Clear();
                 Assert.That(legacy.RoomBoxPositions, Is.Empty);
                 Assert.That(legacy.Version, Is.EqualTo(GameSaveSnapshot.RoomBoxVersion));
-                legacy.Version = 2;
+                legacy.Version = GameSaveSnapshot.CurrentVersion;
                 Assert.That(legacy.Version, Is.EqualTo(GameSaveSnapshot.RoomBoxVersion));
                 legacy.Version = GameSaveSnapshot.RoomBoxVersion;
                 legacy.RoomBoxPositions = null;
                 Assert.That((bool)Call(saves, "ValidateSnapshot", legacy), Is.False);
-                legacy.Version = 2;
+                legacy.Version = GameSaveSnapshot.CurrentVersion;
+                Assert.That(legacy.Version, Is.EqualTo(GameSaveSnapshot.CurrentVersion));
                 var slots = (SaveSlotStore)Field(saves, "_slots");
                 Assert.That(slots.Write(99, legacy, save => (bool)Call(saves, "ValidateSnapshot", save)), Is.True);
                 yield return ObjectMovementRestore99();
@@ -662,8 +665,16 @@ namespace Pal3.Game.Tests
             Assert.That(saves.SaveGameStateToSlot(99), Is.True);
             var ordinary = ObjectMovementRead99();
             Assert.That(ordinary.RoomBoxPositions, Is.Null);
-            Assert.That(ordinary.Version, Is.EqualTo(2));
-            Assert.That(slots.ReadListPreview(99, null).Entry.Version, Is.EqualTo(2));
+            Assert.That(ordinary.Minimap.MazeHistory.ContainsKey("m24/6"), Is.True);
+            Assert.That(ordinary.Version, Is.EqualTo(GameSaveSnapshot.CatalogueVersion));
+            Assert.That(slots.ReadListPreview(99, null).Entry.Version, Is.EqualTo(ordinary.Version));
+
+            // Without exploration history, the room without movable boxes still saves as v2.
+            ordinary.Minimap.MazeHistory.Clear();
+            Get<GameSystems.Minimap.MinimapManager>().Restore(ordinary.Minimap);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            Assert.That(ObjectMovementRead99().Version, Is.EqualTo(GameSaveSnapshot.CurrentVersion));
+            Assert.That(slots.ReadListPreview(99, null).Entry.Version, Is.EqualTo(GameSaveSnapshot.CurrentVersion));
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]

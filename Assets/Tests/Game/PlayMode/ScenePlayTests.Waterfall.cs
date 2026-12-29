@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
 {
     using System.Collections;
     using System.Linq;
+    using Engine.Services;
     using UI;
     using NUnit.Framework;
     using Rendering.Water;
@@ -71,7 +72,7 @@ namespace Pal3.Game.Tests
                     controller.enabled = false;
                     Time.timeScale = 2f;
                     Shader.SetGlobalFloat("_Pal3WaterTime", -1f);
-                    float now = Time.unscaledTime;
+                    float now = (float)GameTimeProvider.Instance.UnscaledTimeSinceStartup;
                     yield return null;
                     Assert.That(Shader.GetGlobalFloat("_Pal3WaterTime"), Is.EqualTo(now));
                     Assert.That(contact == null, Is.True, "Disabling water should release the contact map.");

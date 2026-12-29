@@ -96,14 +96,14 @@ namespace Pal3.Game.UI.Title
             _opening = new Rect(x + (w - big) / 2, y + (h - big * ratio) / 2, big, big * ratio);
 
             bool compact = h <= 450;
-            float bottom = y + h * (portrait ? .895f : compact ? .95f : h <= 610 ? .91f : .88f);
-            float min = Application.isMobilePlatform ? Mathf.Max(44f, Screen.dpi * .28f) : 44f;
-            float rowHeight = h <= 610 ? Mathf.Clamp(h * .076f, 44, 46) : Mathf.Max(46, h * .0685f);
+            float bottom = y + h * (portrait ? .895f : h <= 610 ? .91f : .88f);
+            // Scale both minimums below 540p so the six rows leave the same room for the logo.
+            float scale = Mathf.Min(1f, h / 540f);
+            float font = Mathf.Min(w * (portrait ? .047f : .04f), Mathf.Max(21f * scale, h * .0308f));
             int capacity = _model.MainRowCapacity;
-            _rowHeight = Mathf.Min(Mathf.Max(min, rowHeight), (bottom - y - h * .19f) / capacity);
-            DragThreshold = Mathf.Max(10f, _rowHeight * .3f);
-            float font = Mathf.Min(_rowHeight * .47f, w * (portrait ? .047f : .04f),
-                Mathf.Max(compact ? 19 : 21, h * .0308f));
+            _rowHeight = Mathf.Max(44f * scale, font * 2.25f);
+            // Allow fingertip drift without stretching the rows on high-DPI phones.
+            DragThreshold = Mathf.Max(10f, _rowHeight * (Application.isMobilePlatform ? .45f : .3f));
             float column = Mathf.Min(font * 16f, x + w - left - .05f * w);
 
             // Keep the left edge beside the menu icons and reserve room for the optional continue row.

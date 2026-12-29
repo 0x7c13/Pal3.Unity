@@ -144,9 +144,7 @@ namespace Pal3.Game.UI.Saves
                 case SavePage.Pick:
                     Go(SavePage.Save, 1);
                     break;
-                case SavePage.Load or SavePage.Save when _model.HasSystemPage:
-                case SavePage.ReturnTitle:
-                case SavePage.Quit:
+                case SavePage.Load or SavePage.Save or SavePage.ReturnTitle or SavePage.Quit when _model.HasSystemPage:
                     var action = _model.Page switch
                     {
                         SavePage.Load => SaveAction.Load,

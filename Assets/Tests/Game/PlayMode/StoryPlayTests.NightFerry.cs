@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
 {
     using System.Collections;
     using System.Linq;
+    using System.Text.RegularExpressions;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
@@ -36,7 +37,8 @@ namespace Pal3.Game.Tests
                     yield return NightFerryEnter(progress, id);
                     DialogueManager dialogue = Get<DialogueManager>();
                     string expected = progress == 30800 ? "歇息" : progress == 30900 ? "衣服" : "城隍庙";
-                    yield return Wait(() => DialogueBody(dialogue).text.Contains(expected),
+                    // Highlighted place names use a separate color tag for each character.
+                    yield return Wait(() => Regex.Replace(DialogueBody(dialogue).text, "</?color[^>]*>", "").Contains(expected),
                         $"night ferry refusal {progress}/{id}");
                     Assert.That(Get<SceneManager>().GetCurrentScene().GetSceneInfo().SceneName, Is.EqualTo("ba"));
                     for (int frame = 0; frame < 120 && Get<ScriptManager>().GetNumberOfRunningScripts() > 0; frame++)

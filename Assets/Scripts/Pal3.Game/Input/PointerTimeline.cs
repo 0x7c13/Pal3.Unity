@@ -83,7 +83,7 @@ namespace Pal3.Game.Input
         }
 
         internal void Record(int frame, (int Device, int Touch) key, PointerPhase phase,
-            Vector2 position, bool dragged = false, float distanceSquared = 0f)
+            Vector2 position, bool dragged = false, float distanceSquared = 0f, int touchSlot = -1)
         {
             if (frame != _frame)
             {
@@ -117,7 +117,7 @@ namespace Pal3.Game.Input
             if (contact.Up < 0 && distanceSquared > contact.MaxDistanceSquared)
                 contact.MaxDistanceSquared = distanceSquared;
 
-            var change = new PointerChange(key, serial, phase, position, dragged);
+            var change = new PointerChange(key, serial, phase, position, dragged, touchSlot);
             int index = _changes.Count;
             if (index > 0 && _changes[index - 1].Key == key && _changes[index - 1].Phase == phase)
             {
@@ -164,14 +164,16 @@ namespace Pal3.Game.Input
         internal readonly PointerPhase Phase;
         internal readonly Vector2 Position;
         internal readonly bool Dragged;
+        internal readonly int TouchSlot;
 
-        internal PointerChange((int, int) key, int serial, PointerPhase phase, Vector2 position, bool dragged)
+        internal PointerChange((int, int) key, int serial, PointerPhase phase, Vector2 position, bool dragged, int touchSlot)
         {
             Key = key;
             Serial = serial;
             Phase = phase;
             Position = position;
             Dragged = dragged;
+            TouchSlot = touchSlot;
         }
     }
 
