@@ -35,6 +35,8 @@ namespace Pal3.Game.Constants
 
         public const string TestingType = "Alpha";
 
+        public const string BilibiliProfileUrl = "https://space.bilibili.com/668441";
+
         public const string GithubRepoOwner = "0x7c13";
 
         public const string GithubRepoName = "Pal3.Unity";

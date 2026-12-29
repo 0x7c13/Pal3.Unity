@@ -404,14 +404,15 @@ namespace Pal3.Game.GamePlay
 
             if (Keyboard.current?.leftCtrlKey.isPressed == true)
             {
+#if UNITY_EDITOR
                 PortalToTapPosition();
+#endif
+                return;
             }
-            else
+
+            if (CanJumpFromCurrentTile())
             {
-                if (CanJumpFromCurrentTile())
-                {
-                    JumpToTapPosition();
-                }
+                JumpToTapPosition();
             }
         }
 

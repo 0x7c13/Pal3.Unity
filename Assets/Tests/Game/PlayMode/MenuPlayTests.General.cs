@@ -216,11 +216,28 @@ namespace Pal3.Game.Tests
             yield return new WaitForSecondsRealtime(.7f);
             var touch = CreateTestDevice<Touchscreen>();
             yield return null;
-            var home = Field(menu, "_titleScreen");
+            var home = (UI.Title.TitleScreen)Field(menu, "_titleScreen");
+            var title = (UI.Title.TitlePresenter)Field(menu, "_title");
+            var links = new System.Collections.Generic.List<string>();
+            home.OpenUrl = links.Add;
             Vector2 point = SignaturePoint(home);
+            yield return MoveTouchAndReturn(touch, point, Screen.width * .15f);
+            yield return CancelMenuTap(touch, point);
+            Assert.That(links, Is.Empty);
+            yield return ActivatePoint(point, "mouse");
+            Assert.That(links, Is.EqualTo(new[] { "https://space.bilibili.com/668441" }));
+            links.Clear();
             for (int i = 0; i < 13; i++)
                 yield return ActivatePoint(point, "touch");
+            Assert.That(links, Has.Count.EqualTo(13).And.All.EqualTo("https://space.bilibili.com/668441"));
             Assert.That(Field(menu, "_titleScreen"), Is.SameAs(home));
+
+            yield return NaturalOpeningKey(Key.Escape);
+            yield return Wait(() => title.Intro && (float)Field(home, "_initialOpacity") >= .9f, "visible opening logo");
+            links.Clear();
+            yield return ActivatePoint(SignaturePoint(home), "touch");
+            Assert.That(links, Is.Empty, "The opening logo must never open an external link.");
+            yield return Wait(() => !title.Intro && (bool)Field(home, "_choicesVisible"), "opening signature tap enters the menu");
 
             yield return ClickTitleRow(UI.Title.TitleAction.Collection);
             yield return ClickTitleRow(UI.Title.TitleAction.Credits);

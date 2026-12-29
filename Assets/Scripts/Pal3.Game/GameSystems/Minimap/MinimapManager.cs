@@ -44,6 +44,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private readonly SceneManager _sceneManager;
         private readonly MinimapTextureCreator _miniMapTextureCreator;
         private readonly InputAction _toggleAction;
+        private readonly GameStateManager _state;
         private readonly GameSettings _settings;
         private readonly MinimapView _view;
         private readonly UI.Field.FieldHud _hud;
@@ -75,11 +76,13 @@ namespace Pal3.Game.GameSystems.Minimap
             _view = new MinimapView(ToggleExpanded, _hud);
             _hud.MapButton.Clicked += OpenPanorama;
             _hud.DirectionButton.Clicked += ToggleDirection;
-            _toggleAction = new InputAction("Toggle minimap", InputActionType.Button,
+            _toggleAction = new InputAction("Toggle map", InputActionType.Button,
                 interactions: "tap(duration=0.42);hold(duration=0.42)");
             _toggleAction.AddBinding("<Keyboard>/m");
             _toggleAction.AddBinding("<Gamepad>/select");
             _toggleAction.performed += OnToggle;
+            _state = ServiceLocator.Instance.Get<GameStateManager>();
+            _state.DebugStateLeft += CancelPendingShortcut;
             _toggleAction.Enable();
             RefreshVisibility();
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
@@ -90,6 +93,7 @@ namespace Pal3.Game.GameSystems.Minimap
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _hud.MapButton.Clicked -= OpenPanorama;
             _hud.DirectionButton.Clicked -= ToggleDirection;
+            _state.DebugStateLeft -= CancelPendingShortcut;
             _toggleAction.Dispose();
             DisposeCurrentMap();
             _view.Dispose();
@@ -367,8 +371,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private bool IsAvailable() => _currentGameState == GameState.Gameplay && _currentTilemap != null &&
             _sceneManager.GetCurrentScene().GetSceneInfo().SceneType != SceneType.InDoor;
 
-        private bool CanAcceptInput() => IsAvailable() &&
-            ServiceLocator.GetExisting<GameStateManager>()?.IsDebugging != true;
+        private bool CanAcceptInput() => IsAvailable() && !_state.IsDebugging;
 
         internal MinimapExplorationState Capture() => _exploration.Copy();
 
@@ -399,9 +402,9 @@ namespace Pal3.Game.GameSystems.Minimap
                 return;
             }
             if (context.interaction is UnityEngine.InputSystem.Interactions.HoldInteraction)
-                OpenPanorama();
-            else
                 ToggleExpanded();
+            else
+                OpenPanorama();
         }
 
         private void OpenPanorama()
@@ -414,7 +417,7 @@ namespace Pal3.Game.GameSystems.Minimap
 
         private Task<UI.Toolkit.PanoramaScreen.Layer[]> BuildPanoramaLayers()
         {
-            // A long press can open the panorama without ever expanding the HUD.
+            // The panorama can open while the minimap is collapsed.
             RevealLayers(_playerMapPosition, panorama: true);
             var layers = new UI.Toolkit.PanoramaScreen.Layer[_miniMapTextures.Length];
             var masks = new MinimapLayerExploration[layers.Length];
@@ -697,8 +700,17 @@ namespace Pal3.Game.GameSystems.Minimap
             DisposeCurrentMap();
         }
 
+        private void CancelPendingShortcut()
+        {
+            // The shortcut stays enabled across input maps. A pending press belongs
+            // to the screen where it began, even when leaving the debug console.
+            if (_toggleAction.phase == InputActionPhase.Started)
+                _toggleAction.Reset();
+        }
+
         public void Execute(GameStateChangedNotification command)
         {
+            CancelPendingShortcut();
             _currentGameState = command.NewState;
             RefreshVisibility();
         }

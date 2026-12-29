@@ -217,11 +217,8 @@ namespace Pal3.Game.Tests
                 Assert.That(native.Expanded, Is.False);
                 yield return CancelMenuTap(touch, native.Probe.Bounds.center);
                 Assert.That(native.Expanded, Is.False);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                Assert.That(native.Expanded, Is.True, "Normal M shortcut should expand the minimap.");
+                native.Probe.Clicked?.Invoke();
+                Assert.That(native.Expanded, Is.True);
 
                 // Advance partway through the opening animation, then open the debug console.
                 map.LateUpdate(0.2f);
@@ -236,42 +233,30 @@ namespace Pal3.Game.Tests
                 Assert.That(native.OpeningProgress, Is.GreaterThan(progressBeforeDebug),
                     "Ongoing minimap opening animation must continue while debugging.");
 
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
-                Assert.That(native.Expanded, Is.True, "Typing M in debug console must not toggle the minimap.");
-
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
-                yield return null;
-                InputSystem.QueueStateEvent(pad, new GamepadState());
-                yield return null;
-                Assert.That(native.Expanded, Is.True, "Gamepad Select must not toggle the minimap while debugging.");
+                yield return PressMapShortcut(keyboard);
+                yield return PressMapShortcut(pad);
+                Assert.That(Field(Get<MainMenu>(), "_panorama"), Is.Null, "Debug input must not open the panorama.");
+                yield return PressMapShortcut(keyboard, hold: true);
+                Assert.That(native.Expanded, Is.True, "Holding M in the debug console must not toggle the minimap.");
+                yield return PressMapShortcut(pad, hold: true);
+                Assert.That(native.Expanded, Is.True, "Holding Select must not toggle the minimap while debugging.");
 
                 native.Probe.Clicked?.Invoke();
                 Assert.That(native.Expanded, Is.True, "Minimap probe click must not toggle while debugging.");
 
-                states.LeaveDebugState();
-                Assert.That(states.IsDebugging, Is.False);
-
+                map.Execute(new PlayerActorTilePositionUpdatedNotification(1, 1, 0, false));
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
                 yield return null;
+                states.LeaveDebugState();
+                Assert.That(states.IsDebugging, Is.False);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
-                Assert.That(native.Expanded, Is.False, "M shortcut must recover after closing the debug console.");
+                Assert.That(Field(Get<MainMenu>(), "_panorama"), Is.Null, "Typing M must not carry over after closing the console.");
 
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
-                yield return null;
-                InputSystem.QueueStateEvent(pad, new GamepadState());
-                yield return null;
+                yield return PressMapShortcut(keyboard, hold: true);
+                Assert.That(native.Expanded, Is.False, "M shortcut must recover after closing the debug console.");
+                yield return PressMapShortcut(pad, hold: true);
                 Assert.That(native.Expanded, Is.True, "Gamepad Select must recover after closing the debug console.");
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
-                yield return null;
-                yield return null;
-                Assert.That(native.Expanded, Is.True, "Select waits for release to distinguish a tap from the panorama hold.");
-                InputSystem.QueueStateEvent(pad, new GamepadState());
-                yield return null;
-                Assert.That(native.Expanded, Is.False);
             }
             finally
             {

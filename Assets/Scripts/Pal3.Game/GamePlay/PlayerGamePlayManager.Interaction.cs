@@ -667,9 +667,19 @@ namespace Pal3.Game.GamePlay
 
             bool shouldResetFacingAfterInteraction = false;
 
-            // Only let target actor look at player actor when NoTurn is set to false
-            // and the current behaviour is not Hold.
-            if (canTurn && behaviourBeforeInteraction != ActorBehaviourType.Hold)
+            bool keepScenePose = behaviourBeforeInteraction == ActorBehaviourType.Hold;
+#if PAL3
+            // Q12/1002 ends the original pose, then scripts the same seated loop again.
+            // Preserve that loop during dialogue without changing how subsequent actions end.
+            if (behaviourBeforeInteraction == ActorBehaviourType.None &&
+                targetActor.Info.InitBehaviour == ActorBehaviourType.Hold && targetActor.Info.LoopAction != 0 &&
+                restoreLoopingAction && actionController.IsPerformingScriptAction &&
+                string.Equals(actionBeforeInteraction, targetActor.Info.InitAction, StringComparison.OrdinalIgnoreCase))
+            {
+                keepScenePose = true;
+            }
+#endif
+            if (canTurn && !keepScenePose)
             {
                 actionController?.PerformAction(targetActor.GetIdleAction());
                 Pal3.Instance.Execute(new ActorLookAtActorCommand(targetActor.Id, _playerActor.Id));

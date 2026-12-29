@@ -445,23 +445,47 @@ namespace Pal3.Game.Tests
                     ", interactable=" + native.Probe.Enabled);
                 yield return ActivatePoint(native.Probe.Bounds.center, "touch");
                 Assert.That(native.Expanded, Is.True);
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
-                yield return null;
-                InputSystem.QueueStateEvent(keyboard, new KeyboardState());
-                yield return null;
+                var menu = Get<UI.MainMenu>();
+                var states = Get<GameStateManager>();
+                map.Execute(new PlayerActorTilePositionUpdatedNotification(1, 1, 0, false));
+                yield return PressMapShortcut(keyboard, hold: true);
                 Assert.That(native.Expanded, Is.False);
-                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.Select));
-                yield return null;
-                InputSystem.QueueStateEvent(pad, new GamepadState());
-                yield return null;
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay), "Releasing a hold must not open the panorama.");
+
+                yield return PressMapShortcut(keyboard);
+                Assert.That(Field(menu, "_panorama"), Is.Not.Null);
+                yield return PressMapShortcut(keyboard);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(native.Expanded, Is.False, "Viewing the panorama must leave the minimap collapsed.");
+
+                yield return PressMapShortcut(pad, hold: true);
                 Assert.That(native.Expanded, Is.True);
-                Get<GameStateManager>().TryGoToState(GameState.UI);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                yield return PressMapShortcut(pad);
+                Assert.That(Field(menu, "_panorama"), Is.Not.Null);
+                yield return PressMapShortcut(pad);
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(native.Expanded, Is.True, "Viewing the panorama must leave the minimap expanded.");
+
+                yield return PressMapShortcut(keyboard);
+                Assert.That(Field(menu, "_panorama"), Is.Not.Null);
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M));
                 yield return null;
+                InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.M, Key.Escape));
+                yield return null;
+                yield return null;
+                Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState());
                 yield return null;
+                Assert.That(Field(menu, "_panorama"), Is.Null, "Releasing M after Escape must not reopen the panorama.");
+                Assert.That(native.Expanded, Is.True);
+
+                states.TryGoToState(GameState.UI);
+                yield return PressMapShortcut(keyboard);
+                Assert.That(Field(menu, "_panorama"), Is.Null);
+                yield return PressMapShortcut(keyboard, hold: true);
                 Assert.That(native.Expanded, Is.True, "A menu must not toggle the hidden HUD.");
-                Get<GameStateManager>().TryGoToState(GameState.Gameplay);
+                states.TryGoToState(GameState.Gameplay);
                 Assert.That(native.Expanded, Is.True, "Expanded state survives temporary menu hiding.");
             }
             finally
