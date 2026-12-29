@@ -235,7 +235,7 @@ namespace Pal3.Game.UI
             if (command.NewState is not (GameState.Gameplay or GameState.Cutscene))
                 ClearNativeChestSpeech();
 #endif
-            _hud.Messages.SetMenu(command.NewState == GameState.UI);
+            _hud.Messages.SetFieldPaused(command.NewState is GameState.UI or GameState.Combat);
             _videoPlaying = command.NewState == GameState.VideoPlaying;
             RefreshDebugInfo();
         }
