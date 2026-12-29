@@ -1100,7 +1100,7 @@ namespace Pal3.Game.Tests
                 }
 #endif
                 Pal3.Instance.Execute(new PlayerInteractionRequest());
-                yield return Wait(() => !target.IsActivated, $"collect {item} in {city}/{room}");
+                yield return Native17WaitForRendered(() => !target.IsActivated, $"collect {item} in {city}/{room}");
                 Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), room);
             }
         }
