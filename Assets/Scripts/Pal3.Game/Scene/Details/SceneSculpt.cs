@@ -159,7 +159,10 @@ namespace Pal3.Game.Scene.Details
                 atlasTint = palette?.TintAtlas(atlasTint) ?? atlasTint;
                 var sources = cells.Values.ToArray();
                 var groups = new Branches[sources.Length];
-                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(), recipe, atlasTint, sources[i].trunks);
+                // Other flowering plants also use recipe 10, including the red trees in the expansion.
+                bool peach = recipe[0] == 10 && string.Equals(pair.Key, "taoshu.tga", StringComparison.OrdinalIgnoreCase);
+                void Generate(int i) => groups[i] = Refine(sources[i].pos.ToArray(), sources[i].uv.ToArray(),
+                    recipe, atlasTint, sources[i].trunks, peach);
 #if !UNITY_WEBGL || UNITY_EDITOR
                 if (vertices >= 900 && sources.Length > 1)
                 {
@@ -433,7 +436,7 @@ namespace Pal3.Game.Scene.Details
         // Keep bark smooth across UV seams, but join leaf cards only at a
         // shared position AND UV. Two crossed cards may share a world pivot.
         private static Branches Refine(Vector3[] p, Vector2[] uv, byte[] recipe, Color32 atlasTint,
-            List<(int Start, int Count)> trunks)
+            List<(int Start, int Count)> trunks, bool peach)
         {
             var result = new Branches();
             var main = result.Main;
@@ -518,10 +521,10 @@ namespace Pal3.Game.Scene.Details
                     {
                         float radius = Mathf.Max(fan.Bounds.extents.x, fan.Bounds.extents.z);
                         bool shrub = (recipe[9] & 1) != 0;
-                        int sprays = SprayCount(kind, radius, shrub);
+                        int sprays = peach ? PeachSprays : SprayCount(kind, radius, shrub);
                         for (int j = 0; j < sprays; j++)
                         {
-                            int segments = Segments(Tile(kind, shrub, j), false);
+                            int segments = peach ? 4 : Segments(Tile(kind, shrub, j), false);
                             vertices += 3 * (segments + 1);
                             indices += 12 * segments;
                         }
@@ -531,7 +534,13 @@ namespace Pal3.Game.Scene.Details
                             vertices += 9;
                             indices += 36;
                         }
-                        if (HasTips(kind, radius, shrub))
+                        if (peach)
+                        {
+                            vertices += sprays * BlossomVertices;
+                            indices += sprays * BlossomIndices;
+                            tips += sprays;
+                        }
+                        else if (HasTips(kind, radius, shrub))
                         {
                             tips += (sprays + 1) / 2;
                         }
@@ -555,8 +564,18 @@ namespace Pal3.Game.Scene.Details
                 }
             }
             var forkColor = ForkTint(atlasTint);
-            int tipSegments = Segments(kind is 6 or 7 or 8 ? kind : 14, true);
-            result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, anchors: true);
+            if (peach)
+            {
+                // One fork per spray. Two out of three have a smaller bloom, the third has a pair of folded leaves.
+                int blooms = tips * 2 / 3;
+                int sprays = tips + (tips - blooms) * 2;
+                result.Tips.Reserve(sprays * 9 + blooms * BlossomVertices, sprays * 24 + blooms * BlossomIndices, anchors: true);
+            }
+            else
+            {
+                int tipSegments = Segments(kind is 6 or 7 or 8 ? kind : 14, true);
+                result.Tips.Reserve(tips * 3 * (tipSegments + 1), tips * 12 * tipSegments, anchors: true);
+            }
             for (int i = 0; i < p.Length; i += 3)
             {
                 int part = parent[i / 3];
@@ -574,7 +593,7 @@ namespace Pal3.Game.Scene.Details
                     {
                         if (i / 3 == id)
                         {
-                            Grow(result, fan.Bounds, recipe, supports);
+                            Grow(result, fan.Bounds, recipe, supports, peach);
                         }
                         continue;
                     }
@@ -636,7 +655,7 @@ namespace Pal3.Game.Scene.Details
         private static bool HasTips(int kind, float radius, bool shrub) =>
             radius > .56f && kind != 13 && !(shrub && kind is 3 or 11);
 
-        private static void Grow(Branches mesh, Bounds bounds, byte[] recipe, Twigs supports)
+        private static void Grow(Branches mesh, Bounds bounds, byte[] recipe, Twigs supports, bool peach)
         {
             var center = bounds.center;
             var r = bounds.extents;
@@ -653,9 +672,14 @@ namespace Pal3.Game.Scene.Details
             float seed = Mathf.Repeat(Vector3.Dot(center, new Vector3(2.128f, .717f, 3.197f)), 1);
             float yaw = seed * Mathf.PI * 2;
             var color = new Vector3(recipe[3], recipe[4], recipe[5]);
-            int count = SprayCount(kind, radius, shrub);
             var basePoint = center + Vector3.up * r.y * (willow ? 1 : fir ? .85f : palm ? .3f : bamboo ? 0 : .35f);
             supports?.Connect(mesh.Main, basePoint, radius, bamboo);
+            if (peach)
+            {
+                PeachCrown(mesh, basePoint, r, seed, color, recipe);
+                return;
+            }
+            int count = SprayCount(kind, radius, shrub);
             for (int j = 0; j < count; j++)
             {
                 float wave = Mathf.Sin(j * 19.81f + 7.67f * seed);
@@ -739,18 +763,114 @@ namespace Pal3.Game.Scene.Details
             }
         }
 
+        private const int PeachSprays = 9;
+        private const int BlossomVertices = 2 + 5 * 5;
+        private const int BlossomIndices = 5 * 5 * 3;
+
+        private static void PeachCrown(Branches mesh, Vector3 root, Vector3 r, float seed, Vector3 green, byte[] recipe)
+        {
+            var pink = new Color32(recipe[6], recipe[7], recipe[8], 0);
+            for (int i = 0; i < PeachSprays; i++)
+            {
+                float angle = seed * Mathf.PI * 2 + i * 2.39996f;
+                float tier = Mathf.Repeat(.39f * seed + i * .427f, 1);
+                float twist = Mathf.Sin(i * 4.13f + seed * 14);
+                var dir = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                var side = new Vector3(-dir.z, 0, dir.x);
+                float len = Vector3.Scale(dir, r).magnitude;
+                var end = root + dir * (len * (1.03f - .37f * tier + .065f * twist));
+                end.y += len * (.43f * tier - .24f + .09f * twist) - r.y * (1 - tier);
+                var span = (side + Vector3.up * (.49f * twist)) * (len * .36f);
+                var tint = green * (.68f + .25f * tier + .065f * twist);
+                var mid = Spray(mesh.Main, root, end, span, len * (.155f + .09f * twist), 1 + i % 2, tint, 145, false, segments: 4);
+
+                var normal = (Vector3.up + dir * (.68f - .48f * twist) + side * (.6f - tier)).normalized;
+                float size = Mathf.Clamp(len * .066f, .16f, .235f) * (.99f + .11f * twist);
+                // The last two interior midrib vertices carry the same wind as the flower base.
+                int outer = mesh.Main.Points.Count - 5;
+                var bud = Vector3.Lerp(mid, mesh.Main.Points[outer], tier);
+                byte wind = (byte)Mathf.Lerp(mesh.Main.Colors[outer - 3].a, mesh.Main.Colors[outer].a, tier);
+                PeachFlower(mesh.Main, bud, normal, size, wind, pink);
+
+                var fork = dir * (.42f + .1f * twist) + side * (.285f * (i % 2 == 0 ? 1 : -1));
+                var tip = mid + fork * len + Vector3.up * ((.085f + .16f * twist) * len);
+                var lateral = Vector3.Cross(fork, Vector3.up).normalized * (len * .20f);
+                var offset = Spray(mesh.Tips, mid, tip, lateral, .064f * len, 1, tint * 1.08f, 145, true);
+                if (i % 3 != 1)
+                {
+                    PeachFlower(mesh.Tips, offset, (normal + side * .65f).normalized, size * .71f,
+                        mesh.Tips.Colors[^5].a, pink, mesh.Tips.Anchors[^5]);
+                }
+                else
+                {
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        var blade = dir * .19f + side * (.13f * sign) + Vector3.up * (.14f + twist * .08f);
+                        var across = Vector3.Cross(blade, Vector3.up).normalized * (.041f * len);
+                        Spray(mesh.Tips, mid, mid + blade * len, across, .05f * len, 15, tint, 145, true, segments: 2);
+                    }
+                }
+            }
+        }
+
+        // Five cupped petals share the shaded throat. The solid, vertex-tinted
+        // part of Grove also works for the petals and their raised pollen.
+        private static void PeachFlower(Geometry mesh, Vector3 bud, Vector3 normal, float radius,
+            byte wind, Color32 pink, Vector4? anchor = null)
+        {
+            var right = Vector3.Cross(normal, Vector3.up).normalized;
+            var forward = Vector3.Cross(normal, right);
+            pink.a = wind;
+            var edge = Color32.Lerp(pink, new Color32(255, 242, 225, wind), .68f);
+            var throat = new Color32(208, 56, 99, wind);
+            var gold = new Color32(255, 176, 23, wind);
+            int first = mesh.Points.Count;
+            bud += Vector3.up * (radius * .35f);
+
+            void Point(Vector3 offset, Color32 color)
+            {
+                mesh.Points.Add(bud + offset * radius);
+                mesh.Colors.Add(color);
+                mesh.UV.Add(new Vector3(0, 0, 2));
+                if (anchor is Vector4 root)
+                    mesh.Anchors.Add(root);
+            }
+
+            Point(Vector3.zero, throat);
+            Point(normal * .28f, new Color32(255, 238, 144, wind));
+            for (int i = 0; i < 5; i++)
+            {
+                float angle = i * (2 * Mathf.PI / 5) + normal.x * 2;
+                var axis = right * Mathf.Cos(angle) + forward * Mathf.Sin(angle);
+                var side = Vector3.Cross(normal, axis);
+                var lip = axis * .84f + normal * (.32f + .10f * (i & 1));
+                int p = mesh.Points.Count;
+                Point(axis * .52f - side * .38f + normal * .17f, pink);
+                Point(lip - side * .37f, pink);
+                Point(axis * 1.02f + normal * .30f, edge);
+                Point(lip + side * .365f, edge);
+                Point(axis * .18f + normal * .09f, gold);
+                int next = i == 4 ? first + 2 : p + 5;
+                mesh.Triangle(first, p, p + 1);
+                mesh.Triangle(first, p + 1, p + 2);
+                mesh.Triangle(first, p + 2, p + 3);
+                mesh.Triangle(first, p + 3, next);
+                mesh.Triangle(first + 1, p + 4, next + 4);
+            }
+        }
+
         // A curved grid carries the complete silhouette. The two halves
         // meet on the midrib, with different normals and a gentle edge curl.
         private static Vector3 Spray(Geometry mesh, Vector3 start, Vector3 end, Vector3 side,
-            float arch, int tile, Vector3 color, float wind, bool tip)
+            float arch, int tile, Vector3 color, float wind, bool tip, int? segments = null)
         {
             int first = mesh.Points.Count;
             float fold = side.magnitude * (tip ? .33f : .21f);
             bool rounded = tile == 3 || tile == 11;
-            int segments = Segments(tile, tip);
-            for (int row = 0; row <= segments; row++)
+            int rows = segments ?? Segments(tile, tip);
+            for (int row = 0; row <= rows; row++)
             {
-                float t = (float)row / segments;
+                float t = (float)row / rows;
                 var point = Vector3.Lerp(start, end, t);
                 point.y += arch * (4 * t * (1 - t));
                 if (rounded)
@@ -782,7 +902,7 @@ namespace Pal3.Game.Scene.Details
                         (byte)Mathf.Min(255, rgb.z), (byte)(wind * weight)));
                 }
             }
-            for (int row = first; row <= first + (segments - 1) * 3; row += 3)
+            for (int row = first; row <= first + (rows - 1) * 3; row += 3)
             {
                 for (int i = row; i < row + 2; i++)
                 {
@@ -790,7 +910,7 @@ namespace Pal3.Game.Scene.Details
                     mesh.Triangle(i + 1, i + 4, i + 3);
                 }
             }
-            return mesh.Points[first + segments / 2 * 3 + 1];
+            return mesh.Points[first + rows / 2 * 3 + 1];
         }
     }
 }
