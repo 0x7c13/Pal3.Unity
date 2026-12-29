@@ -38,11 +38,26 @@ namespace Pal3.Game.Effect.Runtime
                 bool phantom = !_pal3A && _group is 388 or 438;
                 Color tint = ultimate || divinity || tiger ? Gold : green ? Jade : scarlet ? Ember : phantom ? Indigo : Frost;
                 float energy = power * Ramp(_offset, .74f, .12f);
+                if (_pal3A && _group == 587)
+                {
+                    // The original callbacks place six successive columns, then
+                    // the converging pillars. Leave their centres and timing intact.
+                    float beat = Pulse(_time - Min(5, FloorToInt(_time * 5)) * .2f - .05f, .05f, .15f);
+                    float ring = Ramp(_time, 0, 1.36f);
+                    Ripple(Up * .052f, .19f + ring, .023f, Ink(Gold, beat * .67f), 32);
+                    _canvas.Light(Up * .37f, Ember, .56f * beat, 1.45f);
+                    power *= Ramp(_offset, -.95f, -.11f);
+                    if (power < .001f)
+                        return;
+                }
                 if (_pal3A && _group is 571 or 590)
                 {
                     // Compress at the caster, then let the other group land the hit.
-                    float gather = Ramp(_windup, .2f, 1);
-                    float falloff = Ramp(_offset, .16f, -.09f);
+                    // The caster releases at 3 s, two seconds before the final impact.
+                    float gather = tiger ? Ramp(_windup, .2f, 1) : Ramp(_time, .21f, 3);
+                    float falloff = tiger ? Ramp(_offset, .16f, -.09f) : Ramp(_time, 3.32f, 2.96f);
+                    if (falloff <= 0)
+                        return;
                     int strands = tiger ? 3 : 5;
                     for (int i = 0; i < strands; i++)
                     {
@@ -119,15 +134,22 @@ namespace Pal3.Game.Effect.Runtime
                 if (!_drawSharedImpact)
                     return;
 
-                float slash = Pulse(_offset, .16f, .49f) * _fade;
-                float traverse = Ramp(_offset, -.18f, .077f);
-                float tail = Ramp(_offset, .047f, .49f);
+                bool triple = !_pal3A && _group == 388;
+                float light = triple ? 0 : Pulse(_offset, .16f, .49f) * _fade;
                 int strokes = lunar || barrage || divinity ? 0 : tiger || phantom ? 3 : cross ? 2 : 1;
-                for (int i = 0; slash > .001f && i < strokes; i++)
+                for (int i = 0; i < strokes; i++)
                 {
+                    float age = triple ? _offset - .3f * i : _offset;
+                    float slash = triple ? Pulse(age, .092f, .28f) * _fade : light;
+                    if (slash < .001f)
+                        continue;
+
+                    float traverse = Ramp(age, triple ? -.11f : -.18f, triple ? .043f : .077f);
+                    float tail = Ramp(age, triple ? .018f : .047f, triple ? .28f : .49f);
+                    light = Max(light, slash);
                     float offset = tiger || phantom ? (i - 1) * .22f : 0;
                     Vector3 origin = centre + normal * offset;
-                    Vector3 direction = cross && i == 1 ? normal : cut;
+                    Vector3 direction = (cross || triple) && i == 1 ? normal : cut;
                     float length = tiger ? .87f : 1.47f;
                     Vector3 heel = origin + direction * ((2 * tail - 1) * length);
                     Vector3 tip = origin + direction * ((2 * traverse - 1) * length);
@@ -144,7 +166,7 @@ namespace Pal3.Game.Effect.Runtime
                 }
                 Glow(centre, .48f, Ink(Pearl, _flash * _fade));
                 Spray(centre, tint, _offset, 2.37f, ultimate ? 64 : 28, _fade);
-                _canvas.Light(centre, tint, slash, 1.78f);
+                _canvas.Light(centre, tint, light, 1.78f);
             }
 
             // The stage first fills with a rising blue tide. At the cut, a
