@@ -97,6 +97,8 @@ namespace Pal3.Game.Audio
             _musicVolume = _gameSettings.MusicVolume;
             _musicPlayer.volume = _musicVolume;
             _sfxVolume = _gameSettings.SfxVolume;
+            _buttonSource = CreateUiSource();
+            _effectSource = CreateUiSource();
             _worldSfx.SetVolume(_sfxVolume);
 
             GameStateManager states = ServiceLocator.GetExisting<GameStateManager>();

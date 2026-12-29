@@ -9,10 +9,12 @@ namespace Pal3.Game.Audio
     using System.Collections;
     using System.Collections.Generic;
     using System.Threading;
+    using Core.Command.SceCommands;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.DataLoader;
     using Engine.Extensions;
+    using UI;
     using UnityEngine;
 
     public sealed partial class AudioManager
@@ -28,6 +30,55 @@ namespace Pal3.Game.Audio
             internal bool IsLoading;
             internal bool IsPlaying;
             internal bool IsCompleted;
+        }
+
+        private readonly AudioSource _buttonSource;
+        private readonly AudioSource _effectSource;
+        private readonly AudioClip[] _buttonClips = LoadButtonClips();
+        private readonly AudioClip[] _effectClips = LoadClips(typeof(UiEffect));
+        private int _buttonFrame = -1;
+
+        private AudioSource CreateUiSource()
+        {
+            var source = _musicPlayer.gameObject.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.volume = _sfxVolume;
+            return source;
+        }
+
+        internal static AudioClip[] LoadButtonClips() => LoadClips(typeof(UiCue));
+
+        internal static AudioClip[] LoadClips(Type type)
+        {
+            string[] names = Enum.GetNames(type);
+            var clips = new AudioClip[names.Length];
+            for (int i = 0; i < names.Length; i++)
+                clips[i] = Resources.Load<AudioClip>("UI/Bamboo/" + names[i]);
+            return clips;
+        }
+
+        // Action handlers get first choice. The shared input fallback runs after them.
+        internal void PlayButton(UiCue cue)
+        {
+            if (_uiFeedbackDisposed || _buttonFrame == Time.frameCount)
+                return;
+            _buttonFrame = Time.frameCount;
+            PlayClip(_buttonSource, _buttonClips[(int)cue]);
+        }
+
+        // Animation cues can coincide with a button press, independently of its input fallback.
+        internal void PlayEffect(UiEffect effect) => PlayClip(_effectSource, _effectClips[(int)effect]);
+
+        internal void StopUiEffects()
+        {
+            if (!_uiFeedbackDisposed)
+                _effectSource.Stop();
+        }
+
+        private void PlayClip(AudioSource source, AudioClip clip)
+        {
+            if (!_uiFeedbackDisposed && !IsUiFeedbackMuted && _sfxVolume > 0 && clip != null)
+                source.PlayOneShot(clip);
         }
 
         private readonly CancellationTokenSource _uiFeedbackCts = new();
@@ -67,13 +118,42 @@ namespace Pal3.Game.Audio
 #endif
         }
 
-        private UiFeedbackPlayback PlayUiFeedbackSfx(string sfxName)
+        internal void PlayMiniGameSound(string name)
+        {
+            if (!TryPlayButton(name))
+                Execute(new PlaySfxCommand(name, 1));
+        }
+
+        private bool TryPlayButton(string sfxName)
+        {
+            // Only translate button feedback. Story scripts can use the same WAV names.
+            switch (sfxName)
+            {
+                case "wa001":
+                    PlayButton(UiCue.Confirm);
+                    return true;
+                case "wa003":
+                    PlayButton(UiCue.Open);
+                    return true;
+                case "wa004":
+                    PlayButton(UiCue.Deny);
+                    return true;
+            }
+
+            return false;
+        }
+
+        private void PlayUiFeedbackSfx(string sfxName)
         {
             if (_uiFeedbackDisposed || string.IsNullOrEmpty(sfxName) || _cameraEntity.IsNullOrDisposed())
             {
-                return null;
+                return;
             }
 
+            if (TryPlayButton(sfxName))
+                return;
+
+            _buttonFrame = Time.frameCount;
             string normalized = NormalizeUiFeedbackSfxName(sfxName);
             string sfxFilePath = _resourceProvider.GetSfxFilePath(normalized);
             UiFeedbackPlayback playback = CreateUiFeedbackPlayback(normalized);
@@ -93,8 +173,6 @@ namespace Pal3.Game.Audio
                 (routine as IDisposable)?.Dispose();
                 throw;
             }
-
-            return playback;
         }
 
         internal UiFeedbackPlayback BeginUiFeedbackPlayback(
@@ -284,6 +362,7 @@ namespace Pal3.Game.Audio
 
         private void ChangeUiFeedbackVolume()
         {
+            _buttonSource.volume = _effectSource.volume = _sfxVolume;
             for (int i = 0; i < _activeUiFeedbackPlaybacks.Count; i++)
             {
                 AudioSource source = _activeUiFeedbackPlaybacks[i].Source;
@@ -297,6 +376,7 @@ namespace Pal3.Game.Audio
         private void ChangeUiFeedbackMute()
         {
             bool muted = IsUiFeedbackMuted;
+            _buttonSource.mute = _effectSource.mute = muted;
             for (int i = 0; i < _activeUiFeedbackPlaybacks.Count; i++)
             {
                 AudioSource source = _activeUiFeedbackPlaybacks[i].Source;
@@ -315,6 +395,16 @@ namespace Pal3.Game.Audio
             }
 
             _uiFeedbackDisposed = true;
+            if (_buttonSource != null)
+            {
+                _buttonSource.Stop();
+                _buttonSource.Destroy();
+            }
+            if (_effectSource != null)
+            {
+                _effectSource.Stop();
+                _effectSource.Destroy();
+            }
             _uiFeedbackCts.Cancel();
             _uiFeedbackCts.Dispose();
             UiFeedbackPlayback[] snapshot = _activeUiFeedbackPlaybacks.ToArray();
