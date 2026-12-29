@@ -10,6 +10,7 @@ namespace Pal3.Game.UI
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
     using State;
+    using UI.Saves;
     using UnityEngine;
 
     public sealed partial class MainMenu
@@ -30,17 +31,15 @@ namespace Pal3.Game.UI
 
         private void ConfirmQuit()
         {
-            string title = T("退出游戏", "退出遊戲");
             if (!CanQuitGame)
             {
                 string hint = Application.platform == RuntimePlatform.IPhonePlayer
                     ? T("从屏幕底部向上轻扫，或按主屏幕按钮返回主屏幕。", "從螢幕底部向上輕掃，或按主畫面按鈕返回主畫面。")
                     : T("关闭当前浏览器标签页即可退出游戏。", "關閉目前的瀏覽器分頁即可退出遊戲。");
-                LibraryMessage(title, hint, ShowTitle);
+                LibraryMessage(T("退出游戏", "退出遊戲"), hint, ShowTitle);
                 return;
             }
-            LibraryConfirm(title, T("确定要退出游戏吗？", "確定要退出遊戲嗎？"),
-                QuitGame, ShowTitle);
+            OpenSaves(SavePage.Quit);
         }
 
         private void QuitGame()

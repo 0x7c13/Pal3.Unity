@@ -109,7 +109,7 @@ namespace Pal3.Game.UI.Saves
             ConfirmButtons(SaveAction.Read, T("确认读取", "確認讀取"));
         }
 
-        private void ConfirmReturnTitle(Rect safe)
+        private void ConfirmLeave(Rect safe, string action)
         {
             float u = _unit;
             float height = _footer.height;
@@ -117,19 +117,20 @@ namespace Pal3.Game.UI.Saves
             float top = safe.center.y - (8.6f * u + 2 * height) / 2;
             var title = new Rect(_body.x, top, _body.width, 3 * u);
             var warning = new Rect(_body.x, title.yMax + .5f * u, _body.width, 2 * u);
-            Text(_page, T("返回标题？", "返回標題？"), title, 2, null, TextAnchor.MiddleCenter);
-            Text(_page, T("尚未保存的进度会丢失。", "尚未保存的進度會丟失。"), warning, 1.06f, "warning", TextAnchor.MiddleCenter);
+            Text(_page, action + "？", title, 2, null, TextAnchor.MiddleCenter);
+            string message = _model.Title ? T("游戏将关闭。", "遊戲將關閉。") : T("尚未保存的进度会丢失。", "尚未保存的進度會丟失。");
+            Text(_page, message, warning, 1.06f, "warning", TextAnchor.MiddleCenter);
 
             var confirm = new Rect(safe.center.x - width / 2, warning.yMax + 2.2f * u, width, height);
             var cancel = new Rect(confirm.x, confirm.yMax + .9f * u, width, height);
             // The first registered choice is the safe default, even though it sits below Confirm.
             Button(cancel, SaveAction.Back, "取消", "cancel");
-            Button(confirm, SaveAction.ConfirmLeave, T("返回标题", "返回標題"), "danger");
+            Button(confirm, SaveAction.ConfirmLeave, action, "danger");
         }
 
-        private void ConfirmLeave(Rect header, string action, string message, string submit = null)
+        private void ConfirmImport(Rect header)
         {
-            Header(header, action + "？", "");
+            Header(header, T("导入存档？", "匯入存檔？"), "");
             if (_portrait)
             {
                 _footer.y -= _footer.height + _unit;
@@ -139,10 +140,10 @@ namespace Pal3.Game.UI.Saves
             Hero(_page, preview, _model.Current);
             float step = Mathf.Min(3.2f * _unit, area.height / 3);
             var r = new Rect(area.x, area.center.y - step, area.width, step);
-            Text(_page, message, r, 1.58f);
+            Text(_page, T("单个存档会立即读取", "單個存檔會立即讀取"), r, 1.58f);
             r.y += step;
             Text(_page, T("尚未保存的进度会丢失。", "尚未保存的進度會丟失。"), r, 1.06f, "warning");
-            ConfirmButtons(SaveAction.ConfirmLeave, submit ?? action);
+            ConfirmButtons(SaveAction.ConfirmLeave, T("选择文件", "選擇檔案"));
         }
 
         private void ConfirmButtons(SaveAction action, string caption)
