@@ -24,6 +24,14 @@ namespace Pal3.Game.Tests
 
     public sealed partial class BattlePlayTests : PlayTestBase
     {
+        private static void FaultEncounter(BattleManager manager, string reason)
+        {
+            var context = (BattleContext)Field(manager, "_context");
+            LogAssert.Expect(LogType.Error, $"[BattleManager] Battle fault at tick {manager.Session.Tick}, {context}: {reason}");
+            manager.Session.Fault(reason);
+            manager.Update(0f);
+        }
+
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MonsterContactWaitsForControlAndChecksPlayerFloorUntilSeparation()
@@ -269,11 +277,7 @@ namespace Pal3.Game.Tests
                 coordinator.Execute(new BattleActorCollideWithPlayerActorNotification(enemies[0].Id, 0));
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Combat));
                 Assert.That(manager.Session, Is.Not.Null);
-                manager.Session.Fault("encounter recovery progress regression");
-                manager.Update(0f);
-                string expectedFault = _menuExceptions.Single(message => message.StartsWith("[BattleManager] Battle fault at tick ") &&
-                    message.Contains(": encounter recovery progress regression\n"));
-                _menuExceptions.Remove(expectedFault);
+                FaultEncounter(manager, "encounter recovery progress regression");
                 Assert.That(states.GetCurrentState(), Is.EqualTo(GameState.Gameplay));
                 Assert.That(Get<PlayerActorManager>().IsPlayerInputEnabled(), Is.True);
                 Assert.That(progress.GetCurrentAttributes(0)[0], Is.EqualTo(hp));

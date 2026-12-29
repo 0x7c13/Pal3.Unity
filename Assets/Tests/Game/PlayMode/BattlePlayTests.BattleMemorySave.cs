@@ -1116,14 +1116,10 @@ namespace Pal3.Game.Tests
                     };
                     var builder = (BattleContextBuilder)Field(coordinator, "_battleContextBuilder");
                     builder.WithIsScriptTriggeredBattle(false).WithEnemyIds(enemy, 0, 0, 0, 0, 0);
+                    const string error = "Cannot enter the combat state.";
+                    LogAssert.Expect(UnityEngine.LogType.Error, "[BattleCoordinator] [StartBattle] Exception: " + error);
+                    LogAssert.Expect(UnityEngine.LogType.Exception, "InvalidOperationException: " + error);
                     Call(coordinator, "StartBattle", false);
-                    const string error = "Cannot enter the combat state.\n";
-                    foreach (string prefix in new[] { "[BattleCoordinator] [StartBattle] Exception: ", "InvalidOperationException: " })
-                    {
-                        string expected = _menuExceptions.Single(message =>
-                            message.StartsWith(prefix + error, StringComparison.Ordinal) && message.Contains("BattleCoordinator"));
-                        _menuExceptions.Remove(expected);
-                    }
                     Assert.That(denied, Is.True, "A live battle session reached the state transition.");
                     Assert.That(manager.Session, Is.Null);
                     Assert.That(manager.Progress.Capture().BattleCount, Is.EqualTo(initialCount));
