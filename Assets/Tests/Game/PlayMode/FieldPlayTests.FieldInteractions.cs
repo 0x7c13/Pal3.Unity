@@ -2604,11 +2604,17 @@ namespace Pal3.Game.Tests
             FaceFieldObject(scene, 4, 11, 15);
             var player = scene.GetActorGameEntity(0);
             var speaker = scene.GetActorGameEntity(2);
-            var direction = speaker.Transform.Position - player.Transform.Position;
-            if (!faceLongKui)
-                direction = Quaternion.AngleAxis(60f, Vector3.up) * direction;
-            player.Transform.LookAt(player.Transform.Position + direction);
             yield return null;
+            // Aim at the bed's investigation box, not a fixed turn relative to Long Kui.
+            var target = faceLongKui ? speaker.Transform.Position : bed.GetRendererBounds().center;
+            player.Transform.LookAt(new Vector3(target.x, player.Transform.Position.y, target.z));
+            if (!faceLongKui)
+            {
+                var towardSpeaker = speaker.Transform.Position - player.Transform.Position;
+                towardSpeaker.y = 0f;
+                Assert.That(Vector3.Angle(player.Transform.Forward, towardSpeaker), Is.GreaterThan(30f));
+            }
+
             var running = (List<PalScriptRunner>)Field(Get<ScriptManager>(), "_runningScripts");
             Pal3.Instance.Execute(new PlayerInteractionRequest());
             yield return Wait(() => running.Any(r => r.ScriptId is 1005 or 1416), "interaction near Shushan bed");
