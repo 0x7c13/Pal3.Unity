@@ -50,7 +50,7 @@ namespace Pal3.Game.Tests
         internal static void AssertQaMuted()
         {
             Assert.That(Environment.GetEnvironmentVariable("PAL3_QA_AUDIO_PROFILE"), Is.Null.Or.Empty);
-            typeof(NativeMenuPlayTests).GetMethod("AssertQaAudioMuted", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
+            PlayTestBase.AssertQaAudioMuted();
         }
 
         public void Dispose()
@@ -231,7 +231,7 @@ namespace Pal3.Game.Tests
         }
     }
 
-    public sealed partial class NativeMenuPlayTests
+    public sealed partial class ScenePlayTests : PlayTestBase
     {
         private sealed class WeatherCheckpointIsolation : IDisposable
         {

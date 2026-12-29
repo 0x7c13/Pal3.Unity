@@ -4,7 +4,7 @@
 // ------------------------------------------------------------------------
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.Game.Tests")]
-[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.NativeMenus.PlayMode.Tests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.Game.Integration.PlayMode.Tests")]
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.BattleEditor")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Pal3.BattleEditor.Tests")]
