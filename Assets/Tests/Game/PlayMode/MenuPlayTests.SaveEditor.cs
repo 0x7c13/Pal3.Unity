@@ -100,7 +100,7 @@ namespace Pal3.Game.Tests
 
             var deletable = saves.ListDeletableSlotsAsync();
             yield return EditorTask(deletable);
-            Assert.That(deletable.Result, Does.Not.Contain(slot));
+            Assert.That(deletable.Result, Has.No.Member(slot));
 
             foreach (bool editor in new[] { false, true })
             {
