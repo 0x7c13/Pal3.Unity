@@ -7,6 +7,7 @@ namespace Pal3.Game.UI.Title
 {
     using System;
     using System.Collections.Generic;
+    using Constants;
     using Input;
     using Settings;
     using Toolkit;
@@ -28,6 +29,8 @@ namespace Pal3.Game.UI.Title
         private Label _version;
         private string _detail;
         private int _resolvedFocusFrame = -1;
+
+        internal Action<string> OpenUrl { get; set; } = Application.OpenURL;
 
         protected override bool HasShortcut => _model.Intro || _choicesVisible;
 
@@ -148,7 +151,7 @@ namespace Pal3.Game.UI.Title
 
         protected override bool AcceptsPointer(VisualElement target)
         {
-            if (_model.Intro)
+            if (_model.Intro || target == _logo.Signature)
                 return true;
             return _choicesVisible && target is MenuRow<TitleAction> row &&
                 (row.Id != TitleAction.Continue || _model.PendingAction != TitleAction.Continue);
@@ -168,6 +171,11 @@ namespace Pal3.Game.UI.Title
                     Highlight();
                     break;
                 case MenuCommand.Confirm:
+                    if (!_model.Intro && target == _logo.Signature)
+                    {
+                        OpenUrl(GameConstants.BilibiliProfileUrl);
+                        return;
+                    }
                     if (!_model.Intro && (!_choicesVisible || target == null && _resolvedFocusFrame == Time.frameCount))
                     {
                         SuppressDefaultSound();

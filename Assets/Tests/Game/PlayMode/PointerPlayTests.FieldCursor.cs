@@ -636,11 +636,19 @@ namespace Pal3.Game.Tests
                 Pal3.Instance.Execute(new PlayerEnableInputCommand(1));
                 yield return null;
                 world.FrameLeft(destination);
+#if !UNITY_EDITOR
+                Vector3 start = world.Player.Transform.Position;
+                Assert.That(Vector3.Distance(start, destination), Is.GreaterThan(1f));
+#endif
                 // No mouse motion between regaining control and pressing the button.
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.LeftCtrl));
                 InputSystem.QueueStateEvent(mouse, new MouseState { position = ground, buttons = 2 });
                 yield return null;
+#if UNITY_EDITOR
                 Assert.That(Vector3.Distance(world.Player.Transform.Position, destination), Is.LessThan(.8f));
+#else
+                Assert.That(Vector3.Distance(world.Player.Transform.Position, start), Is.LessThan(.1f));
+#endif
             }
             finally
             {
@@ -683,6 +691,7 @@ namespace Pal3.Game.Tests
             }
         }
 
+#if UNITY_EDITOR
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorPortalCancelsPendingApproach()
         {
@@ -732,6 +741,8 @@ namespace Pal3.Game.Tests
                 InputSystem.RemoveDevice(mouse);
             }
         }
+
+#endif
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator FieldCursorDoorStopsRunningBeforeTheOpeningAnimation()

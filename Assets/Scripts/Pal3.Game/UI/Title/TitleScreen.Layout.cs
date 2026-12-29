@@ -151,26 +151,28 @@ namespace Pal3.Game.UI.Title
             float foot = Mathf.Max(12, height * .0172f);
             float width = right - left;
             float center = bottom - height * (height <= 610 ? .045f : .068f);
-            // Keep the group number together, even when the footer needs a second line.
-            float lineWidth = foot * 15;
-            bool wrap = width < lineWidth;
+            // Stack the attribution if the original footer and controls fit side by side.
+            const float minHintWidth = 21 * 11;
+            float fullWidth = foot * 22;
+            float compactWidth = foot * 15;
+            bool wrap = width < fullWidth || (width - fullWidth < minHintWidth && width - compactWidth >= minHintWidth);
             string separator = wrap ? "\n" : "   ";
-            _version.text = $"v{Application.version}{separator}Q群: 252315306";
-            _version.style.fontSize = Mathf.Min(foot * .94f, width / 12);
+            _version.text = $"v{Application.version}   Q群: 252315306{separator}柒才(0x7c13)";
+            _version.style.fontSize = Mathf.Min(foot * .94f, width / 15);
             _version.style.letterSpacing = 8;
-            float versionWidth = Mathf.Min(width, lineWidth);
+            float versionWidth = Mathf.Min(width, wrap ? compactWidth : fullWidth);
             float versionHeight = foot * (wrap ? 3 : 2);
             Place(_version, left, center - versionHeight / 2, versionWidth, versionHeight);
 
             float hintStart = left + versionWidth;
-            if (right - hintStart < 21 * 11)
+            if (right - hintStart < minHintWidth)
             {
                 // On narrow screens keep controller hints below the version when space permits.
                 hintStart = left;
                 center += versionHeight / 2 + foot;
             }
             float hintWidth = Mathf.Min(right - hintStart, foot * 22);
-            if (hintWidth < 21 * 11 || center + foot > bottom)
+            if (hintWidth < minHintWidth || center + foot > bottom)
             {
                 _hints.style.display = DisplayStyle.None;
                 return;
@@ -193,6 +195,8 @@ namespace Pal3.Game.UI.Title
                 Vector2 offset = (_dock.position - _opening.position) * t;
                 _brand.style.translate = new Translate(offset.x, offset.y);
                 _brand.style.scale = new Scale(Vector2.one * (w / _opening.width));
+                // The opening logo is part of the tap-to-enter area until it docks.
+                _logo.Signature.pickingMode = progress >= 1 ? PickingMode.Position : PickingMode.Ignore;
                 _shade.style.opacity = t;
                 float unveil = Mathf.SmoothStep(0, 1, progress * 2.1f);
                 // A second tap on the entrance prompt can overlap a menu row on small screens.

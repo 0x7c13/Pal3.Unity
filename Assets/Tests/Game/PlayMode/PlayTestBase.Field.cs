@@ -223,6 +223,24 @@ namespace Pal3.Game.Tests
         private protected static T CreateTestDevice<T>() where T : InputDevice =>
             _activeFieldInput.AddDevice<T>(makeActive: false);
 
+        private protected static IEnumerator PressMapShortcut(InputDevice device, bool hold = false)
+        {
+            void SetPressed(bool pressed)
+            {
+                if (device is Keyboard keyboard)
+                    InputSystem.QueueStateEvent(keyboard, pressed ? new KeyboardState(Key.M) : new KeyboardState());
+                else
+                    InputSystem.QueueStateEvent((Gamepad)device, new GamepadState().WithButton(GamepadButton.Select, pressed));
+            }
+
+            SetPressed(true);
+            yield return null;
+            if (hold)
+                yield return new WaitForSecondsRealtime(.55f);
+            SetPressed(false);
+            yield return null;
+        }
+
         private protected sealed class FieldInputScope : System.IDisposable
         {
             private readonly FieldInputScope _parent = _activeFieldInput;

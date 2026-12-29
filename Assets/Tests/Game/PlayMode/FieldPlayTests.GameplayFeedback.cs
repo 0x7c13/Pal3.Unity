@@ -130,6 +130,50 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator LongKuiStaysSeatedDuringRepeatedTalksAfterTheSwordScene()
+        {
+            yield return BootAndEnter();
+            Get<IUserVariableStore<ushort, int>>().Set(32768, 110400);
+            var scene = SceneStorageLoad("q12", "q12");
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(1502), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Gucheng entry script finishes");
+
+            // Script 1002 releases Long Kui's scene pose and reinstates the seated loop.
+            const int id = 11;
+            var entity = scene.GetActorGameEntity(id);
+            var action = entity.GetComponent<ActorActionController>();
+            Assert.That(scene.GetActor(id).GetScriptId(), Is.EqualTo(1006));
+            Pal3.Instance.Execute(new ActorStopActionCommand(id));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(id, "c09", -1));
+            var facing = entity.Transform.Rotation;
+            var dialogue = Get<GameSystems.Dialogue.DialogueManager>();
+            bool finished = false;
+            IEnumerator Interact()
+            {
+                yield return (IEnumerator)Call(Get<PlayerGamePlayManager>(), "InteractWithActorAsync", id, entity);
+                finished = true;
+            }
+
+            for (int talk = 0; talk < 2; talk++)
+            {
+                finished = false;
+                Pal3.Instance.StartCoroutine(Interact());
+                yield return Wait(() => DialogueOpacity(dialogue) > .95f, "Long Kui speaks");
+                Assert.That(action.GetCurrentAction(), Is.EqualTo("c09"));
+                Assert.That(Quaternion.Angle(entity.Transform.Rotation, facing), Is.LessThan(.01f));
+                yield return Wait(() =>
+                {
+                    Call(dialogue, "SkipDialoguePerformed", default(InputAction.CallbackContext));
+                    return finished;
+                }, "Long Kui finishes speaking");
+                Assert.That(action.GetCurrentAction(), Is.EqualTo("c09"));
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+                Assert.That(action.IsPerformingScriptAction, Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator GaoYongKeepsHisScriptedIdleAfterTalking()
         {
             yield return BootAndEnter();
