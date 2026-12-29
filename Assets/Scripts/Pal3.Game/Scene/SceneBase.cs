@@ -229,6 +229,9 @@ namespace Pal3.Game.Scene
                 Tilemap.RestoreBishanLotusBank();
             else if (ScnFile.SceneInfo.Is("m17", "3"))
                 Tilemap.RestoreTowerChestWallMargin();
+#elif PAL3A
+            if (ScnFile.SceneInfo.Is("m03", "1"))
+                Tilemap.CloseLvluozhangExitBoundary();
 #endif
         }
 

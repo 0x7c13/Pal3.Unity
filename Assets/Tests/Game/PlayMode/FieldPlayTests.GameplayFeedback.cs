@@ -79,6 +79,53 @@ namespace Pal3.Game.Tests
                 dialogue.Execute(new ResetGameStateCommand());
             }
         }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LvluozhangWorldMapExitStopsThePlayerAfterCancel()
+        {
+            yield return BootAndEnter();
+            SceneStorageLoad("q03", "q03");
+            var world = Get<GameSystems.WorldMap.WorldMapManager>();
+            world.RestoreRegionEnablement(new Dictionary<int, int> { [4] = 2, [5] = 2 });
+            var scripts = Get<ScriptManager>();
+            Assert.That(scripts.AddScript(104, isWorldMapScript: true), Is.True);
+            yield return Wait(() => Get<SceneManager>().GetCurrentScene()?.GetSceneInfo().Is("m03", "1") == true &&
+                scripts.GetNumberOfRunningScripts() == 0, "Lvluozhang flight and entry scripts finish");
+
+            var scene = Get<SceneManager>().GetCurrentScene();
+            var player = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            var map = scene.GetTilemap();
+            Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(153, 151)));
+            Assert.That(player.GetCurrentLayerIndex(), Is.Zero);
+            yield return new WaitForSecondsRealtime(1.1f); // Arrival grace period for transfer triggers.
+            var exit = map.GetWorldPosition(new Vector2Int(150, 151), 0);
+            Assert.That(player.MoveToTapPoint(new()
+            {
+                [0] = (exit, false)
+            }, true), Is.True);
+            yield return Wait(world.IsVisible, "walking into the exit opens the world map");
+            Call(world, "CloseForPlayer");
+            yield return null;
+            Assert.That(world.IsVisible(), Is.False);
+            var outside = map.GetWorldPosition(new Vector2Int(119, 151), 0);
+            player.MoveToTapPoint(new()
+            {
+                [0] = (outside, false)
+            }, true);
+            yield return new WaitForSecondsRealtime(1f);
+            Assert.That(player.GetTilePosition().x, Is.GreaterThanOrEqualTo(146));
+            Assert.That(map.TryGetTile(new Vector2Int(146, 151), 0, out var gate) && gate.IsWalkable(), Is.True);
+            Assert.That(map.TryGetTile(new Vector2Int(145, 151), 0, out var beyond) && beyond.HasGround(), Is.False);
+            Assert.That(map.TryGetTile(new Vector2Int(80, 171), 1, out var upper) && upper.IsWalkable(), Is.True);
+            var landing = map.GetWorldPosition(new Vector2Int(153, 151), 0);
+            Assert.That(player.RestoreSavedPosition(outside), Is.EqualTo(landing));
+            Assert.That(player.RestoreSavedPosition(exit), Is.EqualTo(exit));
+            Assert.That(player.MoveToTapPoint(new()
+            {
+                [0] = (landing, false)
+            }, true), Is.True);
+            yield return Wait(() => player.GetTilePosition() == new Vector2Int(153, 151), "walk back into Lvluozhang");
+        }
 #endif
 
 #if PAL3

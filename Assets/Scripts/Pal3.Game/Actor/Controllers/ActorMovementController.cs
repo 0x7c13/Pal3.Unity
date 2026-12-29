@@ -1850,6 +1850,9 @@ namespace Pal3.Game.Actor.Controllers
 #if PAL3
             if (_actor.Info.Type == ActorType.MainActor)
                 return _tilemap.RestoreTowerWallPosition(position, _currentLayerIndex);
+#elif PAL3A
+            if (_actor.Info.Type == ActorType.MainActor)
+                return _tilemap.RestoreLvluozhangExitPosition(position, _currentLayerIndex);
 #endif
             return RestoreMonsterPosition(position);
         }

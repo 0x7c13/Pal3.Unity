@@ -192,7 +192,48 @@ namespace Pal3.Game.Scene
             _monsterObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
             _monsterRouteVersion++;
         }
+#elif PAL3A
+        private NavTile[] _originalLvluozhangTiles;
 
+        internal void CloseLvluozhangExitBoundary()
+        {
+            ref NavLayer layer = ref _layers[0];
+            if (layer.Width != 449 || layer.Height != 518)
+                return;
+
+            // M03/1 has a flat sheet of walkable NAV beyond the world map exit.
+            // Keep script 1001's stepped trigger rectangles, including the two
+            // rows at each step. Canceling the map must not let us walk through.
+            _originalLvluozhangTiles = layer.Tiles;
+            layer.Tiles = (NavTile[])layer.Tiles.Clone();
+            for (int y = 0; y <= 230; y++)
+            {
+                int end = y switch
+                {
+                    < 136 => 164,
+                    < 140 => 158,
+                    < 158 => 156 - 2 * ((y - 140) / 2),
+                    < 160 => 141,
+                    _ => 140
+                };
+                int row = y * layer.Width;
+                for (int x = 0; x < end; x++)
+                    layer.Tiles[row + x].DistanceToNearestObstacle = 0;
+            }
+        }
+
+        internal Vector3 RestoreLvluozhangExitPosition(Vector3 position, int layer)
+        {
+            if (layer != 0 || _originalLvluozhangTiles == null)
+                return position;
+
+            // Old saves beyond the exit can no longer walk back. Use the flight landing.
+            var cell = GetTilePosition(position, layer);
+            if (TryGetTile(cell, layer, out var floor) && !floor.HasGround() &&
+                _originalLvluozhangTiles[cell.y * _layers[0].Width + cell.x].IsWalkable())
+                return GetWorldPosition(new Vector2Int(153, 151), layer);
+            return position;
+        }
 #endif
 
         private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
