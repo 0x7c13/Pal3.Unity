@@ -71,6 +71,70 @@ namespace Pal3.Game.Tests
         public IEnumerator FieldHandoffPreservesThreeIndependentPortraitTaps() =>
             CheckQueuedFieldTaps(portrait: true, interleaveMouse: true);
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldHandoffRoutesTheNextPressAfterASwipe()
+        {
+            yield return BootAndEnter();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            using var menus = new FieldTapCounter(view, true);
+            Vector2 right = new(Screen.width * .65f, Screen.height * .4f);
+            Vector2 end = right + Vector2.right * 60;
+            Vector2 left = new(Screen.width * .25f, Screen.height * .4f);
+            foreach (var target in new[] { left, view.MenuButton.Bounds.center })
+            {
+                SendContact(touch, 1, right, TouchPhase.Began);
+                yield return null;
+                SendContact(touch, 1, end, TouchPhase.Moved);
+                SendContact(touch, 1, end, TouchPhase.Ended);
+                SendContact(touch, 2, target, TouchPhase.Began);
+                yield return null;
+                Assert.That(view.InteractionArea.HasCapture, Is.False);
+                Assert.That(view.Joystick.HasCapture, Is.EqualTo(target == left));
+                SendContact(touch, 2, target, TouchPhase.Ended);
+                yield return null;
+            }
+            Assert.That(menus.Count, Is.EqualTo(1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldHandoffCountsEachTapOnceWhileSteering()
+        {
+            yield return BootAndEnter();
+            var touch = _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+            using var clicks = new FieldTapCounter(view, false);
+            Vector2 left = new(Screen.width * .25f, Screen.height * .4f);
+            Vector2 right = new(Screen.width * .65f, Screen.height * .4f);
+            Vector2 next = right + Vector2.right * 60;
+            SendContact(touch, 1, left, TouchPhase.Began);
+            SendContact(touch, 2, right, TouchPhase.Began);
+            yield return null;
+            SendContact(touch, 2, right, TouchPhase.Ended);
+            SendContact(touch, 1, left + Vector2.right * 36, TouchPhase.Moved);
+            SendContact(touch, 3, next, TouchPhase.Began);
+            yield return null;
+            Assert.That(clicks.Count, Is.EqualTo(1));
+            SendContact(touch, 3, next, TouchPhase.Ended);
+            yield return null;
+            Assert.That(clicks.Count, Is.EqualTo(2));
+
+            // Three contacts reuse one slot during a slow frame. Only the last two are taps.
+            SendContact(touch, 4, right, TouchPhase.Began);
+            SendContact(touch, 4, next, TouchPhase.Ended);
+            SendContact(touch, 5, right, TouchPhase.Began);
+            SendContact(touch, 5, right, TouchPhase.Ended);
+            SendContact(touch, 6, right, TouchPhase.Began);
+            yield return null;
+            Assert.That(clicks.Count, Is.EqualTo(3));
+            SendContact(touch, 6, right, TouchPhase.Ended);
+            SendContact(touch, 1, left, TouchPhase.Ended);
+            yield return null;
+            Assert.That(clicks.Count, Is.EqualTo(4));
+        }
+
         private sealed class FieldTapCounter : IDisposable
         {
             private readonly UI.FieldControlView _view;

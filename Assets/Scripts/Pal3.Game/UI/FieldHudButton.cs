@@ -126,12 +126,10 @@ namespace Pal3.Game.UI
         {
             if (_pointer != e.pointerId || e.button != 0)
                 return;
-            var frame = FieldTouchInteractionArea.Contact(_pointer);
-            // An Up can belong to a completed tap whose slot was reused in this frame.
-            if (frame.ReusedTouchSlot)
+            var frame = _hud.ReleaseContact(_pointer, out bool keepPress);
+            if (keepPress)
             {
-                var earlier = frame.Changes[frame.Down - 1];
-                CompleteTap(FieldTouchInteractionArea.Gesture(earlier.Key));
+                CompleteTap(frame);
                 return;
             }
             Finish(frame, frame.Released ? frame.Changes[frame.Up].Position : _hud.ScreenPoint(e.position));
@@ -142,7 +140,7 @@ namespace Pal3.Game.UI
             if (_pointer != e.pointerId)
                 return;
             // Toolkit releases capture automatically after the earlier Up.
-            if (e.relatedTarget == null && FieldTouchInteractionArea.Contact(_pointer).ReusedTouchSlot)
+            if (e.relatedTarget == null && _hud.HasHandoff(_pointer))
                 _element.CapturePointer(_pointer);
             else
                 CancelHold();

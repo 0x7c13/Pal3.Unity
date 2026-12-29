@@ -21,6 +21,7 @@ namespace Pal3.Game.UI
         private int _pointer = -1;
         private Vector2 _origin;
         private bool _dragged;
+        private (int Frame, int Down, int Up) _lastInteraction;
 
         internal event Action Clicked;
 
@@ -78,6 +79,10 @@ namespace Pal3.Game.UI
             if (frame.Canceled || _hud.ContainsControl(origin))
                 return;
             bool left = origin.x < Screen.width * .5f;
+            // A second finger that started before the previous one lifted is not a new tap.
+            if (!left && _lastInteraction.Frame == frame.Frame &&
+                _lastInteraction.Down < frame.Down && frame.Down < _lastInteraction.Up)
+                return;
             int owner = left ? _stick.Pointer : _pointer;
             if (owner >= 0)
             {
@@ -117,15 +122,19 @@ namespace Pal3.Game.UI
         {
             if (e.button != 0)
                 return;
-            var frame = Contact(e.pointerId);
-            if (_pointer == e.pointerId && frame.ReusedTouchSlot)
+            var frame = _hud.ReleaseContact(e.pointerId, out bool keepPress);
+            if (keepPress)
             {
-                var earlier = Gesture(frame.Changes[frame.Down - 1].Key);
-                if (earlier.Down >= 0 && earlier.Released && IsTap(earlier))
+                if (_pointer != e.pointerId)
+                    return;
+                // A coalesced Move can still belong to the old swipe. The new contact
+                // retains its own physical drag history in the input timeline.
+                _dragged = false;
+                if (frame.Released && IsTap(frame))
                 {
-                    Vector2 start = earlier.Changes[earlier.Down].Position;
+                    Vector2 start = frame.Changes[frame.Down].Position;
                     if (start.x >= Screen.width * .5f && !_hud.ContainsControl(start) &&
-                        earlier.Changes[earlier.Up].Position.x >= Screen.width * .5f)
+                        frame.Changes[frame.Up].Position.x >= Screen.width * .5f)
                         Clicked?.Invoke();
                 }
                 return;
@@ -138,8 +147,9 @@ namespace Pal3.Game.UI
         private void CaptureOut(PointerCaptureOutEvent e)
         {
             // The old release must not cancel the new finger's capture.
-            if (e.pointerId == _pointer && e.relatedTarget == null && Contact(_pointer).ReusedTouchSlot)
-                _surface.CapturePointer(_pointer);
+            if ((_pointer == e.pointerId || _stick.Pointer == e.pointerId) &&
+                e.relatedTarget == null && _hud.HasHandoff(e.pointerId))
+                _surface.CapturePointer(e.pointerId);
             else
                 Release(e.pointerId, false);
         }
@@ -148,7 +158,10 @@ namespace Pal3.Game.UI
         {
             bool tap = (frame.Serial == 0 || frame.Released) && IsTap(frame);
             if (_pointer == id)
+            {
+                _lastInteraction = (frame.Frame, frame.Down, frame.Up);
                 tap &= !_dragged && point.x >= Screen.width * .5f && (point - _origin).sqrMagnitude <= 100;
+            }
             if (_stick.Pointer == id)
                 _stick.Move(point);
             Release(id, tap);
