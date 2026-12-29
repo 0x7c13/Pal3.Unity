@@ -568,7 +568,11 @@ namespace Pal3.Battle
                     ChangeHp(target, -target.Hp * (target.Guard ? 2 : 1), source, actionId, "death status");
                 return false;
             }
-            if (!target.Alive && !permanent)
+            // PAL3 clears poison on death, but a subsequent enemy spell can poison
+            // a fallen companion again. Co-attacks check that new state.
+            bool affectFallen = !target.Alive && _scenario.Variant == "PAL3" && target.Initial.Side == BattleSide.Ally &&
+                IsPoisonState(state) && (remove || source?.Initial.Side == BattleSide.Enemy && source.Run?.Ability != null);
+            if (!target.Alive && !permanent && !affectFallen)
             {
                 // Native removal cues still play for dead roles (including the
                 // victory cleanup); their stage-only undo animation is skipped.
