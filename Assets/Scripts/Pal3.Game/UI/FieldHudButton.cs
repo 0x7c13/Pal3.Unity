@@ -128,7 +128,7 @@ namespace Pal3.Game.UI
                 return;
             var frame = FieldTouchInteractionArea.Contact(_pointer);
             // An Up can belong to a completed tap whose slot was reused in this frame.
-            if (ReusedSlot(frame))
+            if (frame.ReusedTouchSlot)
             {
                 var earlier = frame.Changes[frame.Down - 1];
                 CompleteTap(FieldTouchInteractionArea.Gesture(earlier.Key));
@@ -137,17 +137,12 @@ namespace Pal3.Game.UI
             Finish(frame, frame.Released ? frame.Changes[frame.Up].Position : _hud.ScreenPoint(e.position));
         }
 
-        private static bool ReusedSlot(PointerFrame frame) =>
-            frame.Key.Touch != 0 && frame.Down >= 2 && frame.Up < 0 &&
-            frame.Changes[frame.Down - 1].Key.Device == frame.Key.Device &&
-            frame.Changes[frame.Down - 1].Phase is PointerPhase.Ended or PointerPhase.Canceled;
-
         private void CaptureOut(PointerCaptureOutEvent e)
         {
             if (_pointer != e.pointerId)
                 return;
             // Toolkit releases capture automatically after the earlier Up.
-            if (e.relatedTarget == null && ReusedSlot(FieldTouchInteractionArea.Contact(_pointer)))
+            if (e.relatedTarget == null && FieldTouchInteractionArea.Contact(_pointer).ReusedTouchSlot)
                 _element.CapturePointer(_pointer);
             else
                 CancelHold();

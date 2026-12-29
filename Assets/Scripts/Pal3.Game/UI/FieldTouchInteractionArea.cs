@@ -40,7 +40,7 @@ namespace Pal3.Game.UI
             _surface.RegisterCallback<PointerMoveEvent>(Move);
             _surface.RegisterCallback<PointerUpEvent>(Up);
             _surface.RegisterCallback<PointerCancelEvent>(e => Release(e.pointerId, false));
-            _surface.RegisterCallback<PointerCaptureOutEvent>(e => Release(e.pointerId, false));
+            _surface.RegisterCallback<PointerCaptureOutEvent>(CaptureOut);
         }
 
         internal static PointerFrame Gesture((int Device, int Touch) key)
@@ -118,8 +118,30 @@ namespace Pal3.Game.UI
             if (e.button != 0)
                 return;
             var frame = Contact(e.pointerId);
+            if (_pointer == e.pointerId && frame.ReusedTouchSlot)
+            {
+                var earlier = Gesture(frame.Changes[frame.Down - 1].Key);
+                if (earlier.Down >= 0 && earlier.Released && IsTap(earlier))
+                {
+                    Vector2 start = earlier.Changes[earlier.Down].Position;
+                    if (start.x >= Screen.width * .5f && !_hud.ContainsControl(start) &&
+                        earlier.Changes[earlier.Up].Position.x >= Screen.width * .5f)
+                        Clicked?.Invoke();
+                }
+                return;
+            }
+
             Vector2 point = frame.Released ? frame.Changes[frame.Up].Position : _hud.ScreenPoint(e.position);
             Finish(e.pointerId, frame, point);
+        }
+
+        private void CaptureOut(PointerCaptureOutEvent e)
+        {
+            // The old release must not cancel the new finger's capture.
+            if (e.pointerId == _pointer && e.relatedTarget == null && Contact(_pointer).ReusedTouchSlot)
+                _surface.CapturePointer(_pointer);
+            else
+                Release(e.pointerId, false);
         }
 
         private void Finish(int id, PointerFrame frame, Vector2 point)

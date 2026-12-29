@@ -211,5 +211,10 @@ namespace Pal3.Game.Input
             Up >= 0 && Changes[Up].Phase == PointerPhase.Canceled;
 
         internal bool Released => Up >= 0 && !Canceled;
+
+        // Toolkit can dispatch an earlier Up after Input System reused its slot for a new press.
+        internal bool ReusedTouchSlot => Key.Touch != 0 && Down >= 2 && Up < 0 &&
+            Changes[Down - 1].Key.Device == Key.Device &&
+            Changes[Down - 1].Phase is PointerPhase.Ended or PointerPhase.Canceled;
     }
 }
