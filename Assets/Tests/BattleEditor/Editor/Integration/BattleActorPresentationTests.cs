@@ -64,6 +64,59 @@ namespace Pal3.BattleEditor.Tests
                 (GameObject)type.GetField("Object").GetValue(actor));
         }
 
+#if PAL3A
+        [Test]
+        public void GanyueKeepsHerFullBodyWhenApproachingAndReturningFromANormalAttack()
+        {
+            var scenario = Scenario();
+            scenario.Encounter = BattleEncounter.EnemyAmbush;
+            var boss = _editor.Data.CreateParticipant(712, BattleSide.Enemy, BattleSlot.Water);
+            boss.InstanceId = "Enemy";
+            scenario.Participants[1] = boss;
+            _editor.Start(scenario);
+            int VisibleParts() => Body("Enemy").Body.GetComponentsInChildren<MeshRenderer>().Count(renderer => renderer.enabled);
+            int idleParts = VisibleParts();
+            Assert.That(idleParts, Is.Positive);
+            _editor.Preview.PlayAttack("Enemy", "Ally");
+            Assert.That(Body("Enemy").Clip, Is.EqualTo("z1"));
+            Assert.That(VisibleParts(), Is.EqualTo(idleParts));
+            _editor.Preview.Sample(_editor.Preview.Duration * .5f);
+            Assert.That(Body("Enemy").Clip, Is.EqualTo("g"));
+            _editor.Preview.PlayAction("Enemy", "z3");
+            Assert.That(Body("Enemy").Clip, Is.EqualTo("z3"), "Explicit clip inspection must show the original asset.");
+            Assert.That(VisibleParts(), Is.InRange(1, idleParts - 1));
+
+            _editor.StartBattle(scenario);
+            _editor.Preview.Audio.Muted = _editor.Preview.Effects.Muted = true;
+            Assert.That(_editor.Battle.Submit("Enemy", BattleAction.Attack, "Ally"), Is.True);
+            bool approach = false, attack = false, returning = false;
+            for (int step = 0; step < 500; step++)
+            {
+                _editor.StepBattle();
+                var state = _editor.Battle.Actors.Single(actor => actor.Id == "Enemy");
+                var body = Body("Enemy");
+                if (state.NativeAnimationClip == "z3")
+                {
+                    approach |= !attack;
+                    returning |= attack;
+                    Assert.That(body.Clip, Is.EqualTo("z1"));
+                    Assert.That(body.Visible, Is.True);
+                    Assert.That(VisibleParts(), Is.EqualTo(idleParts));
+                }
+                if (state.NativeAnimationClip == "g")
+                {
+                    attack = true;
+                    Assert.That(body.Clip, Is.EqualTo("g"));
+                }
+                if (_editor.Battle.Events.Any(entry => entry.Source == "Enemy" && entry.Kind == BattleEventKind.ActionEnded))
+                    break;
+            }
+            Assert.That(approach && attack && returning, Is.True);
+            Assert.That(_editor.Battle.Events.Any(entry => entry.Source == "Enemy" && entry.Kind == BattleEventKind.ActionEnded), Is.True);
+            Assert.That(Body("Enemy").Clip, Is.EqualTo("z1"));
+        }
+#endif
+
         [Test]
         public void AuthoringAttackSamplesTheEquippedHeroAndMonsterAttackClips()
         {

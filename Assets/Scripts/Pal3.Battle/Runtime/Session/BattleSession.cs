@@ -161,6 +161,7 @@ namespace Pal3.Battle
         }
 
         private readonly List<Actor> _actors;
+        private readonly HashSet<int> _unfinishedTasks = new();
         private readonly Dictionary<string, Actor> _byId;
         private readonly IBattleCatalog _catalog;
         private readonly IBattleRules _rules;
@@ -240,12 +241,29 @@ namespace Pal3.Battle
             }
         }
 
-        // One buffer per view. The returned list and its elements are only valid until
-        // the next capture on this buffer. Use Actors for replay, settlement or storage.
+        // One buffer per view. Actors and legal targets have independent storage.
+        // Each list is valid until the next capture of its kind. Affected targets
+        // borrow their candidates and are also invalidated when those are refreshed.
         public sealed class ActorPresentationBuffer
         {
             private BattleActorSnapshot[] _actors;
             private IReadOnlyList<BattleActorSnapshot> _view;
+            private List<BattleActorSnapshot> _targets;
+            private List<BattleActorSnapshot> _affected;
+
+            public IReadOnlyList<BattleActorSnapshot> CaptureAffectedTargets(BattleSession session, BattleCommand command,
+                IReadOnlyList<BattleActorSnapshot> candidates)
+            {
+                _affected ??= new List<BattleActorSnapshot>();
+                return session.GetPotentialAffectedTargets(command, candidates, _affected);
+            }
+
+            public IReadOnlyList<BattleActorSnapshot> CaptureTargets(BattleSession session, BattleCommand command)
+            {
+                _targets ??= new List<BattleActorSnapshot>();
+                session.FillTargetCandidates(command, _targets);
+                return _targets;
+            }
 
             public IReadOnlyList<BattleActorSnapshot> Capture(BattleSession session)
             {
@@ -413,7 +431,11 @@ namespace Pal3.Battle
             }
             if (definitions != null)
                 FixNativeState();
-            AssignNativeActorIndices();
+            _hudAllies = AssignNativeActorIndices();
+            // PAL3A copies the lineup selection at battle start. This is not a combat action.
+            if (_scenario.Variant == "PAL3A" && _scenario.Pal3A?.ProtectionTarget is 1 or 2 &&
+                ActorAtNativeIndex(0) != null && ActorAtNativeIndex(_scenario.Pal3A.ProtectionTarget) != null)
+                _physicalProtectionTarget = _scenario.Pal3A.ProtectionTarget;
             InitializePal3AForms();
             InitializeAi();
             InitializeStartupSpecials();
@@ -843,9 +865,18 @@ namespace Pal3.Battle
 
         private IReadOnlyCollection<int> UnfinishedNativeTasks()
         {
-            var tasks = new HashSet<int>(ActivePal3AFormTasks);
-            if (_coAttackStages.Values.Any(stage => !stage.Finished && _stage.IsActive(stage.Handle)))
-                tasks.Add(Definitions.Variant == "PAL3A" ? 13 : 12);
+            var tasks = _unfinishedTasks;
+            tasks.Clear();
+            if (_pal3AFormStages.Exists(stage => !stage.Finished))
+                tasks.Add(31);
+            foreach (var stage in _coAttackStages.Values)
+            {
+                if (!stage.Finished && _stage.IsActive(stage.Handle))
+                {
+                    tasks.Add(Definitions.Variant == "PAL3A" ? 13 : 12);
+                    break;
+                }
+            }
             if (Definitions.Variant == "PAL3A")
                 foreach (Actor actor in _actors)
                 {

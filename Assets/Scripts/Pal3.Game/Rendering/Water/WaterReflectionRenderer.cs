@@ -654,7 +654,8 @@ namespace Pal3.Game.Rendering.Water
             GameScene currentScene,
             WaterMaterialStyle style,
             float planeY,
-            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false, bool staticBattle = false)
+            IReadOnlyList<WaterSurfaceCandidate> waterCandidates, bool prepareOnly = false, bool staticBattle = false,
+            WaterPreviewScene preview = null)
         {
             if (_isRendering || mainCamera == null || style == null || !style.IsSupported)
             {
@@ -669,10 +670,11 @@ namespace Pal3.Game.Rendering.Water
                 return false;
             }
 
+            SceneDetailLayer details = preview?.Details ?? currentScene?.DetailLayer;
             bool rebuilt = _proxySceneDirty || _proxySceneRoot != sceneRoot;
             if (rebuilt)
             {
-                RebuildProxyScene(sceneRoot, staticBattle ? sceneRoot : currentScene?.StaticSceneModelRoot,
+                RebuildProxyScene(sceneRoot, staticBattle ? sceneRoot : preview?.StaticModelRoot ?? currentScene?.StaticSceneModelRoot,
                     style.ProxyShader, waterCandidates);
             }
 
@@ -683,9 +685,9 @@ namespace Pal3.Game.Rendering.Water
                 Matrix4x4 reflection = BuildReflectionMatrix(planeY);
                 Matrix4x4 view = mainCamera.worldToCameraMatrix * reflection;
                 float fov = Mathf.Clamp(mainCamera.fieldOfView + ProxyFovMargin, 10f, 120f);
-                Transform cameraTransform = mainCamera.transform;
-                Vector3 eye = cameraTransform.position;
-                float focusDepth = Mathf.Abs(eye.y - planeY) / Mathf.Max(0.24f, Mathf.Abs(cameraTransform.forward.y));
+                Pose pose = mainCamera.GetViewPose();
+                Vector3 eye = pose.position;
+                float focusDepth = Mathf.Abs(eye.y - planeY) / Mathf.Max(0.24f, Mathf.Abs(pose.forward.y));
                 float reach = Mathf.Clamp(focusDepth + 22f, MinReflectionReach, MaxReflectionReach);
                 Matrix4x4 projection = Matrix4x4.Perspective(fov, Mathf.Max(0.1f, mainCamera.aspect), ProxyNearClip, reach);
                 Matrix4x4 cullViewProjection = projection * view;
@@ -700,14 +702,14 @@ namespace Pal3.Game.Rendering.Water
                 }
 
                 bool batchPending = _pendingBatchRoot != null;
-                PrepareSceneProxies(planeY, eye, cullViewProjection, currentScene?.DetailLayer, style.ProxyShader);
+                PrepareSceneProxies(planeY, eye, cullViewProjection, details, style.ProxyShader);
                 // Don't stack extra work on a rebuild or a batching attempt.
                 // Banks without cutouts can use the same zero-weight frame.
                 if (prepareOnly)
                 {
                     if (!rebuilt && !(batchPending && _pendingBatchRoot == null))
                     {
-                        PrepareStaticDraws(currentScene?.DetailLayer, style.ProxyShader, MaxFadeInSections);
+                        PrepareStaticDraws(details, style.ProxyShader, MaxFadeInSections);
                     }
 
                     LastCharacterDrawCount = 0;
@@ -724,7 +726,7 @@ namespace Pal3.Game.Rendering.Water
                 _proxyBuffer.SetGlobalFloat(ProxyPlaneYId, planeY + ProxyClipOffset);
 
                 _proxyBuffer.SetGlobalFloat(ProxyFadeId, 1f / reach);
-                int sceneDraws = SubmitSceneProxies(planeY, eye, currentScene?.DetailLayer, style.ProxyShader);
+                int sceneDraws = SubmitSceneProxies(planeY, eye, details, style.ProxyShader);
                 int characterDraws = currentScene != null
                     ? SubmitCharacterProxies(currentScene, planeY, eye, view)
                     : 0;
@@ -747,7 +749,7 @@ namespace Pal3.Game.Rendering.Water
             }
         }
 
-        // The battle camera renders offscreen and must not replace the field camera's globals.
+        // Offscreen cameras must not replace the field camera's globals.
         internal void BindMirror(MaterialPropertyBlock properties)
         {
             properties.SetTexture(ReflectionTexId, _mirror);
@@ -817,9 +819,19 @@ namespace Pal3.Game.Rendering.Water
             LastCharacterDrawCount = 0;
         }
 
+        internal bool CanResume(Transform sceneRoot) =>
+            !_proxySceneDirty && _proxySceneRoot != null && _proxySceneRoot == sceneRoot;
+
         internal void ReleaseAllResources()
         {
             ReleaseProxyCache();
+            ReleaseCameraResources();
+        }
+
+        internal void ReleaseCameraResources()
+        {
+            _cullHeight = float.NaN;
+            _battleMirrorValid = false;
             if (_globalsBound)
                 ResetBoundGlobals();
 

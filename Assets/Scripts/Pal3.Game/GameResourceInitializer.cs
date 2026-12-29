@@ -35,8 +35,9 @@ namespace Pal3.Game
     using Settings;
     using State;
     using SimpleFileBrowser;
-    using TMPro;
     using UI;
+    using UI.Toolkit;
+    using Input;
     using UnityEngine;
     using UnityEngine.Assemblies;
     using Transform = UnityEngine.Transform;
@@ -48,26 +49,37 @@ namespace Pal3.Game
     public sealed class GameResourceInitializer : GameEntityScript
     {
         [SerializeField] private GameObject startingComponent;
-        [SerializeField] private TextMeshProUGUI loadingText;
+        private UnityEngine.UIElements.Label loadingText;
+        private LibraryScreen _picker;
+        private PlayerInputActions _pickerActions;
+        private InputManager _pickerInput;
+
+        private void ClosePicker()
+        {
+            _picker?.Close();
+            _picker = null;
+            _pickerInput?.Dispose();
+            _pickerInput = null;
+            _pickerActions?.Dispose();
+            _pickerActions = null;
+        }
 
         private CancellationTokenSource _resourceImportCancellation;
         private BattleStartupCache _battleStartupCache;
         private Scene.Details.ScenePackStore _warmingPacks;
 
-        private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation?.IsCancellationRequested == true;
+        private bool InitializationRetired => !isActiveAndEnabled || _resourceImportCancellation is not { IsCancellationRequested: false };
 
-        protected override void OnDisableGameEntity()
-        {
-            CancelStartup();
-            _battleStartupCache?.Dispose();
-        }
+        protected override void OnDisableGameEntity() => CancelStartup();
 
         private IEnumerator Start()
         {
             _resourceImportCancellation = new CancellationTokenSource();
-            yield return StartupNotice.Show(loadingText, _resourceImportCancellation.Token);
+            if (!Pal3.IsReloading)
+                yield return StartupNotice.Show(transform, _resourceImportCancellation.Token);
             if (!InitializationRetired)
             {
+                loadingText = StartupNotice.Loading(transform);
                 loadingText.text = "正在加载游戏数据...";
                 yield return null;
             }
@@ -79,14 +91,23 @@ namespace Pal3.Game
 
             // A failed import can end the coroutine without disabling the initializer.
             CancelStartup();
-            ReleaseImportCancellation();
         }
 
         private void CancelStartup()
         {
-            _resourceImportCancellation?.Cancel();
+            ClosePicker();
+            // A successful startup has already handed the registered services to Pal3.
+            if (_resourceImportCancellation == null)
+                return;
+
+            _resourceImportCancellation.Cancel();
+            ReleaseImportCancellation();
+            _battleStartupCache?.Dispose();
+            _battleStartupCache = null;
             _warmingPacks?.DiscardCache();
             StopMonitoringPackMemory();
+            GetComponent<ServiceLocator>()?.UnregisterAll();
+            Pal3.ResetReloadState();
         }
 
         private void StopMonitoringPackMemory()
@@ -109,7 +130,7 @@ namespace Pal3.Game
             EngineLogger.Log("Initializing game resources...");
 
             // Create and init Crc32 hash
-            Crc32Hash crcHash = new ();
+            Crc32Hash crcHash = new();
             crcHash.Init();
             ServiceLocator.Instance.Register<Crc32Hash>(crcHash);
 
@@ -117,13 +138,15 @@ namespace Pal3.Game
             ITransactionalKeyValueStore settingsStore = new PlayerPrefsStore();
 
             // Init settings
-            GameSettings gameSettings = new (settingsStore);
+            GameSettings gameSettings = new(settingsStore);
             gameSettings.InitOrLoadSettings();
             ServiceLocator.Instance.Register<GameSettings>(gameSettings);
 
             Task packWarmUp = Task.CompletedTask;
+            if (!gameSettings.EnhancedGraphicsActive || !gameSettings.ToonSceneDetails)
+                Scene.Details.ScenePackStore.DiscardCurrent();
 #if !UNITY_WEBGL || UNITY_EDITOR
-            if (gameSettings.EnhancedGraphicsActive && gameSettings.ToonSceneDetails && Scene.Details.ScenePackStore.Current.HasCapabilities)
+            else if (Scene.Details.ScenePackStore.Current.HasCapabilities)
             {
                 // Keep decoding in parallel with game data and battle setup.
                 _warmingPacks = Scene.Details.ScenePackStore.Current;
@@ -187,6 +210,7 @@ namespace Pal3.Game
             var openSystemPicker = OriginalDocumentPicker.CreateGameDataFolderFactory();
             if (gameDataFolderSearchLocations.Count == 0 && openSystemPicker == null)
             {
+                loadingText.text = "找不到游戏数据目录，请检查存储权限。";
                 EngineLogger.LogError("No game data folder search locations found");
                 yield break;
             }
@@ -314,42 +338,49 @@ namespace Pal3.Game
                 if (gameDataFolderSearchLocations.Count > 0 || openSystemPicker != null)
                     continue;
 
+                if (exception != null)
+                    EngineLogger.LogWarning($"Unable to load game data: {exception.Message}");
+
+                string reason = string.IsNullOrEmpty(pickedDuringStartup) ? null : exception switch
+                {
+                    DirectoryNotFoundException => "所选目录不存在。",
+                    FileNotFoundException => "所选目录缺少游戏数据文件。",
+                    UnauthorizedAccessException => "没有权限读取所选目录。",
+                    _ => "无法加载所选目录，请确认数据完整且属于当前作品。"
+                };
                 string userPickedGameDataFolderPath = null;
-
-                yield return WaitForUserToPickGameDataFolderAsync(crcHash, codepage, (path, imported, error) =>
+                while (string.IsNullOrEmpty(userPickedGameDataFolderPath))
                 {
-                    userPickedGameDataFolderPath = path;
-                    cpkFileSystem = imported;
-                    exception = error ?? exception;
-                });
-
-                if (InitializationRetired || exception is OperationCanceledException)
-                {
-                    yield break;
-                }
-
-                if (!string.IsNullOrEmpty(userPickedGameDataFolderPath))
-                {
-                    // Enqueue the user picked game data folder path to the search
-                    // locations and retry
-                    pickedDuringStartup = userPickedGameDataFolderPath;
-                    gameDataFolderSearchLocations.Enqueue(userPickedGameDataFolderPath);
-                    loadingText.text = "正在重新加载游戏数据...";
-                    yield return null; // Wait for next frame to make sure the text is updated
-                }
-                else
-                {
-                    string errorMessage = exception switch
+                    if (reason != null)
                     {
-                        null => "游戏数据加载失败，未能找到原游戏数据文件",
-                        DirectoryNotFoundException => $"游戏数据加载失败，原始游戏数据根目录不存在: {exception.Message}",
-                        FileNotFoundException => $"游戏数据加载失败，游戏原CPK数据文件不存在: {exception.Message}",
-                        _ => $"游戏数据加载失败，错误信息：{exception}"
-                    };
+                        loadingText.text = reason + "\n点击屏幕、按空格或手柄确认键重新选择。";
+                        do
+                        {
+                            yield return null;
+                        }
+                        while (!InitializationRetired && !StartupNotice.Pressed());
+                        if (InitializationRetired)
+                            yield break;
+                    }
+                    yield return WaitForUserToPickGameDataFolderAsync(crcHash, codepage, (path, imported, error) =>
+                    {
+                        userPickedGameDataFolderPath = path;
+                        cpkFileSystem = imported;
+                        exception = error;
+                    });
 
-                    loadingText.text = errorMessage;
-                    yield break; // Stop initialization if failed to init file system
+                    if (InitializationRetired || exception is OperationCanceledException)
+                    {
+                        yield break;
+                    }
+
+                    reason = "尚未选择游戏数据目录。";
                 }
+
+                pickedDuringStartup = userPickedGameDataFolderPath;
+                gameDataFolderSearchLocations.Enqueue(userPickedGameDataFolderPath);
+                loadingText.text = "正在重新加载游戏数据...";
+                yield return null;
             }
 
             // Create and register IFileReader<T> instances using reflection
@@ -358,7 +389,7 @@ namespace Pal3.Game
             {
                 // Get all types that implement any version of IFileReader<>
                 IEnumerable<Type> fileReaderTypes = assembly.GetTypes().Where(type =>
-                    type.GetInterfaces().Any(_ =>_.IsGenericType &&_.GetGenericTypeDefinition() == typeof(IFileReader<>)));
+                    type.GetInterfaces().Any(_ => _.IsGenericType && _.GetGenericTypeDefinition() == typeof(IFileReader<>)));
 
                 foreach (Type readerType in fileReaderTypes)
                 {
@@ -383,15 +414,12 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register<ITextureFactory>(textureFactory);
 
             // Init TextureLoaderFactory
-            TextureLoaderFactory textureLoaderFactory = new ();
+            TextureLoaderFactory textureLoaderFactory = new();
             ServiceLocator.Instance.Register<ITextureLoaderFactory>(textureLoaderFactory);
 
             // Init MaterialFactory
             IMaterialFactory materialFactory = new UnityMaterialFactory();
             ServiceLocator.Instance.Register<IMaterialFactory>(materialFactory);
-
-            // Select the material family for the lifetime of this session.
-            IMaterialManager materialManager = new GameMaterialManager(materialFactory, gameSettings.EnhancedGraphicsActive);
 
             // Init command related services
             SceCommandTypeResolver sceCommandTypeResolver = new SceCommandTypeResolver();
@@ -410,20 +438,15 @@ namespace Pal3.Game
             sceneObjectFactory.Init();
             ServiceLocator.Instance.Register<ISceneObjectFactory>(sceneObjectFactory);
 
-            // Init Game resource provider
-            GameResourceProvider resourceProvider = new GameResourceProvider(cpkFileSystem,
-                textureLoaderFactory,
-                textureFactory,
-                materialManager,
-                gameSettings);
-            ServiceLocator.Instance.Register(resourceProvider);
-
             loadingText.text = "正在准备游戏...";
             yield return null;
             if (InitializationRetired)
                 yield break;
-            _battleStartupCache = new BattleStartupCache(resourceProvider.DataRoot, codepage, _resourceImportCancellation.Token);
-            while (!_battleStartupCache.IsCompleted)
+            _battleStartupCache = new BattleStartupCache(cpkFileSystem.GetRootPath(), codepage, _resourceImportCancellation.Token);
+            BattleEditor.BattlePreview.WarmUp();
+            if (gameSettings.EnhancedGraphicsActive)
+                Rendering.Toon.ToonSceneLighting.WarmUp();
+            while (!InitializationRetired && !_battleStartupCache.IsCompleted)
                 yield return null;
             if (InitializationRetired)
                 yield break;
@@ -433,7 +456,6 @@ namespace Pal3.Game
             }
             catch (Exception error)
             {
-                _battleStartupCache.Dispose();
                 loadingText.text = "游戏数据准备失败，请检查数据文件后重新启动。";
                 EngineLogger.LogError($"Battle startup data could not be loaded: {error}");
                 yield break;
@@ -452,8 +474,6 @@ namespace Pal3.Game
             if (packWarmUp.IsFaulted)
                 EngineLogger.LogWarning($"Plugin warm-up failed: {packWarmUp.Exception.GetBaseException().Message}");
 
-            EngineLogger.Log("Game resources initialized");
-
             loadingText.text = $"正在启动 {GameConstants.AppNameCNShort}...";
             yield return null; // Wait for next frame to make sure the text is updated
             if (InitializationRetired)
@@ -461,9 +481,26 @@ namespace Pal3.Game
                 yield break;
             }
 
+            // Only create materials and register the provider once startup can hand them to Pal3.
+            var materials = new GameMaterialManager(materialFactory, gameSettings.EnhancedGraphicsActive);
+            GameResourceProvider provider;
+            try
+            {
+                provider = new GameResourceProvider(cpkFileSystem, textureLoaderFactory, textureFactory, materials, gameSettings);
+            }
+            catch (Exception error)
+            {
+                materials.Dispose();
+                loadingText.text = "游戏资源初始化失败，请检查数据文件后重新启动。";
+                EngineLogger.LogError($"Game resources could not be loaded: {error}");
+                yield break;
+            }
+            ServiceLocator.Instance.Register(provider);
+
             // Keep ownership through the last yield so retiring startup can still release it.
             ServiceLocator.Instance.Register(_battleStartupCache);
             _battleStartupCache = null;
+            EngineLogger.Log("Game resources initialized");
 
             // Instantiate starting component
             GameObject startingGameObject = Instantiate(startingComponent, null);
@@ -472,6 +509,8 @@ namespace Pal3.Game
             // Pal3 now handles low-memory notifications. Keep the completed cache.
             StopMonitoringPackMemory();
             ReleaseImportCancellation();
+            // Keep the loading layer behind the first frame until Pal3.Start creates the title.
+            yield return null;
             FinalizeInit();
         }
 
@@ -487,13 +526,39 @@ namespace Pal3.Game
                     yield break;
                 }
 
-                yield return FileBrowser.WaitForLoadDialog(
-                FileBrowser.PickMode.Folders,
-                allowMultiSelection: false,
-                initialPath: null,
-                initialFilename: null,
-                title: $"请选择<<{GameConstants.AppNameCNFull}>>原始游戏文件夹根目录",
-                loadButtonText: "选择");
+                string selectedPath = null;
+                bool done = false;
+                _pickerActions = new PlayerInputActions();
+                _pickerInput = new InputManager(_pickerActions);
+                try
+                {
+                    GameFolderPicker.Show(null, page =>
+                    {
+                        if (page.Preview == LibraryPreview.Auto)
+                            page.Preview = LibraryPreview.Text;
+                        if (_picker == null)
+                            _picker = LibraryScreen.Create(transform, _pickerInput, default,
+                                () => !done && !InitializationRetired,
+#if PAL3
+                                false,
+#elif PAL3A
+                                true,
+#endif
+                                page, StartupNotice.BackgroundColor);
+                        else
+                            _picker.Show(page);
+                    }, () => done = true, path =>
+                    {
+                        selectedPath = path;
+                        done = true;
+                    });
+                    while (!done && !InitializationRetired)
+                        yield return null;
+                }
+                finally
+                {
+                    ClosePicker();
+                }
 
                 if (InitializationRetired)
                 {
@@ -501,17 +566,14 @@ namespace Pal3.Game
                     yield break;
                 }
 
-                if (!FileBrowser.Success || FileBrowser.Result.Length != 1)
+                if (string.IsNullOrEmpty(selectedPath))
                 {
                     callback(null, null, lastError);
                     yield break;
                 }
 
-                string selectedPath = FileBrowser.Result[0];
-                #if !UNITY_EDITOR && UNITY_ANDROID
-                // On Android 10+, the result is a content URI of the selected folder in
-                // SAF (Storage Access Framework) format, so we need to copy it to the
-                // persistent data path in order to use it with System.IO APIs
+#if !UNITY_EDITOR && UNITY_ANDROID
+                // Copy system-picked folders into persistent storage for System.IO access.
                 if (FileBrowserHelpers.ShouldUseSAFForPath(selectedPath))
                 {
                     string target = Path.Combine(Application.persistentDataPath, GameConstants.AppName);
@@ -685,7 +747,7 @@ namespace Pal3.Game
         {
             ICpkFileSystem cpkFileSystem = new CpkFileSystem(gameRootPath, crcHash, codepage);
 
-            List<string> filesToMount = new ()
+            List<string> filesToMount = new()
             {
                 FileConstants.BaseDataCpkFileRelativePath,
                 FileConstants.MusicCpkFileRelativePath
@@ -696,10 +758,10 @@ namespace Pal3.Game
                 filesToMount.Add(FileConstants.GetSceneCpkFileRelativePath(sceneCpkFileName));
             }
 
-            #if PAL3A
+#if PAL3A
             filesToMount.Add(FileConstants.ScnCpkFileRelativePath);
             filesToMount.Add(FileConstants.SceCpkFileRelativePath);
-            #endif
+#endif
 
             foreach (string cpkFileRelativePath in filesToMount)
             {

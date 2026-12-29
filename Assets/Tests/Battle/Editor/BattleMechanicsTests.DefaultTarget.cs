@@ -5,6 +5,7 @@
 
 namespace Pal3.BattleEditor.Tests
 {
+    using System.Linq;
     using Battle;
     using NUnit.Framework;
 
@@ -12,7 +13,7 @@ namespace Pal3.BattleEditor.Tests
     {
         [TestCase("PAL3")]
         [TestCase("PAL3A")]
-        public void FriendlyDefaultPrefersACurableAilmentThenMissingMpForPureMpMedicineThenHp(string variant)
+        public void FriendlyMedicinePrefersCureThenMissingResourcesInOrder(string variant)
         {
             BattleScenario scenario = Scenario(variant);
             scenario.Participants[0].Vitals[0] = 125;
@@ -36,13 +37,54 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants[3].Statuses.Clear();
             Assert.That(Focus(), Is.EqualTo("B"), "An exact 25/100 MP tie prefers the earlier native slot.");
             scenario.Participants[2].Vitals[2] = scenario.Participants[3].Vitals[2] = 30;
-            Assert.That(Focus(), Is.EqualTo("C"), "The stored float for 30/100 is larger than the next x87 division.");
+            Assert.That(Focus(), Is.EqualTo("B"), "Equal points must not change order due to float rounding.");
             scenario.Participants[2].Vitals[2] = scenario.Participants[3].Vitals[2] = 100;
-            Assert.That(Focus(), Is.EqualTo("A"), "When everyone's MP is full the HP rule takes over.");
+            Assert.That(Focus(), Is.EqualTo("A"), "With no missing MP the caster is the fallback.");
             scenario.Participants[2].Vitals[2] = 1;
             medicine.Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 20), new BattleAttributeEffect(2, BattleValueMode.Absolute, 20) };
-            scenario.Participants[3].Vitals[0] = 125;
-            Assert.That(Focus(), Is.EqualTo("C"), "Mixed medicine uses HP and the later native slot wins an exact tie.");
+            scenario.Participants[3].Vitals[0] = 120;
+            Assert.That(Focus(), Is.EqualTo("C"), "Mixed medicine restores HP first.");
+            scenario.Participants[3].Vitals[0] = scenario.Participants[0].Vitals[0] = 500;
+            Assert.That(Focus(), Is.EqualTo("B"), "With full party HP, mixed medicine targets missing MP.");
+
+            // PAL3 healing herbs also clear the low-HP marker.
+            medicine.States = new[] { new BattleStatusEffect(BattleState.Dying, true) };
+            scenario.Participants[0].Vitals[0] = 40;
+            scenario.Participants[3].Vitals[0] = 10;
+            Assert.That(Focus(), Is.EqualTo("C"), "Dying must not override the lowest HP.");
+        }
+
+        [Test, Combinatorial]
+        public void FriendlyBuffsDefaultToCasterAndRecoveryUsesLowestNonFullPoints(
+            [Values("PAL3", "PAL3A")] string variant, [Values] bool item)
+        {
+            var scenario = Scenario(variant);
+            var caster = Participant("B", BattleSide.Ally, BattleSlot.Fire, 220);
+            var other = Participant("C", BattleSide.Ally, BattleSlot.Wind, 120);
+            scenario.Participants.Add(caster);
+            scenario.Participants.Add(other);
+            scenario.Participants[0].Vitals[0] = 150;
+            other.Attributes[0] = 200; // Higher percentage than A but fewer points.
+            scenario.Participants[0].Vitals[2] = 15;
+            other.Attributes[2] = other.Vitals[2] = 10;
+            caster.Vitals[1] = 50;
+            other.Vitals[1] = 20;
+            var ability = item ? Item(power: 0) : Magic(power: 0, range: BattleTargetRange.OwnSingle);
+            var command = new BattleCommand("B", item ? BattleAction.Item : BattleAction.Skill, abilityId: ability.Id);
+            string Focus() => Session(scenario, new[] { ability }).GetDefaultTarget(command);
+
+            ability.States = new[] { new BattleStatusEffect(BattleState.AttackIncrease, false) };
+            Assert.That(Focus(), Is.EqualTo("B"));
+            ability.Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, 100) };
+            Assert.That(Focus(), Is.EqualTo("C"));
+            var guarded = new BattleActorData { InstanceId = "C", InitialStates = new[] { BattleState.Barrier } };
+            var session = Session(scenario, new[] { ability }, new[] { guarded });
+            Assert.That(session.GetDefaultTarget(command), Is.EqualTo(item ? "C" : "A"));
+            Assert.That(session.GetTargetCandidates(command).Any(actor => actor.Id == "C"), Is.True);
+            ability.Attributes = new[] { new BattleAttributeEffect(2, BattleValueMode.Percentage, 50) };
+            Assert.That(Focus(), Is.EqualTo("A"), "Skip a full MP bar even when its maximum is lower.");
+            ability.Attributes = new[] { new BattleAttributeEffect(1, BattleValueMode.RecoverToMax, 0) };
+            Assert.That(Focus(), Is.EqualTo("C"));
         }
 
         [TestCase("PAL3", "Hurt")]

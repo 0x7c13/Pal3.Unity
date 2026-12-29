@@ -23,7 +23,6 @@ namespace Pal3.Game.GameSystems.Special
     using Script;
     using State;
     using UnityEngine;
-    using TMPro;
     using UnityEngine.Scripting;
 
     [Preserve]
@@ -51,8 +50,8 @@ namespace Pal3.Game.GameSystems.Special
         private readonly Guid _callbackLock = Guid.NewGuid();
         private PalScriptRunner _callback;
         private readonly Dictionary<int, Vector3> _wolfRunners = new();
-        private readonly TextMeshProUGUI _hud;
-        private readonly Color _hudColor;
+        private readonly UI.Field.FieldHud.Notices _messages;
+        private string _caption;
         private int _hudKind, _hudSeconds = -1;
         private readonly GlobalProgress _progress;
         private readonly StealthGuardViewOverlay _stealthViews = new();
@@ -66,7 +65,7 @@ namespace Pal3.Game.GameSystems.Special
             challengeKind == 1 && gameState == GameState.Gameplay;
 
         internal SceneChallengeManager(SceneManager scenes, ScriptManager scripts, GameStateManager states,
-            PlayerActorManager player, InventoryManager inventory, TextMeshProUGUI hud = null, GlobalProgress progress = null)
+            PlayerActorManager player, InventoryManager inventory, GlobalProgress progress, UI.Field.FieldHud.Notices messages)
         {
             _progress = progress;
             _scenes = scenes;
@@ -74,26 +73,15 @@ namespace Pal3.Game.GameSystems.Special
             _states = states;
             _player = player;
             _inventory = inventory;
-            _hud = hud;
-            if (_hud != null)
-            {
-                _hudColor = _hud.color;
-                _hud.enabled = false;
-                _hud.text = string.Empty;
-            }
+            _messages = messages;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
         public void Dispose()
         {
             ClearCallback();
+            _messages.Challenge(false, null, false);
             _stealthViews.Dispose();
-            if (_hud != null)
-            {
-                _hud.text = string.Empty;
-                _hud.enabled = false;
-                _hud.color = _hudColor;
-            }
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
         }
 
@@ -153,17 +141,16 @@ namespace Pal3.Game.GameSystems.Special
 
         private void RefreshHud()
         {
-            if (_hud == null)
-                return;
-            _hud.enabled = _state.Kind != 0 && _states.GetCurrentState() == GameState.Gameplay;
+            bool visible = _state.Kind != 0 && _states.GetCurrentState() == GameState.Gameplay;
             int seconds = Mathf.CeilToInt(Math.Max(0, (_state.Kind == 2 ? 60 : 180) - _state.Elapsed));
             if (_hudKind != _state.Kind || _hudSeconds != seconds)
             {
                 _hudKind = _state.Kind;
                 _hudSeconds = seconds;
-                _hud.text = _state.Kind == 0 ? string.Empty : $"{(_state.Kind == 2 ? "山洞初体验" : "夜间潜行")} · 剩余 {seconds} 秒";
+                _caption = _state.Kind == 0 ? string.Empty : $"{(_state.Kind == 2 ? "山洞初体验" : "夜间潜行")} · 剩余 {seconds} 秒";
             }
-            _hud.color = seconds <= 10 && (int)(_state.Elapsed * 4) % 2 == 0 ? Color.red : _hudColor;
+            bool warning = seconds <= 10 && (int)(_state.Elapsed * 4) % 2 == 0;
+            _messages.Challenge(visible, _caption, warning);
         }
 
         internal void Update(float deltaTime)

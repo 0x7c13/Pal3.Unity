@@ -30,6 +30,21 @@ namespace Pal3.Game.State
 
     public sealed partial class SaveManager
     {
+        internal Task<int[]> ListDeletableSlotsAsync()
+        {
+#if PAL3A
+            var itemIds = ListItemIds;
+#endif
+            return Task.Run(() => SaveSlotStore.ManualSlots
+                .Where(slot => _slots.GetVisibleSlotPath(slot) != null)
+#if PAL3A
+                // Deletion removes both files. A legacy ordinary primary can hide the only completion backup.
+                .Where(slot => slot != CompletionSaveSlotIndex ||
+                    _slots.ReadListPreview(slot, null, itemIds, inheritanceOnly: true).Entry == null)
+#endif
+                .ToArray());
+        }
+
         internal Task<int[]> ListEditorSlotsAsync()
         {
             // Finish pending writes on Unity's thread before the worker reads previews.
@@ -46,17 +61,27 @@ namespace Pal3.Game.State
 
         internal async Task<GameSaveSnapshot> OpenEditorSlotAsync(int slot, SaveSlotStore.SlotRevision revision, Func<bool> active)
         {
-            if (revision == null || !revision.CanVerify)
+            if (revision == null)
                 throw new InvalidDataException("无法核对存档。");
 
             var store = SlotsForRead(slot);
             var files = await Task.Run(() => store.ReadEditorFiles(slot, revision));
-            var save = await DecodeEditorSaveAsync(files.Primary, active);
+            GameSaveSnapshot save;
             bool backup = false;
-            if (save == null && files.Backup != null)
+            try
             {
-                save = await DecodeEditorSaveAsync(files.Backup, active);
-                backup = save != null;
+                save = await DecodeEditorSaveAsync(files.Primary, active);
+                if (save == null && files.Backup != null)
+                {
+                    save = await DecodeEditorSaveAsync(files.Backup, active);
+                    backup = save != null;
+                }
+            }
+            catch (InvalidDataException) when (active())
+            {
+                // A legacy ordinary save can hide a protected completion backup.
+                GetSlotCardData(slot);
+                throw;
             }
 
             // A projected primary can fail full scene validation. Refresh the
@@ -76,15 +101,21 @@ namespace Pal3.Game.State
                 throw new OperationCanceledException();
             if (bytes == null)
                 return null;
-            var save = await Task.Run(() =>
+#if PAL3A
+            var (save, original) = await Task.Run(() =>
             {
                 var snapshot = SaveSlotStore.ReadImportedSnapshot(bytes, _ => true);
-#if PAL3A
-                if (snapshot?.CompletionSave == true || snapshot == null && SaveSlotStore.ReadSharedCompletion(bytes) != null)
-                    throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
-#endif
-                return snapshot;
+                return (snapshot, snapshot == null ? SaveSlotStore.ReadSharedCompletion(bytes) : null);
             });
+            // Use the same item catalogue as the load list. An unusable inheritance
+            // must not hide a valid ordinary backup in a legacy mixed slot.
+            if (!active())
+                throw new OperationCanceledException();
+            if (ValidateCompletionSource(save) || original != null && IsValidInheritance(original.Inheritance))
+                throw new InvalidDataException("通关继承记录不能作为普通存档编辑。");
+#elif PAL3
+            var save = await Task.Run(() => SaveSlotStore.ReadImportedSnapshot(bytes, _ => true));
+#endif
             return await ValidateEditorSaveAsync(save, active);
         }
 

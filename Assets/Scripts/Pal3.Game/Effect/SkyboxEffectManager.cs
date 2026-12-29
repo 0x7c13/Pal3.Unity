@@ -31,13 +31,14 @@ namespace Pal3.Game.Effect
     {
         private const float BoxSize = 4500f; // Original SkyBox initialization at 0x5272AD.
         private readonly GameResourceProvider _resources;
-        private readonly Transform _camera;
+        private readonly UnityEngine.Camera _camera;
         private readonly Dictionary<string, ITexture2D[]> _sequences = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Effect> _effects = new();
         private readonly Material _material;
         private readonly MaterialPropertyBlock _properties = new();
         private GameState _state = GameState.UI;
         private readonly int _textureId = Shader.PropertyToID("_MainTex");
+
         private sealed class Effect
         {
             public string Sequence;
@@ -50,7 +51,8 @@ namespace Pal3.Game.Effect
         }
 
         public int EffectCount => _effects.Count;
-        public SkyboxEffectManager(GameResourceProvider resources, Transform camera)
+
+        public SkyboxEffectManager(GameResourceProvider resources, UnityEngine.Camera camera)
         {
             _resources = resources;
             _camera = camera;
@@ -90,7 +92,12 @@ namespace Pal3.Game.Effect
                         frames[i] = provider.GetTexture(name) ?? throw new FileNotFoundException(name);
                     }
                 }
-                catch { foreach (var frame in frames) frame?.Destroy(); throw; }
+                catch
+                {
+                    foreach (var frame in frames)
+                        frame?.Destroy();
+                    throw;
+                }
                 _sequences.Add(sequence, frames);
             }
             float scale = command.Scale > 0 ? command.Scale : 1;
@@ -139,9 +146,13 @@ namespace Pal3.Game.Effect
 
         public void Update(float deltaTime)
         {
+            if (_effects.Count == 0)
+                return;
+
+            Vector3 eye = _camera.GetViewPosition();
             foreach (var effect in _effects)
             {
-                effect.Object.transform.position = _camera.position;
+                effect.Object.transform.position = eye;
                 bool visible = _state != GameState.Combat && _state != GameState.VideoPlaying;
                 if (_state == GameState.Gameplay || _state == GameState.Cutscene)
                     effect.Time += deltaTime;
@@ -170,7 +181,8 @@ namespace Pal3.Game.Effect
             }
             if (_sequences.Remove(command.Sequence, out var frames))
             {
-                foreach (var frame in frames) frame.Destroy();
+                foreach (var frame in frames)
+                    frame.Destroy();
             }
         }
 
@@ -184,7 +196,8 @@ namespace Pal3.Game.Effect
             _effects.Clear();
             foreach (var frames in _sequences.Values)
             {
-                foreach (var frame in frames) frame.Destroy();
+                foreach (var frame in frames)
+                    frame.Destroy();
             }
             _sequences.Clear();
         }
@@ -195,6 +208,7 @@ namespace Pal3.Game.Effect
         }
 
         public void Execute(SceneLeavingCurrentSceneNotification command) => Clear();
+
         public void Execute(ResetGameStateCommand command) => Clear();
     }
 }

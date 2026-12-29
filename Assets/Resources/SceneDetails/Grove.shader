@@ -67,6 +67,10 @@ Shader "Pal3/Scene Grove"
             #endif
         };
 
+        half Leaves(Varyings i);
+        #define PAL3_DETAIL_LEAVES
+        #include "DetailLighting.hlsl"
+
         Varyings Vert(Attributes v)
         {
             UNITY_SETUP_INSTANCE_ID(v);
@@ -78,14 +82,15 @@ Shader "Pal3/Scene Grove"
                 v.color.a = lerp(v.color.a, v.anchor.w, fade);
             #endif
             float3 p = TransformObjectToWorld(v.vertex);
+            float t = DetailWindTime();
             #if defined(PAL3_CANOPY)
-                float wave = dot(p.xz, float2(.756, .463)) - _Time.y * 1.98;
+                float wave = dot(p.xz, float2(.756, .463)) - t * 1.98;
                 float breeze = sin(wave + p.y * .19) + .26 * sin(wave * 1.71 + p.z * .42);
-                float flutter = sin(dot(p, float3(2.1, .95, -1.27)) - _Time.y * 3.76);
+                float flutter = sin(dot(p, float3(2.1, .95, -1.27)) - t * 3.76);
                 p.xz += (float2(.095, .054) * breeze + float2(.012, -.022) * flutter) * v.color.a;
                 p.y += .024 * flutter * v.color.a * v.color.a;
             #else
-                float wave = dot(p.xz, float2(.65, .51)) + _Time.y * 1.5;
+                float wave = dot(p.xz, float2(.65, .51)) + t * 1.5;
                 p.xz += float2(.12, .052) * sin(wave) * v.color.a * v.uv.y;
             #endif
             o.world = p;
@@ -141,8 +146,6 @@ Shader "Pal3/Scene Grove"
                 return mask;
             #endif
         }
-        #define PAL3_DETAIL_LEAVES
-        #include "DetailLighting.hlsl"
         ENDHLSL
 
         Pass

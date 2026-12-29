@@ -42,7 +42,9 @@ namespace Pal3.Game.Tests
             try
             {
                 clock.PauseRequested = () => false;
-                clock.Tick(2.5f);
+                double unscaled = clock.UnscaledTimeSinceStartup;
+                clock.Tick(2.5f, 1.25f);
+                Assert.That(clock.UnscaledTimeSinceStartup - unscaled, Is.EqualTo(1.25d).Within(.00001d));
                 double worldClockBefore = clock.TimeSinceStartup;
                 Assert.That(worldClockBefore, Is.GreaterThanOrEqualTo(2.5d));
 
@@ -72,6 +74,11 @@ namespace Pal3.Game.Tests
                 tracker.Restore(double.PositiveInfinity);
                 Assert.That(tracker.TotalSeconds, Is.EqualTo(0d));
 
+                clock.PauseRequested = () => true;
+                clock.Tick(2f, 1f);
+                Assert.That(clock.TimeSinceStartup, Is.EqualTo(worldClockBefore));
+                Assert.That(clock.UnscaledTimeSinceStartup - unscaled, Is.EqualTo(1.25d).Within(.00001d));
+                clock.PauseRequested = () => false;
                 clock.Tick(1f);
                 Assert.That(clock.TimeSinceStartup, Is.GreaterThan(worldClockBefore));
             }

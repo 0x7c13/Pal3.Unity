@@ -192,6 +192,21 @@ namespace Pal3.Game.Effect.Runtime
             return Alive && (Visible || QuadCount > 0) && tint.a > .01f && this is not (BattleControlNode or ControlEffectNode);
         }
 
+        // Effects build their vertices before the render callbacks synchronize
+        // a scripted view with the camera transform. Columns 0, 1 and 3 give
+        // the eye's right, up and position in the effect's own coordinates.
+        protected Matrix4x4 ViewToLocal(Camera camera)
+        {
+            if (camera == null)
+                return Matrix4x4.Translate(new Vector3(0, 0, -10));
+
+            var view = Root.transform.worldToLocalMatrix * camera.cameraToWorldMatrix;
+            // Keep the local eye position, but don't let inverse scale cancel the billboard size.
+            view.SetColumn(0, view.GetColumn(0).normalized);
+            view.SetColumn(1, view.GetColumn(1).normalized);
+            return view;
+        }
+
         public abstract void Render(Camera camera);
 
         public virtual void Dispose()
@@ -232,13 +247,56 @@ namespace Pal3.Game.Effect.Runtime
         private readonly string _kind;
         private readonly byte[] _played;
 
-        public ControlEffectNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth, EffectPlayer player, string kind)
+        public ControlEffectNode(GameObject root, EffectDefinition d, EffectTask[] tasks, Vector3 origin, float birth, EffectPlayer player, string kind, int groupId)
             : base(root, d, tasks, origin, birth)
         {
             _player = player;
             _kind = kind;
-            if (kind == "audio")
-                _played = new byte[Tasks.Length];
+            if (kind != "audio")
+                return;
+
+            _played = new byte[Tasks.Length];
+            // Some one-second audio tasks carry later cues. Recover only real
+            // gaps in the group's timeline, never prolong the group itself.
+            float groupEnd = -1;
+            for (int i = 0; i < Tasks.Length; i++)
+            {
+                EffectTask task = Tasks[i];
+                for (int slot = 0; slot < EffectTask.SoundSlotCount; slot++)
+                {
+                    if (!task.TryGetSound(slot, out int number, out float delay) || delay <= task.Duration)
+                        continue;
+
+                    if (groupEnd < 0)
+                        player.TryGetGroupDuration(groupId, out groupEnd);
+
+                    if (number is < 1 or > 999 || Mathf.Max(0, task.StartTime) + delay > groupEnd ||
+                        HasMatchingCue(i, slot, number, delay))
+                        _played[i] |= (byte)(1 << slot);
+                }
+            }
+        }
+
+        // Prefer a cue already playable on another task. If only late copies
+        // exist, keep the first. Authored in-range layers stay untouched.
+        private bool HasMatchingCue(int index, int slot, int number, float delay)
+        {
+            for (int i = 0; i < Tasks.Length; i++)
+            {
+                EffectTask other = Tasks[i];
+                if (other.StartTime != Tasks[index].StartTime)
+                    continue;
+
+                for (int j = 0; j < EffectTask.SoundSlotCount; j++)
+                {
+                    if (delay > other.Duration && (i > index || i == index && j >= slot))
+                        break;
+
+                    if (other.TryGetSound(j, out int sound, out float at) && sound == number && at == delay)
+                        return true;
+                }
+            }
+            return false;
         }
 
         protected override void Apply(EffectTask t, EffectTaskClock clock, float dt)
@@ -253,11 +311,20 @@ namespace Pal3.Game.Effect.Runtime
             {
                 ref byte played = ref _played[Array.IndexOf(Clocks, clock)];
                 float elapsed = LocalTime - clock.StartedAt;
+                // Honor the clock's end-of-task tolerance for cues on the final frame.
+                if (clock.Finished)
+                    elapsed = Mathf.Max(elapsed, t.Duration);
                 for (int slot = 0; slot < EffectTask.SoundSlotCount; slot++)
                 {
                     byte mask = (byte)(1 << slot);
-                    if ((played & mask) != 0 || !t.TryGetSound(slot, out int number, out float delay) || elapsed < delay)
+                    if ((played & mask) != 0 || !t.TryGetSound(slot, out int number, out float delay))
                         continue;
+                    if (elapsed < delay)
+                    {
+                        clock.KeepRunning();
+                        continue;
+                    }
+
                     _player.Sound($"{Definition.SfxFileNamePrefix}{number:000}");
                     played |= mask;
                 }

@@ -285,6 +285,13 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.BeginFormation(), Is.True);
             int gauge = Actor(session, "A").Gauge;
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:B")), Is.True);
+            Assert.That(presenter.FocusedId, Is.EqualTo("slot:" + (int)BattleSlot.Fire));
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(presenter.FormationActor, Is.Null);
+            Assert.That(presenter.FocusedId, Is.EqualTo("actor:B"));
+            Assert.That(session.HasFormationChanges, Is.False);
+
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:B")), Is.True);
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Navigate, direction: BattleHudDirection.Down)), Is.True);
             Assert.That(presenter.FormationActor, Is.EqualTo("B"));
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "slot:" + (int)BattleSlot.Earth)), Is.True);
@@ -294,14 +301,51 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(Actor(session, "A").Gauge, Is.EqualTo(gauge));
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Back)), Is.True);
             Assert.That(session.ActiveFormationController, Is.Null);
-            Assert.That(Actor(session, "A").Gauge, Is.Zero);
+            Assert.That(Actor(session, "A").Gauge, Is.EqualTo(gauge));
+            Assert.That(Actor(session, "B").Slot, Is.EqualTo(BattleSlot.Fire));
+        }
+
+        [TestCase("PAL3", 1)]
+        [TestCase("PAL3A", 1)]
+        [TestCase("PAL3", 8)]
+        [TestCase("PAL3A", 8)]
+        public void CancelFormationRestoresSwapsAndQueuedMovesWithoutSpendingTheTurn(string variant, int ticks)
+        {
+            BattleSession session = Session(Scenario(variant), out BattleSetup setup, out Catalog catalog);
+            var presenter = new BattleHudPresenter();
+            presenter.Synchronize(session);
+            Assert.That(presenter.BeginFormation(), Is.True);
+            Assert.That(presenter.MoveFormation("A", BattleSlot.Fire), Is.True);
+            Assert.That(presenter.MoveFormation("B", BattleSlot.Earth), Is.True);
+            for (int i = 0; i < ticks; i++)
+                session.Step();
+
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:A")), Is.True);
+            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Back)), Is.True);
+            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(presenter.FormationActor, Is.Null);
+            Assert.That(session.WaitingActor, Is.EqualTo("A"));
+            Assert.That((Actor(session, "A").Gauge, Actor(session, "B").Gauge), Is.EqualTo((11500, 600)));
+            Assert.That((Actor(session, "A").Slot, Actor(session, "B").Slot), Is.EqualTo((BattleSlot.Water, BattleSlot.Fire)));
+            Assert.That((Actor(session, "A").Home.X, Actor(session, "B").Home.X), Is.EqualTo((0f, 100f)));
+            for (int i = 0; i < 20; i++)
+                session.Step();
+            foreach (string id in new[] { "A", "B" })
+            {
+                var actor = Actor(session, id);
+                Assert.That(actor.Movement, Is.Null);
+                Assert.That(actor.Position.X, Is.EqualTo(actor.Home.X).Within(0.01f));
+                Assert.That(actor.FacingDegrees, Is.EqualTo(BattleFacingRules.Initial(BattleSide.Ally)));
+            }
+            BattleSession replay = BattleReplay.Play(setup, catalog, session.Inputs, session.Tick, new Rules("A"), session.Definitions);
+            Assert.That(Trace(replay), Is.EqualTo(Trace(session)));
         }
 
         [TestCase("PAL3", false)]
         [TestCase("PAL3A", false)]
         [TestCase("PAL3", true)]
         [TestCase("PAL3A", true)]
-        public void FormationBackDeselectsButExplicitConfirmationClosesAndPaysOnlyOnce(string variant, bool changed)
+        public void ExplicitFormationConfirmationClosesAndPaysOnlyOnce(string variant, bool changed)
         {
             BattleSession session = Session(Scenario(variant), out _, out _);
             var presenter = new BattleHudPresenter();
@@ -312,12 +356,6 @@ namespace Pal3.BattleEditor.Tests
                 Assert.That(presenter.MoveFormation("A", BattleSlot.Earth), Is.True);
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:B")), Is.True);
             Assert.That(presenter.FormationActor, Is.EqualTo("B"));
-            presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Back));
-            Assert.That(presenter.FormationActor, Is.Null);
-            Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Formation));
-            Assert.That(session.ActiveFormationController, Is.EqualTo("A"));
-            Assert.That(session.Inputs.Count(input => input.Kind == BattleInputKind.EndFormation), Is.Zero);
-            Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:B")), Is.True);
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "end")), Is.True);
             Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
             Assert.That(session.ActiveFormationController, Is.Null);

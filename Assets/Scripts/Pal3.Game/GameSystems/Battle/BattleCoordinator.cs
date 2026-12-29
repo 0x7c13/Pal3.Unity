@@ -509,7 +509,14 @@ namespace Pal3.Game.GameSystems.Battle
             if (EncountersEnabled && scene.SceneType == SceneType.Maze &&
                 _battleScnFile.CombatSceneMapInfo.TryGetValue($"{scene.CityName}_{scene.SceneName}", out var floors))
             {
-                _battleManager.PrepareEnvironments(floors.OrderBy(pair => pair.Key).Select(pair => pair.Value));
+                var monsters = _sceneManager.GetCurrentScene()?.GetAllActors().Values
+                    .Where(actor => actor.IsActive && actor.Info.Type == ActorType.CombatNpc)
+                    .SelectMany(actor => actor.Info.MonsterIds ?? Array.Empty<uint>())
+                    .Where(id => id > 0 && id <= int.MaxValue)
+                    .Select(id => (int)id)
+                    .Distinct()
+                    .Take(12);
+                _battleManager.PrepareEnvironments(floors.OrderBy(pair => pair.Key).Select(pair => pair.Value), monsters);
             }
         }
 

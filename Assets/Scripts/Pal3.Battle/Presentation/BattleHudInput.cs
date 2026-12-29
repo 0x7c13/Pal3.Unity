@@ -77,8 +77,19 @@ namespace Pal3.Battle.Presentation
             get;
         }
 
+        internal string ActorId
+        {
+            get;
+        }
+
+        internal BattleHudFocus(string id, string label, string actorId) : this(id, label)
+        {
+            ActorId = actorId;
+        }
+
         public BattleHudFocus(string id, string label, bool enabled = true, int column = 0, int row = 0)
         {
+            ActorId = null;
             Id = id;
             Label = label;
             Enabled = enabled;
@@ -92,15 +103,21 @@ namespace Pal3.Battle.Presentation
         private static readonly string[] MagicCategoryLabels = { "水", "火", "雷", "风", "土", "双系" };
         private static readonly string[] ItemCategoryLabels = { "恢复", "攻击", "状态" };
         private static readonly string[] CategoryControlIds = { "category:0", "category:1", "category:2", "category:3", "category:4", "category:5" };
-        private static readonly string[] AiFlagLabels = { "普攻", "仙术", "特技", "物品", "全力／万全", "自动" };
+        private static readonly string[] AiFlagLabels = { "普攻", "仙术", "特技", "物品", "全力／万全", "AI自动" };
         private static readonly string[] AiFlagControlIds = { "flag:0", "flag:1", "flag:2", "flag:3", "flag:4", "flag:5" };
         private static readonly string[] WheelControlIds = { "wheel:264", "wheel:265", "wheel:266", "wheel:267", "wheel:268" };
 
         private string _focusId;
         private int? _pointerId;
         private string _pressedControl;
-        private int? _pressedTargetGeneration;
+        private (string Id, int Generation)? _pressedTarget;
         private bool _allowToolAiEditing = true;
+
+        public bool ConfirmSwordUse
+        {
+            get; set;
+        }
+
         private bool _allowRepeatControl = true;
 
         public bool AllowRepeatControl
@@ -119,8 +136,8 @@ namespace Pal3.Battle.Presentation
             }
         }
 
-        private bool PressedTargetReplaced => _pressedTargetGeneration.HasValue && _session != null &&
-            _session.MonsterGeneration(_pressedControl[7..]) != _pressedTargetGeneration.Value;
+        private bool PressedTargetReplaced => _pressedTarget is { } target && _session != null &&
+            _session.MonsterGeneration(target.Id) != target.Generation;
 
         // Editor authoring permits selecting any combatant and writing debug AI
         // profiles; live gameplay restricts the AI panel to the acting controller.
@@ -165,15 +182,29 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
-        public string FocusedId => ResolveFocusedId(FocusItems());
+        public string FocusedId => ResolveFocusedId(FocusItems(), out _);
 
-        private string ResolveFocusedId(IReadOnlyList<BattleHudFocus> items)
+        // World previews use the actor from the same enabled fallback as the control.
+        public string FocusedActorId
         {
+            get
+            {
+                ResolveFocusedId(FocusItems(), out string actorId);
+                return actorId;
+            }
+        }
+
+        private string ResolveFocusedId(IReadOnlyList<BattleHudFocus> items, out string actorId)
+        {
+            actorId = null;
             if (_focusId != null)
             {
                 for (int i = 0; i < items.Count; i++)
                     if (string.Equals(items[i].Id, _focusId, StringComparison.Ordinal))
+                    {
+                        actorId = items[i].ActorId;
                         return _focusId;
+                    }
             }
             string first = null;
             for (int i = 0; i < items.Count; i++)
@@ -181,6 +212,7 @@ namespace Pal3.Battle.Presentation
                 if (items[i].Enabled)
                 {
                     first = items[i].Id;
+                    actorId = items[i].ActorId;
                     break;
                 }
             }
@@ -192,6 +224,8 @@ namespace Pal3.Battle.Presentation
         public int? CapturedPointerId => _pointerId;
 
         public string PressedControlId => _pressedControl;
+
+        public string PressedTargetId => _pressedTarget?.Id;
 
         // The control actually activated by the latest input. A cancelled or
         // stray release never produces activation feedback.
@@ -210,7 +244,7 @@ namespace Pal3.Battle.Presentation
             IReadOnlyList<BattleHudAbility> abilities = Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items
                 ? GetAbilities(stamp)
                 : Array.Empty<BattleHudAbility>();
-            return (focus, ResolveFocusedId(focus), abilities);
+            return (focus, ResolveFocusedId(focus, out _), abilities);
         }
 
         public IReadOnlyList<BattleHudFocus> FocusItems()
@@ -299,6 +333,15 @@ namespace Pal3.Battle.Presentation
                 }
                 return Array.AsReadOnly(items.ToArray());
             }
+            if (Page == BattleHudPage.Sword)
+            {
+                int skill = _session.MagicSwordAbilityId(Controller);
+                return new BattleHudFocus[]
+                {
+                    new("cast-sword", "施放", skill > 0 && Reason(BattleAction.Skill, skill) == null, 0, 0),
+                    new("cancel-sword", "取消", true, 1, 0)
+                };
+            }
             if (Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items)
             {
                 IReadOnlyList<BattleHudAbility> abilities = GetAbilities(stamp);
@@ -318,7 +361,7 @@ namespace Pal3.Battle.Presentation
                 return Array.AsReadOnly(Targets.Select(target => new BattleHudFocus("target:" + target.Id, target.Id)).ToArray());
             if (Page == BattleHudPage.Formation)
             {
-                var items = _session.Actors.Where(value => value.Side == BattleSide.Ally).Select(value =>
+                var items = _targetBuffer.Capture(_session).Where(value => value.Side == BattleSide.Ally).Select(value =>
                     new BattleHudFocus("actor:" + value.Id, value.Id, _session.CanSwapFormation(value.Id, value.Slot) == null && FormationActor == null)).ToList();
                 items.AddRange(Enum.GetValues(typeof(BattleSlot)).Cast<BattleSlot>().Select(slot =>
                     new BattleHudFocus("slot:" + (int)slot, slot switch
@@ -334,9 +377,9 @@ namespace Pal3.Battle.Presentation
                 return Array.AsReadOnly(items.ToArray());
             }
             if (Page == BattleHudPage.Protection)
-                return Array.AsReadOnly(_session.Actors.Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
-                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id))
-                    .Append(new BattleHudFocus("end", "确认援护")).ToArray());
+                return Array.AsReadOnly(_targetBuffer.Capture(_session).Where(value => value.Side == BattleSide.Ally && _session.CanSetProtection(Controller, value.Id) == null)
+                    .Select(value => new BattleHudFocus("protect:" + value.Id, value.Id, value.Id))
+                    .Append(new BattleHudFocus("end", ProtectionConfirmation)).ToArray());
             if (Page == BattleHudPage.Ai)
             {
                 var flags = new BattleHudFocus[7];
@@ -346,7 +389,7 @@ namespace Pal3.Battle.Presentation
                 if (!AllowToolAiEditing)
                     return Array.AsReadOnly(flags);
 
-                return Array.AsReadOnly(_session.Actors.Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）")))
+                return Array.AsReadOnly(_targetBuffer.Capture(_session).Select(value => new BattleHudFocus("ai-actor:" + value.Id, value.Id + (value.Id == Controller && value.Side == BattleSide.Ally ? "（操作者）" : "（工具／免费）"), value.Id))
                     .Concat(flags).ToArray());
             }
             return Array.Empty<BattleHudFocus>();
@@ -372,16 +415,16 @@ namespace Pal3.Battle.Presentation
             if (id == null)
                 return false;
             IReadOnlyList<BattleHudFocus> items = FocusItems();
-            bool found = false;
+            BattleHudFocus focus = default;
             for (int i = 0; i < items.Count; i++)
             {
                 if (items[i].Enabled && string.Equals(items[i].Id, id, StringComparison.Ordinal))
                 {
-                    found = true;
+                    focus = items[i];
                     break;
                 }
             }
-            if (!found)
+            if (focus.Id == null)
                 return false;
             // The portrait is a shortcut on release, never a latent repeat
             // command after a cancelled tap or a drag across the portrait.
@@ -390,8 +433,7 @@ namespace Pal3.Battle.Presentation
             // While captured, keep the original press even if a drag changes focus.
             if (Page == BattleHudPage.Protection && !_pointerId.HasValue)
             {
-                string actor = id.StartsWith("protect:", StringComparison.Ordinal) ? id[8..] : null;
-                _protectionPreview = (actor, _session.LastDeathTick(actor));
+                _protectionPreview = (focus.ActorId, _session.LastDeathTick(focus.ActorId));
             }
             _focusId = id;
             if (Page == BattleHudPage.Targets && id.StartsWith("target:", StringComparison.Ordinal))
@@ -436,7 +478,10 @@ namespace Pal3.Battle.Presentation
                 _pointerId = input.PointerId;
                 _pressedControl = input.ControlId;
                 if (Page == BattleHudPage.Targets)
-                    _pressedTargetGeneration = _session.MonsterGeneration(input.ControlId[7..]);
+                {
+                    string id = input.ControlId[7..];
+                    _pressedTarget = (id, _session.MonsterGeneration(id));
+                }
                 if (Page == BattleHudPage.Formation && input.ControlId.StartsWith("actor:", StringComparison.Ordinal))
                     FormationActor = input.ControlId[6..];
                 return true;
@@ -461,13 +506,13 @@ namespace Pal3.Battle.Presentation
 
             // Resolve navigation without the temporary actor selection made by a formation drag.
             // A rejected button must leave the pending release bound to its original target.
-            var gesture = (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId);
+            var gesture = (_pointerId, _pressedControl, _pressedTarget, FormationActor, _focusId);
             input = CaptureCategoryOrigin(input);
             CancelPointer();
             bool accepted = HandleNavigation(input);
             if (!accepted && ActivatedControl == null)
             {
-                (_pointerId, _pressedControl, _pressedTargetGeneration, FormationActor, _focusId) = gesture;
+                (_pointerId, _pressedControl, _pressedTarget, FormationActor, _focusId) = gesture;
             }
             return accepted;
         }
@@ -518,6 +563,16 @@ namespace Pal3.Battle.Presentation
         public void SetFocusLayout(IEnumerable<(string Id, float X, float Y)> positions)
         {
             _focusLayout.Clear();
+            // The HUD reuses a list every repaint. Avoid boxing its enumerator.
+            if (positions is IReadOnlyList<(string Id, float X, float Y)> list)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var position = list[i];
+                    _focusLayout[position.Id] = (position.X, position.Y);
+                }
+                return;
+            }
             foreach (var position in positions)
                 _focusLayout[position.Id] = (position.X, position.Y);
         }
@@ -690,6 +745,8 @@ namespace Pal3.Battle.Presentation
             return FocusNavigation(_navBuffer[(index + step + _navBuffer.Count) % _navBuffer.Count].Id);
         }
 
+        private BattleSlot FormationOrigin => _targetBuffer.Capture(_session).First(actor => actor.Id == FormationActor).Slot;
+
         private bool ExecuteFocus(string id)
         {
             if (!SetFocus(id))
@@ -708,11 +765,22 @@ namespace Pal3.Battle.Presentation
             if (id.StartsWith("actor:", StringComparison.Ordinal))
             {
                 FormationActor = id[6..];
-                _focusId = FocusItems().FirstOrDefault(item => item.Id.StartsWith("slot:", StringComparison.Ordinal) && item.Enabled).Id;
+                _focusId = "slot:" + (int)FormationOrigin;
                 return true;
             }
             if (id.StartsWith("slot:", StringComparison.Ordinal))
-                return FormationActor != null && MoveFormation(FormationActor, (BattleSlot)int.Parse(id[5..]));
+            {
+                var slot = (BattleSlot)int.Parse(id[5..]);
+                if (slot != FormationOrigin)
+                    return MoveFormation(FormationActor, slot);
+
+                // Tapping the selected portrait again cancels the pick without ending formation.
+                string source = "actor:" + FormationActor;
+                FormationActor = null;
+                ResetFocus();
+                _focusId = source;
+                return true;
+            }
             if (id.StartsWith("protect:", StringComparison.Ordinal))
                 return SetProtection(id[8..]);
             if (id.StartsWith("wheel:", StringComparison.Ordinal))
@@ -766,7 +834,18 @@ namespace Pal3.Battle.Presentation
                     return CommitProtection();
                 case "end" when Page == BattleHudPage.Formation:
                     return CommitFormation();
+                case "sword" when ConfirmSwordUse:
+                    int skill = _session.MagicSwordAbilityId(Controller);
+                    Message = Reason(BattleAction.Skill, skill);
+                    if (skill == 0 || Message != null)
+                        return false;
+                    Open(BattleHudPage.Sword);
+                    return true;
+                case "cancel-sword":
+                    Back();
+                    return true;
                 case "sword":
+                case "cast-sword":
                     return ChooseAction(BattleAction.Skill, _session.MagicSwordAbilityId(Controller));
                 case "repeat":
                     return AllowRepeatControl && RequestAi(true);
@@ -784,8 +863,7 @@ namespace Pal3.Battle.Presentation
 
         private void CancelPointer()
         {
-            // PointerDown selects an actor only for this drag. Keyboard actor
-            // selection has no pressed control and keeps its two-stage Back.
+            // PointerDown selects an actor only for this drag.
             if (_pressedControl?.StartsWith("actor:", StringComparison.Ordinal) == true)
             {
                 FormationActor = null;
@@ -799,7 +877,7 @@ namespace Pal3.Battle.Presentation
                 _focusId = CategoryControlIds[Category];
             _pointerId = null;
             _pressedControl = null;
-            _pressedTargetGeneration = null;
+            _pressedTarget = null;
         }
 
         private void ClearInput()

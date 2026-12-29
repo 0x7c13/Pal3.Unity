@@ -54,7 +54,7 @@ namespace Pal3.BattleEditor
             _swordSparks.Advance(elapsed * BattleSession.StepSeconds, visible, actor?.MagicSword?.Energy ?? 0);
         }
 
-        public void DrawSwordSparks(Rect viewport, Vector4 safeInsets = default)
+        public void DrawSwordSparks(Rect viewport, Vector4 safeInsets = default, Rect? swordBar = null)
         {
             if (_swordSparkOwner?.Status != BattleSessionStatus.Running || _swordSparkOwner.IsModalPresentation ||
                 Event.current.type != EventType.Repaint || viewport.width < 1 || viewport.height < 1)
@@ -84,10 +84,17 @@ namespace Pal3.BattleEditor
                 Rect card = context.StateCard(0, partyCount);
                 float nativeY = BattleHudLayout.StateCard(0).y;
                 float scale = card.height / BattleHudLayout.StateCardHeight;
+                Vector2 origin = new(card.x, card.y - nativeY * scale);
+                if (swordBar is Rect bar)
+                {
+                    // The original sparks fan out around (25, 570) on the sword gauge.
+                    scale = bar.height / 90;
+                    origin = new Vector2(bar.center.x, bar.y + bar.height * .76f) - new Vector2(25, 570) * scale;
+                }
                 for (int i = 0; i < frames.Count; i++)
                 {
                     BattleSwordSparkFrame frame = frames[i];
-                    var rect = new Rect(card.x + frame.X * scale, card.y + (frame.Y - nativeY) * scale,
+                    var rect = new Rect(origin.x + frame.X * scale, origin.y + frame.Y * scale,
                         frame.Size * scale, frame.Size * scale);
                     Graphics.DrawTexture(rect, _swordSparkTexture, new Rect(0, 0, 1, 1), 0, 0, 0, 0,
                         new Color32(255, 255, 255, frame.Alpha), _swordSparkMaterial);

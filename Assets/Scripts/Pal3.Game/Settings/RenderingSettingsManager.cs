@@ -12,6 +12,7 @@ namespace Pal3.Game.Settings
     using Core.Utilities;
     using Engine.Display;
     using Engine.Extensions;
+    using Rendering;
     using UnityEngine;
     using UnityEngine.Rendering;
     using UnityEngine.Rendering.Universal;
@@ -25,6 +26,8 @@ namespace Pal3.Game.Settings
         private readonly UniversalRenderPipelineAsset _pipeline;
         private readonly RenderPipelineAsset _originalQualityPipeline;
 
+        internal WorldSnapshotRenderer Snapshots { get; } = new();
+
         public UpscalingController Upscaling
         {
             get;
@@ -34,6 +37,8 @@ namespace Pal3.Game.Settings
         private readonly float _originalRenderScale;
         private bool _disposed;
         private readonly DisplayController _display;
+        private readonly int _originalVSync = QualitySettings.vSyncCount;
+        private readonly int _originalTargetFrameRate = Application.targetFrameRate;
         private bool _paused;
         private bool _focused;
 
@@ -56,10 +61,7 @@ namespace Pal3.Game.Settings
                 var option = _pipeline.upscalerOptions[i];
                 if (option == null)
                     continue;
-                var clone = UnityEngine.Object.Instantiate(option);
-                clone.hideFlags = HideFlags.DontSave;
-                clone.resolutionMode = UpscalerResolutionMode.CustomScaling;
-                _pipeline.upscalerOptions[i] = clone;
+                _pipeline.upscalerOptions[i] = PrepareOption(UnityEngine.Object.Instantiate(option));
             }
             // A backend compiled only on the target platform may have no serialized
             // options from the authoring platform. Keep a runtime copy for preset changes.
@@ -68,9 +70,7 @@ namespace Pal3.Game.Settings
                 if (registration.OptionsType == null || _pipeline.upscalerOptions.Exists(option => option != null && option.GetType() == registration.OptionsType))
                     continue;
                 var option = (UpscalerOptions)ScriptableObject.CreateInstance(registration.OptionsType);
-                option.hideFlags = HideFlags.DontSave;
-                option.resolutionMode = UpscalerResolutionMode.CustomScaling;
-                _pipeline.upscalerOptions.Add(option);
+                _pipeline.upscalerOptions.Add(PrepareOption(option));
             }
             QualitySettings.renderPipeline = _pipeline;
             Upscaling = new UpscalingController(gameSettings, _pipeline, mainCamera, mainPostProcessingRequired);
@@ -85,6 +85,21 @@ namespace Pal3.Game.Settings
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        private static UpscalerOptions PrepareOption(UpscalerOptions option)
+        {
+            option.hideFlags = HideFlags.DontSave;
+            option.resolutionMode = UpscalerResolutionMode.CustomScaling;
+#if ENABLE_AMD && ENABLE_AMD_MODULE
+            // URP exposes a read-only getter. Match the serialized editor policy on runtime-only FSR 2 options.
+            if (option is FSR2Options && !option.enableReactiveMaskPass)
+            {
+                JsonUtility.FromJsonOverwrite("{\"m_EnableReactiveMaskPass\":true}", option);
+                Debug.Assert(option.enableReactiveMaskPass, "FSR 2 reactive mask option was not applied.");
+            }
+#endif
+            return option;
+        }
+
         private void ApplyShadowAtlasBudget()
         {
             // Each point light needs six tiles at the tier selected by ToonLighting.CreateFireFill.
@@ -97,11 +112,18 @@ namespace Pal3.Game.Settings
 
         public void Dispose()
         {
-            if (_disposed) return;
+            if (_disposed)
+                return;
             _disposed = true;
             Application.focusChanged -= OnFocusChanged;
+            // Another owner may already have taken over one of the global settings.
+            if (QualitySettings.vSyncCount == _display.Plan.VSyncCount)
+                QualitySettings.vSyncCount = _originalVSync;
+            if (Application.targetFrameRate == _display.Plan.FrameRate)
+                Application.targetFrameRate = _originalTargetFrameRate;
             _display.Dispose();
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            Snapshots.Dispose();
             Upscaling.Dispose();
             if (_pipeline != null)
             {
@@ -116,7 +138,7 @@ namespace Pal3.Game.Settings
             }
         }
 
-        public void Update(float deltaTime)
+        public void Update(float frameSeconds)
         {
             // A window can resize independently of the display, including in split screen.
             var size = ReadDisplaySize();
@@ -129,7 +151,7 @@ namespace Pal3.Game.Settings
             if (_focused && !_paused)
             {
                 ApplyFrameRateLimit();
-                Upscaling.SampleFrame(_display);
+                Upscaling.SampleFrame(_display, frameSeconds);
             }
             Upscaling.Update();
         }
@@ -146,12 +168,18 @@ namespace Pal3.Game.Settings
 
         private void OnFocusChanged(bool focused)
         {
+            if (!_focused && focused)
+                Upscaling.ResetHistory();
             _focused = focused || Application.isEditor;
             _display.Invalidate();
         }
 
         public void SetPaused(bool paused)
         {
+            // Unity can resume with the same surface size and adjacent frame
+            // numbers even when the platform discarded the history textures.
+            if (_paused && !paused)
+                Upscaling.ResetHistory();
             _paused = paused;
             _display.Invalidate();
         }

@@ -492,7 +492,7 @@ namespace Pal3.Game.Data
                     return $"与当前一致（{category}）";
                 }
 
-                return $"{category}（重启后生效）\n{FormatDisplayPath(settings, preferred)}";
+                return $"{category}（重新加载后生效）\n{FormatDisplayPath(settings, preferred)}";
             }
 
             if (!string.IsNullOrEmpty(settings.GameDataFolderPath))
@@ -503,7 +503,7 @@ namespace Pal3.Game.Data
                     return $"与当前一致（{ClassifyLocation(settings, saved)}）";
                 }
 
-                return $"{ClassifyLocation(settings, saved)}（重启后生效）\n{FormatDisplayPath(settings, saved)}";
+                return $"{ClassifyLocation(settings, saved)}（重新加载后生效）\n{FormatDisplayPath(settings, saved)}";
             }
 
             string expectedAuto = settings.GetExpectedAutomaticGameDataFolderPath();
@@ -517,11 +517,11 @@ namespace Pal3.Game.Data
                     return $"与当前一致（{autoCategory}）";
                 }
 
-                return $"{autoCategory}（重启后生效）\n{FormatDisplayPath(settings, expectedAuto)}";
+                return $"{autoCategory}（重新加载后生效）\n{FormatDisplayPath(settings, expectedAuto)}";
             }
 
             return !string.IsNullOrEmpty(effective) && !settings.IsAutomaticSearchLocation(effective)
-                ? "自动检测（下次启动重新选择，重启后生效）"
+                ? "自动检测（重新加载时选择目录）"
                 : "自动检测";
         }
 

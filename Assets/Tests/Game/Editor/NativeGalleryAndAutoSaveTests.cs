@@ -14,7 +14,6 @@ namespace Pal3.Game.Tests
     using Core.DataReader.Cpk;
     using Core.FileSystem;
 #endif
-    using Dev;
     using NUnit.Framework;
     using State;
 
@@ -325,7 +324,7 @@ namespace Pal3.Game.Tests
                 "\\s=(16)\\c=(0,10,0)女娲族\r\n" +
                 "\\t\\c=(20,40,122)女娲来到人间后和人间男子通婚繁衍出的种族。";
 
-            string parchment = MainMenu.FormatXjtmRichText(fixture, lightParchment: true);
+            string parchment = UI.Library.GalleryController.FormatXjtmRichText(fixture, lightParchment: true);
             Assert.That(parchment, Does.Contain("<color=#001408>地脉灵气\n</color>"));
             Assert.That(parchment, Does.Contain("<color=#14287A>\u3000\u3000游戏中不同的地形具有不同的五灵地脉属性。\n</color>"));
             Assert.That(parchment, Does.Contain("<color=#001408>女娲族\n\u3000\u3000</color>"));
@@ -337,11 +336,11 @@ namespace Pal3.Game.Tests
             Assert.That(parchment, Does.StartWith("<color=#001408>地"));
             Assert.That(parchment, Does.EndWith("。</color>"));
 
-            string darkPanel = MainMenu.FormatXjtmRichText(fixture, lightParchment: false);
+            string darkPanel = UI.Library.GalleryController.FormatXjtmRichText(fixture, lightParchment: false);
             Assert.That(darkPanel, Does.Contain("<color=#FFE498>地脉灵气\n</color>"));
             Assert.That(darkPanel, Does.Contain("<color=#FFEAB1>\u3000\u3000游戏中不同的地形具有不同的五灵地脉属性。\n</color>"));
 
-            string noEquals = MainMenu.FormatXjtmRichText("\\c(0, 10, 0)徐长卿", lightParchment: true);
+            string noEquals = UI.Library.GalleryController.FormatXjtmRichText("\\c(0, 10, 0)徐长卿", lightParchment: true);
             Assert.That(noEquals, Is.EqualTo("<color=#001408>徐长卿</color>"));
         }
 
@@ -375,7 +374,7 @@ namespace Pal3.Game.Tests
             foreach (string virtualPath in headingFiles)
             {
                 string raw = gbk.GetString(files.ReadAllBytes(virtualPath));
-                string formatted = MainMenu.FormatXjtmRichText(raw, lightParchment: true);
+                string formatted = UI.Library.GalleryController.FormatXjtmRichText(raw, lightParchment: true);
                 Assert.That(formatted, Does.Contain("<color=#001408>"), virtualPath);
                 Assert.That(formatted, Does.Contain("<color=#14287A>"), virtualPath);
                 Assert.That(formatted, Does.Not.Contain("\\c="), virtualPath);

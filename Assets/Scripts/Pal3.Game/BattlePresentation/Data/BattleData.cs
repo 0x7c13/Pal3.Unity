@@ -72,6 +72,11 @@ namespace Pal3.BattleEditor
 
         private IReadOnlyList<IReadOnlyList<BattleCameraTask>> _cameraLists;
 
+        private void PrepareCameraLists(CancellationToken cancellation)
+        {
+            _cameraLists ??= BattleCameraDirector.Compile(Read("basedata.cpk\\cbdata\\flexcam.dat", new FlexCameraFileReader(), cancellation));
+        }
+
         internal BattleCameraController CreateCameraController(BattleCameraPose initialPose,
             Func<int, BattleMovementPoint> tracePosition, float fieldOfView)
         {
@@ -80,7 +85,7 @@ namespace Pal3.BattleEditor
 
             // Only the compiled definitions belong to the data set. Playback, trace
             // targets and timing are owned by a fresh controller for each battle.
-            _cameraLists ??= BattleCameraDirector.Compile(Read("basedata.cpk\\cbdata\\flexcam.dat", new FlexCameraFileReader()));
+            PrepareCameraLists(default);
             return new BattleCameraController(_cameraLists, initialPose, tracePosition, fieldOfView);
         }
 
@@ -373,9 +378,13 @@ namespace Pal3.BattleEditor
                 return;
             ClearEnvironments();
             DisposeAnimationMetadata();
+            Lineup.Release();
+            LineupCenter.Release();
             _effectLinkers = null;
             _commonDefinitions = null;
             _partyModels.Clear();
+            _partyIdlePaths.Clear();
+            _sessionWarmup = null;
             _cameraLists = null;
             _effectDefinitions = null;
             Resources.Dispose();

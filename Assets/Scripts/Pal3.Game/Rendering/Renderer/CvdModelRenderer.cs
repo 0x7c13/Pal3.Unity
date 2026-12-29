@@ -11,7 +11,6 @@ namespace Pal3.Game.Rendering.Renderer
     using System.Threading;
     using Core.DataReader.Cvd;
     using Core.Utilities;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -53,7 +52,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         private List<Waterfall> _waterfalls;
 
-        internal void SetWaterfalls(WaterLook? look)
+        internal void SetWaterfalls(WaterLook? look, WaterSurfaceRegistry registry = null)
         {
             if (_waterfalls != null)
             {
@@ -73,7 +72,7 @@ namespace Pal3.Game.Rendering.Renderer
                         continue;
 
                     var renderer = section.MeshRenderer.GetComponent<MeshRenderer>();
-                    if (Waterfall.ForStream(renderer, section.Mesh, look.Value) is { } waterfall)
+                    if (Waterfall.ForStream(renderer, section.Mesh, look.Value, registry ?? WaterSurfaceRegistry.Shared) is { } waterfall)
                         (_waterfalls ??= new()).Add(waterfall);
                 }
             }
@@ -379,11 +378,10 @@ namespace Pal3.Game.Rendering.Renderer
                     IGameEntity meshSectionEntity = GameEntityFactory.Create($"{sectionHashKey}",
                         meshEntity, worldPositionStays: false);
 
-                    // Attach BlendFlag and GameBoxMaterial to the GameEntity for better debuggability.
 #if UNITY_EDITOR
-                    MaterialInfoPresenter materialInfoPresenter = meshEntity.AddComponent<MaterialInfoPresenter>();
-                    materialInfoPresenter.blendFlag = meshSection.BlendFlag;
-                    materialInfoPresenter.material = meshSection.Material;
+                    var debugInfo = meshEntity.AddComponent<Diagnostics.MaterialDebugInfo>();
+                    debugInfo.blendFlag = meshSection.BlendFlag;
+                    debugInfo.material = meshSection.Material;
 #endif
 
                     IMaterial[] materials = _materialManager.CreateStandardMaterials(
@@ -633,7 +631,7 @@ namespace Pal3.Game.Rendering.Renderer
                     uvsChanged, updateNormals, positionsChanged);
                 if (positionsChanged)
                 {
-                    mesh.SetVertices(buffer.VertexBuffer);
+                    renderMesh.MeshRenderer.SetDynamicVertices(buffer.VertexBuffer);
                     node.ToonNormalsDirty[sectionIndex] = true;
                 }
                 if (_materialManager.NativeLighting != null && updateNormals)

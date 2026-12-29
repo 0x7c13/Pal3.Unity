@@ -55,13 +55,15 @@ namespace Pal3.Game.MiniGames
                 _hint.text = "道具不足，请在下一档的布置阶段购买。";
                 return;
             }
-            if (_prop is 1 or 2)
+            if (IsThrowable)
                 _screen.Context.PlaySound?.Invoke("wd049");
             else if (_prop == 4)
                 _screen.Context.PlaySound?.Invoke("wd048");
             _lastNativePropUseFrame = _screen.InputFrame;
             GameBoxVector3 clickedPoint = _nativePropUsePoint();
             DispatchNativePropAfterUi(_prop, clickedPoint);
+            if (_aimOnly && _touchControls)
+                SetAiming(false);
         }
 
         // This is518569 AFTER UI stock/point delivery. The mirror/static

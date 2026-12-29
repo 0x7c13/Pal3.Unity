@@ -24,6 +24,27 @@ namespace Pal3.Game.Effect.Runtime
                 float discharge = Pulse(_offset, .086f, .18f);
                 float returnStroke = Pulse(_offset - .19f, .041f, .11f);
                 float surge = discharge + .53f * returnStroke;
+                // The early strokes are on the sound clock, independent of the damage tick.
+                if (strike)
+                {
+                    float volley = Pulse(_time, .04f, .16f) + Pulse(_time - (_pal3A ? .2f : .1f), .04f, .16f)
+                        + Pulse(_time - (_pal3A ? .5f : .3f), .04f, .16f) + Pulse(_time - (_pal3A ? .7f : .5f), .04f, .16f);
+                    surge = Max(surge, Min(volley, 1));
+                    power = Max(power * .42f, surge * _fade);
+                }
+                else if (dome)
+                {
+                    float release = Pulse(_time - (_pal3A ? 1.5f : 1.6f), .1f, .32f);
+                    surge = Max(surge, release);
+                    Vector3 core = Up * (1.21f - .92f * Ramp(_time, 1.36f, 1.77f));
+                    Glow(core, .51f, Ink(Indigo, power));
+                    Glint(core, .34f + .39f * release, Ink(Pearl, power));
+                }
+                else if (Matches(368, 50))
+                {
+                    surge = Max(surge, Pulse(_time - .12f, .12f, .41f));
+                    power = Max(power, surge * _fade);
+                }
                 if (dome)
                 {
                     for (int i = 0; i < 5; i++)
@@ -39,7 +60,9 @@ namespace Pal3.Game.Effect.Runtime
                 if (forks)
                     RollingThunder(corona);
 
-                float reach = Max(Ramp(_windup, .16f, .86f), Ramp(_offset, -.23f, -.09f));
+                float reach = Max(surge, Ramp(_windup, .16f, .86f));
+                if (dome)
+                    reach *= Ramp(_time, 1.31f, 1.5f);
                 for (int i = 0; i < channels; i++)
                 {
                     int key = 800 + i * 997;
@@ -74,7 +97,25 @@ namespace Pal3.Game.Effect.Runtime
             {
                 for (int i = 0; i < 9; i++)
                 {
-                    float phase = _windup - (.15f + .065f * i);
+                    float onset = _pal3A
+                        ? i switch
+                        {
+                            0 => 0,
+                            1 => .3f,
+                            2 => .4f,
+                            3 => .6f,
+                            4 => 1.4f,
+                            _ => 1.5f + (i - 5) * .037f
+                        }
+                        : i switch
+                        {
+                            0 => 0,
+                            1 => .2f,
+                            2 => .3f,
+                            3 => .5f,
+                            _ => .8f + (i - 4) * .037f
+                        };
+                    float phase = _time - onset;
                     if (phase < 0 || phase > .32f)
                         continue;
 
@@ -228,10 +269,29 @@ namespace Pal3.Game.Effect.Runtime
                 bool triad = Matches(476, 47);
                 bool eruption = Matches(480, 73);
                 bool candle = Matches(367, 45);
-                float gather = Ramp(_windup, .08f, 1);
+                float gather = candle ? Ramp(_time, 0, .24f) : Ramp(_windup, .08f, 1);
+                // PAL3 opens with wind and ignition together. Let the fire
+                // race across the floor before the main pillars rise.
+                bool fireGust = sea && !_pal3A;
+                if (fireGust)
+                    gather = Max(gather, .64f * Ramp(_time, 0, .36f));
                 float sustain = _fade * Ramp(_offset, 1.27f, .18f);
                 float burn = gather * sustain;
                 float surge = Pulse(_offset, .26f, .49f);
+                if (candle)
+                {
+                    float ignition = Pulse(_time - .09f, .09f, .36f);
+                    if (_pal3A)
+                        ignition += Pulse(_time - .4f, .08f, .34f) + Pulse(_time - .9f, .08f, .34f) + Pulse(_time - 1.4f, .08f, .34f);
+                    surge = Max(surge, ignition);
+                }
+                else if (sea && _pal3A)
+                {
+                    float wave = Ramp(_time, .11f, 1.36f);
+                    Ripple(Up * .042f, 1.6f * wave, .058f, Ink(Gold, Sin(PI * wave) * .84f));
+                    Card(Up * .81f, _canvas.Right * .16f, Up * .81f,
+                        Ink(Gold, Pulse(_time - .3f, .23f, .66f)), ModernBrush.Flame, _time);
+                }
                 int count = sea ? _canvas.DetailCount(23) : triad ? 12 : candle ? 7 : 13;
                 if (meteor)
                 {
@@ -258,25 +318,36 @@ namespace Pal3.Game.Effect.Runtime
                     CinderWreath(sustain);
                 }
 
+                float firstFlame = _pal3A ? .5f : 0;
+                float triadRadius = 0;
+                if (triad)
+                {
+                    triadRadius = .29f + .86f * Ramp(_time, .4f, 1.38f);
+                    float flare = Pulse(_time - firstFlame, .12f, .54f);
+                    FloorGlow(Up * .039f, .81f, Ink(Gold, .45f * burn + .41f * sustain * flare));
+                }
+
                 System.Span<int> order = stackalloc int[count];
                 System.Span<float> depths = stackalloc float[count];
                 System.Span<Vector3> directions = stackalloc Vector3[count];
                 for (int i = 0; i < count; i++)
                 {
-                    float a = triad ? i * Turn / 3 + 1.6f * _time : GoldenAngle * i;
+                    float a = triad ? i * Turn / 12 + .28f * _time : GoldenAngle * i;
                     directions[i] = Radial(a + (vortex ? _time * 3 : 0));
-                    QueueDepth(order, depths, i, directions[i] * Sqrt((i + 1f) / count));
+                    QueueDepth(order, depths, i, directions[i] * (triad ? 1 : Sqrt((i + 1f) / count)));
                 }
 
                 for (int k = 0; k < count; k++)
                 {
                     int i = order[k];
-                    float distance = Sqrt((i + 1f) / count);
+                    float distance = triad ? triadRadius : Sqrt((i + 1f) / count);
                     Vector3 radial = directions[i];
                     Vector3 basePoint = radial * (distance * (sea ? 1.02f : candle ? .31f : .53f));
                     float seed = Sample(i) * Turn;
                     float height = (.48f + .54f * Sample(i + 40)) * (.16f + .59f * gather + .68f * surge);
                     float flame = Ramp(_windup, distance * .58f, distance * .59f + .41f);
+                    if (fireGust)
+                        flame = Max(flame, Pulse(_time - .68f * distance, .16f, .59f));
                     if (meteor)
                     {
                         flame *= Ramp(_offset, -.16f, .01f);
@@ -287,7 +358,11 @@ namespace Pal3.Game.Effect.Runtime
                     float amplitude = (.62f + .23f * Sin(seed + 9 * _time)) * sustain * flame * (sea ? .73f : .84f);
                     if (triad)
                     {
-                        height *= 1.39f - .41f * distance;
+                        float ignition = firstFlame + (i % 3) * .5f;
+                        float plume = Pulse(_time - ignition, .12f, .54f);
+                        amplitude = Max(amplitude, sustain * plume);
+                        // The first PAL3 burst precedes the spreading flame front.
+                        height = Max(height * (.91f + .75f * plume), .57f * plume);
                     }
 
                     if (candle)

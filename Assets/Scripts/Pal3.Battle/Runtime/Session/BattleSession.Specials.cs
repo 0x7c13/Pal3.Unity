@@ -18,6 +18,11 @@ namespace Pal3.Battle
 
         private readonly Dictionary<string, StealPool> _stealPools = new(StringComparer.Ordinal);
         private readonly Dictionary<int, int> _treasureUses = new();
+        // Keep the source even when a summon or transformation replaces its slot.
+        private readonly List<int> _stolenFrom = new();
+
+        public IReadOnlyCollection<int> StolenFrom => _stolenFrom;
+
         private readonly List<int> _inventoryOrder = new();
 
         public IReadOnlyList<BattleItemSnapshot> TreasureUses => Array.AsReadOnly(_treasureUses.OrderBy(pair => pair.Key)
@@ -208,6 +213,9 @@ namespace Pal3.Battle
                 ChangeStealPool(source, target, actionId, pool, false, count);
                 PlaySound("wa006");
                 actualCount = ChangeItem(pool.ItemId, count, source.Initial.InstanceId, "stolen item");
+                if (actualCount > 0 && source.Initial.Side == BattleSide.Ally && target.Initial.Side == BattleSide.Enemy &&
+                    !_stolenFrom.Contains(target.Initial.ActorId))
+                    _stolenFrom.Add(target.Initial.ActorId);
             }
             if (money == 0 && count == 0)
                 Add(BattleEventKind.Miss, source.Initial.InstanceId, target.Initial.InstanceId, actionId, "nothing remains in the independent stealable pool");

@@ -39,6 +39,7 @@ namespace Pal3.BattleEditor
             public GameObject Object;
             public Mv3ModelRenderer Renderer;
             public Mv3File Model;
+            public Bounds ActionBounds;
             public string Action;
             public Vector3 Home;
             public Quaternion Rotation;
@@ -109,7 +110,23 @@ namespace Pal3.BattleEditor
         }
 
         internal BattlePreview(BattleData data, BattleSetup setup, string music, bool manualAudioUpdate, UnityEngine.Camera battleCamera)
+            : this(false, data, setup, music, manualAudioUpdate, battleCamera)
         {
+        }
+
+        // Run the same IL2CPP constructor on the main thread while battle data loads.
+        // Only the shared atlas survives. No scene, actors or playback state are created.
+        internal static void WarmUp()
+        {
+            _startupNumberAtlas = new BattlePreview(warmupOnly: true)._numberAtlas;
+        }
+
+        private BattlePreview(bool warmupOnly, BattleData data = null, BattleSetup setup = null,
+            string music = null, bool manualAudioUpdate = false, UnityEngine.Camera battleCamera = null)
+        {
+            if (warmupOnly)
+                return;
+
             _data = data;
             _scenario = setup.CreateInstance();
             try
@@ -177,8 +194,7 @@ namespace Pal3.BattleEditor
             LgtFile lightData = _nativeLighting != null && _data.Resources.Find(lights) != null ? _data.Read(lights, new LgtFileReader()) : null;
             // Both published loaders create a CVD object but never attach
             // it during combat rendering. Render the verified scene geometry.
-            Func<int, int, Pal3.Game.Rendering.Renderer.PolSurfaceAppearance?> surfaces = appearance?.ResolveSurfaces(model);
-            View.ReplaceEnvironment(_data.Resources.Find(geometry), model, surfaces);
+            View.ReplaceBattleEnvironment(_data.Resources.Find(geometry), model, appearance);
             // Bindings select lights during Apply, after this transaction. A
             // failed geometry replacement must keep the previous scene's lights.
             _nativeLighting?.SetLights(lightData);
@@ -340,6 +356,7 @@ namespace Pal3.BattleEditor
             actor.Renderer.GetComponentsInChildren(true, actor.Renderers);
             actor.Renderer.UseRenderBladeClock = BattleData.Variant == "PAL3";
             actor.Model = model;
+            actor.ActionBounds = actor.Renderer.NativeBounds;
             actor.Action = action;
             actor.Duration = (float)model.TotalGameBoxTicks / UnityPrimitivesConvertor.GameBoxTicksPerSecond;
         }
@@ -355,6 +372,18 @@ namespace Pal3.BattleEditor
             _abilityDiagnostics = null;
         }
 
+        private static string MovementPresentation(ActorView actor, string clip)
+        {
+#if PAL3A
+            // Ganyue's Z3 is a two-piece, closed shell. Glide with the full Z1 body
+            // while retaining Z3's movement, collision bounds and timing in the session.
+            if (actor.Actor.ActorId == 712 && string.Equals(actor.SequenceModel, "B12", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(clip, "z3", StringComparison.OrdinalIgnoreCase))
+                return "z1";
+#endif
+            return clip;
+        }
+
         public void PlayAttack(string attacker, string target)
         {
             if (!_actors.TryGetValue(attacker, out ActorView source) || !_actors.TryGetValue(target, out ActorView destination) || source.Actor.Side == destination.Actor.Side)
@@ -364,6 +393,7 @@ namespace Pal3.BattleEditor
                 throw new InvalidOperationException("Attack preview needs distinct source and target positions.");
             string moveAction = ActorConstants.ActionToNameMap[_data.Database.CombatActorInfos[source.Actor.ActorId].Type == CombatActorType.MainActor ? ActorActionType.AttackMove : ActorActionType.NpcRun];
             string attackAction = _data.AttackAction(source.Actor);
+            moveAction = MovementPresentation(source, moveAction);
             ReadActorModel(_data.ActionPath(source.Actor, moveAction));
             ReadActorModel(_data.ActionPath(source.Actor, attackAction));
 
@@ -482,6 +512,8 @@ namespace Pal3.BattleEditor
             {
                 ResetFrames();
                 LoadEnvironment(combat.ActiveScene);
+                // A new arena can retain the same shot and camera pose.
+                ResetCameraHistory();
                 if (_runtimeMediaTime.HasValue)
                     View.SampleEnvironment(_runtimeMediaTime.Value);
             }
@@ -504,6 +536,8 @@ namespace Pal3.BattleEditor
                 // The body binding owns the actual animation, including poses
                 // such as GuardHurt which have no generic catalog fallback.
                 string clip = state.NativeAnimationClip ?? effectActor.Clip ?? catalog.Clip(state, combat.Definitions);
+                if (state.CurrentAction == BattleAction.Attack && state.Pose is BattlePose.Moving or BattlePose.Returning)
+                    clip = MovementPresentation(actor, clip);
                 if (state.Side == BattleSide.Enemy && !state.ModelAliveFlag)
                     clip = null;
                 actor.Visible = clip != null && !state.Escaped && combat.CoAttackActorVisible(state.Id);

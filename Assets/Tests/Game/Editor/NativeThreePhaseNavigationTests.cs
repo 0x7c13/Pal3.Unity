@@ -291,6 +291,24 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void VerticalBridgeMovementInvalidatesMonsterRoutesWithoutRepainting()
+        {
+            var layers = new[] { Layer(64) };
+            var bridge = Bridge(10, 360f);
+            var states = new[] { State(bridge) };
+            var owners = Create(new[] { bridge }, states, layers);
+            var map = new Scene.Tilemap(new NavFile(layers, null)) { GroundOwners = owners };
+            long version = map.MonsterRouteVersion;
+            long paint = owners.PaintVersion;
+            owners.BeginNativeObjectPoseUpdate(bridge.Id);
+            bridge.GameBoxPosition.Y += 35f;
+            states[0] = State(bridge);
+            owners.EndNativeObjectPoseUpdate(bridge.Id);
+            Assert.That(owners.PaintVersion, Is.EqualTo(paint));
+            Assert.That(map.MonsterRouteVersion, Is.GreaterThan(version));
+        }
+
+        [Test]
         public void InvalidTargetsAndUnavailableBoundsCannotModifyTheGridOrReplaceTheInputRect()
         {
             ScnObjectInfo bridge = Bridge(10, 360f);

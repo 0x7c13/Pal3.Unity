@@ -20,7 +20,21 @@ namespace Pal3.Game.Command
 
         private static ICommandExecutorRegistry<TCommand> _instance;
 
-        private readonly Dictionary<Type, HashSet<object>> _executors = new ();
+        private readonly Dictionary<Type, HashSet<object>> _executors = new();
+        private readonly Dictionary<Type, Type[]> _handlerTypes = new();
+
+        // Scene entry and teardown register hundreds of instances of the same
+        // controller types. Cache only their interfaces, never the instances.
+        private Type[] HandlerTypes(Type type)
+        {
+            if (!_handlerTypes.TryGetValue(type, out var handlers))
+            {
+                handlers = type.GetInterfaces()
+                    .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICommandExecutor<>)).ToArray();
+                _handlerTypes.Add(type, handlers);
+            }
+            return handlers;
+        }
 
         private CommandExecutorRegistry() { } // Hide constructor, use Instance instead.
 
@@ -43,10 +57,9 @@ namespace Pal3.Game.Command
         /// <inheritdoc />
         public void Register(object executor)
         {
-            IList<Type> executorTypes = executor.GetType().GetInterfaces()
-                .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICommandExecutor<>)).ToList();
+            Type[] executorTypes = HandlerTypes(executor.GetType());
 
-            if (executorTypes.Count == 0)
+            if (executorTypes.Length == 0)
             {
                 EngineLogger.LogError($"No ICommandExecutor interface found for type: {executor.GetType()}");
                 return;
@@ -85,10 +98,9 @@ namespace Pal3.Game.Command
         /// <inheritdoc />
         public void UnRegister(object executor)
         {
-            IList<Type> executorTypes = executor.GetType().GetInterfaces()
-                .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICommandExecutor<>)).ToList();
+            Type[] executorTypes = HandlerTypes(executor.GetType());
 
-            if (executorTypes.Count == 0)
+            if (executorTypes.Length == 0)
             {
                 EngineLogger.LogError($"No ICommandExecutor interface found for type: {executor.GetType()}");
                 return;

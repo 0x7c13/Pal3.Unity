@@ -133,11 +133,13 @@ namespace Pal3.Game.Effect
             }
         }
 
-        internal bool Play(int groupId, IGameEntity parent, Vector3 localPosition)
+        internal bool Play(int groupId, IGameEntity parent, Vector3 localPosition, float scale = 1f)
         {
             if (Create(groupId, parent) is not { } instance)
                 return false;
             instance.Transform.LocalPosition += localPosition;
+            if (scale != 1f)
+                instance.Transform.LocalScale = Vector3.one * scale;
             _playedEffects.RemoveAll(effect => effect.IsNativeObjectDisposed);
             _playedEffects.Add(instance);
             return true;
@@ -164,8 +166,9 @@ namespace Pal3.Game.Effect
             _failures.Clear();
             if (_disposed)
                 return;
-            if (Application.isPlaying && Pal3.Instance != null)
-                Pal3.Instance.StartCoroutine(TrimSceneRenderAssetsAfterFrame());
+            var host = Pal3.Current;
+            if (Application.isPlaying && host != null && host.isActiveAndEnabled)
+                host.StartCoroutine(TrimSceneRenderAssetsAfterFrame());
             else
                 _resources.TrimUnusedRenderAssets(LiveRoots());
         }

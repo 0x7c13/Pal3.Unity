@@ -23,6 +23,11 @@ namespace Engine.Services
 
         public double TimeSinceStartup { get; private set; }
 
+        public double UnscaledTimeSinceStartup
+        {
+            get; private set;
+        }
+
         public double RealTimeSinceStartup => DateTime.UtcNow.Subtract(_startTimeUtc).TotalSeconds;
 
         public Func<bool> PauseRequested
@@ -38,10 +43,19 @@ namespace Engine.Services
 
         private readonly DateTime _startTimeUtc = DateTime.UtcNow;
 
-        public void Tick(float deltaTime)
+        public void Tick(float deltaTime) => Tick(deltaTime, deltaTime);
+
+        public void Tick(float deltaTime, float unscaledDeltaTime)
         {
-            _deltaTime = IsPaused ? 0f : deltaTime;
-            TimeSinceStartup += _deltaTime;
+            if (IsPaused)
+            {
+                _deltaTime = 0f;
+                return;
+            }
+
+            _deltaTime = deltaTime;
+            TimeSinceStartup += deltaTime;
+            UnscaledTimeSinceStartup += unscaledDeltaTime;
         }
     }
 }

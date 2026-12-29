@@ -26,6 +26,8 @@ namespace Pal3.Game.Scene
         // GameBox Tile size to Unity unit size ratio
         private const float NAV_TILE_SIZE = 12f;
 
+        internal static float TileSize => NAV_TILE_SIZE.ToUnityDistance();
+
         private const int MOVE_COST_STRAIGHT = 10;
         private const int MOVE_COST_DIAGONAL = 14; // sqrt(200)
 
@@ -52,6 +54,22 @@ namespace Pal3.Game.Scene
         // These sets belong to this scene, never to the cached NAV resource.
         // Only synchronous field-monster searches read them.
         private readonly Dictionary<int, HashSet<Vector2Int>> _monsterObstacles = new();
+        private long _monsterRouteVersion;
+
+        internal long MonsterRouteVersion
+        {
+            get
+            {
+#if PAL3
+                return _monsterRouteVersion;
+#elif PAL3A
+                // SurfaceVersion flushes pending changes and includes bridges
+                // that move vertically without repainting their footprint.
+                var owners = GroundOwners;
+                return owners == null ? _monsterRouteVersion : _monsterRouteVersion + owners.SurfaceVersion + owners.PaintVersion;
+#endif
+            }
+        }
 
 #if PAL3
         // On the Tang Manor side of Bishan these jump markers span the only
@@ -172,8 +190,50 @@ namespace Pal3.Game.Scene
             // Rebuild the union lazily. Removing one of two overlapping
             // obstacles must leave the other's cells blocked.
             _monsterObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
+            _monsterRouteVersion++;
+        }
+#elif PAL3A
+        private NavTile[] _originalLvluozhangTiles;
+
+        internal void CloseLvluozhangExitBoundary()
+        {
+            ref NavLayer layer = ref _layers[0];
+            if (layer.Width != 449 || layer.Height != 518)
+                return;
+
+            // M03/1 has a flat sheet of walkable NAV beyond the world map exit.
+            // Keep script 1001's stepped trigger rectangles, including the two
+            // rows at each step. Canceling the map must not let us walk through.
+            _originalLvluozhangTiles = layer.Tiles;
+            layer.Tiles = (NavTile[])layer.Tiles.Clone();
+            for (int y = 0; y <= 230; y++)
+            {
+                int end = y switch
+                {
+                    < 136 => 164,
+                    < 140 => 158,
+                    < 158 => 156 - 2 * ((y - 140) / 2),
+                    < 160 => 141,
+                    _ => 140
+                };
+                int row = y * layer.Width;
+                for (int x = 0; x < end; x++)
+                    layer.Tiles[row + x].DistanceToNearestObstacle = 0;
+            }
         }
 
+        internal Vector3 RestoreLvluozhangExitPosition(Vector3 position, int layer)
+        {
+            if (layer != 0 || _originalLvluozhangTiles == null)
+                return position;
+
+            // Old saves beyond the exit can no longer walk back. Use the flight landing.
+            var cell = GetTilePosition(position, layer);
+            if (TryGetTile(cell, layer, out var floor) && !floor.HasGround() &&
+                _originalLvluozhangTiles[cell.y * _layers[0].Width + cell.x].IsWalkable())
+                return GetWorldPosition(new Vector2Int(153, 151), layer);
+            return position;
+        }
 #endif
 
         private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
@@ -772,7 +832,7 @@ namespace Pal3.Game.Scene
             }
         }
 
-        private Vector2 ToGridPosition(Vector3 world, int layer)
+        internal Vector2 ToGridPosition(Vector3 world, int layer)
         {
             var minimum = _layers[layer].GameBoxMinWorldPosition;
             var point = world.ToGameBoxPosition();
@@ -1132,7 +1192,8 @@ namespace Pal3.Game.Scene
             }
         }
 
-        internal void BuildMonsterRoute(int layer, Vector3 from, Vector3 to, Queue<Vector3> route, bool includeStart = false)
+        internal void BuildMonsterRoute(int layer, Vector3 from, Vector3 to, Queue<Vector3> route,
+            bool includeStart = false, float searchRange = float.PositiveInfinity)
         {
             route.Clear();
             var blocked = GetMonsterObstacles(layer);
@@ -1141,7 +1202,11 @@ namespace Pal3.Game.Scene
 
             var bends = _monsterBends ??= new List<Vector3>();
             bends.Clear();
-            if (!AppendGroundRoute(layer, from, to, SceneBase.DefaultWalkingStep, blocked, bends))
+            // Allow a cell at each end for off-center endpoints. This bounds
+            // the search only. The caller still checks the smoothed 3D route.
+            int span = float.IsPositiveInfinity(searchRange) ? int.MaxValue :
+                (int)MathF.Ceiling(searchRange / NAV_TILE_SIZE.ToUnityDistance()) + 2;
+            if (!AppendGroundRoute(layer, from, to, SceneBase.DefaultWalkingStep, blocked, bends, searchSpan: span))
                 return;
 
             if (includeStart)
@@ -1253,7 +1318,7 @@ namespace Pal3.Game.Scene
 
         private bool AppendGroundRoute(int layer, Vector3 from, Vector3 to, float stepHeight,
             HashSet<Vector2Int> blocked, List<Vector3> path, CancellationToken cancellationToken = default,
-            List<Vector2Int> alternatives = null, Dictionary<Vector2Int, int> exits = null)
+            List<Vector2Int> alternatives = null, Dictionary<Vector2Int, int> exits = null, int searchSpan = int.MaxValue)
         {
             var start = GetTilePosition(from, layer);
             var end = GetTilePosition(to, layer);
@@ -1305,6 +1370,11 @@ namespace Pal3.Game.Scene
                     break;
                 }
                 var cell = _groundFrontier.Dequeue();
+                // On either axis the trip via this cell costs at least
+                // |(cell - start) + (cell - end)| tiles, even with diagonals.
+                if (searchSpan != int.MaxValue && (Math.Abs(2 * cell.x - start.x - end.x) > searchSpan ||
+                    Math.Abs(2 * cell.y - start.y - end.y) > searchSpan))
+                    continue;
                 float y = RouteHeight(layer, cell, nav.Tiles[Index(cell)]);
                 int count = CardinalSteps.Length + (nav.Tiles[Index(cell)].DistanceToNearestObstacle == 2 ? NarrowSteps.Length : 0);
                 for (int i = 0; i < count; i++)
@@ -1750,6 +1820,7 @@ namespace Pal3.Game.Scene
 
                 _layers[i].Tiles = newTiles;
             }
+            _monsterRouteVersion++;
         }
 
         // Add some weights to the tiles near obstacle.

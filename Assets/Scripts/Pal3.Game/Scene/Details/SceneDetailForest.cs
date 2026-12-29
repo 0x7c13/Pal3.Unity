@@ -8,6 +8,7 @@ namespace Pal3.Game.Scene.Details
     using System.Collections.Generic;
     using System.IO;
     using Core.DataReader.Pol;
+    using Core.DataReader.Scn;
     using Engine.Extensions;
     using Rendering.Renderer;
     using UnityEngine;
@@ -49,6 +50,17 @@ namespace Pal3.Game.Scene.Details
                 mesh.RecalculateNormals();
                 mesh.UploadMeshData(true);
             }
+        }
+
+        internal void PrepareTrees(SceneDetailLayer owner, PolyModelRenderer model, PolFile geometry,
+            ScnSceneInfo info, ScenePackPlan.Winner trees, ScenePlantPalette palette)
+        {
+            if (trees.Rule?.table != null)
+                Sculpt(owner, model, geometry, info, trees.Rule, palette);
+            else if (trees.Rule?.canopy != null)
+                PrepareCanopy(owner, model, geometry, info, trees.Rule);
+            else
+                Prepare(owner, model, geometry, trees.Pack.Profile, trees.Pack.Models);
         }
 
         internal void Prepare(SceneDetailLayer owner, PolyModelRenderer model, PolFile geometry, SceneDetailProfile profile, ScenePackModels models)

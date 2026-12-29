@@ -30,6 +30,8 @@ namespace Pal3.Game.Tests
         [Test]
         public void MobileOptionsDependOnModesRatherThanTheCurrentlyActiveRate()
         {
+            Assert.That(FrameRatePolicy.AvailableRates(Mobile(90)), Is.EqualTo(new[] { -1, 30, 60, 90 }));
+            Assert.That(FrameRatePolicy.Resolve(Mobile(90), 60, 0).PresentationRate, Is.EqualTo(45));
             Assert.That(FrameRatePolicy.AvailableRates(Mobile(60)), Is.EqualTo(new[] { -1, 30, 60 }));
             Assert.That(FrameRatePolicy.AvailableRates(Mobile(60, 90)), Is.EqualTo(new[] { -1, 30, 60, 90 }));
             Assert.That(FrameRatePolicy.AvailableRates(Mobile(60, 120)), Is.EqualTo(new[] { -1, 30, 60, 120 }));
@@ -132,6 +134,9 @@ namespace Pal3.Game.Tests
         [TestCase(120, 60, true, 2)]
         [TestCase(120, 30, true, 4)]
         [TestCase(144, 60, true, 0)]
+        [TestCase(239.984, 180, true, 0)]
+        [TestCase(239.984, 60, true, 4)]
+        [TestCase(239.984, 240, true, 1)]
         [TestCase(120, 60, false, 0)]
         [TestCase(144, 144, false, 1)]
         [TestCase(59.94, 60, false, 1)]
@@ -142,6 +147,18 @@ namespace Pal3.Game.Tests
             Assert.That(plan.VSyncCount, Is.EqualTo(expectedVSync));
             Assert.That(plan.FrameRate, Is.LessThanOrEqualTo(cap));
             Assert.That(plan.FrameRate, Is.GreaterThan(0));
+        }
+
+        [TestCase(165, -1, 2, 82.5)]
+        [TestCase(239.984, 60, 1, 59.996)]
+        [TestCase(239.984, 180, 1, 180)]
+        public void DesktopPresentationUsesRefreshIntervalsOnlyWhileSynchronized(double refresh, int cap, int sync, double expected)
+        {
+            var platform = new FakePlatform { Capabilities = new DisplayCapabilities(DisplayPlatformKind.Desktop, refresh, null, true) };
+            using var display = new DisplayController(platform);
+            display.Update(0, cap, sync);
+            Assert.That(display.Plan.PresentationRate, Is.EqualTo(expected).Within(.0001));
+            Assert.That(display.AdaptedFrameRate, Is.EqualTo(expected).Within(.0001));
         }
 
         [Test]
@@ -245,6 +262,33 @@ namespace Pal3.Game.Tests
             FrameRatePlan plan = FrameRatePolicy.Resolve(capabilities, -1, 2);
             Assert.That(plan.FrameRate, Is.EqualTo(expectedRate));
             Assert.That(plan.VSyncCount, Is.EqualTo(expectedVSync));
+        }
+
+        [Test]
+        public void AdaptiveTransitionsDiscardPartialWindowsButKeepTheCurrentPreset()
+        {
+            var adaptive = new AdaptiveResolution();
+            using var display = new DisplayController(new FakePlatform { Capabilities = Mobile(60) });
+            display.Update(0, 60, 0);
+            void Sample(int frames, int rate)
+            {
+                for (int i = 0; i < frames; i++)
+                    adaptive.Sample(1d / rate, display);
+            }
+
+            Sample(40, 30);
+            adaptive.ResetSamples();
+            Sample(40, 30);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+            Sample(25, 30);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+
+            Sample(490, 60);
+            adaptive.ResetSamples();
+            Sample(250, 60);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+            Sample(370, 60);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
         }
 
         [Test]

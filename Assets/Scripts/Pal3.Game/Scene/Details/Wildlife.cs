@@ -9,6 +9,7 @@ namespace Pal3.Game.Scene.Details
     using System.Collections.Generic;
     using System.IO;
     using Effect.PostProcessing;
+    using Engine.Extensions;
     using Engine.Services;
     using Newtonsoft.Json.Linq;
     using State;
@@ -550,12 +551,12 @@ namespace Pal3.Game.Scene.Details
             return models;
         }
 
-        internal void Prepare(SceneDetailLayer layer, ScenePackRule rule, string key, bool night, UnityEngine.Camera camera)
+        internal void Prepare(SceneDetailLayer layer, ScenePackRule rule, string key, bool night, UnityEngine.Camera camera, bool preview = false)
         {
             _camera = camera;
             _block = new MaterialPropertyBlock();
-            _state = ServiceLocator.GetExisting<GameStateManager>();
-            _weather = ServiceLocator.GetExisting<PostProcessManager>();
+            _state = preview ? null : ServiceLocator.GetExisting<GameStateManager>();
+            _weather = preview ? null : ServiceLocator.GetExisting<PostProcessManager>();
             _routes = rule.WildlifeMaps[key];
             _night = night;
             _visible = Playing ? 1 : 0;
@@ -641,13 +642,13 @@ namespace Pal3.Game.Scene.Details
         // Repeated renders in the same frame must not advance the routes twice.
         private void BeforeCamera(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
-            if (camera != _camera || _routes == null)
+            if (Rendering.WorldSnapshotRenderer.SceneCamera(camera) != _camera || _routes == null)
             {
                 return;
             }
             int frame = Time.frameCount;
             // Don't catch up an entire background stall in one visible frame.
-            Refresh(frame == _lastFrame ? 0 : Mathf.Min(.1f, Time.deltaTime));
+            Refresh(frame == _lastFrame || _state != null && GameTimeProvider.Instance.IsPaused ? 0 : Mathf.Min(.1f, Time.deltaTime));
             _lastFrame = frame;
         }
 
@@ -817,7 +818,7 @@ namespace Pal3.Game.Scene.Details
             bool animals = false;
             bool water = false;
             bool hasCamera = _camera != null;
-            Vector3 eye = hasCamera ? _camera.transform.position : default;
+            Vector3 eye = hasCamera ? _camera.GetViewPosition() : default;
             var view = _hasBirds && hasCamera ? new BirdView(_camera) : default;
             for (int i = 0; i < _routes.Length; i++)
             {

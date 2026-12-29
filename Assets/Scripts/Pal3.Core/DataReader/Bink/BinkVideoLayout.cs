@@ -44,14 +44,29 @@ namespace Pal3.Core.DataReader.Bink
                     if (frame % 3 != 0)
                         continue;
                     for (int y = 0; y < info.Height; y++)
-                        for (int x = 0; x < info.Width; x++)
-                            if (IsVisible(video, x, y, info.Version == 'k'))
-                            {
-                                left = Math.Min(left, x);
-                                right = Math.Max(right, x);
-                                top = Math.Min(top, y);
-                                bottom = Math.Max(bottom, y);
-                            }
+                    {
+                        // Only the outermost visible pixels can expand the accumulated bounds.
+                        int end = y < top || y > bottom ? info.Width : left;
+                        for (int x = 0; x < end; x++)
+                        {
+                            if (!IsVisible(video, x, y, info.Version == 'k'))
+                                continue;
+                            left = Math.Min(left, x);
+                            right = Math.Max(right, x);
+                            top = Math.Min(top, y);
+                            bottom = Math.Max(bottom, y);
+                            break;
+                        }
+                        if (y < top || y > bottom)
+                            continue;
+                        for (int x = info.Width - 1; x > right; x--)
+                        {
+                            if (!IsVisible(video, x, y, info.Version == 'k'))
+                                continue;
+                            right = x;
+                            break;
+                        }
+                    }
                     if (left == 0 && top == 0 && right == info.Width - 1 && bottom == info.Height - 1)
                         return full;
                 }

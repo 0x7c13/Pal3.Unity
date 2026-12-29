@@ -16,13 +16,12 @@ namespace Pal3.Game.GameSystems.Special
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using Data;
-    using Dev;
     using Inventory;
     using Script;
     using Trading;
-    using UI.NativeMenus;
+    using UI;
 
-    internal sealed class PawnshopManager : IDisposable,
+    internal sealed partial class PawnshopManager : IDisposable,
         ICommandExecutor<MiniGameStartPawnshopCommand>,
         ICommandExecutor<ScriptVarSetPawnshopLevelCommand>,
         ICommandExecutor<ScriptVarSetPawnshopManageTypeCommand>,
@@ -34,7 +33,6 @@ namespace Pal3.Game.GameSystems.Special
         ICommandExecutor<ScenePostLoadingNotification>
     {
         private const ushort DividendVariable = 0x8031;
-        private static readonly string[] Modes = { "来者不拒", "灵丹妙药", "南北杂货", "奇珍异宝" };
         private readonly PawnshopRules _rules;
         private readonly InventoryManager _inventory;
         private readonly IUserVariableStore<ushort, int> _variables;
@@ -104,315 +102,61 @@ namespace Pal3.Game.GameSystems.Special
         public void Execute(MiniGameStartPawnshopCommand command)
         {
             _lastEntryScript = command.ScriptId;
-            Open(command, waitForScript: true);
+            ShowPawnshop(command.ScriptId, waitForScript: true);
         }
 
-        internal void OpenCurrentView() => Open(new MiniGameStartPawnshopCommand(_lastEntryScript), waitForScript: false);
+        internal void OpenCurrentView() => ShowPawnshop(_lastEntryScript, waitForScript: false);
 
-        private string NewlyAvailableServices(int fromLevel, int toLevel)
+        private int BeginVisit()
         {
-            var services = new List<string>();
-            void Add(string key, string label)
-            {
-                if (_rules.Get(fromLevel, key) == 0 && _rules.Get(toLevel, key) != 0)
-                    services.Add(label);
-            }
+            _state.Visible.Clear();
+            if (_variables.Get(DividendVariable) <= 0)
+                return 0;
 
-            Add("Exhibit", "古董陈列");
-            Add("Buy", "收购死当物");
-            Add("Sale", "出售物品");
-            Add("DealIn", "经营方针");
-            Add("Rest", "休息");
-            return string.Join("、", services);
+            int dividend = _rules.Dividend(_state);
+            if (!_inventory.TryApplyInventoryChanges(new Dictionary<int, long>(), dividend))
+                return 0;
+
+            _state.LastDividend = dividend;
+            _variables.Set(DividendVariable, 0);
+            return dividend;
         }
 
-        private void Open(MiniGameStartPawnshopCommand command, bool waitForScript)
+        private int[] AvailableStock()
         {
-            MainMenu menu = _menu();
+            // Old saves can omit policies that the player never opened.
+            EnsureStock(_state.Manage);
+            EnsureVisible();
+            HashSet<int> purchased = _state.Purchased[_state.Manage];
+            return _state.Visible[_state.Manage].Where(id => !purchased.Contains(id)).ToArray();
+        }
 
-            void Home() => RenderHome(rested: false);
+        private int StockPrice(int id) =>
+            Math.Max(0, (int)(_items[id].Price * _rules.Get(_state.Level, "BuyDiscount")));
 
-            void RenderHome(bool rested)
-            {
-                menu.NativeRenderPawnshopHome(new MainMenu.NativePawnshopHomeModel
-                {
-                    Level = _state.Level,
-                    NextServices = _state.Level < 4 ? NewlyAvailableServices(_state.Level, _state.Level + 1) : null,
-                    Rested = rested,
-                    Investment = _state.Investment,
-                    ModeName = Modes[_state.Manage],
-                    Money = _inventory.GetTotalMoney(),
-                    PeriodLabel = MainMenu.PawnshopPeriods[_state.Period],
-                    AccrualLabel = Adjustment(_state.Accrual),
-                    UnhockLabel = Adjustment(_state.Unhock),
-                    Invest = _rules.Get(_state.Level, "Invest") != 0 ? () => Invest(1) : null,
-                    Exhibit = _rules.Get(_state.Level, "Exhibit") != 0 ? () => ShowAntiques(null) : null,
-                    BuyStock = _rules.Get(_state.Level, "Buy") != 0
-                        ? () =>
-                        {
-                            _state.Visible.Remove(_state.Manage);
-                            Stock(selectedId: 0);
-                        }
-                    : null,
-                    SellItems = _rules.Get(_state.Level, "Sale") != 0 ? () => Sell(category: 0, selectedId: 0, quantity: 1) : null,
-                    Settings = _rules.Get(_state.Level, "DealIn") != 0 ? Settings : null,
-                    Talk = command.ScriptId > 0 ? () => menu.TalkToServiceNpc((uint)command.ScriptId) : null,
-                    Rest = _rules.Get(_state.Level, "Rest") != 0
-                        ? () =>
-                        {
-                            Pal3.Instance.Execute(new TeamSetAttributeToFullCommand());
-                            RenderHome(rested: true);
-                        }
-                    : null,
-                    Leave = () => menu.CloseServiceMenu(),
-                });
-            }
+        private bool TryBuyStock(int id)
+        {
+            HashSet<int> purchased = _state.Purchased[_state.Manage];
+            if (!IsAllowedStock(id) || purchased.Contains(id) || !_inventory.TryTrade(id, 1, StockPrice(id), purchase: true))
+                return false;
 
-            void ShowAntiques(int? selectedId)
-            {
-                int[] antiques = _inventory.GetAllItems()
-                    .Where(pair => _items.TryGetValue(pair.Key, out var info) && info.Type == ItemType.Antique)
-                    .Select(pair => pair.Key)
-                    .ToArray();
-                menu.NativeRenderPawnshopAntiques(antiques, selectedId, id => ShowAntiques(id), Home);
-            }
+            purchased.Add(id);
+            return true;
+        }
 
-            void Invest(int amount)
-            {
-                int money = _inventory.GetTotalMoney();
-                int maximum = Math.Min(500000 - _state.Investment, money);
-                amount = Math.Clamp(amount, 1, Math.Max(1, maximum));
-                menu.NativeRenderPawnshopInvest(
-                    _state.Level,
-                    _state.Investment,
-                    money,
-                    amount,
-                    maximum,
-                    selectedAmount =>
-                    {
-                        int before = _state.Level;
-                        if (TryInvest(selectedAmount))
-                        {
-                            if (before == _state.Level)
-                            {
-                                Home();
-                            }
-                            else
-                            {
-                                menu.NativeRenderPawnshopUpgrade(_state.Level, _state.Investment,
-                                    NewlyAvailableServices(before, _state.Level), Home);
-                            }
-                        }
-                        else
-                        {
-                            Invest(selectedAmount);
-                        }
-                    },
-                    Home);
-            }
+        private bool TrySell(int id, int quantity)
+        {
+            if (!_items.TryGetValue(id, out GameItemInfo info) || !CanSellItem(id, info))
+                return false;
 
-            void Settings()
-            {
-                menu.NativeRenderPawnshopSettings(
-                    Modes,
-                    _state.Manage,
-                    _state.Period,
-                    _state.Accrual,
-                    _state.Unhock,
-                    selected =>
-                    {
-                        _state.Manage = selected;
-                        _state.Visible.Remove(selected);
-                        Settings();
-                    },
-                    period =>
-                    {
-                        _state.Period = Math.Clamp(period, 0, 2);
-                        Settings();
-                    },
-                    accrual =>
-                    {
-                        _state.Accrual = Math.Clamp(accrual, 0, 2);
-                        Settings();
-                    },
-                    unhock =>
-                    {
-                        _state.Unhock = Math.Clamp(unhock, 0, 2);
-                        Settings();
-                    },
-                    Home);
-            }
-
-            void Stock(int selectedId, int fallbackIndex = 0)
-            {
-                // Old saves can omit policies that the player never opened.
-                EnsureStock(_state.Manage);
-                EnsureVisible();
-                HashSet<int> purchased = _state.Purchased[_state.Manage];
-                int[] stock = _state.Visible[_state.Manage].Where(id => !purchased.Contains(id)).ToArray();
-                int money = _inventory.GetTotalMoney();
-                double discount = _rules.Get(_state.Level, "BuyDiscount");
-
-                var offers = new List<MainMenu.NativeTradeOffer>();
-                foreach (int id in stock)
-                {
-                    GameItemInfo info = _items[id];
-                    int price = Math.Max(0, (int)(info.Price * discount));
-                    bool canBuy = (price == 0 || money >= price) && _inventory.GetShopPurchaseCapacity(id) > 0;
-                    offers.Add(new MainMenu.NativeTradeOffer
-                    {
-                        ItemId = id,
-                        Name = info.Name,
-                        Type = info.Type,
-                        UnitPrice = price,
-                        Owned = _inventory.GetQuantity(id),
-                        MaxQuantity = canBuy ? 1 : 0,
-                        UsesCart = false,
-                    });
-                }
-
-                int activeIndex = TradingManager.ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
-                MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
-                int activeId = active?.ItemId ?? 0;
-
-                menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
-                {
-                    Page = NativeMenuPage.Pawnshop,
-                    ShopId = $"pawnshop:stock:{_state.Manage}",
-                    ShopName = $"新安当 · 死当物（{Modes[_state.Manage]}）",
-                    Purchase = true,
-                    Money = money,
-                    Offers = offers,
-                    SelectedItemId = activeId,
-                    Quantity = 1,
-                    AllowsBargaining = false,
-                    SelectItem = id => Stock(id, TradingManager.ResolveOfferIndex(offers, id, activeIndex)),
-                    CommitSingle = (id, _) =>
-                    {
-                        int previousIndex = TradingManager.ResolveOfferIndex(offers, id, activeIndex);
-                        int price = Math.Max(0, (int)(_items[id].Price * _rules.Get(_state.Level, "BuyDiscount")));
-                        if (IsAllowedStock(id) && !purchased.Contains(id) && _inventory.TryTrade(id, 1, price, purchase: true))
-                        {
-                            purchased.Add(id);
-                            TradingManager.DispatchTradeSuccessSfx();
-                        }
-
-                        Stock(id, previousIndex);
-                    },
-                    Back = Home,
-                });
-            }
-
-            void Sell(int category, int selectedId, int quantity, int fallbackIndex = 0)
-            {
-                string[] categories = { "全部", "恢复", "仙宝", "投掷", "装备", "古董", "材料" };
-                int money = _inventory.GetTotalMoney();
-                var offers = new List<MainMenu.NativeTradeOffer>();
-                foreach ((int id, int owned) in _inventory.GetItemsInBagOrder())
-                {
-                    if (!_items.TryGetValue(id, out GameItemInfo info) || !CanSellItem(id, info))
-                    {
-                        continue;
-                    }
-
-                    bool match = category switch
-                    {
-                        0 => true,
-                        1 => info.Type == ItemType.Healing,
-                        2 => info.Type == ItemType.Treasure,
-                        3 => info.Type == ItemType.Throwable,
-                        4 => info.Type is ItemType.Weapon or ItemType.Hat or ItemType.Cloth or ItemType.Shoes or ItemType.Wearable,
-                        5 => info.Type == ItemType.Antique,
-                        _ => info.Type is ItemType.Corpse or ItemType.Ore,
-                    };
-                    if (!match)
-                        continue;
-
-                    int price = info.Price / 2;
-                    int maxQty = owned;
-                    if (price > 0)
-                        maxQty = Math.Min(maxQty, (int.MaxValue - money) / price);
-
-                    offers.Add(new MainMenu.NativeTradeOffer
-                    {
-                        ItemId = id,
-                        Name = info.Name,
-                        Type = info.Type,
-                        UnitPrice = price,
-                        Owned = owned,
-                        MaxQuantity = Math.Max(0, maxQty),
-                        LimitedByMoney = maxQty < owned,
-                        UsesCart = false,
-                    });
-                }
-
-                int activeIndex = TradingManager.ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
-                MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
-                int activeId = active?.ItemId ?? 0;
-                int activeQty = active != null ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity)) : 1;
-
-                menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
-                {
-                    Page = NativeMenuPage.Pawnshop,
-                    ShopId = "pawnshop:sell",
-                    ShopName = "新安当 · 出售物品",
-                    Purchase = false,
-                    Money = money,
-                    CategoryIndex = category,
-                    Categories = categories,
-                    Offers = offers,
-                    SelectedItemId = activeId,
-                    Quantity = activeQty,
-                    AllowsBargaining = false,
-                    SelectCategory = nextCat => Sell(nextCat, selectedId: 0, quantity: 1),
-                    SelectItem = id => Sell(category, id, quantity: 1, fallbackIndex: TradingManager.ResolveOfferIndex(offers, id, activeIndex)),
-                    SetQuantity = qty => Sell(category, activeId, qty, fallbackIndex: activeIndex),
-                    CommitSingle = (id, qty) =>
-                    {
-                        int previousIndex = TradingManager.ResolveOfferIndex(offers, id, activeIndex);
-                        if (_items.TryGetValue(id, out GameItemInfo info) && CanSellItem(id, info))
-                        {
-                            int price = info.Price / 2;
-                            int currentMoney = _inventory.GetTotalMoney();
-                            int maxQty = _inventory.GetQuantity(id);
-                            if (price > 0)
-                                maxQty = Math.Min(maxQty, (int.MaxValue - currentMoney) / price);
-                            int clamped = Math.Clamp(qty, 1, Math.Max(1, maxQty));
-                            if (maxQty > 0 && _inventory.TryTrade(id, clamped, price, purchase: false))
-                            {
-                                TradingManager.DispatchTradeSuccessSfx();
-                            }
-                        }
-
-                        Sell(category, id, quantity: 1, fallbackIndex: previousIndex);
-                    },
-                    Back = Home,
-                });
-            }
-
-            menu.TryOpenServiceMenu(() =>
-            {
-                _state.Visible.Clear();
-                if (_variables.Get(DividendVariable) > 0)
-                {
-                    int dividend = _rules.Dividend(_state);
-                    if (_inventory.TryApplyInventoryChanges(new Dictionary<int, long>(), dividend))
-                    {
-                        _state.LastDividend = dividend;
-                        _variables.Set(DividendVariable, 0);
-
-                        if (dividend > 0)
-                            Pal3.Instance.Execute(new UIDisplayNoteCommand($"当铺分红 {dividend} 文"));
-                    }
-                }
-
-                Home();
-            }, waitForScript, page: NativeMenuPage.Pawnshop);
+            int price = info.Price / 2;
+            int maximum = TradingManager.ComputeSingleMax(false, price, _inventory.GetTotalMoney(), _inventory.GetQuantity(id));
+            return maximum > 0 && _inventory.TryTrade(id, Math.Clamp(quantity, 1, maximum), price, purchase: false);
         }
 
         internal bool TryInvest(int amount)
         {
-            if (amount <= 0 || amount > 500000 - _state.Investment || !_inventory.TrySpendMoney(amount))
+            if (amount <= 0 || amount > PawnshopState.MaximumInvestment - _state.Investment || !_inventory.TrySpendMoney(amount))
                 return false;
             int level = _state.Level;
             _state.Investment += amount;
@@ -423,7 +167,7 @@ namespace Pal3.Game.GameSystems.Special
                 _state.Visible.Clear();
                 // HS_Control::MakeData excludes antiques owned at upgrade time,
                 // before any policy is selected or the player leaves the shop.
-                for (int mode = 0; mode < Modes.Length; mode++)
+                for (int mode = 0; mode < PawnshopRules.ModeCount; mode++)
                     EnsureStock(mode);
             }
             return true;
@@ -490,8 +234,6 @@ namespace Pal3.Game.GameSystems.Special
             }
             _state.Visible[_state.Manage] = visible;
         }
-
-        private static string Adjustment(int value) => new[] { "高", "中", "低" }[value];
     }
 }
 #endif

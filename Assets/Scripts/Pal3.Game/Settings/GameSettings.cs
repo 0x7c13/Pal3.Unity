@@ -30,7 +30,7 @@ namespace Pal3.Game.Settings
 
         internal bool EnhancedGraphicsActive => _startupToonRendering ?? ToonRendering;
 
-        // Only offer and render depth of field when both the running and selected modes are enhanced.
+        // Only render depth of field when both the running and selected modes are enhanced.
         internal bool DepthOfFieldAvailable => EnhancedGraphicsActive && ToonRendering;
 
         internal int ActiveFireShadowBudget =>
@@ -39,6 +39,11 @@ namespace Pal3.Game.Settings
                 ? ToonFireShadowBudget : 0;
 
         public bool AllowMazeSaving
+        {
+            get; private set;
+        }
+
+        internal bool AlwaysEnableJusticeBook
         {
             get; private set;
         }
@@ -91,10 +96,6 @@ namespace Pal3.Game.Settings
             if (registerDebugCommands)
             {
                 InitDefaultSettings();
-            }
-
-            if (registerDebugCommands)
-            {
                 RegisterDebugCommands();
             }
 
@@ -108,9 +109,9 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<int>("Settings.TargetFrameRate",
                 "设置帧率上限（-1：跟随屏幕，正数：帧/秒；按当前设备能力适配）", _ => TargetFrameRate = _);
             DebugLogConsole.AddCommand<float>("Settings.CameraRotationSpeed",
-                "设置视角转动速度（0.5–2倍）", value => CameraRotationSpeed = value);
+                "设置视角转动速度（0.5–3倍）", value => CameraRotationSpeed = value);
             DebugLogConsole.AddCommand<float>("Settings.ResolutionScale",
-                "设置分辨率缩放设定（0.1：10%分辨率，0.5：50%分辨率，1.0：100%分辨率）", _ => ResolutionScale = _);
+                "切换至自定义渲染比例（0.1–1）。原生分辨率下缩小时切换为普通缩放。", SetCustomResolutionScale);
             DebugLogConsole.AddCommand<float>("Settings.MusicVolume",
                 "设置音乐音量设定（0.0：静音，1.0：最大音量）", _ => MusicVolume = _);
             DebugLogConsole.AddCommand<float>("Settings.SfxVolume",
@@ -122,7 +123,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<string>("Settings.GameDataFolderPath",
                 "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = NormalizeDirectoryPath(_));
             DebugLogConsole.AddCommand<string>("Settings.PreferredGameDataFolderPath",
-                "设置下次启动优先使用的游戏数据文件夹路径", path =>
+                "设置下次加载优先使用的游戏数据文件夹路径", path =>
                 {
                     bool saved = string.IsNullOrWhiteSpace(path)
                         ? TryClearAndSavePreferredGameDataFolderPath(out Exception error)
@@ -134,7 +135,7 @@ namespace Pal3.Game.Settings
                 });
 
             DebugLogConsole.AddCommand<bool>("Settings.ToonRendering",
-                "切换画面效果（开启为增强版，关闭为原版），重启后生效", enabled =>
+                "切换画面效果（开启为增强版，关闭为原版），重新加载后生效", enabled =>
                 {
                     ToonRendering = enabled;
                     SaveSettings();
@@ -176,6 +177,22 @@ namespace Pal3.Game.Settings
                 "重置所有设置", ResetSettings);
             DebugLogConsole.AddCommand("Settings.Print",
                 "打印所有设置", PrintCurrentSettings);
+        }
+
+        internal void SetCustomResolutionScale(float scale)
+        {
+            if (scale is not (>= .1f and <= 1f))
+            {
+                EngineLogger.LogWarning("渲染比例必须在 0.1 至 1 之间。");
+                return;
+            }
+
+            // Loading a saved custom value must not override a named preset.
+            // Only an explicit console command selects Custom.
+            ResolutionScale = scale;
+            UpscalingQuality = UpscalingQuality.Custom;
+            if (Upscaling == UpscalingMethod.Native && UpscalingPolicy.CustomScale(scale) < 1f)
+                Upscaling = UpscalingMethod.Basic;
         }
 
         private void RegisterVisualOption(string name, string label, Action<bool> apply)
@@ -233,7 +250,7 @@ namespace Pal3.Game.Settings
         public void InitOrLoadSettings()
         {
             LoadUpscalingPreferences();
-            if (SettingsStore.TryGet(nameof(Language), out Language language))
+            if (SettingsStore.TryGet(nameof(Language), out Language language) && Enum.IsDefined(typeof(Language), language))
             {
                 Language = language;
             }
@@ -269,7 +286,7 @@ namespace Pal3.Game.Settings
             ResolutionScale = SettingsStore.TryGet(nameof(ResolutionScale), out float resolutionScale) &&
                 resolutionScale is > 0 and <= 1 ? resolutionScale : .75f;
             CameraRotationSpeed = SettingsStore.TryGet(nameof(CameraRotationSpeed), out float rotationSpeed) &&
-                rotationSpeed is >= .5f and <= 2f ? rotationSpeed : 1f;
+                rotationSpeed is >= .5f and <= 3f ? rotationSpeed : 1f;
 
             if (SettingsStore.TryGet(nameof(MusicVolume), out float musicVolume))
             {
@@ -296,6 +313,7 @@ namespace Pal3.Game.Settings
             SpellEffects = SettingsStore.TryGet(nameof(SpellEffects), out EffectQuality quality) && quality == EffectQuality.Original
                 ? EffectQuality.Original : EffectQuality.Ultra;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
+            MinimapFollowsCamera = SettingsStore.TryGet(MinimapDirectionKey, out bool followCamera) && followCamera;
             GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             DepthOfField = SettingsStore.TryGet(nameof(DepthOfField), out DepthOfFieldQuality depthOfField) &&
                            Enum.IsDefined(typeof(DepthOfFieldQuality), depthOfField) ? depthOfField : DepthOfFieldQuality.Off;
@@ -322,11 +340,11 @@ namespace Pal3.Game.Settings
             IsVoiceOverEnabled = SettingsStore.TryGet(nameof(IsVoiceOverEnabled), out bool voiceOver) && voiceOver;
             IsDebugInfoDetailed = SettingsStore.TryGet(nameof(IsDebugInfoDetailed), out bool detailed) && detailed;
 
-            IsAutomaticCombatEnabled = SettingsStore.TryGet(nameof(IsAutomaticCombatEnabled), out bool automaticCombat) && automaticCombat;
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
             AllowMazeSaving = SettingsStore.TryGet(nameof(AllowMazeSaving), out bool mazeSaving) && mazeSaving;
+            AlwaysEnableJusticeBook = SettingsStore.TryGet(nameof(AlwaysEnableJusticeBook), out bool justiceBook) && justiceBook;
             ApplyGameSpeed(SettingsStore.TryGet(nameof(GameSpeed), out float speed) && GameSpeeds.Contains(speed) ? speed : 1f);
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
@@ -517,9 +535,10 @@ namespace Pal3.Game.Settings
         }
 
         internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, out Exception error) =>
-            TrySaveGlobalSettings(combatEnabled, speed, AllowMazeSaving, out error);
+            TrySaveGlobalSettings(combatEnabled, speed, AllowMazeSaving, AlwaysEnableJusticeBook, out error);
 
-        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, bool allowMazeSaving, out Exception error)
+        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, bool allowMazeSaving,
+            bool alwaysEnableJusticeBook, out Exception error)
         {
             error = null;
             if (!GameSpeeds.Contains(speed))
@@ -531,7 +550,8 @@ namespace Pal3.Game.Settings
             bool changeCombat = combatEnabled != IsTurnBasedCombatEnabled;
             bool changeSpeed = speed != GameSpeed;
             bool changeMaze = allowMazeSaving != AllowMazeSaving;
-            if (!changeCombat && !changeSpeed && !changeMaze)
+            bool changeBook = alwaysEnableJusticeBook != AlwaysEnableJusticeBook;
+            if (!changeCombat && !changeSpeed && !changeMaze && !changeBook)
                 return true;
 
             bool snapshotCaptured = false;
@@ -541,16 +561,21 @@ namespace Pal3.Game.Settings
             bool hadSpeed = false;
             bool previousMaze = false;
             bool hadMaze = false;
+            bool previousBook = false;
+            bool hadBook = false;
             try
             {
                 hadCombat = changeCombat && SettingsStore.TryGet(TurnBasedCombatPreference, out previousCombat);
                 hadMaze = changeMaze && SettingsStore.TryGet(nameof(AllowMazeSaving), out previousMaze);
+                hadBook = changeBook && SettingsStore.TryGet(nameof(AlwaysEnableJusticeBook), out previousBook);
                 hadSpeed = changeSpeed && SettingsStore.TryGet(nameof(GameSpeed), out previousSpeed);
                 snapshotCaptured = true;
                 if (changeCombat)
                     SettingsStore.Set(TurnBasedCombatPreference, combatEnabled);
                 if (changeMaze)
                     SettingsStore.Set(nameof(AllowMazeSaving), allowMazeSaving);
+                if (changeBook)
+                    SettingsStore.Set(nameof(AlwaysEnableJusticeBook), alwaysEnableJusticeBook);
                 if (changeSpeed)
                     SettingsStore.Set(nameof(GameSpeed), speed);
                 SaveSettings();
@@ -561,6 +586,8 @@ namespace Pal3.Game.Settings
                     TryRestoreRawStoreKey(TurnBasedCombatPreference, hadCombat, previousCombat);
                 if (snapshotCaptured && changeMaze)
                     TryRestoreRawStoreKey(nameof(AllowMazeSaving), hadMaze, previousMaze);
+                if (snapshotCaptured && changeBook)
+                    TryRestoreRawStoreKey(nameof(AlwaysEnableJusticeBook), hadBook, previousBook);
                 if (snapshotCaptured && changeSpeed)
                     TryRestoreRawStoreKey(nameof(GameSpeed), hadSpeed, previousSpeed);
                 error = exception;
@@ -570,6 +597,7 @@ namespace Pal3.Game.Settings
             if (changeCombat)
                 ApplyTurnBasedCombat(combatEnabled);
             AllowMazeSaving = allowMazeSaving;
+            AlwaysEnableJusticeBook = alwaysEnableJusticeBook;
             ApplyGameSpeed(speed);
             return true;
         }
@@ -899,9 +927,11 @@ namespace Pal3.Game.Settings
             SettingsStore.DeleteKey("ToonCharacterLighting");
             SettingsStore.DeleteKey("ToonNightFireLighting");
             SettingsStore.DeleteKey("BloomEnabled");
+            SettingsStore.DeleteKey(MinimapDirectionKey);
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
             SettingsStore.DeleteKey(nameof(AllowMazeSaving));
+            SettingsStore.DeleteKey(nameof(AlwaysEnableJusticeBook));
             SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
 
             // Re-initialize settings
@@ -918,7 +948,7 @@ namespace Pal3.Game.Settings
 
         public override string ToString()
         {
-            StringBuilder sb = new ();
+            StringBuilder sb = new();
             foreach (PropertyInfo property in typeof(SettingsBase).GetProperties())
             {
                 sb.Append($", {property.Name}: {property.GetValue(this)}");

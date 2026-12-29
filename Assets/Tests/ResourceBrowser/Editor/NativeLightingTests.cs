@@ -219,6 +219,19 @@ namespace Pal3.ResourceBrowser.Tests
                 renderer.GetPropertyBlock(block);
                 Vector4 moved = block.GetVector("_GbLightPosition0");
                 Assert.That(moved - initial, Is.EqualTo(new Vector4(60, 80, 100, 0)));
+
+                Matrix4x4 scripted = view.worldToCameraMatrix;
+                camera.transform.position = Vector3.zero;
+                view.worldToCameraMatrix = scripted;
+                lighting.Apply(view);
+                renderer.GetPropertyBlock(block);
+                Assert.That(Vector4.Distance(block.GetVector("_GbLightPosition0"), moved), Is.LessThan(.02f));
+
+                // Changing arenas must drop all previous camera-relative offsets.
+                lighting.SetLights(new LgtFile(Array.Empty<LightNode>()));
+                lighting.Apply(view);
+                renderer.GetPropertyBlock(block);
+                Assert.That(block.GetFloat("_GbLightCount"), Is.Zero);
             }
             finally
             {

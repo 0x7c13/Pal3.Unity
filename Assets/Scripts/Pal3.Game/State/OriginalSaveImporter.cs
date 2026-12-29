@@ -514,6 +514,17 @@ namespace Pal3.Game.State
                     save.Special.CraftedBlueprints.Add(blueprint);
             }
 #endif
+            ReadOnlySpan<byte> inventory = data[InventoryOffset..];
+            int itemCount = ReadCount(ref inventory, 12);
+            for (int i = 0; i < itemCount; i++)
+            {
+                int item = Int32(inventory, 0);
+                int count = Int32(inventory, 4);
+                inventory = inventory[12..];
+                if (count <= 0 || !save.Items.TryAdd(item, count))
+                    throw new InvalidDataException($"Invalid original inventory entry {item} ({count}).");
+            }
+
             var desiredSlots = new int[ActorCount];
             for (int actor = 0; actor < ActorCount; actor++)
             {
@@ -525,16 +536,29 @@ namespace Pal3.Game.State
                 };
                 for (int slot = 0; slot < state.Equipment.Length; slot++)
                 {
-                    int item = Int32(record, 0x354 + ((slot + 5) % 6) * 12);
+                    int offset = 0x354 + ((slot + 5) % 6) * 12;
+                    int item = Int32(record, offset);
+                    if (item is 0 or 0xFFFF or -1)
+                        continue;
 #if PAL3
                     // The original battle frontend can assign its universal placeholder outside its owner.
                     if (actor != 0 && slot == 0 && item == global::Pal3.Battle.BattleMagicSwordRules.WeaponId)
                         continue;
 #endif
-                    if (item is not (0 or 0xFFFF or -1) && !progress.CanEquip(actor, (EquipmentSlot)slot, item))
+                    if (!progress.CanEquip(actor, (EquipmentSlot)slot, item))
+                    {
+#if PAL3
+                        // Some editors write a zero-count equipment reference without taking
+                        // the item out of the bag. Keep valid gear, but ignore a wrong wearer
+                        // only when the bag already holds the item and its slot type matches.
+                        if (Int32(record, offset + 4) == 0 && save.Items.ContainsKey(item) &&
+                            resources.GetGameItemInfos().TryGetValue(item, out var info) &&
+                            info.Type == ((EquipmentSlot)slot).ItemTypeForSlot())
+                            continue;
+#endif
                         throw new InvalidDataException($"Invalid original equipment {item} for actor {actor}, slot {slot}.");
-                    if (item is not (0xFFFF or -1))
-                        state.Equipment[slot] = item;
+                    }
+                    state.Equipment[slot] = item;
                 }
 
                 if (state.Level is < 1 or > 100)
@@ -591,17 +615,6 @@ namespace Pal3.Game.State
                 int slot = Enumerable.Range(0, 6).First(position => !occupied.Contains(position));
                 occupied.Add(slot);
                 save.Formation.Add(actor, slot);
-            }
-
-            ReadOnlySpan<byte> inventory = data[InventoryOffset..];
-            int itemCount = ReadCount(ref inventory, 12);
-            for (int i = 0; i < itemCount; i++)
-            {
-                int item = Int32(inventory, 0);
-                int count = Int32(inventory, 4);
-                inventory = inventory[12..];
-                if (count <= 0 || !save.Items.TryAdd(item, count))
-                    throw new InvalidDataException($"Invalid original inventory entry {item} ({count}).");
             }
 
             for (int actor = 0; actor < FavorManager.SlotCount; actor++)

@@ -72,7 +72,7 @@ namespace Pal3.Battle
         BattleSpiritRect SpiritWheelTarget(int coreElement);
     }
 
-    public sealed class BattleSpiritOrbSnapshot
+    public readonly struct BattleSpiritOrbSnapshot
     {
         public long Id
         {

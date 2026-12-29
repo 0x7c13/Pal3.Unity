@@ -7,14 +7,12 @@ namespace Pal3.Game.MiniGames
 {
     using System;
     using global::Pal3.MiniGames;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
 
     internal sealed class MiniGameRuntimeHost : IDisposable
     {
         internal readonly MiniGameData Resources;
-        internal readonly TMP_FontAsset Font;
         internal readonly EventSystem Events;
         internal readonly MiniGameContext Context;
         internal readonly bool Manual;
@@ -31,11 +29,10 @@ namespace Pal3.Game.MiniGames
             get; private set;
         }
 
-        internal MiniGameRuntimeHost(MiniGameData resources, TMP_FontAsset font, EventSystem events,
+        internal MiniGameRuntimeHost(MiniGameData resources, EventSystem events,
             MiniGameContext context, bool manual = false)
         {
             Resources = resources;
-            Font = font;
             Events = events;
             Context = context;
             Manual = manual;

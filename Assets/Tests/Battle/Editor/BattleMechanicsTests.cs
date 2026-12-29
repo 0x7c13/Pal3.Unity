@@ -205,6 +205,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.HudAllyCount, Is.EqualTo(2));
             Assert.That(before.Select(actor => actor.NativeIndex), Is.Ordered);
             Assert.That(before.First().Id, Is.EqualTo("B"));
+            Assert.That(session.HudAllyId(0), Is.EqualTo("B"));
+            Assert.That(session.HudAllyId(1), Is.EqualTo("A"));
             Assert.That(before.Single(actor => actor.Id == "A").States, Is.Empty);
             Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
             Steps(session, 1);
@@ -276,6 +278,21 @@ namespace Pal3.BattleEditor.Tests
 
         private static string Trace(BattleSession session) => string.Join("\n", session.Events.Select(entry =>
             $"{entry.Tick}|{entry.Kind}|{entry.Source}|{entry.Target}|{entry.ActionId}|{entry.AbilityId}|{entry.Resource}|{entry.ValueBefore}|{entry.ValueAfter}|{entry.RequestedDelta}|{entry.ActualDelta}|{entry.RandomState}|{entry.Detail}"));
+
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void NativeGaugeAdvancesWithTheWrappedByteDuringAnAllyCast(string variant)
+        {
+            BattleScenario scenario = Scenario(variant);
+            scenario.Participants[1].Attributes[5] = 48;
+            Learn(scenario.Participants[0], 301);
+            BattleSession session = Session(scenario, new[] { Magic() }, nativeGauge: true);
+            UntilReady(session, "A");
+            Assert.That(session.Submit(new BattleCommand("A", BattleAction.Skill, "E", 301)), Is.True);
+            int before = Actor(session, "E").Gauge;
+            Steps(session, 1);
+            Assert.That(Actor(session, "E").Gauge - before, Is.EqualTo(4));
+        }
 
         [TestCase("PAL3", 48)]
         [TestCase("PAL3A", 48)]

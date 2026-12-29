@@ -547,7 +547,9 @@ namespace Pal3.Game.Effect.Runtime
                 float turn = _offset * (abyss ? -2.1f : flourish ? 1.4f : 2.3f);
                 for (int i = 0; i < count; i++)
                 {
-                    float progress = Ramp(_offset, -1.43f + i * .14f, -.39f + i * .12f);
+                    float progress = flourish
+                        ? Ramp(_offset, -.61f + i * .108f, -.38f + i * .108f)
+                        : Ramp(_offset, -1.43f + i * .14f, -.39f + i * .12f);
                     float alpha = pulse * progress;
                     if (alpha < .003f)
                     {
@@ -814,7 +816,11 @@ namespace Pal3.Game.Effect.Runtime
                 }
 
                 centre /= Max(1, _canvas.Targets.Length);
+                // Give the original poses room before the contact, then let the
+                // edge of the strike carry the afterglow instead of a flat flash.
                 float pulse = _fade * Pulse(_offset, blast ? .48f : 2.1f, 1.07f);
+                if (!blast)
+                    pulse *= .47f + .53f * Ramp(_offset, -.87f, -.065f);
                 if (pulse < .002f)
                 {
                     return;
@@ -987,14 +993,16 @@ namespace Pal3.Game.Effect.Runtime
                         int cuts = _group == 439 ? 4 : 2;
                         for (int i = 0; i < cuts; i++)
                         {
-                            float beat = Pulse(_offset + .23f * i, .17f, .36f);
+                            float beat = Pulse(_offset + .23f * i, .1f, .28f);
                             Vector3 axis = _canvas.Right * 1.43f + Up * ((i % 2 == 0 ? 1 : -1) * .76f);
                             FacetRay(focus - axis, axis * 2, .14f, cuts == 4 ? Jade : Indigo, beat * pulse);
                         }
                     }
                 }
 
-                Ripple(centre + Up * .039f, .16f + 1.31f * open, .033f, Ink(tone, _flash * pulse));
+                float wave = Ramp(_offset, -.04f, .46f);
+                Ripple(centre + Up * .039f, .16f + 1.31f * wave, .041f - .032f * wave, Ink(tone, pulse * Ramp(_offset, -.04f, 0) * (1 - wave)));
+                Glint(focus, .45f, Ink(Pearl, pulse * _flash));
                 Spray(centre + Up * .36f, tone, _offset, 1.61f, 36, pulse);
                 _canvas.Light(centre + Up * .51f, tone, .34f * pulse, 1.94f);
             }

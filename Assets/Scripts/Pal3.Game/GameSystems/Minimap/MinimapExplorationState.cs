@@ -9,6 +9,7 @@ namespace Pal3.Game.GameSystems.Minimap
     using System.Collections.Generic;
     using System.Linq;
     using Core.Contract.Enums;
+    using Newtonsoft.Json;
     using UnityEngine.Scripting;
 
     [Preserve]
@@ -18,17 +19,24 @@ namespace Pal3.Game.GameSystems.Minimap
         public string CurrentScene;
         public List<MinimapLayerExploration> Layers = new();
 
-        // The original keeps the last maze per NAV layer in memory only. Visiting a
-        // single-layer maze leaves the previous maze's upper map intact.
-        private readonly Dictionary<int, (string Key, MinimapLayerExploration Mask, bool Built)> _mazeLayers = new();
+        public Dictionary<string, List<MinimapLayerExploration>> MazeHistory = new();
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool RevealCurrent;
+        private bool _maze;
+
+        [Preserve]
+        public bool ShouldSerializeMazeHistory() => MazeHistory?.Count != 0;
 
         internal static string SceneKey(string city, string scene) => (city + "/" + scene).ToLowerInvariant();
 
         internal bool IsValid() => VisitedScenes != null && VisitedScenes.Count <= 10000 &&
             VisitedScenes.All(ValidKey) && (CurrentScene == null || ValidKey(CurrentScene)) &&
-            Layers != null && Layers.Count <= 16 && (Layers.Count == 0 || CurrentScene != null) &&
-            Layers.All(layer => layer != null && layer.IsValid()) &&
-            Layers.Select(layer => layer.Layer).Distinct().Count() == Layers.Count;
+            ValidLayers(Layers) && (Layers.Count == 0 || CurrentScene != null) &&
+            MazeHistory != null && MazeHistory.Count <= 10000 &&
+            MazeHistory.All(pair => ValidKey(pair.Key) && ValidLayers(pair.Value));
+
+        private static bool ValidLayers(List<MinimapLayerExploration> layers) =>
+            layers != null && layers.Count <= 16 && layers.All(layer => layer != null && layer.IsValid()) &&
+            layers.Select(layer => layer.Layer).Distinct().Count() == layers.Count;
 
         private static bool ValidKey(string key)
         {
@@ -43,6 +51,9 @@ namespace Pal3.Game.GameSystems.Minimap
         {
             VisitedScenes = new HashSet<string>(VisitedScenes),
             CurrentScene = CurrentScene,
+            RevealCurrent = RevealCurrent,
+            _maze = _maze,
+            MazeHistory = MazeHistory.ToDictionary(pair => pair.Key, pair => pair.Value.Select(layer => layer.Copy()).ToList()),
             Layers = Layers.Select(layer => layer.Copy()).ToList(),
         };
 
@@ -52,31 +63,36 @@ namespace Pal3.Game.GameSystems.Minimap
                 return;
             Leave();
             CurrentScene = key;
+            if (MazeHistory.Remove(key, out var previous))
+                Layers = previous;
         }
 
         internal void Leave()
         {
-            // A visited room is built in full only when its native map is no longer cached.
             if (CurrentScene != null)
+            {
                 VisitedScenes.Add(CurrentScene);
+                if (_maze)
+                {
+                    MazeHistory[CurrentScene] = Layers;
+                    Layers = new();
+                }
+            }
             CurrentScene = null;
+            _maze = false;
+            RevealCurrent = false;
             Layers.Clear();
         }
 
         internal (MinimapLayerExploration Mask, bool Built) GetMapLayer(int index, int width, int height, SceneType type)
         {
-            if (type == SceneType.Maze && _mazeLayers.TryGetValue(index, out var cached) && cached.Key == CurrentScene)
-            {
-                if (!Layers.Contains(cached.Mask))
-                    Layers.Add(cached.Mask);
-                return (cached.Mask, cached.Built);
-            }
-
-            bool built = type == SceneType.OutDoor || VisitedScenes.Contains(CurrentScene);
-            var mask = GetLayer(index, width, height, built);
-            if (type == SceneType.Maze)
-                _mazeLayers[index] = (CurrentScene, mask, built);
-            return (mask, built);
+            // An old visited flag records a transition, not where the player walked.
+            _maze = type == SceneType.Maze;
+            bool full = type == SceneType.OutDoor || RevealCurrent;
+            var mask = GetLayer(index, width, height, full);
+            if (full)
+                Array.Fill(mask.Bits, byte.MaxValue);
+            return (mask, full);
         }
 
         internal MinimapLayerExploration GetLayer(int index, int width, int height, bool revealAll)
@@ -146,7 +162,9 @@ namespace Pal3.Game.GameSystems.Minimap
             bool changed = false;
             for (int row = Math.Max(0, y - radius); row <= Math.Min(Height - 1, y + radius); row++)
             {
-                for (int column = Math.Max(0, x - radius); column <= Math.Min(Width - 1, x + radius); column++)
+                int dy = row - y;
+                int reach = (int)Math.Sqrt(radius * radius - dy * dy);
+                for (int column = Math.Max(0, x - reach); column <= Math.Min(Width - 1, x + reach); column++)
                 {
                     int index = column + row * Width;
                     byte bit = (byte)(1 << (index & 7));

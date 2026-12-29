@@ -170,6 +170,7 @@ namespace Pal3.Game.Scene.Details
             }
             var bundle = ReadIndex(index);
             ValidatePackedAssets(included, bundle);
+            UI.UiBuildAssets.Validate(included);
             // A postprocessor exception can be logged without failing the Unity process.
             // CI requires this build's verified index before uploading or signing anything.
             if (Application.isBatchMode)

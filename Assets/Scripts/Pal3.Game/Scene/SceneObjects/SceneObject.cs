@@ -25,7 +25,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Core.Primitives;
     using Core.Utilities;
     using Data;
-    using Dev.Presenters;
     using Effect;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
@@ -329,10 +328,8 @@ namespace Pal3.Game.Scene.SceneObjects
             _sceneObjectGameEntity = GameEntityFactory.Create($"Object_{ObjectInfo.Id}_{ObjectInfo.Type}");
             ObserveNativeMapTransform();
 
-            // Attach SceneObjectInfo to the GameEntity for better debuggability
 #if UNITY_EDITOR
-            SceneObjectInfoPresenter infoPresenter = _sceneObjectGameEntity.AddComponent<SceneObjectInfoPresenter>();
-            infoPresenter.sceneObjectInfo = ObjectInfo;
+            _sceneObjectGameEntity.AddComponent<Diagnostics.SceneObjectDebugInfo>().sceneObjectInfo = ObjectInfo;
 #endif
 
             IMaterialManager materialManager = resourceProvider.GetMaterialManager();

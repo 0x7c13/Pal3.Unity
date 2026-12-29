@@ -175,19 +175,11 @@ namespace Pal3.Battle
         public string CanChooseAction(string actorId, BattleAction action, int abilityId = 0) =>
             ValidateCommand(new BattleCommand(actorId, action, abilityId: abilityId), fromController: false, elementWheel: false, requireExplicitTarget: false);
 
-        public int HudAllyCount
-        {
-            get
-            {
-                int count = 0;
-                foreach (Actor actor in _actors)
-                {
-                    if (actor.Initial.Side == BattleSide.Ally)
-                        count++;
-                }
-                return count;
-            }
-        }
+        private readonly Actor[] _hudAllies;
+
+        public int HudAllyCount => _hudAllies.Length;
+
+        public string HudAllyId(int index) => _hudAllies[index].Initial.InstanceId;
 
         public bool HasAutomaticAlly
         {
@@ -496,18 +488,7 @@ namespace Pal3.Battle
             {
                 BattleAbilityDefinition ability = Ability(command);
                 if (ability != null)
-                {
-                    var cure = candidates.FirstOrDefault(actor => ability.States.Any(effect => effect.Remove && AiBadState(effect.State) &&
-                        (effect.State == BattleState.Death ? !actor.Alive : Has(_byId[actor.Id], effect.State))));
-                    if (cure != null)
-                        return cure.Id;
-                    if (ability.IsItem && ability.ItemType == 1 && RecoversResource(ability, 2) && !RecoversResource(ability, 0))
-                    {
-                        string lowestMp = LowestResourceTarget(candidates, mp: true);
-                        if (lowestMp != null)
-                            return lowestMp;
-                    }
-                }
+                    return FriendlyTarget(command.Actor, ability, candidates);
             }
             else if (candidates[0].Side == BattleSide.Enemy)
             {
@@ -525,14 +506,62 @@ namespace Pal3.Battle
                 if (selected != null)
                     return selected.Id;
             }
-            return LowestResourceTarget(candidates, mp: false) ?? candidates[0].Id;
+            return LowestHpRatioTarget(candidates) ?? candidates[0].Id;
+        }
+
+        private string FriendlyTarget(string source, BattleAbilityDefinition ability, IReadOnlyList<BattleActorSnapshot> candidates)
+        {
+            // A barrier rejects even friendly magic. Keep manual targeting and item use unrestricted.
+            bool avoidBarrier = ability.IsMagic && ability.Range == BattleTargetRange.OwnSingle &&
+                candidates.Any(actor => (actor.Alive || ability.Revives) && !Has(_byId[actor.Id], BattleState.Barrier));
+            BattleActorSnapshot first = null;
+            BattleActorSnapshot self = null;
+            BattleActorSnapshot cure = null;
+            BattleActorSnapshot hurt = null;
+            BattleActorSnapshot lowMp = null;
+            BattleActorSnapshot lowSp = null;
+            foreach (var actor in candidates)
+            {
+                if (avoidBarrier && Has(_byId[actor.Id], BattleState.Barrier))
+                    continue;
+                if (!actor.Alive)
+                {
+                    if (ability.Revives)
+                        return actor.Id;
+                    continue;
+                }
+                first ??= actor;
+                // PAL3 healing herbs clear Dying as part of HP recovery, not as a separate cure.
+                if (cure == null && ability.States.Any(effect => effect.Remove && effect.State != BattleState.Dying &&
+                    AiBadState(effect.State) && Has(_byId[actor.Id], effect.State)))
+                    cure = actor;
+                if (actor.Id == source)
+                    self = actor;
+                if (actor.Hp < actor.MaxHp && (hurt == null || actor.Hp < hurt.Hp))
+                    hurt = actor;
+                if (actor.Mp < actor.MaxMp && (lowMp == null || actor.Mp < lowMp.Mp))
+                    lowMp = actor;
+                if (actor.Sp < actor.MaxSp && (lowSp == null || actor.Sp < lowSp.Sp))
+                    lowSp = actor;
+            }
+
+            // Prefer a curable condition, then the lowest non-full value of a restored resource.
+            if (cure != null)
+                return cure.Id;
+            if (hurt != null && RecoversResource(ability, 0))
+                return hurt.Id;
+            if (lowMp != null && RecoversResource(ability, 2))
+                return lowMp.Id;
+            if (lowSp != null && RecoversResource(ability, 1))
+                return lowSp.Id;
+            return self?.Id ?? first?.Id ?? candidates[0].Id;
         }
 
         private static bool RecoversResource(BattleAbilityDefinition ability, int resource) => ability.Attributes.Any(effect =>
             effect.Attribute == resource && (effect.Mode == BattleValueMode.RecoverToMax ||
                 effect.Mode is BattleValueMode.Absolute or BattleValueMode.Percentage && effect.Value > 0));
 
-        private static string LowestResourceTarget(IReadOnlyList<BattleActorSnapshot> candidates, bool mp)
+        private static string LowestHpRatioTarget(IReadOnlyList<BattleActorSnapshot> candidates)
         {
             float lowest = 1f;
             string best = null;
@@ -541,8 +570,8 @@ namespace Pal3.Battle
                 if (!actor.Alive)
                     continue;
                 // The original compares its x87 division to the previous single-precision minimum.
-                double ratio = mp ? actor.Mp / (double)actor.MaxMp : actor.Hp / (double)actor.MaxHp;
-                if (!(mp ? ratio >= lowest : ratio > lowest))
+                double ratio = actor.Hp / (double)actor.MaxHp;
+                if (ratio <= lowest)
                 {
                     lowest = (float)ratio;
                     best = actor.Id;
@@ -560,7 +589,7 @@ namespace Pal3.Battle
                 if (actor.Hp <= 0 || actor.Escaped || IsFleeing(actor))
                     continue;
                 bool casting = actor.Run?.SystemStarted == true && CanInterruptCast(actor);
-                int speed = casting ? actor.CastSpeed : _rules.GaugePerStep(RuleParticipant(actor));
+                int speed = casting ? actor.CastSpeed : GaugePerStep(actor);
                 int firstGauge = actor.Run is { SystemStarted: false } ? FullGauge : actor.Gauge;
                 double time = casting ? (FullCastGauge - actor.CastGauge) / (50.0 * speed) :
                     (FullGauge - firstGauge) / (50.0 * speed) + 10000.0;
@@ -575,21 +604,51 @@ namespace Pal3.Battle
 
         // This is a potential area preview. Protection, random hit routing, and
         // original AI repetition are resolved only when the command executes.
-        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command)
+        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command) =>
+            GetPotentialAffectedTargets(command, null);
+
+        // Only reuse candidates from the same command and synchronous HUD update.
+        // A hover can change the anchor without changing the set of legal targets.
+        public IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command,
+            IReadOnlyList<BattleActorSnapshot> candidates) => GetPotentialAffectedTargets(command, candidates, null);
+
+        private IReadOnlyList<BattleActorSnapshot> GetPotentialAffectedTargets(BattleCommand command,
+            IReadOnlyList<BattleActorSnapshot> candidates, List<BattleActorSnapshot> buffer)
         {
             BattleTargetRange range = GetActionTargetRange(command);
             if (range == BattleTargetRange.None)
                 return Array.Empty<BattleActorSnapshot>();
-            IReadOnlyList<BattleActorSnapshot> candidates = GetTargetCandidates(command);
+            candidates ??= GetTargetCandidates(command);
             if (range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll)
                 return candidates;
-            BattleActorSnapshot anchor = candidates.FirstOrDefault(actor => actor.Id == command.Target);
+
+            BattleActorSnapshot anchor = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (candidates[i].Id == command.Target)
+                {
+                    anchor = candidates[i];
+                    break;
+                }
+            }
             if (anchor == null)
                 return Array.Empty<BattleActorSnapshot>();
+
+            // The public snapshot never borrows the HUD's mutable result list.
+            var result = buffer ?? new List<BattleActorSnapshot>();
+            result.Clear();
             if (range is BattleTargetRange.OpponentRow or BattleTargetRange.OpponentColumn)
-                return Array.AsReadOnly(candidates.Where(actor => BattleTargetRules.Aligned(anchor.Side,
-                    anchor.Slot, actor.Slot, range == BattleTargetRange.OpponentRow, _scenario.SceneElement)).ToArray());
-            return Array.AsReadOnly(new[] { anchor });
+            {
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    BattleActorSnapshot actor = candidates[i];
+                    if (BattleTargetRules.Aligned(anchor.Side, anchor.Slot, actor.Slot, range == BattleTargetRange.OpponentRow, _scenario.SceneElement))
+                        result.Add(actor);
+                }
+            }
+            else
+                result.Add(anchor);
+            return buffer == null ? result.AsReadOnly() : result;
         }
     }
 }

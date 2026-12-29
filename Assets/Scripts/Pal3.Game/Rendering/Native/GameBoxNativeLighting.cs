@@ -17,12 +17,13 @@ namespace Pal3.Game.Rendering.Native
     public sealed class GameBoxNativeLighting : IDisposable
     {
         private readonly bool _pal3A;
-        private LightNode[] _lights = Array.Empty<LightNode>();
+        private RuntimeLight[] _lights = { DefaultLight() };
+        private int _lightCount = 1;
+        private readonly List<(int Index, Vector3 Offset)> _directional = new();
         private readonly List<Binding> _bindings = new();
         private readonly MaterialPropertyBlock _properties = new();
         private bool _disposed;
-        private bool _hasLightFile;
-        private RuntimeLight[] _candidates = new RuntimeLight[1];
+        private int[] _candidates = new int[1];
         private float[] _weights = new float[1];
         private int[] _order = new int[1];
 
@@ -46,11 +47,29 @@ namespace Pal3.Game.Rendering.Native
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(GameBoxNativeLighting));
-            _hasLightFile = lights != null;
-            _lights = lights == null ? Array.Empty<LightNode>() : (LightNode[])lights.LightNodes.Clone();
-            _candidates = new RuntimeLight[_lights.Length + 1];
-            _weights = new float[_candidates.Length];
-            _order = new int[_candidates.Length];
+            LightNode[] nodes = lights?.LightNodes ?? Array.Empty<LightNode>();
+            _lights = new RuntimeLight[nodes.Length + 1];
+            _directional.Clear();
+            _lightCount = 0;
+            // PAL3 attaches the default before POL and adds LGT for actors.
+            // PAL3A only supplies the default when the file itself is missing.
+            if (!_pal3A || lights == null)
+                _lights[_lightCount++] = DefaultLight();
+
+            foreach (LightNode node in nodes)
+            {
+                if (node.LightDecayType != GameBoxLightDecayType.None && !ValidDecayRadius(node.DecayRadius))
+                    continue;
+                if (node.LightType == GameBoxLightType.Directional)
+                {
+                    GameBoxMatrix4x4 matrix = node.GameBoxWorldMatrix;
+                    _directional.Add((_lightCount, new Vector3(-matrix.Yx, matrix.Yy, matrix.Yz) * 100000));
+                }
+                _lights[_lightCount++] = Convert(node);
+            }
+            _candidates = new int[_lightCount];
+            _weights = new float[_lightCount];
+            _order = new int[_lightCount];
         }
 
         public IDisposable Bind(MeshRenderer renderer, Vector3 anchor, bool lightmapped,
@@ -71,6 +90,14 @@ namespace Pal3.Game.Rendering.Native
                 throw new ObjectDisposedException(nameof(GameBoxNativeLighting));
             if (camera == null)
                 throw new ArgumentNullException(nameof(camera));
+            // Colors, decay and point positions are fixed at load time. Only
+            // directional lights move with the rendered eye, once per draw.
+            if (_directional.Count > 0)
+            {
+                Vector3 eye = camera.GetViewPosition() * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+                foreach (var light in _directional)
+                    _lights[light.Index].Position = (eye + light.Offset) / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
+            }
             foreach (Binding binding in _bindings)
             {
                 MeshRenderer renderer = binding.Renderer;
@@ -86,21 +113,13 @@ namespace Pal3.Game.Rendering.Native
                 if (!binding.Lightmapped && !binding.VertexColors)
                 {
                     Vector3 anchor = renderer.transform.TransformPoint(sourceToRenderer.MultiplyPoint3x4(binding.Anchor));
-                    // PAL3 attaches its default before POL, then attaches LGT before actors.
-                    // PAL3A attaches LGT before both, using the default only when LGT is absent.
-                    if (!_pal3A || !_hasLightFile)
-                        Consider(DefaultLight());
-                    if (_pal3A || !binding.Environment)
-                        foreach (LightNode light in _lights)
-                            if (light.LightDecayType == GameBoxLightDecayType.None || ValidDecayRadius(light.DecayRadius))
-                                Consider(Convert(light, camera.transform.position));
-
-                    void Consider(RuntimeLight light)
+                    int available = !_pal3A && binding.Environment ? 1 : _lightCount;
+                    for (int i = 0; i < available; i++)
                     {
-                        float weight = Influence(light, anchor);
+                        float weight = Influence(_lights[i], anchor);
                         if (weight == 0 || !float.IsFinite(weight))
-                            return;
-                        _candidates[count] = light;
+                            continue;
+                        _candidates[count] = i;
                         _weights[count] = weight;
                         count++;
                     }
@@ -108,7 +127,7 @@ namespace Pal3.Game.Rendering.Native
                 GameBoxLightOrder.Sort(_order.AsSpan(0, count), _weights.AsSpan(0, count));
                 int selected = Math.Min(2, count);
                 for (int index = 0; index < selected; index++)
-                    Upload(_candidates[_order[index]], index);
+                    Upload(_lights[_candidates[_order[index]]], index);
                 _properties.SetFloat(CountId, selected);
                 renderer.SetPropertyBlock(_properties);
 
@@ -125,13 +144,10 @@ namespace Pal3.Game.Rendering.Native
             }
         }
 
-        private static RuntimeLight Convert(LightNode light, Vector3 camera)
+        private static RuntimeLight Convert(LightNode light)
         {
             GameBoxMatrix4x4 matrix = light.GameBoxWorldMatrix;
             Vector3 position = new(-matrix.Tx, matrix.Ty, matrix.Tz);
-            if (light.LightType == GameBoxLightType.Directional)
-                position = camera * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit -
-                    new Vector3(matrix.Yx, -matrix.Yy, -matrix.Yz) * 100000;
             return new RuntimeLight
             {
                 Position = position / UnityPrimitivesConvertor.GameBoxUnitToUnityUnit,
@@ -159,7 +175,7 @@ namespace Pal3.Game.Rendering.Native
             _ => throw new ArgumentOutOfRangeException(nameof(type)),
         };
 
-        private static float Influence(RuntimeLight light, Vector3 point)
+        private static float Influence(in RuntimeLight light, Vector3 point)
         {
             float distance = Vector3.Distance(light.Position, point) * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
             Vector4 attenuation = light.Attenuation;
@@ -171,7 +187,8 @@ namespace Pal3.Game.Rendering.Native
         {
             _disposed = true;
             _bindings.Clear();
-            _lights = Array.Empty<LightNode>();
+            _lights = Array.Empty<RuntimeLight>();
+            _directional.Clear();
         }
 
         private struct RuntimeLight

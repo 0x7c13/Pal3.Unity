@@ -1,0 +1,21 @@
+#brand, #choices, #version, #hints, #enter {
+    position: absolute;
+}
+#choices { align-items: stretch; }
+#version { color: rgba(255, 254, 250, .85); -unity-text-align: middle-left; }
+#enter, #hints {
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    color: #fffefa;
+}
+#prompt { color: white; }
+#hints GameLabel { flex-shrink: 0; }
+#title #prompt {
+    flex-shrink: 0;
+    -unity-font-style: bold;
+    text-shadow: 0 2px 5px rgba(0, 20, 32, .96);
+    transition-property: scale;
+    transition-duration: 90ms;
+}
+#title.pressed #prompt { scale: 0.965 0.965; }

@@ -40,6 +40,7 @@ namespace Pal3.Game.Rendering.Water
         private GameSettings _settings;
         private SceneManager _sceneManager;
         private WaterSurfaceRegistry _registry;
+        private WaterPreviewScene _preview;
 
         private bool _cameraOverridesApplied;
         private CameraOverrideOption _savedDepthOption;
@@ -118,8 +119,9 @@ namespace Pal3.Game.Rendering.Water
             SkippedRenderCount = 0;
         }
 
-        internal void Bind(GameSettings settings, WaterSurfaceRegistry registry)
+        internal void Bind(GameSettings settings, WaterSurfaceRegistry registry, WaterPreviewScene preview = null)
         {
+            _preview = preview;
             UnsubscribeEvents();
             _camera = GetComponent<Camera>();
             _cameraData = GetComponent<UniversalAdditionalCameraData>();
@@ -127,7 +129,7 @@ namespace Pal3.Game.Rendering.Water
             _settings = settings;
             _registry = registry ?? WaterSurfaceRegistry.Shared;
             _registry.FirstSurfaceRegistered += OnFirstSurfaceRegistered;
-            _sceneManager = ServiceLocator.GetExisting<SceneManager>();
+            _sceneManager = _preview == null ? ServiceLocator.GetExisting<SceneManager>() : null;
 
             if (_settings != null)
             {
@@ -186,10 +188,12 @@ namespace Pal3.Game.Rendering.Water
             _renderer.MarkProxySceneDirty();
         }
 
+        private float WaterTime => _sceneManager != null ? (float)GameTimeProvider.Instance.UnscaledTimeSinceStartup : Time.unscaledTime;
+
         internal void RefreshNow(float? explicitTime = null, float? explicitDeltaTime = null, bool forceImmediateSelection = false)
         {
             UpdateWater(
-                explicitTime ?? Time.unscaledTime,
+                explicitTime ?? WaterTime,
                 explicitDeltaTime ?? Time.unscaledDeltaTime,
                 forceImmediateSelection);
         }
@@ -210,7 +214,15 @@ namespace Pal3.Game.Rendering.Water
                 return;
             }
 
-            UpdateWater(Time.unscaledTime, Time.unscaledDeltaTime, forceImmediateSelection: false);
+            // Keep the last reflection for menu snapshots. Preview cameras have their own clock.
+            if (_sceneManager?.IsCameraSuspendedByMenu == true)
+                return;
+
+            bool paused = _sceneManager != null && GameTimeProvider.Instance.IsPaused;
+            if (paused && _hasRenderedReflection)
+                return;
+
+            UpdateWater(WaterTime, paused ? 0f : Time.unscaledDeltaTime, forceImmediateSelection: false);
         }
 
         private void UpdateWater(float now, float deltaTime, bool forceImmediateSelection)
@@ -220,7 +232,7 @@ namespace Pal3.Game.Rendering.Water
                 return;
             }
 
-            if (_sceneManager == null)
+            if (_preview == null && _sceneManager == null)
             {
                 var manager = ServiceLocator.GetExisting<SceneManager>();
                 if (manager != null)
@@ -281,16 +293,7 @@ namespace Pal3.Game.Rendering.Water
             }
 
             _isActive = true;
-            Matrix4x4 viewProjection = _camera.projectionMatrix * _camera.worldToCameraMatrix;
-            GeometryUtility.CalculateFrustumPlanes(viewProjection, _frustumPlanes);
-            Transform cameraTransform = _camera.transform;
-            var cameraSnapshot = new WaterCameraSnapshot(
-                cameraTransform.position,
-                cameraTransform.rotation,
-                viewProjection,
-                _frustumPlanes,
-                _camera.aspect,
-                _camera.fieldOfView);
+            var cameraSnapshot = WaterCameraSnapshot.Capture(_camera, _frustumPlanes);
 
             WaterPlaneSelection selection = _selector.Select(_snapshots, cameraSnapshot, deltaTime, forceImmediateSelection);
             LastSelection = selection;
@@ -304,27 +307,23 @@ namespace Pal3.Game.Rendering.Water
                 RestoreCameraTextures();
             }
 
-            if (selection.HasActivePlane)
+            bool prepareOnly = !_hasRenderedReflection && selection.ActiveWeight == 0f;
+            _hasRenderedReflection = selection.HasActivePlane &&
+                _renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates,
+                    prepareOnly: prepareOnly, preview: _preview);
+            if (_hasRenderedReflection)
+                _lastRenderedPlaneY = selection.ActivePlaneY;
+            if (!selection.HasActivePlane)
+                SkippedRenderCount++;
+
+            if (_preview == null && _hasRenderedReflection)
             {
-                if (_renderer.Render(_camera, sceneRoot, currentScene, _style, selection.ActivePlaneY, _registry.Candidates,
-                        prepareOnly: !_hasRenderedReflection && selection.ActiveWeight == 0f))
-                {
-                    _lastRenderedPlaneY = selection.ActivePlaneY;
-                    _hasRenderedReflection = true;
-                    _renderer.BindGlobals(now);
-                }
-                else
-                {
-                    _hasRenderedReflection = false;
-                    _renderer.ResetBoundGlobals();
-                    Shader.SetGlobalFloat(WaterTimeId, now);
-                }
+                _renderer.BindGlobals(now);
             }
             else
             {
-                SkippedRenderCount++;
-                _hasRenderedReflection = false;
-                _renderer.ResetBoundGlobals();
+                if (_preview == null)
+                    _renderer.ResetBoundGlobals();
                 Shader.SetGlobalFloat(WaterTimeId, now);
             }
 
@@ -337,13 +336,19 @@ namespace Pal3.Game.Rendering.Water
                     selection,
                     _lastRenderedPlaneY,
                     _hasRenderedReflection);
-                candidate.ApplyReflectionMaterial(_style, weight, currentScene?.WaterWake);
+                if (candidate.ApplyReflectionMaterial(_style, weight, currentScene?.WaterWake, _preview?.Style) &&
+                    weight > 0f && _hasRenderedReflection)
+                {
+                    _preview?.BindMirror(_renderer, candidate.Renderer);
+                }
             }
         }
 
         private Transform ResolveSceneRoot(out GameScene currentScene)
         {
             currentScene = null;
+            if (_preview != null)
+                return _preview.Root;
             if (_sceneManager == null)
             {
                 return null;
@@ -431,7 +436,7 @@ namespace Pal3.Game.Rendering.Water
             _cameraOverridesApplied = false;
         }
 
-        private void DeactivateAndRelease(bool destroyReflectionMaterials)
+        private void DeactivateAndRelease(bool destroyReflectionMaterials, bool keepScene = false)
         {
             _isActive = false;
             _hasRenderedReflection = false;
@@ -441,7 +446,10 @@ namespace Pal3.Game.Rendering.Water
             _selector.Reset();
             _registry?.RestoreAll(destroyReflectionMaterials);
             RestoreCameraTextures();
-            _renderer.ReleaseAllResources();
+            if (keepScene)
+                _renderer.ReleaseCameraResources();
+            else
+                _renderer.ReleaseAllResources();
             if (destroyReflectionMaterials)
             {
                 _style.ClearPaletteCache();
@@ -513,14 +521,22 @@ namespace Pal3.Game.Rendering.Water
         {
             if (suspended)
             {
-                DeactivateAndRelease(destroyReflectionMaterials: false);
+                // The field is only hidden. Drop the camera targets, but keep the
+                // bank meshes and materials owned by this scene until it changes.
+                DeactivateAndRelease(destroyReflectionMaterials: false, keepScene: true);
+                return;
             }
-            else
+
+            GameScene scene = _sceneManager?.GetCurrentScene();
+            if (scene != null && _registry != null && IsFeatureEnabled &&
+                _observedRegisterVersion == _registry.RegisterVersion && _renderer.CanResume(scene.transform))
             {
-                // Battle releases the mirror and its banks. Restore them while
-                // the overworld is being shown, before the first visible frame.
-                OnSceneLoadFinished(completed: true);
+                return;
             }
+
+            // Low memory, changes to the water registry or a new detail layer
+            // can invalidate the cache while the overworld camera is off.
+            OnSceneLoadFinished(completed: true);
         }
 
         private void UnsubscribeEvents()

@@ -23,6 +23,7 @@ namespace Pal3.BattleEditor
             {
                 var pixels = new Color32[Width * Height];
                 BakeCaptions(pixels);
+                BakeMiss(pixels);
                 BakeDamage(pixels);
                 BakeSparks(pixels);
                 BakeSlash(pixels);
@@ -73,6 +74,26 @@ namespace Pal3.BattleEditor
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(rt);
                 UnityEngine.Object.DestroyImmediate(mask);
+            }
+        }
+
+        private static void BakeMiss(Color32[] pixels)
+        {
+            const string source = "Assets/Scripts/Editor/BattleEditor/Authoring/BattleMiss.png";
+            var strip = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            try
+            {
+                RectInt cell = MissStrip;
+                if (!strip.LoadImage(File.ReadAllBytes(source)) || strip.width != cell.width || strip.height != cell.height)
+                    throw new InvalidDataException("Unexpected Miss artwork dimensions.");
+
+                Color32[] ink = strip.GetPixels32();
+                for (int y = 0; y < cell.height; y++)
+                    Array.Copy(ink, y * cell.width, pixels, (cell.y + y) * Width + cell.x, cell.width);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(strip);
             }
         }
 

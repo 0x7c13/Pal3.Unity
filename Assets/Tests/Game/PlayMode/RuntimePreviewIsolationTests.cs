@@ -23,6 +23,134 @@ namespace Pal3.Game.Tests
         private const int PreviewSize = 96;
         private const int PreviewIsolationLayer = 31;
 
+        [UnityTest]
+        public IEnumerator OffscreenRenderPreservesCallerAndCameraTargets()
+        {
+            yield return null;
+            using var renderer = new Rendering.OffscreenCameraRenderer();
+            var host = new GameObject("Offscreen target owner");
+            var camera = host.AddComponent<Camera>();
+            camera.enabled = false;
+            camera.cameraType = CameraType.Preview;
+            camera.cullingMask = 0;
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            var active = RenderTexture.active;
+            var caller = RenderTexture.GetTemporary(32, 32);
+            var original = RenderTexture.GetTemporary(48, 48, 24);
+            var destination = RenderTexture.GetTemporary(64, 64, 24);
+            try
+            {
+                foreach (bool isolate in new[] { false, true })
+                {
+                    camera.targetTexture = isolate ? null : original;
+                    RenderTexture.active = caller;
+                    renderer.Render(camera, destination, isolate);
+                    Assert.That(camera.targetTexture, Is.SameAs(isolate ? null : original));
+                    Assert.That(RenderTexture.active, Is.SameAs(caller));
+                }
+            }
+            finally
+            {
+                camera.targetTexture = null;
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(destination);
+                RenderTexture.ReleaseTemporary(original);
+                RenderTexture.ReleaseTemporary(caller);
+                Object.DestroyImmediate(host);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator FailedPreviewAllocationUpdatesProjectionWithoutRendering()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            preview.SetCamera(new Vector3(0, 0, -5), Vector3.zero, 40f);
+            var create = preview.CreateTarget;
+            int renders = 0;
+            preview.Rendering += _ => renders++;
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize), Is.Not.Null);
+            preview.CreateTarget = _ => false;
+            var center = Vector3.right * 20;
+            preview.SetCamera(center + new Vector3(0, 0, -5), center, 40f);
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(renders, Is.EqualTo(1));
+            Assert.That(preview.Project(center, out _), Is.True);
+            Assert.That(preview.Project(Vector3.zero, out _), Is.False);
+#if PAL3A
+            preview.CaptureNativeRenderFrustum();
+            Assert.That(preview.BoxInsideLastNativeRender(center, Vector3.one, Matrix4x4.identity), Is.True);
+            Assert.That(preview.BoxInsideLastNativeRender(Vector3.zero, Vector3.one, Matrix4x4.identity), Is.False);
+#endif
+            preview.CreateTarget = create;
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize).IsCreated(), Is.True);
+            Assert.That(renders, Is.EqualTo(2));
+        }
+
+        [UnityTest]
+        public IEnumerator RepeatedTargetFailuresBackOffButAllowResizingAndRecovery()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            int attempts = 0;
+            int renders = 0;
+            preview.Rendering += _ => renders++;
+            preview.CreateTarget = target =>
+            {
+                attempts++;
+                return attempts > 2 && target.Create();
+            };
+            for (int i = 0; i < 20; i++)
+                Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize), Is.Null);
+            Assert.That(attempts, Is.EqualTo(2));
+            Assert.That(renders, Is.Zero);
+            yield return new WaitForSecondsRealtime(.3f);
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize).IsCreated(), Is.True);
+            Assert.That(attempts, Is.EqualTo(3));
+            Assert.That(renders, Is.EqualTo(1));
+
+            attempts = 0;
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(preview.RenderIsolated(PreviewSize * 2, PreviewSize), Is.Null);
+            Assert.That(preview.RenderIsolated(PreviewSize, PreviewSize).IsCreated(), Is.True);
+            Assert.That(renders, Is.EqualTo(2));
+        }
+
+        [UnityTest]
+        public IEnumerator MenuModelsRenderAtTargetSizeWithWorldScaling()
+        {
+            yield return null;
+            using var preview = global::Pal3.ResourceBrowser.ResourceModelPreview.CreateUnscaledPreview(null);
+            var asset = UniversalRenderPipeline.asset;
+            float originalScale = asset.renderScale;
+            var green = CreateSolidTexture(Color.green);
+            var material = new Material(Shader.Find("Pal3/Opaque")) { mainTexture = green };
+            CreatePreviewCube(preview, "Item", material);
+            preview.SetCamera(new Vector3(0, 0, -5), Vector3.zero, 40f);
+            Vector2Int input = default;
+            void Observe(Camera camera, int width, int height, int outputWidth, int outputHeight, bool post)
+            {
+                if (camera.gameObject.scene == preview.Root.scene)
+                    input = new Vector2Int(width, height);
+            }
+
+            Rendering.UpscalingMetricsFeature.FrameObserved += Observe;
+            try
+            {
+                asset.renderScale = .5f;
+                var image = Read(preview.RenderIsolated(PreviewSize, PreviewSize, Color.clear));
+                Assert.That(input, Is.EqualTo(new Vector2Int(PreviewSize, PreviewSize)));
+                Assert.That(CenterPixel(image).g, Is.GreaterThan(128));
+                Assert.That(image[0].a, Is.EqualTo(0));
+            }
+            finally
+            {
+                Rendering.UpscalingMetricsFeature.FrameObserved -= Observe;
+                asset.renderScale = originalScale;
+                Object.DestroyImmediate(green);
+            }
+        }
+
         [Test]
         public void SpellLightIsConfinedToThePreviewEvenIfRenderingFails()
         {

@@ -183,6 +183,8 @@ namespace Pal3.Battle
     // Eligibility only. The session owns gauge costs, damage routing, action lifecycle and presentation.
     public sealed class BattleFormationRules
     {
+        internal const string LineupBusy = "我方角色仍有未结束的舞台任务。";
+
         private static readonly BattleFormationDecision Allowed = new();
         private readonly bool _isPal3A;
 
@@ -193,19 +195,30 @@ namespace Pal3.Battle
             _isPal3A = variant == "PAL3A";
         }
 
+        private static readonly BattleState[] MovementBlockers =
+            { BattleState.Paralysis, BattleState.Chaos, BattleState.Madness, BattleState.Sleep };
+
         public BattleFormationDecision CanMove(BattleFormationActor actor)
         {
             RequireActor(actor);
             if (!actor.Valid)
                 return Denied("角色未出场。", actor.Index);
-            if (!actor.Alive)
-                return Denied("死亡角色不能换位。", actor.Index);
-            foreach (BattleState state in new[] { BattleState.Paralysis, BattleState.Chaos, BattleState.Madness, BattleState.Sleep })
+            string failure = MovementFailure(actor.Alive, actor.States);
+            return failure == null ? Allowed : Denied(failure, actor.Index);
+        }
+
+        internal static string MovementFailure(bool alive, IReadOnlyCollection<BattleState> states)
+        {
+            if (!alive)
+                return "死亡角色不能换位。";
+            if (states.Count == 0)
+                return null;
+            foreach (BattleState state in MovementBlockers)
             {
-                if (actor.States.Contains(state))
-                    return Denied($"角色处于{state}，不能换位。", actor.Index);
+                if (states.Contains(state))
+                    return $"角色处于{state}，不能换位。";
             }
-            return Allowed;
+            return null;
         }
 
         public BattleFormationDecision CanChangeLineup(IReadOnlyList<BattleFormationActor> actors)
@@ -216,7 +229,7 @@ namespace Pal3.Battle
             {
                 RequireActor(actor);
                 if (actor.Index < 5 && actor.Valid && actor.TaskCount > 0)
-                    return Denied("我方角色仍有未结束的舞台任务。", actor.Index);
+                    return Denied(LineupBusy, actor.Index);
             }
             return Allowed;
         }
@@ -231,12 +244,16 @@ namespace Pal3.Battle
                 return Denied("只有出场且存活的原版角色槽0可以设置援护。", guardian.Index);
             if (guardian.Slot != BattleSlot.Center)
                 return Denied("援护者必须位于中位才能设置援护。", guardian.Index);
-            if (!IsProtectionTargetSlot(target.Index))
-                return Denied("原版援护面板不提供该角色。", target.Index);
+            string failure = ProtectionTargetFailure(target.Index, target.Valid && target.Alive, target.Hp);
+            return failure == null ? Allowed : Denied(failure, target.Index);
+        }
+
+        internal string ProtectionTargetFailure(int index, bool alive, int hp)
+        {
+            if (!IsProtectionTargetSlot(index))
+                return "原版援护面板不提供该角色。";
             // A lethal hit updates HP one step before the death state.
-            if (!target.Valid || !target.Alive || target.Hp <= 0)
-                return Denied("援护对象必须出场且存活。", target.Index);
-            return Allowed;
+            return alive && hp > 0 ? null : "援护对象必须出场且存活。";
         }
 
         public BattleFormationDecision CanProtect(int selectedTarget, BattleFormationActor guardian, BattleFormationActor target)

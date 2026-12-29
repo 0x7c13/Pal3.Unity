@@ -12,6 +12,25 @@ namespace Pal3.Core.Tests
 
     public sealed class DxtImageTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PaletteOrderAndAlphaSurviveAnOddOffsetAndACroppedLastRow(bool explicitAlpha)
+        {
+            // Blue before red selects three colors and transparency only in DXT1.
+            byte[] data = { 99, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe, 31, 0, 0, 248, 0xe4, 0xe4, 0xe4, 0xe4 };
+            byte[] pixels = new byte[52];
+            pixels[48] = 123;
+            if (explicitAlpha)
+                Dxt3Decoder.ToRgba32(data, 4, 3, pixels, 1);
+            else
+                Dxt1Decoder.ToRgba32(data, 4, 3, pixels, 9);
+            byte[] expected = explicitAlpha
+                ? new byte[] { 0, 0, 255, 136, 255, 0, 0, 153, 85, 0, 170, 170, 170, 0, 85, 187 }
+                : new byte[] { 0, 0, 255, 255, 255, 0, 0, 255, 127, 0, 127, 255, 0, 0, 0, 0 };
+            Assert.That(new ArraySegment<byte>(pixels, 32, 16), Is.EqualTo(expected));
+            Assert.That(pixels[48], Is.EqualTo(123));
+        }
+
         [TestCase(0, 0)] // Magic
         [TestCase(4, 120)] // Header size
         [TestCase(76, 28)] // Pixel format size

@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using System;
     using System.IO;
     using System.Linq;
+    using System.Threading;
     using System.Threading.Tasks;
     using NUnit.Framework;
     using State;
@@ -50,6 +51,23 @@ namespace Pal3.Game.Tests
             Assert.That(result.Error, Is.Null);
             Assert.That(result.Archives.Select(archive => archive.Name), Is.EquivalentTo(new[] { "one.ARC", "two.arc" }));
             Assert.That(result.Archives.Select(archive => archive.Data.Single()), Is.EquivalentTo(new byte[] { 1, 2 }));
+        }
+
+        [Test]
+        public void CancelledFolderReadDoesNotReturnAPartialBatch()
+        {
+            File.WriteAllBytes(Path.Combine(_root, "one.arc"), new byte[] { 1 });
+            var result = OriginalDocumentSession.ReadSelection(OriginalDocumentKind.Save, new[] { _root },
+                new CancellationToken(true));
+            Assert.That(result.Error, Is.TypeOf<OperationCanceledException>());
+            Assert.That(result.Archives, Is.Null);
+        }
+
+        [Test]
+        public void FolderBudgetIncludesScreenshots()
+        {
+            long total = OriginalSaveFolder.MaximumTotalBytes - 1;
+            Assert.Throws<InvalidDataException>(() => OriginalSaveFolder.AddToTotal(ref total, new byte[1], new byte[1]));
         }
 
         [Test]

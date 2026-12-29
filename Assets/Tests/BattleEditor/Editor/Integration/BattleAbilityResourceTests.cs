@@ -154,6 +154,22 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(errors, Is.Empty, string.Join("\n", errors));
         }
 
+#if PAL3A
+        [Test]
+        public void YouNiangSpellKeepsHerBodyRadiusForCloseAttacks()
+        {
+            var setup = new BattleSetup(Scenario(714));
+            BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
+            var catalog = new BattleAnimationCatalog(_data, setup, definitions);
+            var session = new BattleSession(setup, catalog, definitions: definitions);
+            BattleActorSnapshot target = session.Actors.Single(actor => actor.Side == BattleSide.Enemy);
+
+            BattlePhysicalAnimation cast = catalog.ExternalBody(target, "t1", definitions);
+            Assert.That(cast.Clip, Is.EqualTo("t1"));
+            Assert.That(cast.HalfDepth, Is.EqualTo(catalog.Physical(target.Id).Radius(BattlePose.Idle)));
+        }
+#endif
+
         [Test]
         public void ApproachSkillUsesCurrentBodyRadiusWhenAnEnemySlotIsPopulatedAndReplaced()
         {

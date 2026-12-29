@@ -7,15 +7,15 @@
 namespace Pal3.Game.MiniGames
 {
     using Engine.Extensions;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.InputSystem;
+    using UnityEngine.UIElements;
     using GameBoxVector3 = Core.Primitives.GameBoxVector3;
 
     internal sealed partial class GhostHuntRound
     {
         private readonly GhostHuntNavProjection _navProjection;
-        private readonly TextMeshProUGUI _propCursor;
+        private readonly Label _propCursor;
         private Vector2 _virtualPropNdc;
         private Vector2? _lastPropPointer;
         private bool _virtualPropPointer = true;
@@ -27,7 +27,7 @@ namespace Pal3.Game.MiniGames
         private Vector2? CurrentPropPointer => _screen.IsInputBlocked
             ? null
             : _screen.Input.DeviceSample
-                ? (_screen.Input.Secondary ? Mouse.current?.position.ReadValue() : Pointer.current?.position.ReadValue())
+                ? (_screen.Input.Secondary ? Mouse.current?.position.ReadValue() : UnityEngine.InputSystem.Pointer.current?.position.ReadValue())
                 : _screen.Input.PointerPosition;
 
         private void PreparePropInput(float delta)
@@ -64,7 +64,7 @@ namespace Pal3.Game.MiniGames
             }
             // Secondary is the physical mouse's right-button edge. Its live
             // position takes ownership even after stick aiming, without first
-            // requiring that mouse to move (or Pointer.current to be a mouse).
+            // requiring that mouse to move (or UnityEngine.InputSystem.Pointer.current to be a mouse).
             if (input.Secondary && pointer.HasValue)
             {
                 _virtualPropPointer = false;
@@ -76,23 +76,21 @@ namespace Pal3.Game.MiniGames
 
         private static bool InsidePropView(Vector2 ndc) => ndc.x >= -1f && ndc.x <= 1f && ndc.y >= -1f && ndc.y <= 1f;
 
-        private UnityEngine.Camera PointerCamera => _screen.IsManual ? _screen.Canvas.worldCamera : null;
+        private Vector2 BoardPoint(Vector2 pointer) => (pointer - (Vector2)_screen.ViewportPixels * .5f) / _screen.Hud.Scale;
 
-        private Vector2 PointerPropNdc(Vector2 pointer)
-        {
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Board, pointer, PointerCamera, out Vector2 boardPoint);
-            return _stage.ProjectionNdc(boardPoint);
-        }
+        private Vector2 PointerPropNdc(Vector2 pointer) => _stage.ProjectionNdc(BoardPoint(pointer));
 
-        private bool IsOverControl(Vector2 pointer)
+        private bool IsOverControl(Vector2 pointer) => IsControlArea(BoardPoint(pointer));
+
+        private bool IsControlArea(Vector2 point)
         {
-            // Keep the last field target when a mouse moves onto a button.
-            var camera = PointerCamera;
+            if (_up.visible && _directionArea.Contains(point) || _selectorArea.Contains(point))
+                return true;
+            Vector2 panel = _screen.Root.LocalToWorld(new Vector2(400 + point.x, 300 - point.y));
             foreach (var button in _buttons)
-                if (button.isActiveAndEnabled &&
-                    RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer, camera))
+                if (button.visible && button.worldBound.Contains(panel))
                     return true;
-            return false;
+            return _hint.visible && _hint.worldBound.Contains(panel) || _screen.Status.visible && _screen.Status.worldBound.Contains(panel);
         }
 
         private void PrimaryFromButton()
@@ -141,9 +139,9 @@ namespace Pal3.Game.MiniGames
 
         private void RenderPropCursor()
         {
-            bool visible = !_editing && !_finished && _virtualPropPointer && _prop is 1 or 2;
-            _propCursor.gameObject.SetActive(visible);
-            _propCursor.rectTransform.anchoredPosition = Vector2.Scale(_virtualPropNdc * .5f, _screen.Board.rect.size);
+            bool visible = !_editing && !_finished && _virtualPropPointer && IsThrowable;
+            _propCursor.visible = visible;
+            MiniGameScreen.Center(_propCursor, _virtualPropNdc * .5f * _screen.BoardSize, Vector2.one * 24);
         }
     }
 }

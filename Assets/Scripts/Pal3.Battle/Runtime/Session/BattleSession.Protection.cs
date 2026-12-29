@@ -21,12 +21,14 @@ namespace Pal3.Battle
             if (target == null)
             {
                 // The command wheel checks occupied party slots, including fallen allies.
-                return _actors.Any(actor => rules.IsProtectionTargetSlot(NativeActorIndex(actor))) ? null : "队伍中没有可设置援护的角色。";
+                foreach (Actor actor in _hudAllies)
+                    if (rules.IsProtectionTargetSlot(NativeActorIndex(actor)))
+                        return null;
+                return "队伍中没有可设置援护的角色。";
             }
             if (!_byId.TryGetValue(target, out Actor protectedActor))
                 return "The protection target is missing.";
-            BattleFormationDecision decision = rules.CanSetProtect(FormationActor(guardian), FormationActor(protectedActor));
-            return decision.FailureReason;
+            return rules.ProtectionTargetFailure(NativeActorIndex(protectedActor), protectedActor.Alive, protectedActor.Hp);
         }
 
         // The caller records a SetProtection input only when this changes the

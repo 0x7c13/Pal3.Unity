@@ -1,0 +1,236 @@
+#party .card, #party .bar, #party .popup {
+    transition-property: opacity, translate;
+    transition-duration: 195ms, 260ms;
+    transition-timing-function: ease-out;
+}
+#party .arriving { opacity: 0; translate: 0 4%; }
+#party .frosted { filter: blur(3px); opacity: .36; }
+#party .card-face {
+    background-color: #0b1b2c;
+    overflow: hidden;
+}
+#party.rose .card-face { background-color: #241524; }
+#party .portrait {
+    transform-origin: right bottom;
+    transition-property: scale;
+    transition-duration: 320ms;
+    transition-timing-function: ease-out;
+}
+#party .selected .portrait { scale: 1.035 1.035; }
+#party .border {
+    border-width: 1px;
+    border-color: rgba(255,224,161,.47);
+}
+#party .corner {
+    opacity: .55;
+    transition-property: opacity;
+    transition-duration: 175ms;
+}
+#party .card:hover .corner { opacity: .85; }
+#party .card:hover .border { border-color: rgba(255,244,220,.84); }
+#party .card.selected .corner, #party .bag-cell .corner { opacity: 1; }
+#party .highlight {
+    border-width: 1px;
+    border-color: #ffe0a1;
+    opacity: 0;
+    scale: 0.97 0.98;
+    transition-property: opacity, scale;
+    transition-duration: 160ms, 200ms;
+}
+#party .selected .highlight { opacity: 1; scale: 1 1; }
+#party .stats, #party .wheel {
+    transition-property: opacity, translate;
+    transition-duration: 155ms, 225ms;
+}
+#party .hidden { opacity: 0; translate: 0 5%; }
+#party .track { background-color: rgba(192,216,232,.21); }
+#party .gain { background-color: #94ffd7; }
+#party .number { -unity-font-style: normal; }
+#party .popup {
+    background-color: #0c1d30;
+    border-width: 1px;
+    border-color: #627f92;
+}
+#party.rose .popup { background-color: #271526; border-color: #9b7181; }
+#party .active {
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-color: rgba(255,224,161,.7);
+    background-color: rgba(255,225,165,.055);
+}
+#party .tag { background-color: rgba(6,15,26,.78); border-radius: 4px; color: #ffac98; }
+#party #veil { opacity: .69; }
+#party .signature { transition-property: color; transition-duration: 175ms; }
+#party .selected .signature { color: #ffe0a1; }
+#party .action.primary:hover { background-color: transparent; }
+#party .primary:hover .button-frame { background-color: rgba(255,207,138,.19); }
+#party .button-frame {
+    transition-property: background-color;
+    transition-duration: 140ms;
+    background-color: rgba(255,207,138,.09);
+    border-width: 1px;
+    border-color: rgba(255,224,161,.72);
+}
+#party .gain {
+    transition-property: scale;
+    transition-duration: 170ms;
+    transition-timing-function: ease-out;
+}
+#party .wash { transition-property: opacity; transition-duration: 120ms; }
+
+#party .bag, #party .bag-info {
+    transition-property: opacity, translate;
+    transition-duration: 190ms, 210ms;
+    transition-timing-function: ease-out;
+}
+#party .bag.dim { opacity: .55; }
+#party .bag-cell {
+    background-color: rgba(24, 54, 78, .66);
+    border-color: rgba(191, 221, 238, .21);
+    border-width: 1px;
+}
+#party.rose .bag-cell { background-color: rgba(65, 32, 58, .72); }
+#party .bag-cell:hover { background-color: rgba(158, 206, 247, .16); border-color: #add6ef; }
+#party.rose .bag-cell:hover { background-color: rgba(251, 190, 218, .16); border-color: #ebbed4; }
+#party .bag-cell.chosen {
+    border-color: #ffe0a1;
+    background-color: rgba(203, 153, 67, .23);
+}
+#party .stock-mark { display: none; }
+#party .stock-row.chosen > .stock-mark { display: flex; }
+#party .stock-row.chosen > GameLabel, #party .bag-cell.chosen GameLabel, #party .decision.chosen GameLabel { color: #ffe0a1; }
+#party .item-icon, #party .exhibit-model {
+    transition-property: scale;
+    transition-duration: 185ms;
+    transition-timing-function: ease-out;
+}
+#party .chosen .item-icon, #party .exhibit:hover .exhibit-model { scale: 1.07 1.07; }
+#party .exhibit:hover { background-color: transparent; }
+#party .recipient:disabled { opacity: .61; }
+#party .field-info { transition-property: opacity; transition-duration: 150ms; }
+#party .showing-notice .field-info { opacity: 0; }
+#party .bag-notice {
+    background-color: rgba(8, 19, 34, .93);
+    border-top-width: 1px;
+    border-bottom-width: 1px;
+    border-color: rgba(255, 224, 161, .34);
+    color: #ffe0a1;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 150ms;
+}
+#party.rose .bag-notice { background-color: rgba(43, 19, 36, .93); }
+#party .obscured { filter: blur(5px); }
+#party .shade { background-color: rgba(3, 9, 20, .56); }
+#party .decision { border-width: 1px; border-color: rgba(190, 218, 237, .47); }
+#party .decision.chosen { border-color: #ffe0a1; background-color: rgba(255, 221, 142, .13); }
+
+#party .outfit {
+    transition-property: translate, opacity;
+    transition-duration: .18s;
+    transition-timing-function: ease-out;
+}
+#party .member {
+    overflow: hidden;
+    border-radius: 100px;
+    border-width: 1px;
+    border-color: rgba(255,244,220,.35);
+    background-color: rgba(9,13,30,.55);
+}
+#party .member.current { border-color: #ffe0a1; border-width: 2px; }
+#party .part, #party .gear {
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(204,223,239,.23);
+}
+#party .part.current { background-color: rgba(137,207,244,.095); }
+#party.rose .part.current { background-color: rgba(243,154,195,.10); }
+#party .part.chosen { background-color: rgba(255,224,161,.14); }
+#party .gear-focus { opacity: 0; transition-property: opacity; transition-duration: .12s; }
+#party .chosen .gear-focus, #party .gear .corner { opacity: 1; }
+#party .chosen .gear-name { color: #ffe0a1; }
+
+#party .item-placeholder {
+    rotate: 45deg;
+    overflow: hidden;
+    border-width: 1px;
+    border-color: rgba(255, 224, 161, .82);
+    border-radius: 6px;
+    background-color: rgba(11, 37, 58, .95);
+}
+#party.rose .item-placeholder { background-color: rgba(65, 32, 58, .95); }
+#party .question-mark { scale: 0.78 0.78; }
+
+#party .spell-icon {
+    transition-property: scale;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+}
+#party .chosen .spell-icon { scale: 1.10 1.10; }
+#party .spell-target {
+    border-width: 1px;
+    border-color: rgba(255,224,161,.82);
+    background-color: rgba(255,211,134,.13);
+}
+
+#party .formation-wheel, #party .formation-disc, #party .formation-profile {
+    transition-property: opacity, translate, scale;
+    transition-duration: 190ms, 265ms, 300ms;
+    transition-timing-function: ease-out;
+}
+#party .formation-wheel.arriving { scale: 0.93 0.93; translate: 0 0; }
+#party .formation-profile.arriving { translate: 5% 0; }
+#party .formation-profile.departing {
+    opacity: 0;
+    translate: -3% 0;
+    transition-duration: 135ms, 160ms, 160ms;
+}
+#party .formation-disc { border-radius: 500px; overflow: hidden; }
+#party .selected .formation-disc { scale: 1.045 1.045; }
+#party .formation-member .formation-disc.arriving { scale: 0.68 0.68; translate: 0 8%; }
+#party .formation-ring {
+    opacity: 0;
+    scale: 1.14 1.14;
+    transition-property: opacity, scale;
+    transition-duration: 150ms, 235ms;
+    transition-timing-function: ease-out;
+}
+#party .formation-ring.lit { opacity: 1; scale: 1 1; }
+#party .formation-ring.source { opacity: .6; scale: 0.95 0.95; }
+#party .formation-slot { border-radius: 500px; }
+
+#party .formation-member.dragging .formation-disc { scale: 1.13 1.13; }
+
+#party .hall, #party .specimen {
+    background-color: rgba(4, 15, 26, .52);
+    border-color: rgba(166, 202, 223, .32);
+    border-width: 1px;
+    border-radius: 5px;
+    transition-property: translate, background-color, border-color, opacity;
+    transition-duration: 245ms, 210ms, 180ms, 250ms;
+}
+#party.rose .hall, #party.rose .specimen {
+    background-color: rgba(37, 12, 30, .58);
+    border-color: rgba(223, 177, 195, .35);
+}
+#party .hall:disabled { opacity: .8; }
+#party .hall.arriving:disabled { opacity: 0; }
+#party .hall.selected { translate: 0 -2%; }
+#party .hall .emblem {
+    transition-property: scale;
+    transition-duration: 330ms;
+}
+#party .hall.selected .emblem { scale: 1.10 1.10; }
+#party .hall:enabled:hover, #party .specimen:hover { border-color: #fff7d9; }
+#party .hall.selected, #party .specimen.selected {
+    background-color: rgba(217, 166, 88, .24);
+    border-color: #ffdc95;
+}
+#party .chop {
+    background-color: #7d3127;
+    color: #ffe4b9;
+    border-radius: 4px;
+    border-color: #ef9d72;
+    border-width: 1px;
+    rotate: 6deg;
+}
+#party .collection-banner { -unity-font-style: bold; color: #fff0bb; text-shadow: 0 1px 9px #23170b; }

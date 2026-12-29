@@ -38,7 +38,10 @@ namespace Pal3.Game.Camera
     using UnityEngine;
     using UI;
     using UnityEngine.InputSystem;
-    using UnityEngine.UI;
+    using UnityEngine.Rendering;
+    using UI.Toolkit;
+    using VisualElement = UnityEngine.UIElements.VisualElement;
+    using Length = UnityEngine.UIElements.Length;
     using Color = UnityEngine.Color;
 
     public sealed partial class CameraManager : IDisposable,
@@ -101,14 +104,14 @@ namespace Pal3.Game.Camera
 
         private readonly Camera _camera;
         private readonly ITransform _cameraTransform;
-        private readonly Image _curtainImage;
+        private readonly VisualOverlay _sceneOverlay;
+        private readonly VisualElement _curtainImage;
         private bool _isScreenFadedOut;
 
         internal bool IsScreenFadedOut => _isScreenFadedOut;
 
         // The fade command changes its logical flag before the animation runs.
-        internal bool IsCurtainOpaque => _curtainImage != null && _curtainImage.isActiveAndEnabled &&
-            _curtainImage.color.a >= 1f;
+        internal bool IsCurtainOpaque => _curtainImage.style.backgroundColor.value.a >= 1f;
 
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;
@@ -142,6 +145,8 @@ namespace Pal3.Game.Camera
         private Vector3? _fixedLookAtPoint;
         private Vector2? _scriptAngles;
         private Vector3 _sceneRotation;
+        private Pose _scriptPose;
+        private int _rotatedRenderDepth;
         private WaitUntilCanceled _sceneRotationWaiter;
         private Vector3 _lastLookAtPoint = Vector3.zero;
         private Vector3 _cameraMoveVelocity = Vector3.zero;
@@ -166,6 +171,7 @@ namespace Pal3.Game.Camera
 
         private readonly PlayerInputActions _inputActions;
         private readonly InputManager _inputManager;
+        private readonly Action _onCameraCut;
         private readonly SceneManager _sceneManager;
         private readonly GameStateManager _gameStateManager;
         private readonly PlayerActorManager _playerActorManager;
@@ -231,10 +237,10 @@ namespace Pal3.Game.Camera
             Camera mainCamera,
             ITransform cameraTransform,
             TouchControlUIManager touchControls,
-            Image curtainImage,
             ScriptManager scripts = null,
             GameSettings settings = null,
-            InputManager inputManager = null)
+            InputManager inputManager = null,
+            Action onCameraCut = null)
         {
             _scriptCameraMotionWaiter = new ScriptCameraMotionWaiter(this);
             _scripts = scripts;
@@ -244,6 +250,7 @@ namespace Pal3.Game.Camera
 
             _inputActions = Requires.IsNotNull(inputActions, nameof(inputActions));
             _inputManager = inputManager;
+            _onCameraCut = onCameraCut;
             _sceneManager = Requires.IsNotNull(sceneManager, nameof(sceneManager));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _playerActorManager = Requires.IsNotNull(playerActorManager, nameof(playerActorManager));
@@ -253,7 +260,10 @@ namespace Pal3.Game.Camera
 
             _camera.fieldOfView = HorizontalToVerticalFov(24.05f, 4f / 3f);
 
-            _curtainImage = curtainImage;
+            _sceneOverlay = VisualOverlay.Create(mainCamera.transform, "Scene overlay", 0);
+            _curtainImage = MenuPage.Box(_sceneOverlay.Root, default);
+            _curtainImage.style.width = _curtainImage.style.height = Length.Percent(100);
+            _curtainImage.style.backgroundColor = Color.clear;
 
 #if UNITY_EDITOR
             _isTouchEnabled = true;
@@ -264,12 +274,21 @@ namespace Pal3.Game.Camera
             _touchControls = Requires.IsNotNull(touchControls, nameof(touchControls));
 
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
+            // Register before scene renderers so culling and URP see the same eye.
+            RenderPipelineManager.beginCameraRendering += BeginRotatedView;
+            RenderPipelineManager.endCameraRendering += EndRotatedView;
+            RenderPipelineManager.endContextRendering += EndRotatedContext;
             SubscribeNativeCvdRenderClock();
         }
 
         public void Dispose()
         {
+            _sceneOverlay.Close();
             ClearClimbCameraLease();
+            RenderPipelineManager.beginCameraRendering -= BeginRotatedView;
+            RenderPipelineManager.endCameraRendering -= EndRotatedView;
+            RenderPipelineManager.endContextRendering -= EndRotatedContext;
+            RestoreScriptPose();
             UnsubscribeNativeCvdRenderClock();
             _scriptCameraAnimationCts.Cancel();
             _scriptCameraAnimationCts.Dispose();
@@ -391,6 +410,15 @@ namespace Pal3.Game.Camera
             return followOffset;
         }
 
+        private Vector3 GetFollowPosition(Vector3 lookAtPoint, Vector3 offset)
+        {
+#if PAL3A
+            if (_legacyPositionLocked)
+                return _legacyConstraintPosition;
+#endif
+            return lookAtPoint + offset;
+        }
+
         private bool TryGetLivePlayerPosition(out Vector3 position)
         {
             IGameEntity player = _sceneManager.GetCurrentScene()?.GetActorGameEntity(_playerActorManager.GetPlayerActorId());
@@ -445,16 +473,10 @@ namespace Pal3.Game.Camera
 
         private void SnapToPlayer(Vector3 targetLookAtPoint)
         {
-            Vector3 followOffset = GetEffectiveFollowOffset();
-            Vector3 targetPosition = targetLookAtPoint + followOffset;
+            Vector3 targetPosition = GetFollowPosition(targetLookAtPoint, GetEffectiveFollowOffset());
             EndReturnPan();
-#if PAL3A
-            if (_legacyPositionLocked)
-            {
-                targetPosition = _legacyConstraintPosition;
-            }
-#endif
 
+            _cameraTransform.GetPositionAndRotation(out var previousPosition, out var previousRotation);
             _lastLookAtPoint = targetLookAtPoint;
             _actualLookAtPoint = targetLookAtPoint;
             _actualPosition = targetPosition;
@@ -480,6 +502,24 @@ namespace Pal3.Game.Camera
             {
                 _cameraTransform.LookAt(lookAtTarget);
             }
+
+            // A locked camera can turn in place when the player is teleported.
+            NotifyCameraCut(previousPosition, previousRotation);
+        }
+
+        private void SetCutTransform(Vector3 position, Quaternion rotation)
+        {
+            _cameraTransform.GetPositionAndRotation(out var previousPosition, out var previousRotation);
+            _cameraTransform.SetPositionAndRotation(position, rotation);
+            NotifyCameraCut(previousPosition, previousRotation);
+        }
+
+        private void NotifyCameraCut(Vector3 previousPosition, Quaternion previousRotation)
+        {
+            // Opposite quaternion signs can describe the same camera orientation.
+            _cameraTransform.GetPositionAndRotation(out var position, out var rotation);
+            if (position != previousPosition || Quaternion.Angle(rotation, previousRotation) > 0f)
+                _onCameraCut?.Invoke();
         }
 
         private void UpdateCameraTransform(float deltaTime)
@@ -514,18 +554,16 @@ namespace Pal3.Game.Camera
             }
 
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
-            Vector3 targetPosition = _lastLookAtPoint + followOffset;
-#if PAL3A
-            if (_legacyPositionLocked)
-                targetPosition = _legacyConstraintPosition;
-#endif
+            Vector3 targetPosition = GetFollowPosition(_lastLookAtPoint, followOffset);
             Vector3 currentPosition = _cameraTransform.Position;
 
             Vector3 previousLookAtPoint = _lastLookAtPoint + (currentPosition - targetPosition);
 
             // A distant mechanism is a continuous pan, not a player teleport.
-            if (_shouldResetVelocity ||
-                (_mechanismFocus == null && Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE))
+            bool snap = _shouldResetVelocity ||
+                (_mechanismFocus == null && Vector3.Distance(targetPosition, currentPosition) > CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE);
+            var previousRotation = snap ? _cameraTransform.Rotation : default;
+            if (snap)
             {
                 _actualPosition = targetPosition;
                 _actualLookAtPoint = _lastLookAtPoint;
@@ -547,7 +585,13 @@ namespace Pal3.Game.Camera
             }
 
             _cameraTransform.Position = _actualPosition;
+            UpdateFollowRotation(deltaTime, yOffset);
+            if (snap)
+                NotifyCameraCut(currentPosition, previousRotation);
+        }
 
+        private void UpdateFollowRotation(float deltaTime, Vector3 yOffset)
+        {
 #if PAL3A
             if (_restoreLookDirectionAfterConstraint)
             {
@@ -710,6 +754,8 @@ namespace Pal3.Game.Camera
                        motion.MoveNext())
                 {
                     Vector3 currentPosition = _cameraTransform.Position;
+                    if (duration <= 0f && currentPosition != startPosition)
+                        _onCameraCut?.Invoke();
                     if (moveLookAtPoint)
                         _lastLookAtPoint = startLookAtPoint + (currentPosition - startPosition);
                     _cameraOffset = currentPosition - _lastLookAtPoint;
@@ -733,10 +779,12 @@ namespace Pal3.Game.Camera
                 Mathf.Asin(Mathf.Clamp(direction.y, -1f, 1f)) * Mathf.Rad2Deg);
         }
 
-        private void ApplyScriptAngles(Vector2 angles, float distance, bool orbit)
+        private void ApplyScriptAngles(Vector2 angles, float distance, bool orbit, bool instant = false)
         {
+            var previousRotation = instant ? _cameraTransform.Rotation : default;
             Quaternion rotation = UnityPrimitivesConvertor.ToUnityQuaternion(angles.y, angles.x, 0f);
-            Vector3 position = _cameraTransform.Position;
+            Vector3 previousPosition = _cameraTransform.Position;
+            Vector3 position = previousPosition;
             if (orbit)
                 position = _lastLookAtPoint - (rotation * Vector3.forward) * distance;
 
@@ -749,6 +797,8 @@ namespace Pal3.Game.Camera
             if (orbit)
                 ApplyLegacyPositionLock(_lastLookAtPoint);
 #endif
+            if (instant)
+                NotifyCameraCut(previousPosition, previousRotation);
         }
 
         private IEnumerator AnimateScriptAngles(Vector2 target, float? distance, bool orbit,
@@ -778,7 +828,7 @@ namespace Pal3.Game.Camera
                 }
 
                 if (!token.IsCancellationRequested)
-                    ApplyScriptAngles(target, endDistance, orbit);
+                    ApplyScriptAngles(target, endDistance, orbit, instant: duration <= 0f);
             }
             finally
             {
@@ -811,7 +861,7 @@ namespace Pal3.Game.Camera
             {
                 Vector2 angles = GetScriptAngles();
                 yield return CoreAnimation.EnumerateValueAsync(_cameraOffset.magnitude, distance, duration, curveType,
-                    value => ApplyScriptAngles(angles, value, orbit: true), token);
+                    value => ApplyScriptAngles(angles, value, orbit: true, instant: duration <= 0f), token);
             }
             finally
             {
@@ -832,7 +882,7 @@ namespace Pal3.Game.Camera
                 yield break;
             }
 
-            _curtainImage.color = color;
+            _curtainImage.style.backgroundColor = color;
 
             float from = 1f, to = 0f;
             if (!fadeIn)
@@ -844,12 +894,12 @@ namespace Pal3.Game.Camera
             yield return CoreAnimation.EnumerateValueAsync(from, to, duration, AnimationCurveType.Linear,
                 alpha =>
             {
-                _curtainImage.color = new Color(color.r, color.g, color.b, alpha);
+                _curtainImage.style.backgroundColor = new Color(color.r, color.g, color.b, alpha);
             }, cancellationToken);
 
             if (!cancellationToken.IsCancellationRequested)
             {
-                _curtainImage.color = new Color(color.r, color.g, color.b, to);
+                _curtainImage.style.backgroundColor = new Color(color.r, color.g, color.b, to);
             }
 
             onFinished?.Invoke();
@@ -861,7 +911,7 @@ namespace Pal3.Game.Camera
         }
 
         // Scene overlays belong under the fade curtain and the dialogue UI.
-        internal RectTransform SceneOverlay => (RectTransform)_curtainImage.transform.parent;
+        internal VisualElement SceneOverlay => _sceneOverlay.Root;
 
         internal bool TryProjectToScreen(Vector3 position, out Vector2 point)
         {
@@ -873,7 +923,7 @@ namespace Pal3.Game.Camera
         internal Ray GetScreenPointRay(Vector2 point)
         {
             Ray ray = _camera.ScreenPointToRay(point);
-            return _camera.orthographic ? ray : new Ray(_cameraTransform.Position, ray.direction);
+            return _camera.orthographic ? ray : new Ray(_camera.GetViewPosition(), ray.direction);
         }
 
         private readonly Plane[] _interactionPlanes = new Plane[6];
@@ -969,14 +1019,14 @@ namespace Pal3.Game.Camera
 
             Quaternion cameraRotation = initRotation ?? DefaultCameraRotations[transformOption];
 
-            _camera.fieldOfView = fieldOfView ?? cameraFov;
+            SetCutFieldOfView(fieldOfView ?? cameraFov);
 
             Vector3 yOffset = new(0f, _lookAtPointYOffset, 0f);
 
             Vector3 cameraFacingDirection = (cameraRotation * Vector3.forward).normalized;
             Vector3 cameraPosition = _lastLookAtPoint - cameraFacingDirection * (distance ?? cameraDistance) + yOffset;
 
-            _cameraTransform.SetPositionAndRotation(cameraPosition, cameraRotation);
+            SetCutTransform(cameraPosition, cameraRotation);
             _cameraOffset = cameraPosition - _lastLookAtPoint;
         }
 
@@ -989,6 +1039,7 @@ namespace Pal3.Game.Camera
 
         private void SetTeamDistance(float distance)
         {
+            _cameraTransform.GetPositionAndRotation(out var previousPosition, out var previousRotation);
             Vector3 offset = Vector3.up * _lookAtPointYOffset;
             _cameraOffset = (_cameraOffset - offset).normalized * distance + offset;
             _cameraTransform.Position = _lastLookAtPoint + _cameraOffset;
@@ -996,6 +1047,7 @@ namespace Pal3.Game.Camera
 #if PAL3A
             ApplyLegacyPositionLock(_lastLookAtPoint + offset);
 #endif
+            NotifyCameraCut(previousPosition, previousRotation);
         }
 
         internal Vector3? GetDepthOfFieldFocus(int? speakerId = null)
@@ -1149,16 +1201,16 @@ namespace Pal3.Game.Camera
 
             Vector3 target = saved.ToUnityPosition();
             _actualLookAtPoint = target - Vector3.up * _lookAtPointYOffset;
-            _actualPosition = _actualLookAtPoint + GetEffectiveFollowOffset();
+            _actualPosition = GetFollowPosition(_actualLookAtPoint, GetEffectiveFollowOffset());
             float followLimit = CAMERA_SMOOTH_FOLLOW_MAX_DISTANCE;
 #if PAL3A
             if (_legacyPositionLocked)
             {
                 // A fixed position leaves no movement for SmoothDamp to turn into a pan.
-                _actualPosition = _legacyConstraintPosition;
                 followLimit = NativeSpringSnapDistance;
             }
 #endif
+            _cameraTransform.GetPositionAndRotation(out var previousPosition, out var previousRotation);
             _cameraTransform.Position = _actualPosition;
 #if PAL3A
             if ((_legacyPositionLocked || HorizontalDirectionConstraint.HasValue) &&
@@ -1173,6 +1225,7 @@ namespace Pal3.Game.Camera
                 Vector3.Distance(_actualLookAtPoint, player) > followLimit)
                 BindSpringPlayer(SpringMode.Returning);
             _checkpointFocusPending = true;
+            NotifyCameraCut(previousPosition, previousRotation);
         }
 
         internal void RestoreCheckpointView(Vector3 playerPosition, Vector3 rotation, int transformOption,
@@ -1219,6 +1272,7 @@ namespace Pal3.Game.Camera
             try
             {
                 Vector3 start = _cameraTransform.Position;
+                Quaternion previousRotation = _cameraTransform.Rotation;
                 Vector3 end = new GameBoxVector3(command.GameBoxXPosition, command.GameBoxYPosition,
                     command.GameBoxZPosition).ToUnityPosition();
                 Vector2 angles = GetScriptAngles();
@@ -1237,6 +1291,8 @@ namespace Pal3.Game.Camera
                     _cameraTransform.Position = Vector3.LerpUnclamped(start, end, t);
                     ApplyScriptAngles(Vector2.LerpUnclamped(angles, new Vector2(command.Yaw, command.Pitch), t),
                         Mathf.LerpUnclamped(distance, command.Distance.ToUnityDistance(), t), orbit: false);
+                    if (command.Duration <= 0f)
+                        NotifyCameraCut(start, previousRotation);
                     if (fraction >= 1)
                         break;
                     yield return null;
@@ -1261,7 +1317,7 @@ namespace Pal3.Game.Camera
                 command.GameBoxZPosition).ToUnityPosition();
             Quaternion cameraRotation = UnityPrimitivesConvertor.ToUnityQuaternion(command.Pitch, command.Yaw, 0f);
 
-            _cameraTransform.SetPositionAndRotation(cameraPosition, cameraRotation);
+            SetCutTransform(cameraPosition, cameraRotation);
 
             _lastLookAtPoint = cameraPosition +
                                _cameraTransform.Forward * command.GameBoxDistance.ToUnityDistance();
@@ -1439,7 +1495,7 @@ namespace Pal3.Game.Camera
                 state.Target = null;
             }
 
-            _cameraTransform.SetPositionAndRotation(state.Position, state.Rotation);
+            SetCutTransform(state.Position, state.Rotation);
             _actualPosition = state.Position;
             _lastLookAtPoint = state.LookAt;
             _actualLookAtPoint = state.LookAt;
@@ -1447,7 +1503,7 @@ namespace Pal3.Game.Camera
             _fixedLookAtPoint = state.FixedPoint;
             _lookAtGameEntity = state.Target;
             _scriptAngles = state.Angles;
-            _camera.fieldOfView = state.FieldOfView;
+            SetCutFieldOfView(state.FieldOfView);
             _shouldResetVelocity = true;
             if (!changedRoom)
             {
@@ -1472,7 +1528,7 @@ namespace Pal3.Game.Camera
             CancelScriptCameraMotion();
             _manualViewDepth++;
             _cameraFollowPlayer = false;
-            _camera.fieldOfView = verticalFieldOfView;
+            SetCutFieldOfView(verticalFieldOfView);
             SyncClimbCameraOrbitInput();
             bool released = false;
             return () =>
@@ -1569,7 +1625,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts = new CancellationTokenSource();
             _scriptFadeOwner = null;
             _isScreenFadedOut = true;
-            _curtainImage.color = Color.black;
+            _curtainImage.style.backgroundColor = Color.black;
             Pal3.Instance.StartCoroutine(ReleaseInterruptedCover(_sceneVersion, _cameraFadeAnimationCts.Token));
         }
 
@@ -1583,7 +1639,7 @@ namespace Pal3.Game.Camera
             if (!token.IsCancellationRequested)
             {
                 _isScreenFadedOut = false;
-                _curtainImage.color = Color.clear;
+                _curtainImage.style.backgroundColor = Color.clear;
             }
         }
 #endif
@@ -1607,7 +1663,7 @@ namespace Pal3.Game.Camera
                 _restFadeAnimation.Cancel();
                 _isScreenFadedOut = false;
                 if (_curtainImage != null)
-                    _curtainImage.color = Color.clear;
+                    _curtainImage.style.backgroundColor = Color.clear;
             }
             _restFadeAnimation = null;
         }
@@ -1644,7 +1700,7 @@ namespace Pal3.Game.Camera
             _cameraFadeAnimationCts.Cancel();
             _isScreenFadedOut = false;
             if (_curtainImage != null)
-                _curtainImage.color = Color.clear;
+                _curtainImage.style.backgroundColor = Color.clear;
         }
 
         public void Execute(CameraPushCommand command)
@@ -1678,7 +1734,7 @@ namespace Pal3.Game.Camera
             CancelScriptCameraMotion();
             Vector2 angles = GetScriptAngles();
             angles.x = command.Yaw * Mathf.Rad2Deg;
-            ApplyScriptAngles(angles, _cameraOffset.magnitude, orbit: true);
+            ApplyScriptAngles(angles, _cameraOffset.magnitude, orbit: true, instant: true);
         }
 
         public void Execute(SceneLeavingCurrentSceneNotification command)
@@ -1808,7 +1864,7 @@ namespace Pal3.Game.Camera
             _scriptStates.Clear();
             ResetSceneRotation();
             _scriptAngles = null;
-            _curtainImage.color = Color.black;
+            _curtainImage.style.backgroundColor = Color.black;
             _isScreenFadedOut = true;
             _currentAppliedDefaultTransformOption = 0;
             _initTransformOptionOnSceneLoad = null;
@@ -1824,8 +1880,57 @@ namespace Pal3.Game.Camera
         {
             _sceneRotationWaiter?.CancelWait();
             _sceneRotationWaiter = null;
-            _sceneRotation = Vector3.zero;
-            if (_camera != null)
+            SetSceneRotation(Vector3.zero, instant: false);
+        }
+
+        private void BeginRotatedView(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera != _camera || _sceneRotation == Vector3.zero)
+                return;
+            _rotatedRenderDepth++;
+            if (_rotatedRenderDepth > 1)
+                return;
+
+            // URP records the transform position separately from the view matrix
+            // for temporal reprojection. Keep the script pose outside rendering.
+            Transform transform = camera.transform;
+            transform.GetPositionAndRotation(out _scriptPose.position, out _scriptPose.rotation);
+            transform.SetPoseFromView(camera);
+        }
+
+        private void EndRotatedView(ScriptableRenderContext context, Camera camera)
+        {
+            if (camera != _camera || _rotatedRenderDepth == 0)
+                return;
+            if (_rotatedRenderDepth > 1)
+                _rotatedRenderDepth--;
+            else
+                RestoreScriptPose();
+        }
+
+        private void EndRotatedContext(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            // A later beginCameraRendering handler can throw before URP enters
+            // its camera scope. The enclosing context still unwinds in that case.
+            if (_rotatedRenderDepth != 0 && cameras.Contains(_camera))
+                RestoreScriptPose();
+        }
+
+        private void RestoreScriptPose()
+        {
+            if (_rotatedRenderDepth != 0 && _camera != null)
+                _camera.transform.SetPositionAndRotation(_scriptPose.position, _scriptPose.rotation);
+            _rotatedRenderDepth = 0;
+        }
+
+        private void SetSceneRotation(Vector3 rotation, bool instant)
+        {
+            // LateUpdate skips a zero rotation. Clear any previous matrix on
+            // the same frame that consumes the cut, including a restarted pan.
+            if (instant && _sceneRotation != rotation)
+                _onCameraCut?.Invoke();
+            _sceneRotation = rotation;
+            if (rotation == Vector3.zero && _camera != null)
                 _camera.ResetWorldToCameraMatrix();
         }
 
@@ -1841,16 +1946,14 @@ namespace Pal3.Game.Camera
                 }
 
                 float progress = 0.5f * (1f - Mathf.Cos(Mathf.PI * elapsed / duration));
-                _sceneRotation = Vector3.LerpUnclamped(from, to, progress);
+                SetSceneRotation(Vector3.LerpUnclamped(from, to, progress), instant: elapsed == 0f);
                 yield return null;
                 elapsed += GameTimeProvider.Instance.DeltaTime;
             }
 
             if (ReferenceEquals(waiter, _sceneRotationWaiter))
             {
-                _sceneRotation = to;
-                if (_sceneRotation == Vector3.zero)
-                    _camera.ResetWorldToCameraMatrix();
+                SetSceneRotation(to, instant: duration <= 0f);
                 _sceneRotationWaiter = null;
             }
 
@@ -1885,7 +1988,15 @@ namespace Pal3.Game.Camera
 
         public void Execute(CameraSetFieldOfViewCommand command)
         {
-            _camera.fieldOfView = command.FieldOfView;
+            SetCutFieldOfView(command.FieldOfView);
+        }
+
+        private void SetCutFieldOfView(float fieldOfView)
+        {
+            float previous = _camera.fieldOfView;
+            _camera.fieldOfView = fieldOfView;
+            if (!Mathf.Approximately(previous, _camera.fieldOfView))
+                _onCameraCut?.Invoke();
         }
 
         public void Execute(CameraOrbitHorizontalCommand command)

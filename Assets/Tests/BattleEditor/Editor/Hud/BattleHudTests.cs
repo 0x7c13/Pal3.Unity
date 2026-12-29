@@ -395,6 +395,46 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.SelectTarget("A"), Is.True);
         }
 
+        [TestCase(BattleTargetRange.OpponentSingle, false)]
+        [TestCase(BattleTargetRange.OpponentRow, true)]
+        [TestCase(BattleTargetRange.OpponentAll, true)]
+        public void ManualEnemyCanTargetTheDisplayedPartyPortrait(BattleTargetRange range, bool touch)
+        {
+            BattleSession session = Session(BattleData.Variant, range, scenario =>
+            {
+                // The default picks the lowest HP ratio, with ties going to the last ally.
+                scenario.Participants.Single(actor => actor.InstanceId == "A").Vitals[0] = 80;
+                scenario.Participants.Single(actor => actor.InstanceId == "B").Vitals[0] = 100;
+            });
+            Assert.That(session.Submit("A", BattleAction.Defend), Is.True);
+            Assert.That(session.Submit("B", BattleAction.Defend), Is.True);
+            var view = new BattleHudView();
+            view.BindBattle(session, null, null, null, null);
+            try
+            {
+                view.SetInputFocus(true);
+                var viewport = new BattleHudViewport(new Rect(0, 0, 800, 600), default);
+                typeof(BattleHudView).GetField("_viewport", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(view, viewport);
+                Assert.That(view.Presenter.Controller, Is.EqualTo("E"));
+                Assert.That(view.Presenter.ChooseAction(BattleAction.Attack), Is.True);
+                Assert.That(view.Presenter.Target, Is.EqualTo("A"));
+                Assert.That(session.HudAllyId(1), Is.EqualTo("B"));
+                var point = viewport.StateCard(1, session.HudAllyCount).position + new Vector2(65, 55);
+                int pointer = touch ? 1 : 0;
+                int before = session.RecordedInputCount;
+                view.SendPointer(BattleHudIntentKind.PointerDown, pointer, point, touch);
+                Assert.That(view.Presenter.CapturedPointerId, Is.EqualTo(pointer));
+                view.SendPointer(BattleHudIntentKind.PointerUp, pointer, point, touch);
+                Assert.That(session.RecordedInputCount, Is.EqualTo(before + 1));
+                // Group attacks keep their anchor. A single or row attack must follow the second portrait.
+                Assert.That(session.Inputs.Last().Target, Is.EqualTo(range == BattleTargetRange.OpponentAll ? "A" : "B"));
+            }
+            finally
+            {
+                view.Release();
+            }
+        }
+
         [Test]
         public void WaitingControllerChangesClearTheOldSelectionAndPermitManualEnemies()
         {

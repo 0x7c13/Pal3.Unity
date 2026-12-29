@@ -1,0 +1,24 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="title" class="fill">
+        <ui:Image name="landscape" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="vignette" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="shade" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="glints" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="brand" />
+        <ui:VisualElement name="choices" />
+        <Pal3.Game.UI.Toolkit.GameLabel name="version" picking-mode="Ignore" />
+        <ui:VisualElement name="hints" picking-mode="Ignore">
+            <Pal3.Game.UI.Toolkit.GameLabel name="move-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="move-caption" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="confirm-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="confirm-caption" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="back-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel text="返回" picking-mode="Ignore" />
+        </ui:VisualElement>
+        <ui:VisualElement name="enter" picking-mode="Ignore">
+            <ui:VisualElement name="left-rule" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="prompt" picking-mode="Ignore" />
+            <ui:VisualElement name="right-rule" picking-mode="Ignore" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

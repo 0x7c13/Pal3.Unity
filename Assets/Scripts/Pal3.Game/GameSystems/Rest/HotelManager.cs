@@ -17,7 +17,6 @@ namespace Pal3.Game.GameSystems.Rest
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Data;
-    using Dev;
 #if PAL3A
     using System.Linq;
     using Engine.Services;
@@ -30,7 +29,7 @@ namespace Pal3.Game.GameSystems.Rest
     using State;
     using Team;
     using Trading;
-    using UI.NativeMenus;
+    using UI;
 
     public sealed class HotelManager : IDisposable,
         ICommandExecutor<UIShowHotelMenuCommand>,
@@ -110,7 +109,6 @@ namespace Pal3.Game.GameSystems.Rest
             }
 
             MainMenu menu = _menu();
-            void Leave() => menu.CloseServiceMenu();
 
             void Confirm()
             {
@@ -122,26 +120,7 @@ namespace Pal3.Game.GameSystems.Rest
                 Pal3.Instance.StartCoroutine(Stay(command, hotel, price, waiter));
             }
 
-            void Home()
-            {
-                Action talk = hotel.TalkScript != 0 ? () => menu.TalkToServiceNpc(hotel.TalkScript) : null;
-                menu.NativeRenderHotelHome(
-                    hotel.Name,
-                    price,
-                    _inventory.GetTotalMoney(),
-                    hotel.Get("BeginTalk"),
-                    () => menu.NativeRenderHotelConfirm(
-                        hotel.Name,
-                        price,
-                        _inventory.GetTotalMoney(),
-                        hotel.Get("M_Rest"),
-                        Confirm,
-                        Home),
-                    talk,
-                    Leave);
-            }
-
-            menu.TryOpenServiceMenu(Home, waitForScript: true, page: NativeMenuPage.Hotel);
+            menu.OpenHotel(hotel, price, Confirm);
         }
 
         private IEnumerator Stay(UIShowHotelMenuCommand command, ServiceScript hotel, int price, WaitUntilCanceled waiter)
@@ -177,7 +156,7 @@ namespace Pal3.Game.GameSystems.Rest
                         var crafting = ServiceLocator.Instance.Get<CraftingManager>();
                         bool closed = false;
                         if (menu.TryOpenServiceMenu(() => crafting.ShowCrafting(0, () => menu.CloseServiceMenu(resume: false)),
-                                waitForScript: false, page: NativeMenuPage.Crafting, onClosed: () => closed = true))
+                                waitForScript: false, page: MenuSection.Crafting, onClosed: () => closed = true))
                         {
                             while (!closed && OwnsRest())
                                 yield return null;

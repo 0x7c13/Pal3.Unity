@@ -29,7 +29,9 @@ namespace Pal3.Game.State
         internal const int TaskPictureVersion = 3;
 #endif
         internal const int MonsterReturnVersion = 4;
-        internal const int LatestSupportedVersion = MonsterReturnVersion;
+        internal const int WanderCenterVersion = 5;
+        internal const int CatalogueVersion = 6;
+        internal const int LatestSupportedVersion = CatalogueVersion;
 
         internal static bool SupportsVersion(int version) =>
             version >= CurrentVersion && version <= LatestSupportedVersion;
@@ -43,9 +45,28 @@ namespace Pal3.Game.State
         {
             get
             {
-                if (_version >= CurrentVersion && _version < MonsterReturnVersion &&
-                    Actors?.Values.Any(actor => actor?.HasMonsterReturn == true) == true)
-                    return MonsterReturnVersion;
+                if (_version >= CurrentVersion && _version < CatalogueVersion &&
+                    (Battle?.HasCatalogueHistory == true || Minimap?.ShouldSerializeMazeHistory() == true ||
+                     Minimap?.RevealCurrent == true))
+                    return CatalogueVersion;
+#if PAL3
+                // Earlier readers reject edited archives with more than six recipes per actor.
+                if (_version >= CurrentVersion && _version < CatalogueVersion &&
+                    Special?.Compose?.Values.Any(recipes => recipes?.Count > 6) == true)
+                    return CatalogueVersion;
+#endif
+                if (_version >= CurrentVersion && _version < WanderCenterVersion && Actors != null)
+                {
+                    bool returning = false;
+                    foreach (var actor in Actors.Values)
+                    {
+                        if (actor?.GameBoxWanderCenter != null)
+                            return WanderCenterVersion;
+                        returning |= actor?.HasMonsterReturn == true;
+                    }
+                    if (returning)
+                        return MonsterReturnVersion;
+                }
 #if PAL3
                 if (_version == CurrentVersion && RoomBoxPositions != null)
                     return RoomBoxVersion;
@@ -72,6 +93,10 @@ namespace Pal3.Game.State
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string OriginalArchiveSha256;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int OriginalImportRevision;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public byte[] Screenshot;
+
+        // Local preview only. Never increase the v2 save payload or change its schema.
+        [JsonIgnore] internal byte[] FullPreview;
+        [JsonIgnore] internal string PreviewKey;
         public SavedBattleProgress Battle;
         public GameSystems.Special.SpecialGameplayState Special;
         public GameSystems.Minimap.MinimapExplorationState Minimap;
@@ -165,6 +190,30 @@ namespace Pal3.Game.State
         Defeat,
     }
 
+    // Entries stay in discovery order. The opening ceremony presents the new suffix
+    // once, while the gold marks survive until the player inspects each entry.
+    [Preserve]
+    internal sealed class CatalogueUpdates
+    {
+        public List<int> Unread = new();
+        public int Presented;
+
+        internal bool IsValid() => SavedBattleProgress.IsValidCatalogue(Unread) &&
+            Presented >= 0 && Presented <= Unread.Count;
+
+        internal CatalogueUpdates Copy() => new() { Unread = Unread.ToList(), Presented = Presented };
+
+        internal void View(int id)
+        {
+            int index = Unread.IndexOf(id);
+            if (index < 0)
+                return;
+            if (index < Presented)
+                Presented--;
+            Unread.RemoveAt(index);
+        }
+    }
+
     [Preserve]
     internal sealed class SavedBattleProgress
     {
@@ -186,6 +235,21 @@ namespace Pal3.Game.State
         public List<SavedBattlePlayerMemory> PlayerMemory = new();
         // The catalogue pages within each race follow first encounters, not numeric IDs.
         public List<int> DefeatedMonsters = new();
+        public CatalogueUpdates MonsterUpdates = new();
+        public CatalogueUpdates CorpseUpdates = new();
+        public CatalogueUpdates TheftUpdates = new();
+
+        [Preserve]
+        [JsonProperty("UnseenMonsters")]
+        private List<int> LegacyUnseenMonsters
+        {
+            set => MonsterUpdates = new CatalogueUpdates { Unread = value };
+        }
+
+        // Null identifies a save from before corpse history was tracked.
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<int> CollectedCorpses;
+        public List<int> StolenFrom = new();
 #if PAL3
         public BattleModel.BattleMagicSword MagicSword = new();
 #elif PAL3A
@@ -193,13 +257,33 @@ namespace Pal3.Game.State
         public int SpiritWheelUseCount;
 #endif
 
+        // An explicitly empty corpse history prevents rebuilding it from the bag.
+        internal bool HasCatalogueHistory => CollectedCorpses != null || ShouldSerializeStolenFrom() ||
+            ShouldSerializeMonsterUpdates() || ShouldSerializeCorpseUpdates() || ShouldSerializeTheftUpdates();
+
+        [Preserve]
+        public bool ShouldSerializeStolenFrom() => StolenFrom?.Count != 0;
+
+        [Preserve]
+        public bool ShouldSerializeMonsterUpdates() => MonsterUpdates?.Unread?.Count != 0;
+
+        [Preserve]
+        public bool ShouldSerializeCorpseUpdates() => CorpseUpdates?.Unread?.Count != 0;
+
+        [Preserve]
+        public bool ShouldSerializeTheftUpdates() => TheftUpdates?.Unread?.Count != 0;
+
         internal static bool IsValidCatalogue(List<int> ids) => ids != null &&
             ids.All(id => id > 0) && ids.Distinct().Count() == ids.Count;
 
         internal void RecordMonster(int id)
         {
-            if (!DefeatedMonsters.Contains(id))
-                DefeatedMonsters.Add(id);
+            if (DefeatedMonsters.Contains(id))
+                return;
+
+            DefeatedMonsters.Add(id);
+            MonsterUpdates.View(id);
+            MonsterUpdates.Unread.Add(id);
         }
 
         internal void RecordMonsters(IEnumerable<int> ids)
@@ -212,7 +296,9 @@ namespace Pal3.Game.State
         {
             if (StoryPreview || !Enum.IsDefined(typeof(EncounterOutcome), LastOutcome) ||
                 !BattlePlayerMemoryStorage.IsValid(PlayerMemory) ||
-                !IsValidCatalogue(DefeatedMonsters) ||
+                !IsValidCatalogue(DefeatedMonsters) || MonsterUpdates?.IsValid() != true ||
+                CorpseUpdates?.IsValid() != true || TheftUpdates?.IsValid() != true ||
+                CollectedCorpses != null && !IsValidCatalogue(CollectedCorpses) || !IsValidCatalogue(StolenFrom) ||
                 AiProfiles == null || AiProfiles.Any(profile => profile.Value is < 0 or > 63 ||
                     !ActorConstants.MainActorCombatActorIdMap.ContainsKey((PlayerActorId)profile.Key)) ||
                 TreasureUses == null || TreasureUses.Any(item =>
@@ -248,6 +334,11 @@ namespace Pal3.Game.State
             AiProfiles = new Dictionary<int, int>(AiProfiles),
             PlayerMemory = PlayerMemory?.Select(player => player?.Copy()).ToList(),
             DefeatedMonsters = new List<int>(DefeatedMonsters),
+            MonsterUpdates = MonsterUpdates.Copy(),
+            CorpseUpdates = CorpseUpdates.Copy(),
+            TheftUpdates = TheftUpdates.Copy(),
+            CollectedCorpses = CollectedCorpses?.ToList(),
+            StolenFrom = new List<int>(StolenFrom),
 #if PAL3
             MagicSword = MagicSword.Copy(),
 #elif PAL3A
@@ -284,6 +375,7 @@ namespace Pal3.Game.State
         public int? Layer;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? MonsterReturnPortal;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool MonsterReturningHome;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Core.Primitives.GameBoxVector3? GameBoxWanderCenter;
 
         internal bool HasMonsterReturn => MonsterReturningHome || MonsterReturnPortal.HasValue;
 

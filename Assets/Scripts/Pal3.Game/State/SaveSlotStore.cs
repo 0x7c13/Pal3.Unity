@@ -9,6 +9,7 @@ namespace Pal3.Game.State
     using System.Collections.Generic;
     using System.Globalization;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using System.Threading.Tasks;
@@ -24,16 +25,19 @@ namespace Pal3.Game.State
 
             private readonly bool? _previewBackup;
 
-            internal SlotRevision(string primary, string backup, bool? previewBackup = null)
+            internal readonly bool ResumeBackup;
+
+            internal SlotRevision(string primary, string backup, bool? previewBackup = null, bool resumeBackup = false)
             {
                 _primary = primary;
                 _backup = backup;
                 _previewBackup = previewBackup;
+                ResumeBackup = resumeBackup;
             }
 
             // A projected list entry can pass the checksum but fail world validation. Never act
             // on a different file than the one shown, even if both file hashes still match.
-            internal SlotRevision ForSelection(bool backup) => Occupied ? new SlotRevision(_primary, _backup, backup) : this;
+            internal SlotRevision ForSelection(bool backup) => Occupied ? new SlotRevision(_primary, _backup, backup, ResumeBackup) : this;
 
             internal bool AcceptsSource(bool primaryValid, bool backupValid) =>
                 !_previewBackup.HasValue || (_previewBackup.Value ? !primaryValid && backupValid : primaryValid);
@@ -42,7 +46,9 @@ namespace Pal3.Game.State
 
             internal bool CanVerify => _primary != UnavailableRevision && _backup != UnavailableRevision;
 
-            internal bool Matches(string primary, string backup) => _primary == primary && _backup == backup;
+            internal bool MatchesPrimary(string primary) => _primary == primary;
+
+            internal bool Matches(string primary, string backup) => MatchesPrimary(primary) && _backup == backup;
 
             internal bool Matches(SlotRevision other) => other != null && Matches(other._primary, other._backup);
         }
@@ -64,6 +70,8 @@ namespace Pal3.Game.State
 
         // Keep the original slot zero. Additional autosaves follow the manual range.
         internal static readonly int[] AutoSaveSlots = { SaveManager.AutoSaveSlotIndex, 100, 101, 102, 103 };
+
+        internal static IEnumerable<int> ManualSlots => Enumerable.Range(1, ManualSlotCount);
 
         internal static bool IsAutoSaveSlot(int slot) => Array.IndexOf(AutoSaveSlots, slot) >= 0;
 
@@ -87,6 +95,9 @@ namespace Pal3.Game.State
 
         private readonly string _variantRoot;
         private readonly Dictionary<int, string> _unsavedRestoreFailures = new();
+
+        // Continue only. A manual load can retry the primary, even in the same session.
+        private readonly Dictionary<int, (SlotRevision Revision, bool BackupFailed)> _failedRestores = new();
 
         internal SaveSlotStore(string root)
         {
@@ -166,7 +177,7 @@ namespace Pal3.Game.State
                 if (slot == SaveManager.CompletionSaveSlotIndex && IsProtectedCompletion(primaryPayload, snapshot))
                     return (null, false, null, null, false);
 #endif
-                if (snapshot != null)
+                if (snapshot != null && !expectedRevision.ResumeBackup)
                 {
                     if (!expectedRevision.AcceptsSource(true, false))
                         return (null, false, null, null, true);
@@ -199,11 +210,11 @@ namespace Pal3.Game.State
                 var primary = ReadSlotFile(path);
                 var backup = ReadSlotFile(path + ".bak");
                 var revision = new SlotRevision(primary.Revision, backup.Revision);
-                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _);
+                GameSaveSnapshot snapshot = ReadValidated(DecodePayload(primary.Bytes), validate, out _, primary.Bytes);
                 if (snapshot != null)
                     return (revision, snapshot, primary.Modified, false);
 
-                snapshot = ReadValidated(DecodePayload(backup.Bytes), validate, out _);
+                snapshot = ReadValidated(DecodePayload(backup.Bytes), validate, out _, backup.Bytes);
                 return (revision, snapshot, backup.Modified, snapshot != null);
             }
         }
@@ -262,6 +273,18 @@ namespace Pal3.Game.State
                 // Presence is enough to prevent an unconfirmed write, but it cannot identify a file for replacement.
                 return new SlotBytes(null, default);
             }
+        }
+
+        internal void RecordRestoreFailure(int slot, SlotRevision revision, bool backupFailed)
+        {
+            lock (SlotLock)
+                _failedRestores[slot] = (revision, backupFailed);
+        }
+
+        internal void ClearRestoreFailure(int slot)
+        {
+            lock (SlotLock)
+                _failedRestores.Remove(slot);
         }
 
         internal void MarkPrimaryRestoreFailed(int slot, string checksum)
@@ -453,10 +476,12 @@ namespace Pal3.Game.State
                     if (!_revision.Matches(primary.Revision, backup.Revision))
                         throw new IOException("Automatic save slot changed during preparation.");
 
-                    if (primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes))
+                    bool rotate = primaryValid && !_store.ShouldPreserveBackup(Slot, path, primary.Bytes);
+                    if (rotate)
                         Publish(path + ".bak", primary.Bytes, Array.Empty<byte>(), modifiedUtc: primary.ModifiedUtc);
 
-                    Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true);
+                    Publish(path, _encoded.Header, _encoded.Payload, () => PrimaryOpened = true, replaceExisting: _revision.Occupied);
+                    UpdateDisplayPreview(path, _encoded.Checksum, _snapshot.FullPreview, rotate);
                     _store.RememberIdentity(_encoded.Checksum, _snapshot);
                     _store._unsavedRestoreFailures.Remove(Slot);
                 }
@@ -488,6 +513,9 @@ namespace Pal3.Game.State
         private bool WriteRecord(int slot, object record, Func<GameSaveSnapshot, bool> validate,
             bool replaceExisting, SlotRevision expectedRevision, bool allowOverwriteCorrupt, Action onPrimaryOpened = null)
         {
+            // An empty slot is a create-only request, even if another writer appears during the flush.
+            if (expectedRevision is { Occupied: false })
+                replaceExisting = false;
             var (header, payload, checksum) = EncodeRecord(record);
             lock (SlotLock)
             {
@@ -570,6 +598,7 @@ namespace Pal3.Game.State
                 }
 
                 Publish(path, header, payload, onPrimaryOpened, replaceExisting, backupOnReplace);
+                UpdateDisplayPreview(path, checksum, (record as GameSaveSnapshot)?.FullPreview, rotateBackup);
                 if (record is GameSaveSnapshot saved)
                     RememberIdentity(checksum, saved);
                 _unsavedRestoreFailures.Remove(slot);
@@ -635,6 +664,7 @@ namespace Pal3.Game.State
 
                 _unsavedRestoreFailures.Remove(slot);
                 CleanupStagedDeletes(staged);
+                UpdateDisplayPreview(path, null, null, false);
                 return DeleteOutcome.Deleted;
             }
         }
@@ -847,7 +877,7 @@ namespace Pal3.Game.State
                 return null;
             try
             {
-                return ReadValidated(DecodePayload(bytes), validate, out _);
+                return ReadValidated(DecodePayload(bytes), validate, out _, bytes);
             }
             catch (Exception exception) when (exception is NullReferenceException or ArgumentException)
             {
@@ -913,8 +943,14 @@ namespace Pal3.Game.State
             return snapshot;
         }
 
-        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate, out bool newerVersion) =>
-            ReadValidatedRecord(payload, validate, out newerVersion);
+        private static GameSaveSnapshot ReadValidated(string payload, Func<GameSaveSnapshot, bool> validate,
+            out bool newerVersion, byte[] previewSource = null)
+        {
+            var snapshot = ReadValidatedRecord(payload, validate, out newerVersion);
+            if (snapshot != null && previewSource != null)
+                snapshot.PreviewKey = GetFileChecksum(previewSource);
+            return snapshot;
+        }
 
         private static bool ValidateRecord<T>(T snapshot, Func<T, bool> validate)
         {

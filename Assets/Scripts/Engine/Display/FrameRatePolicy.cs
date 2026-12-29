@@ -11,7 +11,7 @@ namespace Engine.Display
     // No Unity or native dependencies: options, selection and pacing share one policy.
     public static class FrameRatePolicy
     {
-        private static readonly int[] CommonRates = { 30, 60, 90, 120, 144, 165, 180, 240, 360, 480 };
+        private static readonly int[] CommonRates = { 90, 120, 144, 165, 180, 240, 360, 480 };
 
         public static bool ValidRate(double rate) => double.IsFinite(rate) && rate >= 1 && rate <= 1000;
 
@@ -59,6 +59,8 @@ namespace Engine.Display
         public static IReadOnlyList<int> AvailableRates(DisplayCapabilities capabilities)
         {
             int maximum = MaximumRate(capabilities);
+            // The base caps are always selectable, even when mobile pacing
+            // adapts them down (for example, a 60 fps cap on a 90 Hz display).
             var rates = new SortedSet<int> { 30, 60 };
             foreach (int rate in CommonRates)
                 if (rate <= maximum && CanOffer(capabilities, rate))
@@ -76,7 +78,7 @@ namespace Engine.Display
 
         // iOS reports the ProMotion ceiling, not a list of switchable modes.
         // Offer 90 as a cap without claiming a fixed 90 Hz display mode.
-        private static bool IsIos90Cap(DisplayCapabilities capabilities, int rate) =>
+        public static bool IsIos90Cap(DisplayCapabilities capabilities, int rate) =>
             capabilities.Platform == DisplayPlatformKind.IOS && rate == 90 && NominalRate(capabilities.CurrentRefreshRate) >= rate;
 
         private static bool CanOffer(DisplayCapabilities capabilities, int rate) =>
@@ -129,7 +131,10 @@ namespace Engine.Display
                     vSync = refresh / frameRate;
                 }
             }
-            return new FrameRatePlan(frameRate, vSync, new DisplayMode(0, capabilities.CurrentRefreshRate, hasNativeId: false));
+            // The integer software limit is ignored when DXGI waits for refresh intervals.
+            double presentationRateDesktop = vSync > 0 ? capabilities.CurrentRefreshRate / vSync : frameRate;
+            return new FrameRatePlan(frameRate, vSync, new DisplayMode(0, capabilities.CurrentRefreshRate, hasNativeId: false),
+                presentationRateDesktop);
         }
 
         public static int NextRate(IReadOnlyList<int> available, int selected)

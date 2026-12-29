@@ -53,7 +53,7 @@ namespace Pal3.Game.MiniGames
             if (!AcceptsCallbacks)
                 return;
             _nativePlayerActorEnabled = enabled;
-            MiniGameModelStage.SetVisible(_player.Root, !_editing && enabled);
+            _player.SetVisible(!_editing && enabled);
         }
 
         internal void SetNativeFrameInput(bool enabled)

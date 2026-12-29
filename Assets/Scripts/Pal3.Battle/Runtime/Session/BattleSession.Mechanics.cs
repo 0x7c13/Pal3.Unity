@@ -213,37 +213,30 @@ namespace Pal3.Battle
             targetMatched = false;
             if (range == BattleTargetRange.None)
                 return;
-            bool own = range is BattleTargetRange.OwnSingle or BattleTargetRange.OwnAll;
-            bool magicSword = IsMagicSwordAbility(ability);
-            string requestedTarget = command.Target;
-            for (int i = 0; i < _actors.Count; i++)
+            foreach (Actor target in _actors)
             {
-                Actor target = _actors[i];
-                if (magicSword)
-                {
-                    if (target.Escaped || (target.Initial.Side == source.Initial.Side) != (range == BattleTargetRange.OwnAll) ||
-                        _scenario.Variant != "PAL3" && target.Hp <= 0)
-                        continue;
-                }
-                else
-                {
-                    if ((target.Initial.Side == source.Initial.Side) != own || target.Escaped || IsFleeing(target))
-                        continue;
-                    if (!target.Alive && !(own && ability?.Revives == true))
-                        continue;
-                    if (!CanManuallySelectTarget(target, own, ability))
-                        continue;
-                    if (Definitions != null && command.Action == BattleAction.Attack && !CanAttackBack(source, target))
-                        continue;
-                    if (_scenario.Variant == "PAL3A" && ability?.Id == BattlePal3ARules.PengxuTransformSkill && target != source)
-                        continue;
-                }
+                if (!IsManualTargetCandidate(source, target, command.Action, ability, range))
+                    continue;
                 hasCandidate = true;
-                if (target.Alive && !target.Escaped)
+                if (target.Alive)
                     hasAliveCandidate = true;
-                if (requestedTarget != null && string.Equals(target.Initial.InstanceId, requestedTarget, StringComparison.Ordinal))
+                if (target.Initial.InstanceId == command.Target)
                     targetMatched = true;
             }
+        }
+
+        private bool IsManualTargetCandidate(Actor source, Actor target, BattleAction action,
+            BattleAbilityDefinition ability, BattleTargetRange range)
+        {
+            if (IsMagicSwordAbility(ability))
+                return InFightSkillRange(source, target, range);
+
+            bool own = range is BattleTargetRange.OwnSingle or BattleTargetRange.OwnAll;
+            return (target.Initial.Side == source.Initial.Side) == own && !target.Escaped && !IsFleeing(target) &&
+                (target.Alive || own && ability?.Revives == true) &&
+                CanManuallySelectTarget(target, own, ability) &&
+                (Definitions == null || action != BattleAction.Attack || CanAttackBack(source, target)) &&
+                (_scenario.Variant != "PAL3A" || ability?.Id != BattlePal3ARules.PengxuTransformSkill || target == source);
         }
 
         private string ValidateAbility(Actor actor, BattleCommand command, BattleAbilityDefinition ability,
@@ -397,8 +390,12 @@ namespace Pal3.Battle
             if (RuntimeNormalAttackRange(source) is BattleTargetRange.OpponentColumn or BattleTargetRange.OpponentAll)
                 return true;
             if (source.Initial.Side == BattleSide.Enemy && target.Initial.Side == BattleSide.Ally && (int)target.Slot + 1 == BattleEffectRules.GreaterElement(_scenario.SceneElement))
-                return !_actors.Any(actor => actor.Initial.Side == BattleSide.Ally && actor.Slot == BattleSlot.Center && actor.Hp > 0 &&
-                    !actor.Escaped && !IsFleeing(actor));
+            {
+                foreach (Actor ally in _hudAllies)
+                    if (ally.Slot == BattleSlot.Center && ally.Hp > 0 && !ally.Escaped && !IsFleeing(ally))
+                        return false;
+                return true;
+            }
             if (source.Initial.Side == BattleSide.Ally && NativeActorIndex(target) == 6)
             {
                 Actor center = ActorAtNativeIndex(10);
@@ -414,33 +411,51 @@ namespace Pal3.Battle
             return RuntimeNormalAttackRange(source);
         }
 
+        public bool IsTargetCandidate(BattleCommand command, string targetId)
+        {
+            BattleTargetRange range = GetActionTargetRange(command);
+            return range != BattleTargetRange.None && targetId != null && _byId.TryGetValue(targetId, out Actor target) &&
+                IsManualTargetCandidate(_byId[command.Actor], target, command.Action, Ability(command), range);
+        }
+
         public IReadOnlyList<BattleActorSnapshot> GetTargetCandidates(BattleCommand command)
         {
-            if (command.Actor == null || !_byId.TryGetValue(command.Actor, out Actor source))
-                return Array.Empty<BattleActorSnapshot>();
+            var targets = new List<BattleActorSnapshot>();
+            FillTargetCandidates(command, targets);
+            return targets.AsReadOnly();
+        }
+
+        private void FillTargetCandidates(BattleCommand command, List<BattleActorSnapshot> targets)
+        {
             BattleTargetRange range = GetActionTargetRange(command);
             if (range == BattleTargetRange.None)
-                return Array.Empty<BattleActorSnapshot>();
-            BattleAbilityDefinition ability = Ability(command);
-            bool own = range is BattleTargetRange.OwnSingle or BattleTargetRange.OwnAll;
-            if (IsMagicSwordAbility(ability))
-                return Array.AsReadOnly(FightSkillRange(source, range).Select(Snapshot).ToArray());
+            {
+                targets.Clear();
+                return;
+            }
 
-            // ProcSelectRole copies these selected slots into the command at confirmation.
-            return Array.AsReadOnly(_actors.OrderBy(NativeActorIndex).Where(target =>
-                (target.Initial.Side == source.Initial.Side) == own && !target.Escaped && !IsFleeing(target) &&
-                (target.Alive || own && ability?.Revives == true) &&
-                CanManuallySelectTarget(target, own, ability) &&
-                (Definitions == null || command.Action != BattleAction.Attack || CanAttackBack(source, target)) &&
-                (_scenario.Variant != "PAL3A" || ability?.Id != BattlePal3ARules.PengxuTransformSkill || target == source))
-                .Select(Snapshot).ToArray());
+            Actor source = _byId[command.Actor];
+            BattleAbilityDefinition ability = Ability(command);
+            int count = 0;
+            foreach (Actor target in _actors)
+            {
+                if (!IsManualTargetCandidate(source, target, command.Action, ability, range))
+                    continue;
+                if (count == targets.Count)
+                    targets.Add(new BattleActorSnapshot());
+                FillSnapshot(target, targets[count++]);
+            }
+            targets.RemoveRange(count, targets.Count - count);
+            targets.Sort(static (left, right) => left.NativeIndex.CompareTo(right.NativeIndex));
         }
 
         // GetFightSkillRange constructs group masks for AI spells, items and PAL3 weapon skills.
+        private bool InFightSkillRange(Actor source, Actor target, BattleTargetRange range) =>
+            !target.Escaped && (target.Initial.Side == source.Initial.Side) == (range == BattleTargetRange.OwnAll) &&
+            (_scenario.Variant == "PAL3" || target.Hp > 0);
+
         private IEnumerable<Actor> FightSkillRange(Actor source, BattleTargetRange range) =>
-            _actors.OrderBy(NativeActorIndex).Where(target => !target.Escaped &&
-                (target.Initial.Side == source.Initial.Side) == (range == BattleTargetRange.OwnAll) &&
-                (_scenario.Variant == "PAL3" || target.Hp > 0));
+            _actors.OrderBy(NativeActorIndex).Where(target => InFightSkillRange(source, target, range));
 
         private IReadOnlyList<BattleActorSnapshot> CommandTargetCandidates(BattleCommand command, bool fromController) =>
             fromController && TryAiTargetCandidates(command, out IReadOnlyList<BattleActorSnapshot> targets)
@@ -582,12 +597,24 @@ namespace Pal3.Battle
             return true;
         }
 
+        private int GaugePerStep(Actor actor)
+        {
+            if (Definitions == null || _rules is not BattleBasicRules)
+                return _rules.GaugePerStep(RuleParticipant(actor));
+
+            Span<int> attributes = stackalloc int[actor.Attributes.Length];
+            CopyEffectiveAttributes(actor, attributes);
+            return BattleBasicRules.GaugeIncrement(attributes[5]);
+        }
+
         private void AdvanceGauges()
         {
             if (IsCoAttackAtbPaused || _fleeAtbPaused || IsSpiritCaptureActRunning())
                 return;
-            foreach (Actor actor in _actors.Where(actor => actor.Alive && !actor.Escaped && !actor.EnemyFleeing))
+            foreach (Actor actor in _actors)
             {
+                if (!actor.Alive || actor.Escaped || actor.EnemyFleeing)
+                    continue;
                 if (actor.Run?.Casting == true)
                 {
                     actor.CastGauge = Math.Min(FullCastGauge, actor.CastGauge + actor.CastSpeed);
@@ -602,7 +629,7 @@ namespace Pal3.Battle
                 }
                 else if (!actor.Ready && (actor.Run == null || actor.Run.Kind == BattleAction.Defend || IsInterruptedFleeRun(actor.Run)))
                 {
-                    actor.Gauge = Math.Min(FullGauge, actor.Gauge + _rules.GaugePerStep(RuleParticipant(actor)));
+                    actor.Gauge = Math.Min(FullGauge, actor.Gauge + GaugePerStep(actor));
                     MakeReady(actor);
                 }
             }

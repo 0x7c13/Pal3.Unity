@@ -40,13 +40,11 @@ namespace Pal3.Game.Tests
                     Assert.That(files, Is.Null);
                     Assert.That(error, Is.TypeOf<OperationCanceledException>());
                 };
-                bool pickerWasOpen = SimpleFileBrowser.FileBrowser.IsOpen;
                 var routine = (IEnumerator)typeof(GameResourceInitializer)
                     .GetMethod("WaitForUserToPickGameDataFolderAsync", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(initializer, new object[] { new Crc32Hash(), 936, callback });
                 Assert.That(routine.MoveNext(), Is.False, "Retired owners must exit before opening a dialog or starting IO.");
                 Assert.That(called, Is.True);
-                Assert.That(SimpleFileBrowser.FileBrowser.IsOpen, Is.EqualTo(pickerWasOpen));
             }
             finally
             {

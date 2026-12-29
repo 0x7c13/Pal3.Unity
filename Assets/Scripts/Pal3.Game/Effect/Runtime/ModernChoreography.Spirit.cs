@@ -27,9 +27,12 @@ namespace Pal3.Game.Effect.Runtime
                 bool cleanse = Matches(352, 46);
                 bool chain = Matches(288, 59);
                 bool blood = Matches(295, 67);
+                bool mist = Matches(280, 41);
+                bool rain = Matches(353, 56);
+                bool earth = Matches(349, 64);
                 bool sun = revive && Matches(291, 68);
-                bool water = revive ? !sun : Matches(353, 56) || chain;
-                Color tint = sun || cleanse ? Gold : blood ? Ember : water ? Frost : Jade;
+                bool water = revive ? !sun : rain || chain;
+                Color tint = sun || cleanse || earth ? Gold : blood ? Ember : water ? Frost : Jade;
                 Color edge = water ? new Color(.56f, 1.8f, 1.6f) : new Color(2f, 1.56f, .45f);
                 Color shade = water ? new Color(.044f, .035f, .25f) : blood || sun || cleanse
                     ? new Color(.22f, .045f, .02f) : new Color(.013f, .14f, .12f);
@@ -48,13 +51,48 @@ namespace Pal3.Game.Effect.Runtime
                     Glow(p + Up * .04f, .44f, Ink(tint, power * .14f));
                 }
 
-                if (sun)
+                if (mist)
+                {
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float t = Repeat(_time * .65f + i / 6f, 1);
+                        Vector3 p = Radial(i * GoldenAngle + t) * (.41f - .29f * t) + Up * (.11f + .71f * t);
+                        Haze(p, .35f + .18f * t, .71f, Ink(new Color(.51f, 1.07f, .87f), power * Sin(PI * t) * .49f), i + t);
+                    }
+                }
+                else if (rain)
+                {
+                    for (int i = 0; i < _canvas.DetailCount(23); i++)
+                    {
+                        float t = Repeat(_time * 1.53f + Sample(i), 1);
+                        Vector3 p = Radial(i * GoldenAngle) * (.21f + .52f * Sample(i + 33));
+                        Vector3 tip = p + Up * (1.53f * (1 - t));
+                        Stroke(tip, tip + Up * .28f, .012f, Ink(edge, power * Sin(PI * t)), 0);
+                        FloorGlow(p + Up * .039f, .14f, Ink(edge, power * Ramp(t, .84f, 1)));
+                    }
+                }
+                else if (earth)
+                {
+                    float ring = Ramp(_time, _pal3A ? .43f : .91f, 1.58f);
+                    Ripple(Up * .037f, .31f + ring, .034f, Ink(Gold, power * Sin(PI * ring)));
+                    Card(Up * .039f, Vector3.right, Vector3.forward, Ink(Gold, power * .69f), ModernBrush.Seal, .21f * _time);
+                }
+                else if (sun)
                 {
                     Sunbreak(tint, edge, power, gather, release);
                 }
                 else if (revive)
                 {
                     Lotus(tint, edge, power, gather);
+                    if (Matches(292, 57))
+                    {
+                        // Two water rings follow the paired revival cues.
+                        for (int i = 0; i < 2; i++)
+                        {
+                            float t = Ramp(_offset - i * .14f, -.05f, .69f);
+                            Ripple(Up * .045f, .29f + t * 1.12f, .026f, Ink(edge, power * Sin(PI * t)));
+                        }
+                    }
                 }
 
                 if (chain)
@@ -62,7 +100,7 @@ namespace Pal3.Game.Effect.Runtime
                     DistributeHealing(tint, edge, power);
                 }
 
-                int streams = sun ? 0 : chain && _canvas.Targets.Length == 0 ? 5 : revive ? 3 : 2;
+                int streams = sun || rain || mist ? 0 : chain && _canvas.Targets.Length == 0 ? 5 : revive ? 3 : 2;
                 for (int i = 0; i < streams; i++)
                 {
                     float angle = Turn * i / streams + _time * 2.29f + Sample(i + 60) * .62f;
@@ -128,6 +166,12 @@ namespace Pal3.Game.Effect.Runtime
             private void DistributeHealing(Color tint, Color edge, float power)
             {
                 float crest = Ramp(_offset, -.54f, .14f);
+                for (int i = 0; i < 5; i++)
+                {
+                    float wave = Ramp(_windup, .15f + i * .11f, .56f + i * .11f);
+                    Ripple(Up * (.052f + i * .029f), .13f + .88f * wave, .018f,
+                        Ink(Color.Lerp(tint, edge, i * .25f), power * Sin(PI * wave) * .76f), 24);
+                }
                 foreach (Vector3 target in _canvas.Targets)
                 {
                     Vector3 centre = target + Up * (.15f + .2f * crest);

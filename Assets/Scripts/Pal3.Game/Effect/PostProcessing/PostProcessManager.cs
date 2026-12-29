@@ -60,6 +60,7 @@ namespace Pal3.Game.Effect.PostProcessing
         private readonly ColorAdjustments _colorGrading;
         private readonly Vignette _vignette;
         private VolumeStack _volumeStack;
+        private VolumeStack _snapshotGrading;
         private bool _volumeDirty = true;
         private bool _gradingEnabled;
         private int _currentAppliedEffectMode = -1;
@@ -157,6 +158,11 @@ namespace Pal3.Game.Effect.PostProcessing
         }
 #endif
 
+        internal void SetStoryBlur(bool visible)
+        {
+            _screenEffects.StoryBlur = Mathf.MoveTowards(_screenEffects.StoryBlur, visible ? 1f : 0f, Time.unscaledDeltaTime / .24f);
+        }
+
         internal bool RequiresPostProcessing => _gradingEnabled;
 
         private void UpdateCameraPostProcessing()
@@ -166,25 +172,43 @@ namespace Pal3.Game.Effect.PostProcessing
 
         private void RefreshVolumeStack(ScriptableRenderContext context, Camera camera)
         {
-            if (camera != _camera || (!_volumeDirty && _volumeStack?.isValid == true)) return;
+            if (camera != _camera)
+            {
+                if (_gradingEnabled && Rendering.WorldSnapshotRenderer.SceneCamera(camera) == _camera)
+                {
+                    // SingleCameraRequest skips URP's normal volume update. A save
+                    // can precede the first world render after a grading command.
+                    if (_snapshotGrading?.isValid != true)
+                        _snapshotGrading = CreateVolumeStack();
+                    VolumeManager.instance.stack = _snapshotGrading;
+                    camera.GetUniversalAdditionalCameraData().renderPostProcessing = true;
+                }
+                return;
+            }
+            if (!_volumeDirty && _volumeStack?.isValid == true)
+                return;
 
             // Rebuild from URP defaults only when settings change. A private stack avoids
             // blending another camera's Volume even when both cameras share a profile.
-            var manager = VolumeManager.instance;
             var previous = _volumeStack;
-            _volumeStack = manager.CreateStack();
+            _volumeStack = CreateVolumeStack();
             _cameraData.volumeStack = _volumeStack;
             camera.SetVolumeFrameworkUpdateMode(VolumeFrameworkUpdateMode.ViaScripting);
-            manager.Update(_volumeStack, null, 0);
-
-            if (_gradingEnabled)
-            {
-                _colorGrading?.Override(_volumeStack.GetComponent<ColorAdjustments>(), 1f);
-                _vignette?.Override(_volumeStack.GetComponent<Vignette>(), 1f);
-            }
-
             DestroyVolumeStack(previous);
             _volumeDirty = false;
+        }
+
+        private VolumeStack CreateVolumeStack()
+        {
+            var manager = VolumeManager.instance;
+            var stack = manager.CreateStack();
+            manager.Update(stack, null, 0);
+            if (_gradingEnabled)
+            {
+                _colorGrading?.Override(stack.GetComponent<ColorAdjustments>(), 1f);
+                _vignette?.Override(stack.GetComponent<Vignette>(), 1f);
+            }
+            return stack;
         }
 
         private static void DestroyVolumeStack(VolumeStack stack)
@@ -212,7 +236,10 @@ namespace Pal3.Game.Effect.PostProcessing
 #endif
                 bool ownsDepthOfField = ReferenceEquals(_screenEffects.DepthOfField, _depthOfField);
                 if (ownsDepthOfField)
+                {
+                    _screenEffects.StoryBlur = 0;
                     _screenEffects.DepthOfField = _originalDepthOfField;
+                }
                 if (ownsSnow)
                 {
                     _screenEffects.ParticleSnow = _originalParticleSnow;
@@ -251,6 +278,7 @@ namespace Pal3.Game.Effect.PostProcessing
             {
                 UnityEngine.Object.Destroy(_snowRenderer.gameObject);
             }
+            DestroyVolumeStack(_snapshotGrading);
             DestroyVolumeStack(_volumeStack);
             if (_cameraData != null)
             {

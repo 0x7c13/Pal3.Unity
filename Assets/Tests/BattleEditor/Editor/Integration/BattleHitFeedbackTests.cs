@@ -120,6 +120,8 @@ namespace Pal3.BattleEditor.Tests
 
         private sealed class CaptureCameraOutput : ResourceBrowser.IResourcePreviewFrameEffect, IDisposable
         {
+            public bool UsesFixedResolution => false;
+
             public Rect Viewport => new(0, 0, 1, 1);
 
             public Texture2D Image

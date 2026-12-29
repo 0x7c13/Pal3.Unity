@@ -11,8 +11,6 @@ namespace Pal3.Game.Scene.Details
     using System.IO.Compression;
     using System.Security.Cryptography;
     using System.Text;
-    using Constants;
-    using UnityEngine;
 
     public sealed class ScenePackTarget
     {
@@ -67,14 +65,16 @@ namespace Pal3.Game.Scene.Details
             internal readonly string Title;
             internal readonly string Description;
             internal readonly bool Supported;
+            internal readonly string[] Requires;
 
-            internal Info(Version version, bool universal, string title, string description, bool supported)
+            internal Info(Version version, bool universal, string title, string description, bool supported, string[] requires)
             {
                 Version = version;
                 Universal = universal;
                 Title = title;
                 Description = description;
                 Supported = supported;
+                Requires = requires;
             }
 
             internal Info(ScenePack pack)
@@ -84,6 +84,7 @@ namespace Pal3.Game.Scene.Details
                 Title = pack.Rules.title;
                 Description = pack.Rules.description;
                 Supported = pack._supported;
+                Requires = pack.Requires;
             }
         }
 

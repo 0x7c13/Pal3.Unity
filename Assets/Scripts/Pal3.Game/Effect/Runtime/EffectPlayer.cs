@@ -165,7 +165,7 @@ namespace Pal3.Game.Effect.Runtime
             try
             {
                 if (_quality != EffectQuality.Original && (uint)_groupId < _resources.Definitions.Groups.Length &&
-                    TryGetPresentationDuration(out float duration) && _resources.GetModernMaterial() is { } material)
+                    TryGetGroupDuration(_groupId, out float duration) && _resources.GetModernMaterial() is { } material)
                 {
                     _presentation = new ModernPresentation(gameObject, material, _groupId, _resources.GameVariant == "PAL3A",
                         _seed, _battleContext != null, _impactSeconds, _area, duration, _quality, abilityId: _abilityId);
@@ -184,16 +184,16 @@ namespace Pal3.Game.Effect.Runtime
             }
         }
 
-        private bool TryGetPresentationDuration(out float duration)
+        internal bool TryGetGroupDuration(int groupId, out float duration)
         {
-            var objects = _resources.Definitions.Groups[_groupId].Objects;
+            var objects = _resources.Definitions.Groups[groupId].Objects;
             // A deliberately empty group can still own a visual tail. Hiding every
             // object in the editor, however, must also hide the replacement.
             bool visible = objects.Length == 0;
             duration = 0;
             for (int i = 0; i < objects.Length; i++)
             {
-                var edit = _overrides?.Find(_groupId, i);
+                var edit = _overrides?.Find(groupId, i);
                 if (edit?.Hidden == true)
                     continue;
 
@@ -234,7 +234,7 @@ namespace Pal3.Game.Effect.Runtime
                     node = kind switch
                     {
                         "action" or "camera" or "quake" or "bink" or "time" when _battleContext != null => new BattleControlNode(root, d, tasks, position, Time, _battleContext, kind, _resources.GameVariant == "PAL3A"),
-                        "callback" or "audio" => new ControlEffectNode(root, d, tasks, position, Time, this, kind),
+                        "callback" or "audio" => new ControlEffectNode(root, d, tasks, position, Time, this, kind, groupId),
                         "quad" => new QuadNode(root, d, tasks, position, Time, _resources, _battleContext != null, transformation ? .65f : 1f),
                         "S-Particle" => new SparNode(root, d, tasks, position, Time, _resources, seed),
                         "particle" => new ParticleNode(root, d, tasks, position, Time, _resources, seed, _overrides,

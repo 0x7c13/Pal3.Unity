@@ -259,7 +259,7 @@ namespace Pal3.Game.Scene.Details
         private void DrawInstances(ScriptableRenderContext context, UnityEngine.Camera camera)
         {
             if (_instances == null || !isActiveAndEnabled ||
-                camera.cameraType is not (CameraType.Game or CameraType.SceneView) ||
+                Rendering.WorldSnapshotRenderer.SceneCamera(camera).cameraType is not (CameraType.Game or CameraType.SceneView) ||
                 (camera.cullingMask & (1 << gameObject.layer)) == 0)
             {
                 return;

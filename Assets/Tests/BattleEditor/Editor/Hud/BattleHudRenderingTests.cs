@@ -470,6 +470,62 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void ProtectionWorldSelectionSurvivesFirstPanelPaint(bool touch)
+        {
+            using var editor = new BattleEditorSession();
+            var (first, _) = StartProtectionBattle(editor, secondFallen: false);
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), SafeInsets = default, Touch = touch };
+            var center = BattleAnimationCatalog.UnityPosition(editor.Battle.Actors.Single(actor => actor.Id == first.InstanceId).Position);
+            editor.Preview.View.SetCamera(center + new Vector3(0, 12, -4), center + Vector3.up, 50);
+            canvas.Paint();
+            var hud = canvas.View;
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            Assert.That(editor.Preview.TryActorSelectionPoint(first.InstanceId, canvas.Area, out var point), Is.True);
+
+            void Tap(int pointer)
+            {
+                hud.SendPointer(BattleHudIntentKind.PointerDown, pointer, point, touch);
+                hud.SendPointer(BattleHudIntentKind.PointerUp, pointer, point, touch);
+            }
+
+            if (touch)
+                Tap(1);
+            else
+                hud.SendMouseHover(point);
+            Assert.That(hud.VisiblePointerActors(editor.Battle), Does.Contain(first.InstanceId));
+            canvas.Paint();
+            Assert.That(hud.VisiblePointerActors(editor.Battle), Does.Contain(first.InstanceId));
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Tap(touch ? 2 : 0);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(first.InstanceId));
+        }
+
+        [Test]
+        public void ProtectionHoverEndsOverTheAutomaticBattleButtonWithoutChangingTheDraft()
+        {
+            using var editor = new BattleEditorSession();
+            var (first, _) = StartProtectionBattle(editor, secondFallen: false);
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), SafeInsets = default };
+            var center = BattleAnimationCatalog.UnityPosition(editor.Battle.Actors.Single(actor => actor.Id == first.InstanceId).Position);
+            editor.Preview.View.SetCamera(center + new Vector3(0, 12, -4), center + Vector3.up, 50);
+            canvas.Paint();
+            var hud = canvas.View;
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            canvas.Paint();
+            var viewport = new BattleHudViewport(canvas.Area, default);
+            Assert.That(editor.Preview.TryActorSelectionPoint(first.InstanceId, canvas.Area, out var point), Is.True);
+            hud.PreparePointers(editor.Battle, editor.Data, editor.Preview, mouse: (point, true, viewport));
+            Assert.That(hud.VisiblePointerActors(editor.Battle), Does.Contain(first.InstanceId));
+
+            // The overlay reports the toggle as a viewport exit, without a navigation takeover.
+            hud.PreparePointers(editor.Battle, editor.Data, editor.Preview, mouse: (canvas.Area.max, false, viewport));
+            Assert.That(hud.VisiblePointerActors(editor.Battle), Is.Empty);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void ProtectionConfirmWaitsWhenThePaintedFocusFalls(bool navigate)
         {
             using var editor = new BattleEditorSession();

@@ -49,7 +49,7 @@ namespace Engine.Display
         // rate until the platform actually reports that the switch took effect.
         public double AdaptedFrameRate => Capabilities.RequiresWholeRefreshIntervals
             ? FrameRatePolicy.MobileFrameRate(Plan.FrameRate, Capabilities.CurrentRefreshRate)
-            : Plan.FrameRate;
+            : Plan.PresentationRate;
 
         public void Update(double now, int requested, int vSync)
         {

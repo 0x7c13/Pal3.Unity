@@ -18,6 +18,14 @@ namespace Pal3.Game.State
 
     internal sealed partial class SaveSlotStore
     {
+#if PAL3A
+        internal enum CompletionRecordKind
+        {
+            Original,
+            InheritanceOnly
+        }
+#endif
+
         // Display data only. Never pass a projected record to restoration or publication.
         [Preserve]
         internal sealed class ListEntry
@@ -28,18 +36,20 @@ namespace Pal3.Game.State
             [JsonProperty(Required = Required.Always)] public string Scene;
             [JsonProperty(Required = Required.Always)] public int Player;
             [JsonProperty(Required = Required.Always)] public int Money;
+            [JsonProperty] public double PlayTimeSeconds;
             [JsonProperty(Required = Required.Always)] public Dictionary<int, int> Formation;
             [JsonProperty(Required = Required.Always)] public Dictionary<int, Member> Progress;
             [JsonProperty] public byte[] Screenshot;
+            [JsonIgnore] internal string PreviewKey;
             [JsonProperty] public string OriginalArchiveSha256;
 #if PAL3A
             [JsonProperty] public bool CompletionSave;
-            [JsonIgnore] public string CompletionLabel;
+            [JsonIgnore] internal CompletionRecordKind? CompletionRecord;
 #endif
 
             internal bool IsValidOrdinarySave()
             {
-                if (Money < 0 || !Enum.IsDefined(typeof(PlayerActorId), Player) ||
+                if (Money < 0 || !PlayTimeTracker.IsValid(PlayTimeSeconds) || !Enum.IsDefined(typeof(PlayerActorId), Player) ||
                     !SaveManager.IsResourceName(City) || !SaveManager.IsResourceName(Scene) ||
                     !SaveManager.IsValidFormation(Formation) || !SaveScreenshot.IsValid(Screenshot))
                     return false;
@@ -62,11 +72,13 @@ namespace Pal3.Game.State
                     City = snapshot.City,
                     Scene = snapshot.Scene,
                     Money = snapshot.Money,
+                    PlayTimeSeconds = snapshot.PlayTimeSeconds,
                     Player = snapshot.Player,
                     Formation = snapshot.Formation,
                     Progress = snapshot.Progress?.ToDictionary(pair => pair.Key,
                         pair => pair.Value == null ? null : new Member { Level = pair.Value.Level, Experience = pair.Value.Experience }),
                     Screenshot = snapshot.Screenshot,
+                    PreviewKey = snapshot.PreviewKey,
 #if PAL3A
                     CompletionSave = snapshot.CompletionSave,
 #endif
@@ -105,13 +117,7 @@ namespace Pal3.Game.State
         internal (int Slot, ListPreview? Preview) MostRecentLoadableSlot(HashSet<int> itemIds,
             CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards = null)
         {
-            var manual = FindRecent(Enumerable.Range(1, ManualSlotCount), itemIds, cancellation, cards);
-            return manual.Preview.HasValue ? manual : FindRecent(AutoSaveSlots, itemIds, cancellation, cards);
-        }
-
-        private (int Slot, ListPreview? Preview) FindRecent(IEnumerable<int> slots, HashSet<int> itemIds,
-            CancellationToken cancellation, SaveManager.SaveSlotCardData[] cards)
-        {
+            var slots = Enumerable.Range(1, ManualSlotCount).Concat(AutoSaveSlots);
             var candidates = new List<(int Slot, DateTime Latest)>();
             foreach (int slot in slots)
             {
@@ -135,9 +141,10 @@ namespace Pal3.Game.State
                 // A previous load may have rejected a structurally valid primary
                 // or selected its backup. Reuse that verdict only for the exact pair.
                 var cached = cards == null ? default : cards[candidate.Slot];
-                var preview = ReadListPreview(candidate.Slot, cached.Revision, itemIds);
+                var preview = ReadListPreview(candidate.Slot, cached.Revision, itemIds, forContinue: true,
+                    primaryRejected: !cached.Readable || cached.RecoveredBackup);
                 DateTime modified;
-                if (preview.Revision.CanVerify && preview.Revision.Matches(cached.Revision))
+                if (!preview.Revision.ResumeBackup && preview.Revision.Matches(cached.Revision))
                 {
                     if (!cached.Readable || cached.CompletionSave)
                         continue;
@@ -195,16 +202,33 @@ namespace Pal3.Game.State
             }
         }
 
-        internal ListPreview ReadListPreview(int slot, SlotRevision cached, HashSet<int> itemIds = null, bool inheritanceOnly = false)
+        internal ListPreview ReadListPreview(int slot, SlotRevision cached, HashSet<int> itemIds = null,
+            bool inheritanceOnly = false, bool forContinue = false, bool primaryRejected = false)
         {
             var (primary, backup) = ReadSlotPair(slot);
 
             // Keep the exact pair of hashes, including the backup, even for warm previews.
-            var revision = new SlotRevision(primary.Revision, backup.Revision);
-            if (!revision.Occupied || !inheritanceOnly && revision.CanVerify && revision.Matches(cached))
+            string main = primary.Revision;
+            string copy = backup.Revision;
+            (SlotRevision Revision, bool BackupFailed) failed = default;
+            if (forContinue)
+            {
+                lock (SlotLock)
+                    _failedRestores.TryGetValue(slot, out failed);
+            }
+            bool skipPrimary = failed.Revision?.Matches(main, copy) == true;
+            var revision = new SlotRevision(main, copy, resumeBackup: skipPrimary);
+            if (!revision.Occupied || (skipPrimary && failed.BackupFailed))
+                return new ListPreview(revision);
+            // A still-unavailable file cannot supply a different preview. Keep the full
+            // validation verdict until the readable file changes or its partner returns.
+            if (!skipPrimary && !inheritanceOnly && revision.Matches(cached))
                 return new ListPreview(revision);
 
-            ListEntry entry = ReadListEntry(slot, primary.Bytes, itemIds);
+            // Replacing only the backup must not revive a rejected primary.
+            if (!inheritanceOnly && primaryRejected && cached?.MatchesPrimary(main) == true)
+                skipPrimary = true;
+            ListEntry entry = skipPrimary ? null : ReadListEntry(slot, primary.Bytes, itemIds);
 #if PAL3A
             // The inheritance prompt only accepts completion records. A legacy ordinary
             // primary in slot 98 must not hide the completion backup it just offered.
@@ -235,14 +259,14 @@ namespace Pal3.Game.State
                     data.Items.Keys.All(id => itemIds?.Contains(id) == true);
                 var save = ReadValidated(payload, value => value != null && GameSaveSnapshot.SupportsVersion(value.Version) &&
                     value.Game == GameSaveSnapshot.CurrentGame &&
-                    (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _);
+                    (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _, bytes);
                 if (save == null)
                 {
                     var original = ReadValidatedRecord<OriginalCompletionRecord>(payload,
                         value => value?.IsValid() == true && ValidItems(value.Inheritance), out _);
                     return original == null ? null : new ListEntry
                     {
-                        CompletionLabel = "原版通关档",
+                        CompletionRecord = CompletionRecordKind.Original,
                         CompletionSave = true,
                         Money = original.Inheritance.Money,
                     };
@@ -251,7 +275,7 @@ namespace Pal3.Game.State
                 if (save.CompletionSave && (!SaveScreenshot.IsValid(save.Screenshot) ||
                     !SaveManager.IsResourceName(save.City) || !SaveManager.IsResourceName(save.Scene) ||
                     save.Formation.Count > 5 || !save.Actors.ContainsKey(save.Player)))
-                    return new ListEntry { CompletionLabel = "通关继承记录", CompletionSave = true, Money = save.Money };
+                    return new ListEntry { CompletionRecord = CompletionRecordKind.InheritanceOnly, CompletionSave = true, Money = save.Money };
 
                 var card = ListEntry.FromSnapshot(save);
                 return save.CompletionSave || card.IsValidOrdinarySave() ? card : null;
@@ -281,7 +305,8 @@ namespace Pal3.Game.State
 
                 lock (SlotLock)
                 {
-                    RememberIdentity(GetFileChecksum(bytes), new ImportIdentity
+                    entry.PreviewKey = GetFileChecksum(bytes);
+                    RememberIdentity(entry.PreviewKey, new ImportIdentity
                     {
                         OriginalArchiveSha256 = entry.OriginalArchiveSha256,
                         City = entry.City,

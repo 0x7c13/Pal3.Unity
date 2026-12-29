@@ -32,6 +32,7 @@ namespace Pal3.Game.GameSystems.Battle
                 try
                 {
                     data.PrepareCommonData(token);
+                    data.TryPrepareSessionWarmup(token);
                     return data;
                 }
                 catch

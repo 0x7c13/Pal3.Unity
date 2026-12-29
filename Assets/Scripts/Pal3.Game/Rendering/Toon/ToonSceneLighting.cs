@@ -309,6 +309,14 @@ namespace Pal3.Game.Rendering.Toon
 #endif
         };
 
+        internal static void WarmUp()
+        {
+            // An outdoor preset skips the SCN fallback. Initialize both tables
+            // before the first transition to a room without an authored preset.
+            var empty = new ScnSceneInfo { CityName = string.Empty, SceneName = string.Empty };
+            _ = Resolve((empty.CityName, empty.SceneName), empty, night: false, indoors: true);
+        }
+
         internal static (Quaternion Rotation, Color Color, float Intensity) Resolve(
             (string City, string Scene) address, ScnSceneInfo info, bool night, bool indoors)
         {

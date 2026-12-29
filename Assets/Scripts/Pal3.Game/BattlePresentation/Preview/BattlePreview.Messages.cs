@@ -31,6 +31,7 @@ namespace Pal3.BattleEditor
             bool trail = Trail.Enabled;
             if (_messageOwner != combat)
             {
+                Array.Clear(_banners, 0, _banners.Length);
                 _messageOwner = combat;
                 _messageProjection.Clear();
             }
@@ -45,6 +46,7 @@ namespace Pal3.BattleEditor
         private void DisposeMessages()
         {
             _messageProjection.Clear();
+            Array.Clear(_banners, 0, _banners.Length);
             _messageOwner = null;
             _messageReferences = null;
         }

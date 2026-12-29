@@ -11,6 +11,7 @@ namespace Pal3.Game.Data
     using System.IO;
     using System.Linq;
     using System.Text;
+    using System.Threading.Tasks;
     using Command;
     using Command.Extensions;
     using Constants;
@@ -68,6 +69,7 @@ namespace Pal3.Game.Data
         private ITextureCache _textureCache;
 
         private readonly Dictionary<string, ISprite> _spriteCache = new();
+        private readonly Dictionary<string, ITexture2D> _partyPortraits = new();
         private readonly Dictionary<string, AudioClip> _audioClipCache = new();
 
         private readonly Dictionary<Type, Dictionary<string, object>> _gameResourceFileCache = new();
@@ -126,6 +128,9 @@ namespace Pal3.Game.Data
                 sprite.Destroy();
             }
             _spriteCache.Clear();
+            foreach (var portrait in _partyPortraits.Values)
+                portrait.Destroy();
+            _partyPortraits.Clear();
 
             foreach (AudioClip audioClip in _audioClipCache.Values)
             {
@@ -191,31 +196,101 @@ namespace Pal3.Game.Data
         {
             fileVirtualPath = fileVirtualPath.ToLower();
 
-            if (useCache &&
-                _gameResourceFileCache.ContainsKey(typeof(T)) &&
-                _gameResourceFileCache[typeof(T)].ContainsKey(fileVirtualPath))
-            {
-                return (T)_gameResourceFileCache[typeof(T)][fileVirtualPath];
-            }
+            if (useCache && TryGetFile(fileVirtualPath, out T cached))
+                return cached;
 
             data ??= _fileSystem.ReadAllBytes(fileVirtualPath);
             T file = ServiceLocator.Instance.Get<IFileReader<T>>().Read(data, _codepage);
-            if (file is ScnFile or NavFile or PolFile && Scene.Details.ScenePack.Catalog.HasCapabilities)
-            {
-                SceneDigests.Add(file, Hash128.Compute(data).ToString());
-            }
-
-            if (useCache)
-            {
-                // initialize cache for this type of file if not exists
-                if (!_gameResourceFileCache.ContainsKey(typeof(T)))
-                {
-                    _gameResourceFileCache[typeof(T)] = new Dictionary<string, object>();
-                }
-                _gameResourceFileCache[typeof(T)][fileVirtualPath] = file;
-            }
-
+            PublishFile(fileVirtualPath, file, data, useCache);
             return file;
+        }
+
+        private bool TryGetFile<T>(string path, out T file)
+        {
+            if (_gameResourceFileCache.TryGetValue(typeof(T), out var files) && files.TryGetValue(path, out var value))
+            {
+                file = (T)value;
+                return true;
+            }
+            file = default;
+            return false;
+        }
+
+        private void PublishFile<T>(string path, T file, byte[] data, bool useCache)
+        {
+            if (file is ScnFile or NavFile or PolFile && Scene.Details.ScenePack.Catalog.HasCapabilities)
+                SceneDigests.Add(file, Hash128.Compute(data).ToString());
+
+            if (!useCache)
+                return;
+            if (!_gameResourceFileCache.TryGetValue(typeof(T), out var files))
+                _gameResourceFileCache.Add(typeof(T), files = new Dictionary<string, object>());
+            files[path] = file;
+        }
+
+        // Only the stateless scene readers can overlap the outgoing scene. CPK
+        // reads use an independent stream or a snapshot of the resident archive.
+        internal SceneRead<T> PrepareSceneFile<T>(string path)
+        {
+            if (!RoomCache.CanOverlapLoads || _fileSystem is not CpkFileSystem cpk ||
+                (typeof(T) != typeof(PolFile) && typeof(T) != typeof(NavFile)))
+                return null;
+
+            path = path.ToLower();
+            if (TryGetFile<T>(path, out _))
+                return null;
+
+            var reader = ServiceLocator.Instance.Get<IFileReader<T>>();
+            if (reader is not PolFileReader && reader is not NavFileReader)
+                return null;
+            return new SceneRead<T>(cpk, path, reader, _codepage);
+        }
+
+        internal sealed class SceneRead<T> : IDisposable
+        {
+            private readonly string _path;
+            // Reuse the non-generic worker path. Specializing Task and its
+            // awaiter for every result tuple is costly on IL2CPP.
+            private Task _read;
+            private byte[] _data;
+            private T _file;
+
+            internal SceneRead(CpkFileSystem cpk, string path, IFileReader<T> reader, int codepage)
+            {
+                _path = path;
+                _read = Task.Run(() =>
+                {
+                    _data = cpk.ReadAllBytes(path);
+                    _file = reader.Read(_data, codepage);
+                });
+            }
+
+            // Cache retirement, Unity digest calculation and publication all
+            // happen on the main thread, in that order. Keep any live owner.
+            internal void Publish(GameResourceProvider owner)
+            {
+                var read = _read;
+                _read = null;
+                read.GetAwaiter().GetResult();
+                if (!owner.TryGetFile<T>(_path, out _))
+                    owner.PublishFile(_path, _file, _data, true);
+                _file = default;
+                _data = null;
+            }
+
+            public void Dispose()
+            {
+                // If an earlier step failed, drain both workers without masking
+                // the original exception or publishing an abandoned destination.
+                try
+                {
+                    _read?.Wait();
+                }
+                catch (AggregateException)
+                {
+                }
+                _read = null;
+            }
         }
 
         public IDictionary<int, GameItemInfo> GetGameItemInfos()
@@ -317,8 +392,28 @@ namespace Pal3.Game.Data
                 0.5f, 0.5f);
         }
 
-        private ITexture2D GetActorAvatarTexture(string actorName, string avatarTextureName)
+        // The status screen and dialogue share these five textures across city changes.
+        // Keep their ownership separate from the scene texture cache.
+        internal void WarmPartyPortraits()
         {
+            foreach (var actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+            {
+                string name = ActorConstants.MainActorNameMap[actor];
+                if (_partyPortraits.ContainsKey(name))
+                    continue;
+                var provider = CreateTextureResourceProvider(FileConstants.GetActorFolderVirtualPath(name),
+                    useCache: false, usage: TextureUsage.Sprite);
+                if (provider.GetTexture(name + "a.tga") is { } texture)
+                    _partyPortraits.Add(name, texture);
+            }
+        }
+
+        internal ITexture2D GetActorAvatarTexture(string actorName, string avatarTextureName)
+        {
+            if (_partyPortraits.TryGetValue(actorName, out var portrait) && avatarTextureName == actorName + "a" &&
+                !portrait.IsNativeObjectDisposed)
+                return portrait;
+
             string roleAvatarTextureRelativePath = FileConstants.GetActorFolderVirtualPath(actorName);
             ITextureResourceProvider textureProvider = CreateTextureResourceProvider(roleAvatarTextureRelativePath, usage: TextureUsage.Sprite);
             return textureProvider.GetTexture($"{avatarTextureName}.tga");
@@ -463,6 +558,10 @@ namespace Pal3.Game.Data
             string actorConfigFilePath = FileConstants.GetActorFolderVirtualPath(actorName) + configFileName;
 
             actorConfigFilePath = actorConfigFilePath.ToLower();
+            if (TryGetFile(actorConfigFilePath, out Mv3ActionConfig mv3))
+                return mv3;
+            if (TryGetFile(actorConfigFilePath, out MovActionConfig mov))
+                return mov;
 
             if (!FileExists(actorConfigFilePath))
             {
@@ -470,7 +569,7 @@ namespace Pal3.Game.Data
             }
 
             byte[] configData = _fileSystem.ReadAllBytes(actorConfigFilePath);
-            string configHeaderStr = Encoding.ASCII.GetString(configData[..MV3_ACTOR_CONFIG_HEADER.Length]);
+            string configHeaderStr = Encoding.ASCII.GetString(configData, 0, MV3_ACTOR_CONFIG_HEADER.Length);
 
             if (string.Equals(MV3_ACTOR_CONFIG_HEADER, configHeaderStr))
             {
@@ -807,14 +906,14 @@ namespace Pal3.Game.Data
         private readonly List<ScnSceneInfo> _recentRooms = new(RecentRoomLimit);
         private ScnSceneInfo? _currentRoom;
 
-        private void TrackRoomTransition(ScnSceneInfo? previous, ScnSceneInfo next)
+        private bool TrackRoomTransition(ScnSceneInfo? previous, ScnSceneInfo next)
         {
             var room = _currentRoom;
             _currentRoom = next.SceneType == SceneType.InDoor ? next : null;
             if (previous is not { } outgoing || !outgoing.IsCity(next.CityName))
             {
                 _recentRooms.Clear();
-                return;
+                return false;
             }
 
             // Compare actual directory names. ModelEquals also groups day/night
@@ -832,15 +931,17 @@ namespace Pal3.Game.Data
                 outgoing.SceneType == SceneType.OutDoor &&
                 string.Equals(departed.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return false;
             }
 
-            if (_recentRooms.Count == RecentRoomLimit)
+            bool evicted = _recentRooms.Count == RecentRoomLimit;
+            if (evicted)
             {
                 RetireModel(_recentRooms[0]);
                 _recentRooms.RemoveAt(0);
             }
             _recentRooms.Add(departed);
+            return evicted;
         }
 
         private void RetireModel(ScnSceneInfo outgoing)
@@ -866,25 +967,28 @@ namespace Pal3.Game.Data
                 _uploadPolicy.BeginLoad(factory.UploadCount);
             ScnSceneInfo next = notification.NewSceneInfo;
             ScnSceneInfo? previous = _resourceScene;
-            TrackRoomTransition(previous, next);
+            bool evictedRoom = TrackRoomTransition(previous, next);
             _resourceScene = next;
             if (previous is not { } outgoing)
                 return;
 
-            if (!string.Equals(next.CityName, outgoing.CityName, StringComparison.OrdinalIgnoreCase))
+            if (!outgoing.IsCity(next.CityName))
             {
                 DisposeTemporaryInMemoryGameResources();
             }
-            else if (outgoing.SceneType == SceneType.OutDoor && next.SceneType == SceneType.InDoor)
+            else if (outgoing.SceneType == SceneType.OutDoor &&
+                (next.SceneType == SceneType.InDoor || outgoing.Is(next.CityName, next.SceneName)))
             {
-                // Retain the street through connected rooms. A different exit still needs
-                // to retire this directory, even if the last room used a different model.
-                _resourceScene = outgoing;
+                // Keep the street through connected rooms. Scanning the whole
+                // Unity heap for each doorway is wasteful until a model retires.
+                if (next.SceneType == SceneType.InDoor)
+                    _resourceScene = outgoing;
+                if (!evictedRoom && RoomCache.CanOverlapLoads && RoomCache.HasRetainedStreet)
+                    return;
             }
             else if (outgoing.SceneType is SceneType.Maze or SceneType.OutDoor &&
                      !string.Equals(next.Model, outgoing.Model, StringComparison.OrdinalIgnoreCase))
             {
-                // The old scene is detached. Rooms sharing a model can keep reusing its resources.
                 RetireModel(outgoing);
             }
 

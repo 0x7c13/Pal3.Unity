@@ -8,14 +8,12 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Reflection;
-    using System.Runtime.Serialization;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using NUnit.Framework;
     using UI;
     using UnityEngine;
     using UnityEngine.TestTools;
-    using UnityEngine.UI;
     using Object = UnityEngine.Object;
 
     public sealed class DialogueSkinLifetimePlayTests
@@ -23,12 +21,9 @@ namespace Pal3.Game.Tests
         [UnityTest]
         public IEnumerator ReloadedPortraitsReleaseExpiredSourcesAndKeepTheLiveCache()
         {
-            // Exercise portrait ownership without loading unrelated native menu artwork.
-            var skin = (DialogueSkin)FormatterServices.GetUninitializedObject(typeof(DialogueSkin));
-            var portraits = new Dictionary<ISprite, (Sprite Sprite, Color Average)>();
-            Set(skin, "_portraits", portraits);
-            Set(skin, "_backgrounds", new List<Image>());
-            Set(skin, "_panels", new List<Image>());
+            using var skin = new DialogueSkin();
+            var portraits = (Dictionary<ISprite, (Sprite Sprite, Color Average)>)typeof(DialogueSkin)
+                .GetField("_portraits", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(skin);
             var textures = new Texture2D[4];
             var sources = new UnitySprite[4];
             var cropped = new Sprite[4];
@@ -64,14 +59,9 @@ namespace Pal3.Game.Tests
             {
                 foreach (UnitySprite source in sources)
                     source?.Destroy();
-                foreach (Sprite sprite in cropped)
-                    Object.Destroy(sprite);
                 foreach (Texture2D texture in textures)
                     Object.Destroy(texture);
             }
         }
-
-        private static void Set(DialogueSkin skin, string field, object value) =>
-            typeof(DialogueSkin).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(skin, value);
     }
 }

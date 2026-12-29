@@ -83,6 +83,8 @@ namespace Pal3.Game.Video
         private BinkContentBounds _contentBounds;
         private Action<int, int> _onVideoSize;
 
+        internal BinkContentBounds ContentBounds => _contentBounds;
+
         public bool IsPlaying => _isPlaying;
 
         public bool IsPaused => _isPaused;
@@ -135,7 +137,8 @@ namespace Pal3.Game.Video
             Action<Exception> onError,
             bool playOnStart = true,
             Action<int, int> onVideoSize = null,
-            bool audioEnabled = true)
+            bool audioEnabled = true,
+            BinkContentBounds? contentBounds = null)
         {
             if (binkStream == null)
                 throw new ArgumentNullException(nameof(binkStream));
@@ -154,7 +157,7 @@ namespace Pal3.Game.Video
             try
             {
                 _outputSampleRate = audioEnabled ? Math.Max(8000, AudioSettings.outputSampleRate) : 48000;
-                _contentBounds = BinkVideoLayout.DetectContentBounds(binkStream);
+                _contentBounds = contentBounds ?? BinkVideoLayout.DetectContentBounds(binkStream);
                 _player = new BinkMediaPlayer(binkStream, _outputSampleRate, leaveOpen: false);
                 _clock = new BinkPlaybackClock(_player.HasAudio && audioEnabled, _outputSampleRate);
                 _onVideoSize?.Invoke(_contentBounds.Width, _contentBounds.Height);

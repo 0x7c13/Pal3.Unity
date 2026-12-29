@@ -270,6 +270,10 @@ namespace Pal3.Game.State
 
         internal void SetQuantity(int id, int count)
         {
+            // Missing history is inferred from the bag on load. Preserve it before changing any corpses.
+            if (Save.Battle?.CollectedCorpses == null && _players?.IsCorpse(id) == true)
+                Battle.CollectedCorpses = _players.CorpseHistoryFromBag(Save.Items);
+
 #if PAL3A
             int title = TitleIndex(id);
             if (title != 0)
@@ -322,12 +326,11 @@ namespace Pal3.Game.State
         internal void SetCurrentMapRevealed(bool reveal)
         {
             // Replace the map instead of mutating the layers shared with undo snapshots.
-            var map = new MinimapExplorationState
-            {
-                CurrentScene = MinimapExplorationState.SceneKey(Save.City, Save.Scene),
-            };
-            if (Save.Minimap != null)
-                map.VisitedScenes.UnionWith(Save.Minimap.VisitedScenes);
+            var map = Save.Minimap?.Copy() ?? new MinimapExplorationState();
+            map.CurrentScene = MinimapExplorationState.SceneKey(Save.City, Save.Scene);
+            map.MazeHistory.Remove(map.CurrentScene);
+            map.Layers.Clear();
+            map.RevealCurrent = reveal;
             if (reveal)
                 map.VisitedScenes.Add(map.CurrentScene);
             else

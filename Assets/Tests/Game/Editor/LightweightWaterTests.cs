@@ -241,6 +241,34 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void PlaneSelectionUsesTheRenderedEyeBeforeTheCameraTransformIsUpdated()
+        {
+            var owner = new GameObject("Scripted water view");
+            try
+            {
+                var camera = owner.AddComponent<UnityEngine.Camera>();
+                camera.enabled = false;
+                var eye = new Vector3(0f, 18f, -25f);
+                var rotation = Quaternion.LookRotation(new Vector3(0f, 5f, 5f) - eye);
+                owner.transform.SetPositionAndRotation(eye, rotation);
+                camera.worldToCameraMatrix = camera.worldToCameraMatrix;
+                owner.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+                var snapshot = WaterCameraSnapshot.Capture(camera, new Plane[6]);
+                Assert.That(Vector3.Distance(snapshot.Position, eye), Is.LessThan(.001f));
+                Assert.That(Quaternion.Angle(snapshot.Rotation, rotation), Is.LessThan(.05f));
+                var pool = new WaterCandidateSnapshot(1, 5f, new Bounds(new Vector3(0f, 5f, 5f), new Vector3(14f, .05f, 14f)), 196f, true);
+                var selection = new WaterPlaneSelector().Select(new[] { pool }, snapshot, .016f, forceImmediate: true);
+                Assert.That(selection.HasActivePlane, Is.True);
+                Assert.That(owner.transform.position, Is.EqualTo(Vector3.zero));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(owner);
+            }
+        }
+
+        [Test]
         public void PlaneSelectorGroupsByHeightChoosesLargestVisibleAreaAndIsolatesOtherLayers()
         {
             var selector = new WaterPlaneSelector();

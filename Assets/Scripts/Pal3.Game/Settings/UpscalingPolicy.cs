@@ -42,19 +42,19 @@ namespace Pal3.Game.Settings
             _ => "unity.bilinear",
         };
 
-        public static string Label(UpscalingMethod method) => method switch
+        public static string Label(UpscalingMethod method, bool traditional = false) => method switch
         {
-            UpscalingMethod.Native => "原生分辨率",
-            UpscalingMethod.Basic => "普通缩放",
-            UpscalingMethod.MetalFXTemporal => "MetalFX（时域）",
-            UpscalingMethod.MetalFXSpatial => "MetalFX（空间）",
+            UpscalingMethod.Native => traditional ? "原生解析度" : "原生分辨率",
+            UpscalingMethod.Basic => traditional ? "普通縮放" : "普通缩放",
+            UpscalingMethod.MetalFXTemporal => traditional ? "MetalFX（時域）" : "MetalFX（时域）",
+            UpscalingMethod.MetalFXSpatial => traditional ? "MetalFX（空間）" : "MetalFX（空间）",
             UpscalingMethod.STP => "STP",
             UpscalingMethod.FSR1 => "FSR 1",
             UpscalingMethod.DLSS => "DLSS",
             UpscalingMethod.FSR2 => "FSR 2",
             UpscalingMethod.FSR3 => "FSR 3",
             UpscalingMethod.FSR4 => "FSR 4",
-            _ => "普通缩放",
+            _ => traditional ? "普通縮放" : "普通缩放",
         };
 
         internal static bool SupportsAdaptive(UpscalingMethod method) =>
@@ -66,8 +66,11 @@ namespace Pal3.Game.Settings
         public static bool IsTemporal(UpscalingMethod method) => method is UpscalingMethod.MetalFXTemporal or
             UpscalingMethod.STP or UpscalingMethod.DLSS or UpscalingMethod.FSR2 or UpscalingMethod.FSR3 or UpscalingMethod.FSR4;
 
-        public static bool RequiresPostProcessing(UpscalingMethod method) => IsTemporal(method) ||
-            method is UpscalingMethod.FSR1 or UpscalingMethod.MetalFXSpatial;
+        // URP skips spatial MetalFX at native size. Temporal methods and FSR 1 can
+        // still perform anti-aliasing or sharpening there.
+        public static bool RequiresPostProcessing(UpscalingMethod method, float renderScale = 0f) =>
+            IsTemporal(method) || method == UpscalingMethod.FSR1 ||
+            method == UpscalingMethod.MetalFXSpatial && renderScale < 1f;
 
         public static float Scale(UpscalingMethod method, UpscalingQuality quality, float custom) => method == UpscalingMethod.Native
             ? 1f : quality switch
@@ -83,8 +86,8 @@ namespace Pal3.Game.Settings
             if (!float.IsFinite(scale) || scale is <= 0 or > 1)
                 return .75f;
 
-            // Match URP's kRenderScaleThreshold before choosing a DLSS profile.
-            return 1f - scale < .05f ? 1f : scale;
+            // Match URP's minRenderScale and kRenderScaleThreshold before choosing a DLSS profile.
+            return 1f - scale < .05f ? 1f : Math.Max(.1f, scale);
         }
 
         public static UpscalingMethod Resolve(UpscalingMethod requested, IReadOnlyCollection<UpscalingMethod> available)

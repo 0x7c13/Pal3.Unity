@@ -11,6 +11,67 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed partial class BattleMechanicsTests
     {
+        [TestCase("PAL3")]
+        [TestCase("PAL3A")]
+        public void TargetBufferRefreshesInNativeOrderWithoutChangingSavedCandidates(string variant)
+        {
+            var scenario = Scenario(variant);
+            scenario.Participants.Insert(1, Participant("E2", BattleSide.Enemy, BattleSlot.Fire));
+            scenario.Items.Add(new BattleItem { Id = 6201, Count = 1 });
+            var session = Session(scenario, new[] { Item() });
+            var buffer = new BattleSession.ActorPresentationBuffer();
+            var attack = new BattleCommand("A", BattleAction.Attack);
+            var heal = new BattleCommand("A", BattleAction.Item, abilityId: 6201);
+
+            var saved = session.GetTargetCandidates(attack);
+            var targets = buffer.CaptureTargets(session, attack);
+            Assert.That(targets.Select(actor => actor.Id), Is.EqualTo(new[] { "E", "E2" }));
+            Assert.That(session.IsTargetCandidate(attack, "E2"), Is.True);
+            Assert.That(session.IsTargetCandidate(heal, "E2"), Is.False);
+            var first = targets[0];
+            Assert.That(buffer.CaptureTargets(session, heal), Is.SameAs(targets));
+            Assert.That(targets.Single(), Is.SameAs(first));
+            Assert.That(first.Id, Is.EqualTo("A"));
+            Assert.That(saved.Select(actor => actor.Id), Is.EqualTo(new[] { "E", "E2" }));
+            buffer.CaptureTargets(session, attack);
+            Assert.That(targets.Select(actor => actor.Id), Is.EqualTo(new[] { "E", "E2" }));
+        }
+
+        [TestCase(BattleTargetRange.OpponentSingle, "E", "Fire")]
+        [TestCase(BattleTargetRange.OpponentRow, "E,Wind,Center", "Fire")]
+        [TestCase(BattleTargetRange.OpponentColumn, "E", "Fire,Center")]
+        [TestCase(BattleTargetRange.OpponentAll, "E,Fire,Wind,Center", "E,Fire,Wind,Center")]
+        public void TargetPreviewsShareCandidatesWithoutOverwritingActorSnapshots(BattleTargetRange range,
+            string expectedFirst, string expectedNext)
+        {
+            var scenario = Scenario();
+            scenario.Participants.Add(Participant("Fire", BattleSide.Enemy, BattleSlot.Fire));
+            scenario.Participants.Add(Participant("Wind", BattleSide.Enemy, BattleSlot.Wind));
+            scenario.Participants.Add(Participant("Center", BattleSide.Enemy, BattleSlot.Center));
+            var session = Session(scenario, new[] { Magic(range: range) });
+            var buffer = new BattleSession.ActorPresentationBuffer();
+            var first = new BattleCommand("A", BattleAction.Skill, "E", 301);
+            var saved = session.GetPotentialAffectedTargets(first);
+            var savedIds = expectedFirst.Split(',');
+            var candidates = buffer.CaptureTargets(session, first);
+            var firstCandidate = candidates[0];
+            var actors = buffer.Capture(session);
+            Assert.That(candidates[0], Is.SameAs(firstCandidate));
+            Assert.That(actors.Count, Is.EqualTo(candidates.Count + 1));
+            var affected = buffer.CaptureAffectedTargets(session, first, candidates);
+            Assert.That(affected.Select(actor => actor.Id), Is.EqualTo(savedIds));
+            Assert.That(affected.Count, Is.GreaterThan(0));
+
+            var next = new BattleCommand("A", BattleAction.Skill, "Fire", 301);
+            Assert.That(buffer.CaptureAffectedTargets(session, next, candidates), Is.SameAs(affected));
+            Assert.That(affected.Select(actor => actor.Id), Is.EqualTo(expectedNext.Split(',')));
+            var missing = new BattleCommand("A", BattleAction.Skill, "missing", 301);
+            Assert.That(buffer.CaptureAffectedTargets(session, missing, candidates).Count,
+                Is.EqualTo(range == BattleTargetRange.OpponentAll ? candidates.Count : 0));
+            Assert.That(saved.Select(actor => actor.Id), Is.EqualTo(savedIds));
+            Assert.That(actors.First().Id, Is.EqualTo("A"));
+        }
+
         [TestCase("PAL3", false)]
         [TestCase("PAL3A", true)]
         public void ManualSelectionChecksInvisibleOpponentsByVariantAndCommandId(string variant, bool ordinaryAllowed)
@@ -89,6 +150,11 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.CanSubmit(single) == null, Is.EqualTo(!transformed));
             Assert.That(session.CanSubmit(new BattleCommand("A", BattleAction.Item, "P", 6201)) == null, Is.EqualTo(!transformed));
             Assert.That(session.GetPotentialAffectedTargets(group).Select(actor => actor.Id), Is.EqualTo(expected));
+            var candidates = session.GetTargetCandidates(group);
+            Assert.That(session.GetPotentialAffectedTargets(group, candidates), Is.SameAs(candidates));
+            var singleCandidates = session.GetTargetCandidates(single);
+            Assert.That(session.GetPotentialAffectedTargets(single, singleCandidates).Select(actor => actor.Id),
+                Is.EqualTo(session.GetPotentialAffectedTargets(single).Select(actor => actor.Id)));
             Assert.That(session.Submit(group), Is.True);
             Steps(session, 2);
             Assert.That(session.Events.Where(entry => entry.Source == "A" && entry.Resource == 0 && entry.RequestedDelta > 0)

@@ -1,0 +1,8 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="party" class="fill">
+        <ui:Image name="landscape" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="veil" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="glints" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="page" class="fill" />
+    </ui:VisualElement>
+</ui:UXML>

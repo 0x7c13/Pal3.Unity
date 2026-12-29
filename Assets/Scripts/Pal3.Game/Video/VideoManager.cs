@@ -7,10 +7,12 @@ namespace Pal3.Game.Video
 {
     using System;
     using System.Collections;
+    using System.Collections.Generic;
     using System.IO;
     using Command;
     using Command.Extensions;
     using Core.Command;
+    using Core.DataReader.Bink;
     using Core.Command.SceCommands;
     using Core.Utilities;
     using Data;
@@ -21,7 +23,8 @@ namespace Pal3.Game.Video
     using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
-    using UnityEngine.UI;
+    using UnityEngine.UIElements;
+    using UI.Toolkit;
     using UnityEngine.Video;
 
     public sealed partial class VideoManager : IDisposable,
@@ -38,11 +41,8 @@ namespace Pal3.Game.Video
             internal VideoFrameLayout Layout;
             internal BinkVideoPlayer BinkPlayer;
             internal RenderTexture BinkTargetTexture;
-            internal RawImage Image;
-            internal Texture PreviousTexture;
-            internal AspectRatioFitter Fitter;
-            internal float PreviousAspect;
-            internal AspectRatioFitter.AspectMode PreviousAspectMode;
+            internal VisualOverlay Overlay;
+            internal Image Image;
             internal Coroutine Routine;
             internal VideoPlayer.EventHandler Completed;
             internal VideoPlayer.ErrorEventHandler Failed;
@@ -54,52 +54,34 @@ namespace Pal3.Game.Video
             }
         }
 
+        // Archive entries are immutable for the lifetime of this resource provider.
+        private readonly Dictionary<string, BinkContentBounds> _movieBounds = new();
         private readonly GameResourceProvider _resourceProvider;
         private readonly GameStateManager _gameStateManager;
         private readonly PlayerInputActions _inputActions;
         private readonly VideoPlayer _videoPlayerTemplate;
-        private readonly Canvas _videoPlayerUI;
-        private readonly GameObject _videoBackground;
         private readonly Action<string> _onPlay;
         private readonly GameSettings _settings;
         private Playback _playback;
         private bool _disposed;
+
+        internal bool HasPicture => _playback?.Overlay != null;
 
         internal bool AudioPlaybackEnabled { get; set; } = true;
 
         public VideoManager(GameResourceProvider resourceProvider,
             GameStateManager gameStateManager,
             PlayerInputActions inputActions,
-            Canvas videoPlayerUI,
             VideoPlayer videoPlayer,
             Action<string> onPlay = null,
-            TMPro.TMP_FontAsset menuFont = null,
             GameSettings settings = null)
         {
             _resourceProvider = Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
             _inputActions = Requires.IsNotNull(inputActions, nameof(inputActions));
-            _videoPlayerUI = Requires.IsNotNull(videoPlayerUI, nameof(videoPlayerUI));
             _videoPlayerTemplate = Requires.IsNotNull(videoPlayer, nameof(videoPlayer));
             _onPlay = onPlay;
             _settings = settings;
-            _videoPlayerUI.enabled = false;
-            _videoBackground = new GameObject("Video black background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image))
-            {
-                hideFlags = HideFlags.DontSave,
-                layer = _videoPlayerUI.gameObject.layer
-            };
-            var backgroundRect = (RectTransform)_videoBackground.transform;
-            backgroundRect.SetParent(_videoPlayerUI.transform, false);
-            backgroundRect.SetAsFirstSibling();
-            backgroundRect.anchorMin = Vector2.zero;
-            backgroundRect.anchorMax = Vector2.one;
-            backgroundRect.offsetMin = Vector2.zero;
-            backgroundRect.offsetMax = Vector2.zero;
-            var backgroundImage = _videoBackground.GetComponent<Image>();
-            backgroundImage.color = Color.black;
-            backgroundImage.raycastTarget = false;
-            CreateSkipHint(menuFont);
             _videoPlayerTemplate.Stop();
             _videoPlayerTemplate.playOnAwake = false;
             _videoPlayerTemplate.enabled = false;
@@ -136,14 +118,10 @@ namespace Pal3.Game.Video
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _inputActions.VideoPlaying.SkipVideo.performed -= SkipVideoPerformed;
             Finish(_playback, restoreState: false);
-            if (_skipHint != null)
-                UnityEngine.Object.Destroy(_skipHint.gameObject);
-            if (_videoBackground != null)
-                UnityEngine.Object.Destroy(_videoBackground);
         }
 
         private bool Owns(Playback playback) => playback != null && !_disposed && ReferenceEquals(playback, _playback) &&
-            _videoPlayerUI != null && _gameStateManager.GetCurrentState() == GameState.VideoPlaying;
+            _videoPlayerTemplate != null && _gameStateManager.GetCurrentState() == GameState.VideoPlaying;
 
         private void Fail(Playback playback, string message, bool stopRoutine = true)
         {
@@ -238,8 +216,8 @@ namespace Pal3.Game.Video
                         {
                             BindVideoTexture(playback, player.texture);
                             string extension = Path.GetExtension(path);
-                            if (playback.Fitter != null && (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-                                extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)))
+                            if (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                extension.Equals(".webm", StringComparison.OrdinalIgnoreCase))
                                 playback.Layout = VideoFrameLayout.Create(player, playback.Image);
                             playback.Started = true;
                             yield break;
@@ -287,6 +265,9 @@ namespace Pal3.Game.Video
 
             bool IsCurrent() => Owns(playback) && ReferenceEquals(binkPlayer, playback.BinkPlayer);
 
+            // Loose replacements may change between plays. Never reuse their crop.
+            bool archived = !Path.IsPathRooted(path);
+            BinkContentBounds? bounds = archived && _movieBounds.TryGetValue(path, out var cached) ? cached : null;
             binkPlayer.Play(
                 binkStream,
                 targetTexture,
@@ -316,43 +297,34 @@ namespace Pal3.Game.Video
                     targetTexture.Create();
                     BindVideoTexture(playback, targetTexture);
                 },
-                audioEnabled: AudioPlaybackEnabled);
+                audioEnabled: AudioPlaybackEnabled,
+                contentBounds: bounds);
 
             // Play decodes frame zero synchronously. Only commit to this source
             // after it succeeds, so a bad loose replacement cannot mask the CPK.
             if (IsCurrent() && binkPlayer.IsPlaying)
             {
+                if (archived)
+                    _movieBounds[path] = binkPlayer.ContentBounds;
                 playback.Started = true;
-                _videoPlayerUI.enabled = true;
             }
         }
 
         private void BindVideoTexture(Playback playback, Texture targetTexture)
         {
-            if (playback.Image == null)
+            if (playback.Overlay == null)
             {
-                foreach (RawImage image in _videoPlayerUI.GetComponentsInChildren<RawImage>(true))
-                {
-                    if (image.texture != _videoPlayerTemplate.targetTexture)
-                        continue;
-                    playback.Image = image;
-                    playback.PreviousTexture = image.texture;
-                    playback.Fitter = image.GetComponent<AspectRatioFitter>();
-                    if (playback.Fitter != null)
-                    {
-                        playback.PreviousAspect = playback.Fitter.aspectRatio;
-                        playback.PreviousAspectMode = playback.Fitter.aspectMode;
-                    }
-                    break;
-                }
+                playback.Overlay = VisualOverlay.Create(Pal3.Instance.transform, "Video", 100);
+                playback.Overlay.Root.style.backgroundColor = Color.black;
+                playback.Image = MenuPage.Add(playback.Overlay.Root, new Image(), default);
+                CreateSkipHint(playback.Overlay.Root);
             }
-            if (playback.Image != null)
-                playback.Image.texture = targetTexture;
-            if (playback.Fitter != null)
+            playback.Overlay.Layout = _ =>
             {
-                playback.Fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-                playback.Fitter.aspectRatio = (float)targetTexture.width / targetTexture.height;
-            }
+                if (playback.Layout == null && targetTexture != null)
+                    VideoFrameLayout.Fit(playback.Image, targetTexture, (float)targetTexture.width / targetTexture.height);
+            };
+            playback.Overlay.Resize();
         }
 
         private static void ReleaseBinkPlayer(Playback playback)
@@ -415,15 +387,10 @@ namespace Pal3.Game.Video
             // Retire ownership before Stop/state notifications can re-enter.
             _playback = null;
             CancelSkipHold();
-            if (_videoPlayerUI != null)
-                _videoPlayerUI.enabled = false;
-            if (playback.Image != null)
-                playback.Image.texture = playback.PreviousTexture;
-            if (playback.Fitter != null)
-            {
-                playback.Fitter.aspectRatio = playback.PreviousAspect;
-                playback.Fitter.aspectMode = playback.PreviousAspectMode;
-            }
+            if (playback.Overlay != null)
+                playback.Overlay.Close();
+            _skipHint = null;
+            _skipProgress = null;
             playback.Waiter.CancelWait();
             if (stopRoutine && playback.Routine != null && Pal3.Instance != null)
                 Pal3.Instance.StopCoroutine(playback.Routine);
@@ -501,7 +468,6 @@ namespace Pal3.Game.Video
                     return;
                 // Keep the skip indicator visible during preparation without showing the last movie's frame.
                 BindVideoTexture(playback, Texture2D.blackTexture);
-                _videoPlayerUI.enabled = true;
                 Coroutine routine = Pal3.Instance.StartCoroutine(PlayAsync(playback, paths));
                 if (Owns(playback) && !playback.Started)
                     playback.Routine = routine;

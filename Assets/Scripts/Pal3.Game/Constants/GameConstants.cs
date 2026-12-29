@@ -38,5 +38,7 @@ namespace Pal3.Game.Constants
         public const string GithubRepoOwner = "0x7c13";
 
         public const string GithubRepoName = "Pal3.Unity";
+
+        public const string GithubRepoUrl = "https://github.com/" + GithubRepoOwner + "/" + GithubRepoName;
     }
 }

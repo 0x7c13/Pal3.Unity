@@ -8,7 +8,6 @@ namespace Pal3.Game.Tests
     using System;
     using System.Collections;
     using Core.Utilities;
-    using Dev;
     using NUnit.Framework;
 
     public sealed class GithubReleaseVersionCacheTests

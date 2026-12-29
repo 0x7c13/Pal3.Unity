@@ -467,6 +467,48 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void LateSoundsPlayOnceWithinTheGroupAndStaySilentDuringSeek()
+        {
+            var crc = new Crc32Hash();
+            crc.Init();
+            var fs = new CpkFileSystem(Directory.GetCurrentDirectory(), crc, 936);
+            var audio = new EffectDefinition { IsValid = true, ClassNameCrc = crc.Compute("audio", 936), SfxFileNamePrefix = "wd" };
+            // A one-second cue sheet like PAL3A 53, plus a duplicate and a cue past the end.
+            var shortTask = new EffectTask { IsValid = true, Duration = 1, XStretchSpeed = 501, SpeedY = 315, SpeedZ = 1.5f };
+            var copy = new EffectTask { IsValid = true, Duration = 1, XStretchSpeed = 315, SpeedX = 1.5f, SpeedY = 330, SpeedZ = 9, CircleRadius = 502, RotAxisX = 1 };
+            var track = new EffectGroupObject { Tasks = new[] { shortTask, copy } };
+            var tail = new EffectGroupObject { Tasks = new[] { new EffectTask { IsValid = true, Duration = 2 } } };
+            var group = new EffectGroup { Objects = new[] { track, tail } };
+            var file = new EffectDefinitionFile(new[] { audio }, new[] { group });
+            using var resources = new EffectResources(fs, 936, file, null);
+            var root = new GameObject("Late audio");
+            try
+            {
+                var sounds = new List<string>();
+                using var player = root.AddComponent<EffectPlayer>();
+                player.AutoAdvance = false;
+                player.Initialize(resources, 0, sound: sounds.Add);
+                player.AdvanceTo(.02);
+                player.AdvanceTo(.04);
+                player.AdvanceTo(1.02);
+                CollectionAssert.AreEqual(new[] { "wd501" }, sounds);
+                player.AdvanceTo(1.04);
+                CollectionAssert.AreEqual(new[] { "wd501", "wd502" }, sounds);
+                player.AdvanceTo(1.54);
+                player.Advance(.2f);
+                CollectionAssert.AreEqual(new[] { "wd501", "wd502", "wd315" }, sounds);
+                player.Seek(1.7f);
+                player.Advance(.5f);
+                Assert.IsFalse(player.IsAlive);
+                Assert.AreEqual(3, sounds.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void SoundSlotsPreserveGapsAndIndependentDelays()
         {
             var task = new EffectTask

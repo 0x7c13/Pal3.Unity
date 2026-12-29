@@ -13,7 +13,8 @@ namespace Pal3.Battle
     {
         Command, ControlChange, CancelAction, Abort, Fault,
         BeginFormation, SwapFormation, EndFormation, SetProtection,
-        AiNormal, AiRepeat, AiProfile, AiAutoOnly, CoAttackPresentationSkip, AiControl, ElementWheel, ModalPresentationSkip, MagicMenuFieldDenial
+        AiNormal, AiRepeat, AiProfile, AiAutoOnly, CoAttackPresentationSkip, AiControl, ElementWheel, ModalPresentationSkip, MagicMenuFieldDenial,
+        CancelFormation
     }
 
     // Every external input, including a controller change, is recorded at the exact logical boundary.

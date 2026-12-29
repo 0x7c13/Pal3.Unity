@@ -31,6 +31,8 @@ namespace Pal3.Game.GameSystems.Special
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
+        internal int LatestTitleIndex => _progress.LatestTitleIndex;
+
         internal bool IsGoldenStatueActive => _progress.GoldenStatue == 0x10;
 
         internal TitleAchievementProgress Capture() => _progress.Copy();

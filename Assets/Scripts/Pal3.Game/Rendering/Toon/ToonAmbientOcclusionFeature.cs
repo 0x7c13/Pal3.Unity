@@ -13,8 +13,10 @@ namespace Pal3.Game.Rendering.Toon
     {
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
-            Camera camera = renderingData.cameraData.camera;
-            if (camera.cameraType == CameraType.Game &&
+            Camera camera = WorldSnapshotRenderer.SceneCamera(renderingData.cameraData.camera);
+            // Fixed-resolution battle trails render as Preview cameras but still
+            // use the same toon lighting and sample the contact shadow texture.
+            if (camera.cameraType is CameraType.Game or CameraType.Preview &&
                 camera.TryGetComponent(out ToonCameraLighting lighting) &&
                 lighting.isActiveAndEnabled && lighting.ContactShadowsEnabled)
             {

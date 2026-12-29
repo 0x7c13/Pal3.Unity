@@ -30,9 +30,14 @@ namespace Pal3.Game.GameSystems.Special
         public Dictionary<int, HashSet<int>> Purchased = new();
         public Dictionary<int, List<int>> Visible = new();
 
-        internal int Level => Math.Min(4, Investment / 125000);
+        internal const int GradeCost = 125000;
+        internal const int MaximumInvestment = GradeCost * 4;
 
-        internal bool IsValid() => Investment is >= 0 and <= 500000 && LastDividend >= 0 && Manage is >= 0 and <= 3 &&
+        internal static int LevelFor(int investment) => Math.Min(4, investment / GradeCost);
+
+        internal int Level => LevelFor(Investment);
+
+        internal bool IsValid() => Investment is >= 0 and <= MaximumInvestment && LastDividend >= 0 && Manage is >= 0 and <= 3 &&
             Period is >= 0 and <= 2 && Accrual is >= 0 and <= 2 && Unhock is >= 0 and <= 2 &&
             Stock != null && Stock.All(pair => pair.Key is >= 0 and <= 3 && pair.Value != null &&
                 pair.Value.Count <= 50 && pair.Value.Count == pair.Value.Distinct().Count()) && Bought != null && Purchased != null && Visible != null &&
@@ -59,6 +64,8 @@ namespace Pal3.Game.GameSystems.Special
     {
         private static readonly string[] Modes = { "ANY", "CATHOLICON", "CHANDLERY", "JEWELLERY" };
         private readonly Dictionary<string, double> _values = new(StringComparer.OrdinalIgnoreCase);
+
+        internal static int ModeCount => Modes.Length;
 
         internal PawnshopRules(string text)
         {

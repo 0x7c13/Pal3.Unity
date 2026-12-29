@@ -10,25 +10,37 @@ namespace Pal3.Game.State
     using System.Globalization;
     using System.IO;
     using System.Linq;
+    using System.Threading;
+    using System.Threading.Tasks;
     using Engine.Logging;
     using UnityEngine;
     using UnityEngine.Experimental.Rendering;
     using UnityEngine.Rendering;
-    using UnityEngine.Rendering.Universal;
+    using Rendering;
     using Object = UnityEngine.Object;
     using Camera = UnityEngine.Camera;
 
     internal static class SaveScreenshot
     {
+        // Keep the square on-disk layout shared with the original menus.
         internal const int Size = 192;
+        private const int PreviewLongEdge = 2560;
+        private const int PreviewJpegQuality = 75;
+        private const int ThumbnailJpegQuality = 90;
+        internal const int MaximumPreviewBytes = 12 * 1024 * 1024;
         internal const int MaximumBytes = 128 * 1024;
         private const int MaximumDimension = 512;
 
-        internal static bool IsValid(byte[] data)
+        private static bool IsGraphicsError(Exception error) =>
+            error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException;
+
+        internal static bool IsValid(byte[] data) => IsValid(data, false);
+
+        private static bool IsValid(byte[] data, bool display)
         {
             if (data == null)
                 return true; // Earlier v2 saves have no screenshot.
-            if (data.Length is < 12 or > MaximumBytes || data[0] != 0xFF || data[1] != 0xD8 ||
+            if (data.Length < 12 || data.Length > (display ? MaximumPreviewBytes : MaximumBytes) || data[0] != 0xFF || data[1] != 0xD8 ||
                 data[^2] != 0xFF || data[^1] != 0xD9)
                 return false;
             int offset = 2;
@@ -52,30 +64,136 @@ namespace Pal3.Game.State
                         return false;
                     int height = (data[offset + 3] << 8) | data[offset + 4];
                     int width = (data[offset + 5] << 8) | data[offset + 6];
-                    return width is > 0 and <= MaximumDimension && height is > 0 and <= MaximumDimension;
+                    int limit = display ? Math.Min(PreviewLongEdge, SystemInfo.maxTextureSize) : MaximumDimension;
+                    return width > 0 && height > 0 && width <= limit && height <= limit;
                 }
                 offset += length;
             }
             return false;
         }
 
-        internal static byte[] CaptureScene(Camera camera) => Capture(camera, Size, Size, false);
+        internal static byte[] CaptureScene(Camera camera) => Capture(camera, Size, Size);
 
 #if PAL3A
-        internal static byte[] CaptureTaskPicture(Camera camera) => Capture(camera, 160, 120, true);
+        internal const int MaximumTaskPictureBytes = 32 * 1024;
+
+        internal static byte[] CaptureTaskPicture(Camera camera, bool remember = true) =>
+            Capture(camera, 320, 240, budget: MaximumTaskPictureBytes, taskPreview: remember);
+
+        private static async Task<byte[]> FinishTaskPreview(PendingImage pending)
+        {
+            while (!pending.Finish(false))
+                await Task.Yield();
+            return pending.Bytes;
+        }
 #endif
 
-        // Retain just the square preview until Metal has copied its pixels. A
-        // manual read, pause or exit can still finish this exact frame immediately.
+        // Bound the render target itself, before readback and JPEG encoding.
+        private static Vector2Int PreviewSize()
+        {
+            int width = Screen.width;
+            int height = Screen.height;
+            int limit = Math.Min(PreviewLongEdge, SystemInfo.maxTextureSize);
+            int longest = Mathf.Max(width, height);
+            if (longest <= limit)
+                return new Vector2Int(width, height);
+            float scale = (float)limit / longest;
+            return new Vector2Int(Mathf.Max(1, Mathf.RoundToInt(width * scale)),
+                Mathf.Max(1, Mathf.RoundToInt(height * scale)));
+        }
+
+        internal static RenderTexture CurrentView(Camera camera, int downsample = 1)
+        {
+            if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                return null;
+            RenderTexture target = null;
+            try
+            {
+                var size = PreviewSize();
+                target = new RenderTexture(Mathf.Max(1, size.x / downsample), Mathf.Max(1, size.y / downsample), 24, RenderTextureFormat.ARGB32);
+                WorldSnapshotRenderer.Capture(camera, target);
+                return target;
+            }
+            catch (Exception error) when (IsGraphicsError(error))
+            {
+                Object.Destroy(target);
+                EngineLogger.LogWarning($"Unable to capture current view: {error.Message}");
+                return null;
+            }
+        }
+
+        internal static void CaptureSave(Camera camera, GameSaveSnapshot snapshot, RenderTexture currentView)
+        {
+            Capture(camera, Size, Size, snapshot: snapshot, currentView: currentView);
+        }
+
         internal sealed class AutoSavePreview
         {
-            private RenderTexture _thumbnail;
-            private AsyncGPUReadbackRequest _request;
-            private byte[] _bytes;
+            private readonly PendingImage _small = new(false);
+            private readonly PendingImage _large = new(true);
 
             internal AutoSavePreview(Camera camera)
             {
-                _bytes = Capture(camera, Size, Size, false, this) ?? _bytes;
+                Capture(camera, Size, Size, this);
+            }
+
+            internal bool TryBegin(RenderTexture thumbnail) => _small.TryBegin(thumbnail);
+
+            internal void CaptureBoth(ref RenderTexture thumbnail, ref RenderTexture scene)
+            {
+                _small.Capture(ref thumbnail);
+                _large.Capture(ref scene);
+            }
+
+            internal bool Finish(GameSaveSnapshot snapshot, bool wait)
+            {
+                if (!_small.Finish(wait) || !_large.Finish(wait))
+                    return false;
+                snapshot.Screenshot = _small.Bytes;
+                snapshot.FullPreview = _large.Bytes;
+                return true;
+            }
+
+            internal static byte[] EncodeWithFallback(Func<byte[]> readback, Func<byte[]> readPixels, bool display = false)
+            {
+                return TryEncode(readback) ?? TryEncode(readPixels);
+
+                byte[] TryEncode(Func<byte[]> encode)
+                {
+                    try
+                    {
+                        var bytes = encode();
+                        return IsValid(bytes, display) ? bytes : null;
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        EngineLogger.LogWarning($"Unable to encode automatic save screenshot: {error.Message}");
+                        return null;
+                    }
+                }
+            }
+        }
+
+        private sealed class PendingImage
+        {
+            private readonly bool _display;
+            private RenderTexture _thumbnail;
+            private AsyncGPUReadbackRequest _request;
+            private Task<byte[]> _encoding;
+
+            internal byte[] Bytes
+            {
+                get; private set;
+            }
+
+            internal PendingImage(bool display) => _display = display;
+
+            internal void Capture(ref RenderTexture image)
+            {
+                if (TryBegin(image))
+                    image = null;
+                else
+                    Bytes = ReadThumbnail(image, _display);
             }
 
             internal bool TryBegin(RenderTexture thumbnail)
@@ -90,7 +208,7 @@ namespace Pal3.Game.State
                     _request = AsyncGPUReadback.Request(thumbnail, 0, Complete);
                     return true;
                 }
-                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+                catch (Exception error) when (IsGraphicsError(error))
                 {
                     _thumbnail = null;
                     return false;
@@ -103,7 +221,23 @@ namespace Pal3.Game.State
                     return;
                 try
                 {
-                    _bytes = EncodeWithFallback(() => EncodeReadback(request), () => ReadThumbnail(_thumbnail));
+                    if (_display && !request.hasError)
+                    {
+                        // The readback expires after this callback. Only owned pixels and
+                        // plain values may cross to the encoder, never the request or RT.
+                        var pixels = request.GetData<byte>().ToArray();
+                        var format = _thumbnail.graphicsFormat;
+                        uint width = (uint)_thumbnail.width;
+                        uint height = (uint)_thumbnail.height;
+                        _encoding = Task.Run(() => ImageConversion.EncodeArrayToJPG(pixels, format, width, height, 0, PreviewJpegQuality));
+                    }
+                    else
+                        Bytes = AutoSavePreview.EncodeWithFallback(() => EncodeReadback(request), () => ReadThumbnail(_thumbnail, _display), _display);
+                }
+                catch (Exception error) when (IsGraphicsError(error))
+                {
+                    // The embedded thumbnail is independent. Avoid a second full-size readback here.
+                    EngineLogger.LogWarning($"Unable to read automatic save preview: {error.Message}");
                 }
                 finally
                 {
@@ -118,48 +252,61 @@ namespace Pal3.Game.State
                     return null;
 
                 using var jpeg = ImageConversion.EncodeNativeArrayToJPG(request.GetData<byte>(),
-                    _thumbnail.graphicsFormat, Size, Size, 0, 90);
+                    _thumbnail.graphicsFormat, (uint)_thumbnail.width, (uint)_thumbnail.height, 0, ThumbnailJpegQuality);
                 return jpeg.ToArray();
             }
 
-            // IsValid(null) is allowed for old saves, but a missing preview
-            // here should retry from the same frame before the texture is released.
-            internal static byte[] EncodeWithFallback(Func<byte[]> readback, Func<byte[]> readPixels)
-            {
-                return TryEncode(readback) ?? TryEncode(readPixels);
-            }
-
-            private static byte[] TryEncode(Func<byte[]> encode)
-            {
-                try
-                {
-                    byte[] bytes = encode();
-                    return IsValid(bytes) ? bytes : null;
-                }
-                catch (Exception error) when (error is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
-                {
-                    EngineLogger.LogWarning($"Unable to encode automatic save screenshot: {error.Message}");
-                    return null;
-                }
-            }
-
-            internal bool Finish(GameSaveSnapshot snapshot, bool wait)
+            internal bool Finish(bool wait)
             {
                 if (_thumbnail != null)
                 {
                     if (!wait)
                         return false;
-                    _request.WaitForCompletion();
-                    Complete(_request);
+                    try
+                    {
+                        _request.WaitForCompletion();
+                        Complete(_request);
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        // A pending callback still owns the temporary target. Saving
+                        // progress must not depend on a successful GPU flush.
+                        EngineLogger.LogWarning($"Unable to finish automatic save screenshot: {error.Message}");
+                    }
                 }
 
-                snapshot.Screenshot = _bytes;
+                if (_encoding != null)
+                {
+                    if (!wait && !_encoding.IsCompleted)
+                        return false;
+                    try
+                    {
+                        var data = _encoding.GetAwaiter().GetResult();
+                        if (IsValid(data, true))
+                            Bytes = data;
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        EngineLogger.LogWarning($"Unable to encode automatic save preview: {error.Message}");
+                    }
+                    _encoding = null;
+                }
                 return true;
             }
         }
 
-        private static byte[] ReadThumbnail(RenderTexture thumbnail)
+        internal static Rect CenterCrop(Texture source, float width, float height)
         {
+            float ratio = width * source.height / (height * source.width);
+            var scale = new Vector2(Mathf.Min(1, ratio), Mathf.Min(1, 1 / ratio));
+            return new Rect((Vector2.one - scale) * .5f, scale);
+        }
+
+        private static byte[] ReadThumbnail(RenderTexture thumbnail, bool display = false, int budget = MaximumBytes)
+        {
+            // Binding a lost target would allocate a new, empty image.
+            if (!thumbnail.IsCreated())
+                return null;
             RenderTexture previous = RenderTexture.active;
             Texture2D image = null;
             try
@@ -167,18 +314,21 @@ namespace Pal3.Game.State
                 RenderTexture.active = thumbnail;
                 image = new Texture2D(thumbnail.width, thumbnail.height, TextureFormat.RGB24, false);
                 image.ReadPixels(new Rect(0, 0, thumbnail.width, thumbnail.height), 0, 0);
-                byte[] bytes = image.EncodeToJPG(90);
-                return IsValid(bytes) ? bytes : null;
+                byte[] bytes = image.EncodeToJPG(display || budget < MaximumBytes ? PreviewJpegQuality : ThumbnailJpegQuality);
+                if (!display && bytes.Length > budget)
+                    bytes = image.EncodeToJPG(45);
+                return IsValid(bytes, display) ? bytes : null;
             }
             finally
             {
                 RenderTexture.active = previous;
                 if (image != null)
-                    Object.Destroy(image);
+                    Destroy(image);
             }
         }
 
-        private static byte[] Capture(Camera camera, int width, int height, bool centerCrop, AutoSavePreview pending = null)
+        private static byte[] Capture(Camera camera, int width, int height, AutoSavePreview pending = null,
+            GameSaveSnapshot snapshot = null, RenderTexture currentView = null, int budget = MaximumBytes, bool taskPreview = false)
         {
             if (camera == null || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
                 return null;
@@ -187,41 +337,50 @@ namespace Pal3.Game.State
             try
             {
                 // Render only the world camera: overlay menus and the HUD never enter the save.
-                int sceneWidth = Mathf.Clamp(Mathf.RoundToInt(height * camera.aspect), 16, height * 4);
-                scene = RenderTexture.GetTemporary(sceneWidth, height, 24, RenderTextureFormat.ARGB32);
+                // The paused browser lends its world image for this synchronous capture only.
+                scene = currentView;
+                if (scene == null)
+                {
+                    var size = pending != null || snapshot != null || taskPreview ? PreviewSize() :
+                        new Vector2Int(Mathf.Clamp(Mathf.RoundToInt(height * camera.aspect), 16, height * 4), height);
+                    scene = RenderTexture.GetTemporary(size.x, size.y, 24, RenderTextureFormat.ARGB32);
+                    WorldSnapshotRenderer.Capture(camera, scene);
+                }
                 thumbnail = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);
-                if (GraphicsSettings.currentRenderPipeline != null)
-                    RenderPipeline.SubmitRenderRequest(camera, new UniversalRenderPipeline.SingleCameraRequest { destination = scene });
-                else
+                // Center crop without stretching the world into the square thumbnail.
+                var crop = CenterCrop(scene, width, height);
+                Graphics.Blit(scene, thumbnail, crop.size, crop.position);
+                if (pending != null)
                 {
-                    RenderTexture target = camera.targetTexture;
-                    try
-                    {
-                        camera.targetTexture = scene;
-                        camera.Render();
-                    }
-                    finally
-                    {
-                        camera.targetTexture = target;
-                    }
-                }
-                // Preserve the native square save preview. Task frames use an undistorted 4:3 crop.
-                if (centerCrop)
-                {
-                    float ratio = (float)width / sceneWidth;
-                    var scale = new Vector2(Mathf.Min(1, ratio), Mathf.Min(1, 1 / ratio));
-                    Graphics.Blit(scene, thumbnail, scale, (Vector2.one - scale) * .5f);
-                }
-                else
-                    Graphics.Blit(scene, thumbnail);
-                if (pending != null && pending.TryBegin(thumbnail))
-                {
-                    thumbnail = null;
+                    pending.CaptureBoth(ref thumbnail, ref scene);
                     return null;
                 }
-                return ReadThumbnail(thumbnail);
+                byte[] small = ReadThumbnail(thumbnail, budget: budget);
+                if (snapshot != null)
+                {
+                    snapshot.Screenshot = small;
+                    snapshot.FullPreview = ReadThumbnail(scene, true);
+                }
+#if PAL3A
+                // Only the small, portable JPEG counts against the save file limit. The large image
+                // uses the same render, async readback and JPEG quality as the auto-save preview.
+                if (taskPreview && small is { Length: <= MaximumTaskPictureBytes })
+                {
+                    var preview = new PendingImage(true);
+                    try
+                    {
+                        preview.Capture(ref scene);
+                        _ = SaveSlotStore.StoreTaskPreview(small, FinishTaskPreview(preview));
+                    }
+                    catch (Exception error) when (IsGraphicsError(error))
+                    {
+                        EngineLogger.LogWarning($"Unable to capture task preview: {error.Message}");
+                    }
+                }
+#endif
+                return small;
             }
-            catch (Exception exception) when (exception is UnityException or InvalidOperationException or ArgumentException or NotSupportedException)
+            catch (Exception exception) when (IsGraphicsError(exception))
             {
                 // A missing graphics capability must never prevent saving game progress.
                 EngineLogger.LogWarning($"Unable to capture save screenshot: {exception.Message}");
@@ -230,16 +389,18 @@ namespace Pal3.Game.State
             finally
             {
                 RenderTexture.active = previous;
-                if (scene != null)
+                if (scene != null && scene != currentView)
                     RenderTexture.ReleaseTemporary(scene);
                 if (thumbnail != null)
                     RenderTexture.ReleaseTemporary(thumbnail);
             }
         }
 
-        internal static Texture2D Decode(byte[] data)
+        internal static Texture2D Decode(byte[] data) => Decode(data, false);
+
+        internal static Texture2D Decode(byte[] data, bool display)
         {
-            if (data == null || !IsValid(data))
+            if (data == null || !IsValid(data, display))
                 return null;
             var image = new Texture2D(2, 2, TextureFormat.RGB24, false) { hideFlags = HideFlags.DontSave };
             try
@@ -286,31 +447,8 @@ namespace Pal3.Game.State
             }
         }
 
-        internal static bool MatchesOriginalArchive(string archiveName, string pictureName)
-        {
-            if (string.IsNullOrEmpty(archiveName) || string.IsNullOrEmpty(pictureName) || !IsPictureName(pictureName))
-                return false;
-            string stem = Path.GetFileNameWithoutExtension(pictureName);
-            string native = OriginalSidecarName(archiveName);
-            return native != null && string.Equals(stem, Path.GetFileNameWithoutExtension(native), StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(stem, Path.GetFileNameWithoutExtension(archiveName), StringComparison.OrdinalIgnoreCase);
-        }
-
-        internal static bool SelectOriginalDocuments(string[] paths, Func<string, string> filename,
-            out string archive, out string picture)
-        {
-            archive = picture = null;
-            if (paths == null || paths.Length is < 1 or > 2 ||
-                !SelectOriginalDocumentBatch(paths, filename, out SelectedOriginalArchive[] selected) ||
-                selected.Length != 1)
-                return false;
-            archive = selected[0].ArchivePath;
-            picture = selected[0].ScreenshotPath;
-            return true;
-        }
-
         internal static bool SelectOriginalDocumentBatch(string[] paths, Func<string, string> filename,
-            out SelectedOriginalArchive[] archives)
+            out SelectedOriginalArchive[] archives, CancellationToken token = default)
         {
             archives = null;
             if (paths == null || paths.Length == 0 || filename == null)
@@ -324,39 +462,60 @@ namespace Pal3.Game.State
                 string name = filename(path);
                 if (string.IsNullOrEmpty(name))
                     return false;
-                string extension = Path.GetExtension(name);
-                if (string.Equals(extension, ".arc", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(extension, ".save", StringComparison.OrdinalIgnoreCase))
+                if (IsArchiveName(name))
+                {
+                    if (archiveEntries.Count >= OriginalSaveFolder.MaximumArchives)
+                        return false;
                     archiveEntries.Add((path, name));
+                }
                 else if (IsPictureName(name))
                     pictureEntries.Add((path, name));
                 else
                     return false;
             }
-            if (archiveEntries.Count == 0)
+            if (archiveEntries.Count == 0 || pictureEntries.Count > archiveEntries.Count)
                 return false;
+            // Resolve both native and renamed sidecars without parsing every archive for each picture.
+            var byStem = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            void Index(string name, int index)
+            {
+                string stem = Path.GetFileNameWithoutExtension(name);
+                if (!byStem.TryGetValue(stem, out var indices))
+                    byStem.Add(stem, indices = new List<int>(1));
+                indices.Add(index);
+            }
+
+            if (pictureEntries.Count > 0)
+            {
+                for (int i = 0; i < archiveEntries.Count; i++)
+                {
+                    string name = archiveEntries[i].Name;
+                    Index(name, i);
+                    if (OriginalSidecarName(name) is { } native)
+                        Index(native, i);
+                }
+            }
+
             var matchedPictures = new string[archiveEntries.Count];
             foreach ((string picPath, string picName) in pictureEntries)
             {
-                int matchedIndex = -1;
-                int matchCount = 0;
-                int sameDirIndex = -1;
-                int sameDirCount = 0;
-                string picDirectory = TryGetParentDirectory(picPath);
-                for (int index = 0; index < archiveEntries.Count; index++)
+                token.ThrowIfCancellationRequested();
+                if (!byStem.TryGetValue(Path.GetFileNameWithoutExtension(picName), out var candidates))
+                    return false;
+                int targetIndex = candidates[0];
+                if (candidates.Count > 1)
                 {
-                    if (!MatchesOriginalArchive(archiveEntries[index].Name, picName))
-                        continue;
-                    matchedIndex = index;
-                    matchCount++;
-                    if (picDirectory != null && string.Equals(picDirectory,
-                        TryGetParentDirectory(archiveEntries[index].Path), StringComparison.Ordinal))
+                    string directory = TryGetParentDirectory(picPath);
+                    targetIndex = -1;
+                    foreach (int index in candidates)
                     {
-                        sameDirIndex = index;
-                        sameDirCount++;
+                        if (directory == null || directory != TryGetParentDirectory(archiveEntries[index].Path))
+                            continue;
+                        if (targetIndex >= 0)
+                            return false;
+                        targetIndex = index;
                     }
                 }
-                int targetIndex = matchCount == 1 ? matchedIndex : (sameDirCount == 1 ? sameDirIndex : -1);
                 if (targetIndex < 0 || matchedPictures[targetIndex] != null)
                     return false;
                 matchedPictures[targetIndex] = picPath;
@@ -378,6 +537,9 @@ namespace Pal3.Game.State
                 return null;
             }
         }
+
+        internal static bool IsArchiveName(string name) =>
+            name.EndsWith(".arc", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".save", StringComparison.OrdinalIgnoreCase);
 
         private static bool IsPictureName(string name)
         {

@@ -20,7 +20,7 @@ namespace Pal3.BattleEditor
                 return false;
             // gbMVActorDef.GetCollideOBB unions the current action's stored
             // mesh boxes; it does not use the sampled frame or weapon bounds.
-            Bounds bounds = ActorSelectionBounds(actor);
+            Bounds bounds = actor.ActionBounds;
             if (!combat.TryGetHudActor(id, out BattleHudActorInfo state))
                 return false;
             float wave = MathF.Sin((float)(presentationSeconds ?? combat.SimulationTick * BattleSession.StepSeconds) * 10 + state.NativeIndex);

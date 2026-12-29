@@ -18,15 +18,25 @@ namespace Pal3.Game.Rendering.Renderer
     {
         internal const float CellSize = 32f;
         internal const int MaximumVertices = 65535;
-        internal readonly List<Vector3> Positions = new();
+        internal readonly List<Vector3> Positions;
         internal readonly List<Vector3> Normals = new();
         internal readonly List<Color32> Colors = new();
-        internal readonly List<Vector2> MainUvs = new();
-        internal readonly List<Vector2> LightmapUvs = new();
-        internal readonly List<int> Triangles = new();
+        internal readonly List<Vector2> MainUvs;
+        internal readonly List<Vector2> LightmapUvs;
+        internal readonly List<int> Triangles;
 #if UNITY_EDITOR
-        internal readonly List<Dev.Presenters.PolMeshBatchInfoPresenter.SourceGroup> Sources = new();
+        internal readonly List<Diagnostics.PolMeshBatchDebugInfo.SourceGroup> Sources = new();
 #endif
+
+        // The first group is often the entire batch, especially for tiles with
+        // a unique lightmap. Avoid repeated growth of four parallel arrays.
+        internal PolMeshBatch(int vertices = 0, int indices = 0)
+        {
+            Positions = new List<Vector3>(vertices);
+            MainUvs = new List<Vector2>(vertices);
+            LightmapUvs = new List<Vector2>(vertices);
+            Triangles = new List<int>(indices);
+        }
 
         internal void Clear()
         {
@@ -49,6 +59,14 @@ namespace Pal3.Game.Rendering.Renderer
         {
             int offset = Positions.Count;
             int normalStart = Normals.Count;
+            if (offset == 0)
+            {
+                int count = map.SourceIndices.Length;
+                if ((geometricNormals || !normals.IsEmpty) && Normals.Capacity < count)
+                    Normals.Capacity = count;
+                if (!colors.IsEmpty && Colors.Capacity < count)
+                    Colors.Capacity = count;
+            }
             foreach (int source in map.SourceIndices)
             {
                 Positions.Add(positions[source].ToUnityPosition());

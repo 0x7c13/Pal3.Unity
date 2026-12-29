@@ -12,7 +12,6 @@ namespace Pal3.Game.Rendering.Renderer
     using Core.DataReader.Pol;
     using Core.Primitives;
     using Core.Utilities;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Extensions;
@@ -339,13 +338,12 @@ namespace Pal3.Game.Rendering.Renderer
             _meshEntities[index] = GameEntityFactory.Create(mv3Mesh.Name,
                 GameEntity, worldPositionStays: false);
 
-            // Attach BlendFlag and GameBoxMaterial to the GameEntity for better debuggability
 #if UNITY_EDITOR
-            MaterialInfoPresenter materialInfoPresenter = _meshEntities[index].AddComponent<MaterialInfoPresenter>();
-            materialInfoPresenter.blendFlag = _textureHasAlphaChannel[index] ?
+            var debugInfo = _meshEntities[index].AddComponent<Diagnostics.MaterialDebugInfo>();
+            debugInfo.blendFlag = _textureHasAlphaChannel[index] ?
                 GameBoxBlendFlag.AlphaBlend :
                 GameBoxBlendFlag.Opaque;
-            materialInfoPresenter.material = _gbMaterials[index];
+            debugInfo.material = _gbMaterials[index];
 #endif
 
             StaticMeshRenderer meshRenderer = _meshEntities[index].AddComponent<StaticMeshRenderer>();
@@ -525,10 +523,10 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 return new Bounds(Vector3.zero, Vector3.one);
             }
-            Bounds bounds = _renderMeshComponents[0].MeshRenderer.GetMeshBounds();
+            Bounds bounds = _renderMeshComponents[0].Mesh.bounds;
             for (int i = 1; i < _renderMeshComponents.Length; i++)
             {
-                bounds.Encapsulate(_renderMeshComponents[i].MeshRenderer.GetMeshBounds());
+                bounds.Encapsulate(_renderMeshComponents[i].Mesh.bounds);
             }
             return bounds;
         }
@@ -768,7 +766,7 @@ namespace Pal3.Game.Rendering.Renderer
                     }
                 }
 
-                meshComponent.Mesh.SetVertices(vertices);
+                meshComponent.MeshRenderer.SetDynamicVertices(vertices);
                 if (_materialManager.UsesToonRendering)
                 {
                     meshComponent.MeshDataBuffer.RebuildNormalsBySourceVertex(_meshes[i].NormalIndices, _sourceNormals[i]);
@@ -848,7 +846,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             _hasResources = false;
             DisposeWeaponPresentation();
-            _selectionBlocks.Clear();
+            _selectionBlocks?.Clear();
             IsInitialized = false;
 #if PAL3
             _walkingOffset = 0f;

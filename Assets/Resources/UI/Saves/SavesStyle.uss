@@ -1,0 +1,41 @@
+#saves .warning { color: #ffb299; }
+#saves .wash { opacity: 0; transition-property: opacity; transition-duration: 140ms; }
+#saves .focused .wash, #saves .chosen .wash { opacity: 1; }
+#saves .focused .caption, #saves .chosen .caption { color: #ffe0a1; }
+#saves .button {
+    border-width: 1px;
+    border-color: rgba(216,230,251,.45);
+    border-radius: 4px;
+    transition-property: scale;
+    transition-duration: 85ms;
+}
+#saves .button.primary { background-color: #204454; border-color: #7bacb8; }
+#saves .button.primary:hover { background-color: #2a5766; }
+#saves.rose .button.primary { background-color: #60384e; border-color: #cc91a6; }
+#saves.rose .button.primary:hover { background-color: #78435b; }
+#saves .button.danger { background-color: #49282e; border-color: #d99481; }
+#saves .button.danger:hover { background-color: #633238; }
+#saves .danger .caption { color: #ffdac0; }
+#saves .progress { background-color: #b44936; }
+#saves .inset { border-color: rgba(255,227,183,.26); border-width: 1px; }
+#saves .focus-mark { display: none; rotate: 45deg; background-color: #ffdf95; border-color: #79532a; border-width: 1px; }
+#saves .button.focused .focus-mark { display: flex; }
+#saves .button.focused.cancel, #saves .button.focused.primary, #saves.rose .button.focused.primary {
+    background-color: #f3d69c;
+    border-color: #fff0c7;
+}
+#saves .button.focused .caption, #saves .button.focused .key {
+    color: #312113;
+    border-color: #785532;
+    background-color: transparent;
+    text-shadow: 0 0 0 transparent;
+}
+#saves .button.focused .inset { border-color: #ab8247; }
+#saves .button.focused.danger { background-color: #843b33; border-color: #ffdf95; }
+#saves .button.focused.danger .inset { border-color: #ffc58d; }
+#saves .button.focused.danger .caption, #saves .button.focused.danger .key { color: #fff5dd; border-color: #ffdf95; }
+#saves #notice { display: none; color: #ffdf9f; background-color: rgba(12,22,32,.96); border-radius: 4px; -unity-text-align: middle-center; }
+#saves .marker { opacity: 0; }
+#saves .chosen .marker { opacity: 1; }
+
+#saves .skeleton { background-color: rgba(221,233,249,.07); border-radius: 4px; }

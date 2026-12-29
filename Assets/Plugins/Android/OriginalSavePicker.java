@@ -60,6 +60,7 @@ public final class OriginalSavePicker extends Fragment {
     static final int KIND_UNLOCKS = 1;
     static final int KIND_COMPLETION = 2;
     static final int KIND_SAVE_FOLDER = 3;
+    static final int KIND_PLUGIN = 5;
 
     static final int STATUS_PENDING = 0;
     static final int STATUS_SELECTED = 1;
@@ -203,7 +204,7 @@ public final class OriginalSavePicker extends Fragment {
     }
 
     public static boolean open(Activity activity, String token, int kind) {
-        if (activity == null || !isValidToken(token) || kind < KIND_SAVE || kind > KIND_SAVE_FOLDER) {
+        if (activity == null || !isValidToken(token) || kind < KIND_SAVE || (kind > KIND_SAVE_FOLDER && kind != KIND_PLUGIN)) {
             return false;
         }
 
@@ -685,6 +686,10 @@ public final class OriginalSavePicker extends Fragment {
                 if (meta.size > MAX_UNLOCK_BYTES) {
                     throw new IOException("所选解锁记录超过 1 MiB 大小限制。");
                 }
+            } else if (kind == KIND_PLUGIN) {
+                if (uris.size() != 1 || !".pal3pack".equals(extension) || meta.isPartial() || meta.size > 64L * 1024 * 1024) {
+                    throw new IOException("请选择一个不超过 64 MiB 的 .pal3pack 文件。");
+                }
             } else if (kind == KIND_COMPLETION) {
                 if (!".arc".equals(extension) && !".save".equals(extension)) {
                     throw new IOException("通关存档仅支持 .arc 或 .save 文件。");
@@ -752,7 +757,7 @@ public final class OriginalSavePicker extends Fragment {
             boolean optionalImage = kind == KIND_SAVE && isImageExtension(meta.name);
             long maxFileBytes = optionalImage
                     ? MAX_SCREENSHOT_BYTES
-                    : (kind == KIND_UNLOCKS ? MAX_UNLOCK_BYTES : MAX_ARCHIVE_BYTES);
+                    : kind == KIND_PLUGIN ? 64L * 1024 * 1024 : (kind == KIND_UNLOCKS ? MAX_UNLOCK_BYTES : MAX_ARCHIVE_BYTES);
 
             if (optionalImage && (meta.isPartial() || meta.size > maxFileBytes)) {
                 continue;

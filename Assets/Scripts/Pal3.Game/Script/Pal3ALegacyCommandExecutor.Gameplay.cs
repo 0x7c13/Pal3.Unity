@@ -14,7 +14,7 @@ namespace Pal3.Game.Script
     using Core.Contract.Constants;
     using Core.DataReader.Scn;
     using Data;
-    using Dev;
+    using UI;
     using Engine.Extensions;
     using Scene;
     using State;
@@ -107,7 +107,7 @@ namespace Pal3.Game.Script
         public void Execute(UIShowSystemMenuCommand command)
         {
             Pal3.Instance.Execute(new ActorStopActionAndStandCommand(ActorConstants.PlayerActorVirtualID));
-            _menu.OpenNativeSystemMenu();
+            _menu.OpenSystemMenu();
         }
     }
 }

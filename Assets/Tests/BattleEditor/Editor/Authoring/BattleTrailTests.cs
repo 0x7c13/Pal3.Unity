@@ -87,6 +87,83 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RestartedTrailDoesNotMixThePreviousShot(bool suspend)
+        {
+            using var trail = new BattleTrailPreview { Enabled = true };
+            var source = RenderTexture.GetTemporary(256, 256, 0, RenderTextureFormat.ARGB32);
+            try
+            {
+                Fill(source, Color.red);
+                trail.Composite(source, 64, 48);
+                trail.Enabled = suspend;
+                trail.Suspended = suspend;
+                Assert.That(trail.Composite(source, 64, 48), Is.SameAs(source));
+                trail.Advance(.02, .02);
+                trail.Enabled = true;
+                trail.Suspended = false;
+                Fill(source, Color.green);
+                Color resumed = Pixel(trail.Composite(source, 64, 48));
+                Assert.That(resumed.r, Is.Zero.Within(1f / 255));
+                Assert.That(resumed.g, Is.EqualTo(BattleTrailState.ContributionAt(7)).Within(2f / 255));
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(source);
+            }
+        }
+
+        [Test]
+        public void SkippedRendersCannotReviveAnOlderTurnOfTheTrailRing()
+        {
+            using var trail = new BattleTrailPreview { Enabled = true };
+            var source = RenderTexture.GetTemporary(256, 256, 0, RenderTextureFormat.ARGB32);
+            try
+            {
+                Fill(source, Color.red);
+                trail.Composite(source, 64, 48);
+                for (int i = 0; i <= BattleTrailState.Capacity; i++)
+                    trail.Advance(.02, .02);
+                Fill(source, Color.green);
+                Color next = Pixel(trail.Composite(source, 64, 48));
+                Assert.That(next.r, Is.Zero.Within(1f / 255));
+                Assert.That(next.g, Is.EqualTo(BattleTrailState.ContributionAt(7)).Within(2f / 255));
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(source);
+            }
+        }
+
+        [Test]
+        public void TrailBrightnessIsStableWhenRenderingBelowTheSimulationRate()
+        {
+            using var trail = new BattleTrailPreview { Enabled = true };
+            var source = RenderTexture.GetTemporary(256, 256, 0, RenderTextureFormat.ARGB32);
+            try
+            {
+                Fill(source, new Color(.25f, .25f, .25f));
+                Color Draw(int steps)
+                {
+                    for (int i = 0; i < steps; i++)
+                        trail.Advance(.02, .02);
+                    return Pixel(trail.Composite(source, 64, 48));
+                }
+                for (int i = 0; i < BattleTrailState.Capacity; i++)
+                    Draw(1);
+                float baseline = Draw(1).r;
+                Assert.That(baseline, Is.GreaterThan(.2f));
+                for (int i = 0; i < BattleTrailState.Capacity; i++)
+                    Assert.That(Draw(2).r, Is.EqualTo(baseline).Within(2f / 255));
+                Assert.That(Draw(0).r, Is.EqualTo(baseline).Within(2f / 255));
+            }
+            finally
+            {
+                RenderTexture.ReleaseTemporary(source);
+            }
+        }
+
         [Test]
         public void TrailShaderUsesOriginalDiffuseAlphaAndRepaintsDoNotAgeTheRing()
         {

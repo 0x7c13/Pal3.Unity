@@ -11,7 +11,6 @@ namespace Pal3.Game.Actor
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using Data;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Scene;
@@ -34,11 +33,9 @@ namespace Pal3.Game.Actor
         {
             IGameEntity actorGameEntity = GameEntityFactory.Create($"Actor_{actor.Id}_{actor.Name}", parent, worldPositionStays: false);
 
-            // Attach ScnNpcInfo to the GameEntity for better debuggability
-            #if UNITY_EDITOR
-            NpcInfoPresenter npcInfoPresent = actorGameEntity.AddComponent<NpcInfoPresenter>();
-            npcInfoPresent.npcInfo = actor.Info;
-            #endif
+#if UNITY_EDITOR
+            actorGameEntity.AddComponent<Diagnostics.NpcDebugInfo>().npcInfo = actor.Info;
+#endif
 
             bool hasColliderAndRigidBody = actor.HasColliderAndRigidBody();
 

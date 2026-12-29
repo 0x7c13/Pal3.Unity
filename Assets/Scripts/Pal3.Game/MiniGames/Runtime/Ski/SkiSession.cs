@@ -12,6 +12,7 @@ namespace Pal3.Game.MiniGames
     using System.Linq;
     using System.Text.RegularExpressions;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
     using Core.DataReader.Ini;
     using Core.DataReader.Mv3;
     using Core.DataReader.Pol;
@@ -72,7 +73,7 @@ namespace Pal3.Game.MiniGames
         private bool _ballStarted;
         private bool _settled;
         private bool _overflow;
-        private bool _suppressPrimary;
+        private int _modalFrame = -1;
         private bool _standing;
         private int _previousDirection;
 
@@ -158,14 +159,18 @@ namespace Pal3.Game.MiniGames
             Render(0);
         }
 
-        private bool AcceptsActions => _screen.CanAcceptInput;
+        private bool AcceptsActions => _screen.CanAcceptInput && _modalFrame != _screen.InputFrame;
 
         private void Acknowledge()
         {
             if (!AcceptsActions || !_state.CanAcceptModal)
                 return;
             if (_state.Mode == SkiRoundMode.Instructions)
+            {
                 _state.Start();
+                _screen.Context.PlaySound?.Invoke("wa001");
+                _modalFrame = _screen.InputFrame;
+            }
             else if (_state.Mode == SkiRoundMode.Result)
                 Settle(discard: false);
             _view.Refresh(_overflow);
@@ -175,10 +180,12 @@ namespace Pal3.Game.MiniGames
         {
             if (!AcceptsActions || _settled || _state.Mode != SkiRoundMode.Result || !_state.CanAcceptModal || discard && !_overflow)
                 return;
+            _screen.Context.PlaySound?.Invoke("wa001");
             var rewards = (_state.Success && !discard && _screen.Context.SkiRewardsAllowed
                 ? _state.Collected : Array.Empty<int>()).ToDictionary(id => id, _ => 1L);
             if (!_screen.Context.Economy.TryApplyInventoryChanges(rewards))
             {
+                _modalFrame = _screen.InputFrame;
                 _overflow = true;
                 _view.Refresh(overflow: true);
                 return;
@@ -231,14 +238,12 @@ namespace Pal3.Game.MiniGames
 
         private void PrepareInput(float delta)
         {
-            _suppressPrimary = false;
             Vector2 direction = _screen.Input.Direction;
             int mask = (direction.x < -.5f ? 1 : direction.x > .5f ? 2 : 0) |
                 (direction.y < -.5f ? 4 : direction.y > .5f ? 8 : 0);
             if ((_state.Mode is SkiRoundMode.Instructions or SkiRoundMode.Result) &&
                 (_screen.Input.Previous || _screen.Input.Next || _screen.Input.Alternate || mask != 0 && mask != _previousDirection))
             {
-                _suppressPrimary = true;
                 Acknowledge();
             }
             _previousDirection = mask;
@@ -246,7 +251,7 @@ namespace Pal3.Game.MiniGames
 
         private void Primary()
         {
-            if (!AcceptsActions || _suppressPrimary)
+            if (!AcceptsActions)
                 return;
             if (_state.Mode is SkiRoundMode.Instructions or SkiRoundMode.Result)
                 Acknowledge();
@@ -257,6 +262,12 @@ namespace Pal3.Game.MiniGames
         private void Tick(float delta)
         {
             _state.Tick(delta, advanceEffects: false, advancePendingBall: _allowPendingBall && !_stopAtFinish);
+            // The course is fully faded out. Keep the result prompt and its input timer alive.
+            if (_state.Mode == SkiRoundMode.Result)
+            {
+                _view.Refresh(_overflow);
+                return;
+            }
             // The original manager updates its warning camera before the slider
             // can trigger it. In particular the half-course callback renders0.
             _warningCamera.Tick(delta);
@@ -330,7 +341,8 @@ namespace Pal3.Game.MiniGames
             if (_speed == 0 && !_standing)
             {
                 _standing = true;
-                _skier.SetAction(_screen.Resources.IdleAction("101"));
+                // Skee_slider::UpdateFinish switches to ACT_STAND when the skier stops.
+                _skier.SetAction(ActorConstants.ActionToNameMap[ActorActionType.Stand]);
             }
             // Timeout leaves native over-game false. Course end and collision
             // stop travel; all three still wait for actual speed0 and the fade.
@@ -359,11 +371,12 @@ namespace Pal3.Game.MiniGames
             }
             // Native input/action decisions use the completed callback's travel,
             // not the first sample of a collision sweep.
-            if (_motion is not (MotionMode.Jumping or MotionMode.Tumbling) &&
+            bool fresh = _modalFrame != _screen.InputFrame;
+            if (fresh && _motion is not (MotionMode.Jumping or MotionMode.Tumbling) &&
                 (_jumpRequested || _screen.Input.Secondary || _screen.Input.SecondaryHeld))
                 StartJump();
             UpdateActorActions();
-            if (_motion == MotionMode.Sliding && _ballStarted &&
+            if (fresh && _motion == MotionMode.Sliding && _ballStarted &&
                 (_accelerateRequested || _screen.Input.Next || _screen.Input.Alternate))
                 _speed = Math.Min(_maximumSpeed, _speed + .2f * NativeRate / 20);
             float beforeRecovery = _distance;

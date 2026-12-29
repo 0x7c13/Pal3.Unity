@@ -17,7 +17,7 @@ namespace Pal3.Game.Effect.Runtime
                 bool single = Matches(336, 40);
                 bool dust = Matches(337, 43);
                 bool tempest = Matches(365, 44) || (!_pal3A && _group == 414);
-                float gather = Ramp(_windup, .02f, .63f);
+                float gather = Ramp(_windup, 0, single ? .36f : .58f);
                 float release = Ramp(_offset, -.12f, .67f);
                 float power = gather * Ramp(_offset, .96f, .16f) * _fade;
                 if (power > .001f)
@@ -31,11 +31,15 @@ namespace Pal3.Game.Effect.Runtime
                     float angle = _time * (single ? 6.9f : 4.7f) + 2.73f * release;
                     var wind = new Vortex(angle, foot + release * .39f,
                         rim * (.61f + .39f * gather + .29f * release), height * (.47f + .53f * gather));
-                    Color tint = snow ? Frost : dust ? new Color(.86f, .69f, .31f) : new Color(.13f, .93f, .81f);
+                    Color tint = snow ? Frost : dust ? new Color(.34f, 1.06f, .79f) : single ? new Color(.55f, 1.17f, 1.05f) : Jade;
                     WindDust(wind, power, dust, snow);
                     if (tempest)
                     {
-                        ShearWind(power, cut);
+                        float gust = !_pal3A && _group == 365
+                            ? Max(Pulse(_time - .8f, .14f, .28f), Pulse(_time - 1.9f, .14f, .28f))
+                            : cut;
+                        ShearWind(power, gust);
+                        Ripple(Up * .057f, .72f + .38f * release, .035f, Ink(Pearl, power * gust * .74f));
                     }
 
                     int crests = tempest ? 3 : dust ? 6 : 8;
@@ -96,8 +100,8 @@ namespace Pal3.Game.Effect.Runtime
                 if (!_canvas.DrawsMist || power <= 0)
                     return;
 
-                Color shade = dust ? new Color(.21f, .11f, .041f) : new Color(.031f, .132f, .19f);
-                Color sun = snow ? Frost : dust ? new Color(.85f, .59f, .35f) : new Color(.39f, .74f, .75f);
+                Color shade = dust ? new Color(.055f, .19f, .16f) : new Color(.031f, .132f, .19f);
+                Color sun = snow ? Frost : dust ? new Color(.59f, .91f, .74f) : new Color(.39f, .74f, .75f);
                 Card(.018f * Up, Vector3.right * .74f, Vector3.forward * .74f, Ink(shade, power * .77f), ModernBrush.Mist);
                 for (int i = 0; i < 32; i++)
                 {
@@ -109,7 +113,14 @@ namespace Pal3.Game.Effect.Runtime
                     float size = (.22f + .17f * Sample(i + 89)) * (ground ? 1 : .65f + u * .54f);
                     float alpha = power * Sin(PI * age);
                     float light = .44f + .32f * Vector3.Dot(d, _canvas.Right) + .23f * u;
-                    Haze(p, size, ground ? .48f : .71f, Ink(Color.Lerp(shade, sun, light), .61f * alpha), _time * 1.54f + i);
+                    if (dust && ground)
+                    {
+                        LowMist(p, size, size * .39f, Ink(new Color(.56f, .46f, .33f), .32f * alpha), _time + i);
+                    }
+                    else
+                    {
+                        Haze(p, size, ground ? .48f : .71f, Ink(Color.Lerp(shade, sun, light), .61f * alpha), _time * 1.54f + i);
+                    }
                 }
             }
 
@@ -206,8 +217,8 @@ namespace Pal3.Game.Effect.Runtime
                     {
                         Vector3 spine = forward * (.022f + .033f * Sample(i + 57));
                         Vector3 side = (Up * Cos(t * 17) + d * Sin(t * 17)) * .019f;
-                        Color top = Ink(Color.Lerp(Gold, Pearl, .28f), alpha);
-                        Color bottom = Ink(new Color(.34f, .137f, .024f), alpha);
+                        Color top = Ink(Color.Lerp(Jade, Pearl, .37f), alpha);
+                        Color bottom = Ink(new Color(.055f, .32f, .16f), alpha);
                         Color vein = Color.Lerp(top, bottom, .43f);
                         _canvas.Quad(p - spine, p + side, p + spine, p - side, vein, top, vein, bottom, ModernBrush.Solid);
                         continue;
@@ -334,38 +345,92 @@ namespace Pal3.Game.Effect.Runtime
                 Glow(p - up * .58f, radius, Ink(Frost, alpha));
             }
 
+            // T051 starts a new stone every 50 ms. PAL3 has two at 100 ms.
+            // The four wd223 contacts precede the single battle work marker.
+            private void Rockfall()
+            {
+                // The four rock impacts start slightly later in the expansion.
+                float flight = _pal3A ? .28f : .24f;
+                float flash = 0;
+                for (int i = 0; i < (_pal3A ? 7 : 8); i++)
+                {
+                    float age = _time - (i == 7 ? .1f : .05f * i);
+                    if (age < 0 || age > .9f)
+                        continue;
+
+                    float contact = age - flight;
+                    float fall = Min(age / flight, 1);
+                    Vector3 radial = Radial(i * GoldenAngle);
+                    Vector3 point = radial * (i == 0 ? 0 : .32f + .35f * Sample(i + 41));
+                    float size = .105f + .082f * Sample(i + 25);
+                    float opacity = Ramp(age, 0, .041f) * Ramp(contact, .12f, .01f);
+                    if (opacity > 0)
+                    {
+                        Vector3 centre = point + Up * (size + (1 - fall * fall) * (1.64f + .49f * Sample(i)));
+                        Vector3 axis = Up + radial * Sin(age * 13 + i) * .71f;
+                        Stroke(centre, centre + Up * (.21f + .37f * fall), size * .61f, Ink(Gold, opacity * .51f), 0);
+                        Stone(centre, axis, size, size * 1.16f, false, opacity, i);
+                    }
+
+                    if (contact < 0)
+                        continue;
+
+                    float burst = Pulse(contact, .02f, .16f) * (i % 2 == 0 ? 1 : .54f);
+                    flash = Max(flash, burst);
+                    FloorGlow(point + Up * .041f, .47f, Ink(Gold, burst * .84f));
+                    Glint(point + Up * .095f, .32f, Ink(Pearl, burst));
+                    LowMist(point + radial * (.37f * contact) + Up * (.06f + .24f * contact),
+                        .17f + .63f * contact, .14f + .36f * contact,
+                        Ink(new Color(.63f, .43f, .24f), .75f * Ramp(contact, .69f, .08f)), _time + i);
+
+                    for (int j = 0; j < 4; j++)
+                    {
+                        int key = 4 * i + j;
+                        float t = contact / (.25f + .38f * Sample(key + 89));
+                        if (t >= 1)
+                            continue;
+
+                        Vector3 d = Radial(key * GoldenAngle);
+                        Vector3 chip = point + d * (.06f + .52f * t) + Up * (t * (1 - t) * (.65f + Sample(key)));
+                        Stone(chip, Up + d * Sin(9 * t), .027f, .038f, false, Ramp(t, 1, .61f), key);
+                    }
+                }
+
+                Spray(Up * .13f, Gold, _time - flight - .27f, 1.47f, 19, _fade);
+                _canvas.Light(Up * .37f, Gold, .59f * flash, 1.58f);
+            }
+
             public void Spikes(bool ice, bool snow = false, bool ritual = false)
             {
                 bool crush = !ice && Matches(377, 65);
-                bool rock = !ice && (Matches(478, 61) || Matches(479, 62));
+                if (!ice && (Matches(478, 61) || Matches(479, 62)))
+                {
+                    Rockfall();
+                    return;
+                }
+
                 bool lance = Matches(375, 84);
+                bool earth = Matches(376, 60);
                 Color light = ice ? Frost : Gold;
                 bool cluster = Matches(373, 55);
-                float grow = Ramp(_windup, cluster ? .09f : .32f, cluster ? .52f : .94f);
+                float grow = cluster ? Ramp(_time, .05f, .49f) : Ramp(_windup, .32f, .94f);
                 float settle = Ramp(_offset, .19f, .83f);
-                float power = Ramp(_windup, .025f, .43f) * _fade;
+                float power = (crush ? Ramp(_time, 0, .18f) : Ramp(_windup, .025f, .43f)) * _fade;
                 float pulse = Pulse(_offset, .44f, .68f);
                 float crackRadius = .4f + .79f * grow + .31f * settle;
                 Card(Up * .028f, Vector3.right * crackRadius, Vector3.forward * crackRadius,
                     Ink(light, power * (.46f + .48f * pulse) * (1 - settle)), ModernBrush.Fissure, _time);
                 Glow(Up * .18f, .67f + .28f * grow, Ink(light, power * (.27f + .37f * pulse) * (1 - settle)));
-                if (crush || rock)
+                if (crush)
                 {
-                    float drop = Ramp(_windup, .72f, 1);
+                    float drop = Ramp(_time, .07f, .43f);
                     float fall = 1.85f * (1 - drop * drop);
-                    float opacity = power * (crush ? Ramp(_offset, .87f, .31f) : Ramp(_offset, .31f, .04f));
-                    if (crush)
-                    {
-                        Mountain(fall * .57f, Ramp(_windup, 0, .48f) * (1 - .59f * settle), opacity);
-                        MountainFront(power, fall * .57f);
-                    }
-                    else
-                    {
-                        Stone(Up * (fall + .39f), new Vector3(.22f, 1, .14f), .41f * grow + .13f, .53f, false, opacity);
-                    }
+                    float opacity = power * Ramp(_time, 1.81f, .93f);
+                    Mountain(fall * .57f, Ramp(_time, 0, .22f) * Ramp(_time, 2.12f, 1.14f), opacity);
+                    MountainFront(power, fall * .57f);
                 }
 
-                int count = snow || ritual ? 7 : rock || crush ? 0 : cluster ? 9 : 11;
+                int count = snow || ritual ? 7 : crush ? 0 : cluster ? 9 : 11;
                 System.Span<int> order = stackalloc int[count];
                 System.Span<float> depths = stackalloc float[count];
                 System.Span<Vector3> positions = stackalloc Vector3[count];
@@ -377,10 +442,7 @@ namespace Pal3.Game.Effect.Runtime
 
                     Vector3 p = Radial(i * GoldenAngle) * radius;
                     if (lance)
-                    {
-                        p = _canvas.Right * ((i - (count - 1) * .5f) * .12f) + _canvas.Forward * (.23f * Cos(i * 2.7f));
-                        p.y = 0;
-                    }
+                        p = i == 0 ? Vector3.zero : Radial(Turn * i / (count - 1)) * .49f;
 
                     positions[i] = p;
                     QueueDepth(order, depths, i, p);
@@ -391,10 +453,28 @@ namespace Pal3.Game.Effect.Runtime
                     int i = order[k];
                     Vector3 p = positions[i];
                     Vector3 outward = p.normalized;
-                    float size = (.29f + Sample(i + 57) * .81f) * Ramp(grow, .56f * Sample(i), 1);
+                    if (cluster)
+                    {
+                        float descent = _time - Sample(i) * .13f;
+                        float fall = Ramp(descent, .02f, .48f);
+                        float length = .22f + .21f * Sample(i + 57);
+                        Vector3 centre = p + Up * (length + 1.92f * (1 - fall * fall) - .48f * settle);
+                        Stone(centre, -Up - outward * .24f, .111f, length, true, power * (1 - settle), i);
+                        FloorGlow(p + Up * .035f, .39f, Ink(Frost, power * Pulse(descent - .48f, .09f, .41f)));
+                        continue;
+                    }
+
+                    float size;
+                    if (lance)
+                        size = (i == 0 ? 1.28f : .69f + .31f * Sample(i)) * Ramp(_time, .5f + .045f * (i % 3), 1.07f);
+                    else if (earth)
+                        size = (.37f + .56f * Sample(i + 57)) * Ramp(_time - .14f * (i % 3), .45f, .7f);
+                    else
+                        size = (.29f + Sample(i + 57) * .81f) * Ramp(grow, .56f * Sample(i), 1);
+
                     if (size < .0001f)
                         continue;
-                    float emergence = lance ? 1.27f * size : cluster ? .78f * size : size;
+
                     if (ritual)
                     {
                         Vector3 lift = Up * (.13f + .16f * Sin(PI * grow) + .069f * Sin(_time * 4 + i));
@@ -403,12 +483,12 @@ namespace Pal3.Game.Effect.Runtime
                     }
 
                     float alpha = power * (1 - settle);
-                    float lean = cluster ? .17f : .18f + .39f * Sample(i + 78);
+                    float lean = .18f + .39f * Sample(i + 78);
                     Vector3 dir = (Up + outward * lean).normalized;
                     if (size > .02f)
                     {
-                        Vector3 centre = p + dir * (emergence * (.31f - .89f * settle));
-                        Stone(centre, dir, Min(ice ? .146f : .196f, size * .34f), emergence * .76f, ice, alpha, i);
+                        Vector3 centre = p + dir * (size * (.31f - .89f * settle));
+                        Stone(centre, dir, Min(ice ? .146f : .196f, size * .34f), size * .76f, ice, alpha, i);
                         Glow(p + Up * .081f, .25f, Ink(light, alpha * grow * .48f));
                     }
                 }
@@ -422,15 +502,15 @@ namespace Pal3.Game.Effect.Runtime
             // runs ahead of the much slower billows of dislodged loess.
             private void MountainFront(float power, float altitude)
             {
-                float draw = power * Ramp(_windup, .34f, .77f) * Ramp(altitude, 0, .43f);
-                float burst = power * Pulse(_offset - .13f, .19f, .49f);
-                float roll = power * Pulse(_offset - .29f, .33f, .81f);
+                float draw = power * Ramp(_time, .02f, .18f) * Ramp(altitude, 0, .43f);
+                float burst = power * Pulse(_time - .45f, .13f, .51f);
+                float roll = power * Pulse(_time - .62f, .23f, .81f);
                 if (draw + burst + roll < .001f)
                     return;
 
-                float advance = Clamp01((_offset + .06f) / .62f);
+                float advance = Clamp01((_time - .39f) / .62f);
                 float front = .89f + 1.31f * advance * (2 - advance);
-                float age = Ramp(_offset, -.04f, .98f);
+                float age = Ramp(_time, .41f, 1.43f);
                 int count = _canvas.DetailCount(39);
                 for (int i = 0; i < count; i++)
                 {
@@ -660,6 +740,13 @@ namespace Pal3.Game.Effect.Runtime
                     _canvas.Quad(basePoint + r0, basePoint + r1, q1, q0, foot, foot, edge, edge, face);
                     _canvas.Quad(q0, q1, top1, top0, edge, edge, cap, cap, face);
                     _canvas.Quad(apex, apex, top0, top1, cap, cap, cap, cap, face);
+                    if (ice && !chip && axis.y < 0)
+                    {
+                        Vector3 heel = basePoint - axis * (.7f * radius);
+                        Color frost = Ink(Pearl, opacity * .55f);
+                        _canvas.Quad(heel, heel, basePoint + r1, basePoint + r0, frost, frost, edge, edge, face);
+                    }
+
                     if (!chip && j >= 3)
                     {
                         Color vein = Ink(glow, opacity * (.25f + .49f * Sample(k + 179)));

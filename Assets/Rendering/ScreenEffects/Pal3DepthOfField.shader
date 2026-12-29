@@ -61,6 +61,19 @@ Shader "Hidden/Pal3/DepthOfField"
         return (CrossFilter(i.texcoord, .89 * _PalLens.z) * .8h + ReadColor(i.texcoord) * .2h);
     }
 
+    half4 Frost(Varyings i) : SV_Target
+    {
+        float2 uv = i.texcoord;
+        float2 d = _BlitTexture_TexelSize.xy * (_PalLens.z * 2.4);
+        half3 soft = (SAMPLE_TEXTURE2D_X(_PalLensBlur, sampler_LinearClamp, uv + float2(d.x, 0)).rgb +
+                      SAMPLE_TEXTURE2D_X(_PalLensBlur, sampler_LinearClamp, uv - float2(d.x, 0)).rgb +
+                      SAMPLE_TEXTURE2D_X(_PalLensBlur, sampler_LinearClamp, uv + float2(0, d.y)).rgb +
+                      SAMPLE_TEXTURE2D_X(_PalLensBlur, sampler_LinearClamp, uv - float2(0, d.y)).rgb) * .25h;
+        half4 scene = ReadColor(uv);
+        scene.rgb = lerp(scene.rgb, soft * .8h + half3(.012h, .018h, .028h), _PalLens.w);
+        return scene;
+    }
+
     half4 Simple(Varyings i) : SV_Target
     {
         float2 uv = i.texcoord;
@@ -254,6 +267,15 @@ Shader "Hidden/Pal3/DepthOfField"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Enhanced
+            ENDHLSL
+        }
+
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Frost
             ENDHLSL
         }
     }

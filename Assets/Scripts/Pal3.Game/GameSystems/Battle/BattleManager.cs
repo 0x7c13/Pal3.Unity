@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.Battle
 {
     using System;
+    using System.Collections.Generic;
     using System.Linq;
     using Audio;
     using BattleEditor;
@@ -102,18 +103,23 @@ namespace Pal3.Game.GameSystems.Battle
             _gameState = gameState;
             _progress = progress;
             _data = startupCache?.TakeData();
+            _data?.Lineup.Upload();
+            _data?.LineupCenter.Upload();
             _settings.PropertyChanged += OnSettingsChanged;
             _gameState.DebugStateLeft += OnDebugStateLeft;
         }
 
-        internal void PrepareEnvironments(System.Collections.Generic.IEnumerable<string> scenes)
+        internal void PrepareEnvironments(IEnumerable<string> scenes, IEnumerable<int> monsters)
         {
+            bool toon = _resources.GetMaterialManager().UsesToonRendering;
             _data?.PrepareEnvironments(scenes.Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(BattleData.EnvironmentPath).ToArray());
+                .Select(BattleData.EnvironmentPath).ToArray(), monsters, includeNativeNormals: !toon);
             // Resource loading and lighting conversion require the Unity main thread.
-            if (_resources.GetMaterialManager().UsesToonRendering)
+            if (toon)
                 BattleToonLightingCatalog.PrepareForMaze();
         }
+
+        internal void WarmEnvironmentTextures() => _data?.EnvironmentData?.WarmTextures();
 
         internal void ClearEnvironments() => _data?.ClearEnvironments();
 
@@ -121,6 +127,7 @@ namespace Pal3.Game.GameSystems.Battle
         {
             // Hurt and victory models are prepared only at startup and reused across battles.
             _view?.ReleaseScenePreloads();
+            _data?.TakeSessionWarmup();
             ClearEnvironments();
         }
 
@@ -133,14 +140,16 @@ namespace Pal3.Game.GameSystems.Battle
             // battle entry. It does not call EXE CRT srand or seed CG rounds.
             NativeBattleRandom.SeedForBattle(unchecked((uint)Environment.TickCount));
             _data ??= BattleData.OpenRuntime(_resources.DataRoot, _resources.Codepage);
+            // A scripted battle can precede the first maze.
+            _data.TakeSessionWarmup();
             BattleModel.BattleScenario scenario = _progress.CreateScenario(_data, context,
                 _resources.GetMaterialManager().UsesToonRendering);
             BattleModel.BattleSetup setup = _data.Capture(scenario, forBattle: true);
             BattleModel.BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
             var animations = new BattleAnimationCatalog(_data, setup, definitions);
-            // MetalFX keys native upscalers by camera ID. Keep one ID across encounters,
-            // even when the user switches scaling modes in the middle of a session.
-            if (_battleCamera == null && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Metal)
+            // URP caches upscalers by camera ID and algorithm. Reuse the camera
+            // across encounters, but release its render state with each preview.
+            if (_battleCamera == null)
             {
                 var cameraObject = new GameObject("Battle camera");
                 cameraObject.SetActive(false);
@@ -162,8 +171,6 @@ namespace Pal3.Game.GameSystems.Battle
                 var session = new BattleModel.BattleSession(setup, animations, definitions: definitions, effects: view.Effects, progress: progress);
                 view.BindBattle(session, animations);
                 _progress.ApplyAiProfiles(session);
-                if (_settings.IsAutomaticCombatEnabled)
-                    ApplyAutomaticBattle(session, true);
                 view.ApplyBattle(session, animations);
                 view.Audio.SetUserMusicGain(_settings.MusicVolume);
                 view.Audio.SetSfxGain(_settings.SfxVolume);
@@ -241,20 +248,6 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnSettingsChanged(object sender, System.ComponentModel.PropertyChangedEventArgs change)
         {
             _view?.View.ApplyRuntimeSettings(_settings);
-            if (change.PropertyName != nameof(GameSettings.IsAutomaticCombatEnabled) || Session == null)
-                return;
-
-            if (_settings.IsAutomaticCombatEnabled)
-            {
-                CancelQueuedRepeat();
-                ApplyAutomaticBattle(Session, true);
-            }
-            else
-            {
-                // Restore personal strategies. An explicit stop already cleared the combatants' enable bits.
-                _progress.ApplyAiProfiles(Session);
-                Session.SetAiAutoOnly(false);
-            }
         }
 
         private bool _repeatOnReady;
@@ -332,49 +325,15 @@ namespace Pal3.Game.GameSystems.Battle
             Session.RequestAiRepeat(actor);
         }
 
-        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic ?? _settings.IsAutomaticCombatEnabled;
+        internal bool AutomaticBattleEnabled => Session?.AreActiveAlliesAutomatic == true;
 
-        internal void SetAutomaticBattle(bool enabled)
+        internal void StopAutomaticBattle()
         {
-            if (!enabled)
+            if (Session != null)
             {
+                UI.UiSound.Play(UI.UiCue.Off);
                 _progress.DisableAutomaticProfiles(Session);
             }
-
-            if (_settings.IsAutomaticCombatEnabled != enabled)
-            {
-                _settings.IsAutomaticCombatEnabled = enabled;
-                _settings.SaveSettings();
-            }
-            else if (Session != null)
-            {
-                // Personal AI can be active even when the preference is already off.
-                ApplyAutomaticBattle(Session, enabled);
-            }
-        }
-
-        internal static int GlobalAutomaticProfile(int profile)
-        {
-            // F can leave a manual character with only item or spell permissions.
-            // Keep those preferences and guarantee an attack when no resources remain.
-            const int attack = 1;
-            const int allActions = 15;
-            const int automatic = 32;
-            return profile | automatic | ((profile & allActions) == 0 ? allActions : attack);
-        }
-
-        private static void ApplyAutomaticBattle(BattleModel.BattleSession session, bool enabled)
-        {
-            // Stop future AI commands; an action already playing completes normally.
-            foreach (var actor in session.Actors.Where(actor => actor.Side == BattleModel.BattleSide.Ally))
-            {
-                int profile = session.GetConfiguredAiProfile(actor.Id);
-                if (enabled || (profile & 32) != 0)
-                {
-                    session.SetAiProfile(actor.Id, enabled ? GlobalAutomaticProfile(profile) : profile & ~32);
-                }
-            }
-            session.SetAiAutoOnly(enabled);
         }
 
         public void Dispose()
@@ -384,6 +343,8 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3A
             InvalidateTitleProgress();
 #endif
+            if (_view != null)
+                _view.View.ReuseBattleObjects = false;
             ExitBattle(restoreOverworld: false);
             if (_battleCamera != null)
                 UnityEngine.Object.Destroy(_battleCamera.gameObject);
@@ -398,10 +359,12 @@ namespace Pal3.Game.GameSystems.Battle
             BattleModel.BattleSession session = Session ?? throw new InvalidOperationException("No active battle to settle.");
             _progress.Settle(session, () =>
             {
+                if (session.StolenFrom.Count > 0)
+                    _progress.RecordThefts(session.StolenFrom, _resources.GetCombatActorInfos());
 #if PAL3A
                 _titleBinding?.MarkInventoryDelivered(session);
 #endif
-            }, globalAutomaticBattle: _settings.IsAutomaticCombatEnabled);
+            });
         }
 
         internal bool CanPresent => Session != null && _gameState.GetCurrentState() == GameState.Combat;
@@ -416,14 +379,22 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal BattleModel.BattleResultPresentation Results => _results;
 
+        // Render between the fixed 50 Hz settlement ticks without advancing the sequence.
+        internal float ResultFrameOffset => (float)_resultTime;
+
         internal bool ShowingGameOver => _results is { Completed: true } && Session.Result.GameOver;
 
-        internal void ConfirmGameOver() => _gameOverConfirmed = true;
+        internal void ConfirmGameOver()
+        {
+            UI.UiSound.Play(UI.UiCue.Confirm);
+            _gameOverConfirmed = true;
+        }
 
         internal bool SkipResultStep()
         {
             if (_results?.SkipCurrent() != true)
                 return false;
+            UI.UiSound.Play(UI.UiCue.Confirm);
             ApplyResultPresentation(animate: false);
             return true;
         }
@@ -475,12 +446,18 @@ namespace Pal3.Game.GameSystems.Battle
                 _view.Audio.SetSfxGain(_settings.SfxVolume);
                 if (_results != null)
                 {
+                    if (_overlay == null || !_overlay.ToolkitActive)
+                        _view.WarmVictoryCard(_results);
                     _resultTime += Math.Min(deltaTime, 0.25);
                     while (_resultTime >= BattleModel.BattleSession.StepSeconds && !_results.Completed)
                     {
                         _resultTime -= BattleModel.BattleSession.StepSeconds;
                         _view.PrepareResultBodyPass();
+                        bool entering = !_results.HasExecuted;
                         _results.Step();
+                        if (entering && _results.HasExecuted &&
+                            _results.Current?.Kind is BattleModel.BattleResultStepKind.WinBanner or BattleModel.BattleResultStepKind.LoseBanner)
+                            _audio.PlayEffect(UI.UiEffect.Result);
                         ApplyResultPresentation(animate: true);
                     }
                     if (!_results.Completed)

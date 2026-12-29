@@ -32,29 +32,26 @@ namespace Pal3.Game.GameSystems.MiniGames
     using Scene.SceneObjects;
     using Script;
     using State;
-    using TMPro;
     using global::Pal3.Game.MiniGames;
     using global::Pal3.MiniGames;
     using UnityEngine;
     using UnityEngine.InputSystem;
-    using UnityEngine.UI;
     using UI;
     using Color32 = UnityEngine.Color32;
     using Object = UnityEngine.Object;
     using Color = UnityEngine.Color;
 
-    public sealed class SailingMiniGame : IDisposable,
+    public sealed partial class SailingMiniGame : IDisposable,
         ICommandExecutor<MiniGameStartSailingCommand>, ICommandExecutor<ResetGameStateCommand>,
         ICommandExecutor<SceneLeavingCurrentSceneNotification>, ICommandExecutor<GameStateChangedNotification>
     {
         private static readonly (string City, string Room)[] Segments = { ("m04", "1"), ("m04", "2"), ("m05", "1"), ("m05", "2"), ("m05", "3") };
-        private static readonly string[] GearLabels = { "一挡", "二挡", "三挡", "四挡" };
         private readonly GameResourceProvider _resources;
         private readonly SceneManager _scenes;
         private readonly GameStateManager _states;
         private readonly ScriptManager _scripts;
         private readonly PlayerActorManager _player;
-        private readonly TMP_FontAsset _font;
+        private readonly UI.Field.FieldHud.Notices _messages;
         private readonly Guid _controlLock = Guid.NewGuid();
         private readonly NativeActorInteractionGeometry _geometry;
         private readonly Dictionary<int, float> _enemyRadii = new();
@@ -64,14 +61,6 @@ namespace Pal3.Game.GameSystems.MiniGames
         private SailingMap _navigation;
         private IGameEntity _ship;
         private GameScene _wakeScene;
-        private GameObject _hud;
-        private RectTransform _hudRoot;
-        private TextMeshProUGUI _routeLabel;
-        private TextMeshProUGUI _healthLabel;
-        private TextMeshProUGUI _speedLabel;
-        private RectTransform _gearHint;
-        private Image _healthBar;
-        private readonly MiniGamePanel[] _gearFaces = new MiniGamePanel[GearLabels.Length];
         private Vector3 _position;
         private Vector3 _shipSize;
         private SailingMotion _motion;
@@ -91,7 +80,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         internal bool CanOpenMenu => CanControl && _player.IsPlayerActorControlEnabledExcept(_controlLock);
 
         internal SailingMiniGame(GameResourceProvider resources, SceneManager scenes, GameStateManager states,
-            ScriptManager scripts, PlayerActorManager player, TMP_FontAsset font)
+            ScriptManager scripts, PlayerActorManager player, UI.Field.FieldHud.Notices messages)
         {
             _resources = resources;
             _geometry = new NativeActorInteractionGeometry(resources);
@@ -99,7 +88,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             _states = states;
             _scripts = scripts;
             _player = player;
-            _font = font;
+            _messages = messages;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -143,7 +132,6 @@ namespace Pal3.Game.GameSystems.MiniGames
                 RestorePlayerRenderers();
                 ClearShip();
                 _segment = segment;
-                _enemyRadii.Clear();
                 Pal3.Instance.Execute(new SceneLoadCommand(Segments[segment].City, Segments[segment].Room));
                 var scene = _scenes.GetCurrentScene();
                 _navigation = new SailingMap(scene.GetTilemap());
@@ -187,7 +175,7 @@ namespace Pal3.Game.GameSystems.MiniGames
 
         internal void Update(float delta)
         {
-            if (_hud != null)
+            if (_hud?.Fit() == true)
                 FitHud();
             if (_ending != null)
             {
@@ -302,8 +290,8 @@ namespace Pal3.Game.GameSystems.MiniGames
             _motion = motion.Motion;
             if (result == SailingStepResult.Sunk)
             {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("船体损坏，返回本次航行起点。"));
                 LoadSegment(_checkpoint);
+                Pal3.Instance.Execute(new UIDisplayNoteCommand("船体损坏，返回本次航行起点。"));
                 return;
             }
             if (!map.TryGetTile(_position, 0, out _))
@@ -401,134 +389,6 @@ namespace Pal3.Game.GameSystems.MiniGames
             SetGear(Math.Clamp(current + delta, 0, 3));
         }
 
-        private void UpdateStatus()
-        {
-            _routeLabel.text = $"{(_segment < 2 ? "长江" : "海上")}   ·   航段 {_segment + 1}/{Segments.Length}";
-            _healthLabel.text = $"船体 {_hp}/1000";
-            _speedLabel.text = _gear is int gear ? GearLabels[gear] : "原速";
-            _gearHint.gameObject.SetActive(!_gear.HasValue);
-            for (int i = 0; i < _gearFaces.Length; i++)
-                _gearFaces[i].SetGearSelected(_gear == i);
-
-            // Row_UI warns when the hull reaches 400 out of 1000.
-            _healthBar.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(_hp / 1000f), 1);
-            _healthBar.color = _hp <= 400 ? new Color32(255, 115, 88, 255) : new Color32(80, 220, 190, 255);
-            _healthLabel.color = _hp <= 400 ? new Color32(255, 151, 112, 255) : Color.white;
-        }
-
-        private void CreateHud()
-        {
-            _hud = new GameObject("Sailing HUD", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            var canvas = _hud.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 50;
-            var scaler = _hud.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(800, 600);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            _hudRoot = MiniGameScreen.Rect("Controls", _hud.transform, new Vector2(800, 600), Vector2.zero);
-            FitHud();
-            CreateStatusBar();
-
-            var rudders = new MenuHighlightGroup();
-            CreateRudder("左舵", 80, -1, rudders);
-            CreateRudder("右舵", 180, 1, rudders);
-            for (int i = 0; i < GearLabels.Length; i++)
-                CreateGearButton(i);
-
-            _gearHint = MiniGameScreen.Rect("Gear hint", _hudRoot, new Vector2(204, 29), new Vector2(-134, 167));
-            _gearHint.anchorMin = _gearHint.anchorMax = Vector2.right;
-            MiniGamePanel.Add(_gearHint, MiniGamePanel.Style.Caption);
-            Label(_gearHint, "换挡会减速，本段不可恢复", 0, 204, 14).color = new Color32(255, 231, 182, 255);
-            UpdateHudVisibility();
-        }
-
-        private void FitHud()
-        {
-            var canvas = (RectTransform)_hud.transform;
-            MiniGameScreen.FitToSafeArea(_hudRoot, canvas);
-            float scale = _hudRoot.localScale.x;
-            if (scale <= 0 || Screen.width <= 0 || Screen.height <= 0)
-                return;
-
-            // Anchor the controls to the safe corners without stretching the artwork.
-            Vector2 available = canvas.rect.size / scale;
-            Rect safe = Screen.safeArea;
-            _hudRoot.sizeDelta = new Vector2(Mathf.Min(1424f, available.x * safe.width / Screen.width),
-                available.y * safe.height / Screen.height);
-        }
-
-        private void CreateStatusBar()
-        {
-            // The expanded minimap starts 37 units below the safe top edge on a 4:3 display.
-            var header = MiniGameScreen.Rect("Sailing status", _hudRoot, new Vector2(464, 28), new Vector2(0, -22));
-            header.anchorMin = header.anchorMax = new Vector2(.5f, 1);
-            MiniGamePanel.Add(header, MiniGamePanel.Style.Caption);
-            _routeLabel = Label(header, "Route", -148, 160, 17);
-            _healthLabel = Label(header, "Hull", 92, 134, 17);
-            _speedLabel = Label(header, "Gear", 191, 64, 17);
-            _speedLabel.color = new Color32(255, 221, 150, 255);
-            var track = MiniGameScreen.Rect("Track", header, new Vector2(76, 7), new Vector2(-21, 0));
-            var background = track.gameObject.AddComponent<Image>();
-            background.raycastTarget = false;
-            background.color = new Color32(58, 74, 96, 255);
-            _healthBar = MiniGameScreen.Rect("Health", track, Vector2.zero, Vector2.zero).gameObject.AddComponent<Image>();
-            _healthBar.rectTransform.anchorMin = Vector2.zero;
-            _healthBar.rectTransform.anchorMax = Vector2.one;
-            _healthBar.raycastTarget = false;
-        }
-
-        private TextMeshProUGUI Label(RectTransform parent, string text, float x, float width, int fontSize)
-        {
-            var rect = MiniGameScreen.Rect(text, parent, new Vector2(width, 28), new Vector2(x, 0));
-            var label = rect.gameObject.AddComponent<TextMeshProUGUI>();
-            label.font = _font;
-            label.fontSize = fontSize;
-            label.text = text;
-            label.alignment = TextAlignmentOptions.Center;
-            label.raycastTarget = false;
-            return label;
-        }
-
-        private void CreateRudder(string title, float x, int direction, MenuHighlightGroup rudders)
-        {
-            var rect = MiniGameScreen.Rect(title, _hudRoot, new Vector2(96, 70), new Vector2(x, 85));
-            rect.anchorMin = rect.anchorMax = Vector2.zero;
-            var face = MiniGamePanel.Add(rect, MiniGamePanel.Style.Rudder, Vector2.right * direction);
-            face.rectTransform.sizeDelta = new Vector2(-6, -10);
-            CreateButton(rect, face, title, -direction * 9);
-            var pointer = rect.gameObject.AddComponent<MiniGamePointer>();
-            pointer.Directions = rudders;
-            pointer.IsInputBlocked = () => !CanControl;
-            pointer.Pressed = _ =>
-            {
-                if (CanControl)
-                    _heldTurn = direction;
-            };
-            pointer.Released = ReleaseRudder;
-        }
-
-        private void CreateGearButton(int gear)
-        {
-            var position = new Vector2(-164 + gear % 2 * 88, 114 - gear / 2 * 58);
-            var rect = MiniGameScreen.Rect(GearLabels[gear], _hudRoot, new Vector2(88, 58), position);
-            rect.anchorMin = rect.anchorMax = Vector2.right;
-            var face = _gearFaces[gear] = MiniGamePanel.Add(rect, MiniGamePanel.Style.Button);
-            face.rectTransform.sizeDelta = new Vector2(-6, -8);
-            CreateButton(rect, face, GearLabels[gear], 0).onClick.AddListener(() => SetGear(gear));
-        }
-
-        private Button CreateButton(RectTransform rect, MiniGamePanel face, string text, float offset)
-        {
-            // Keep the touch target larger than the visible face.
-            rect.gameObject.AddComponent<Image>().color = Color.clear;
-            var button = rect.gameObject.AddComponent<MenuTapButton>();
-            button.targetGraphic = face;
-            button.navigation = new Navigation { mode = Navigation.Mode.None };
-            Label(rect, text, offset, 64, 18).color = new Color32(245, 249, 255, 255);
-            return button;
-        }
-
         internal void LateUpdate()
         {
             if (!_running || _loading)
@@ -576,6 +436,8 @@ namespace Pal3.Game.GameSystems.MiniGames
                 _ship.Destroy();
             }
             _ship = null;
+            _navigation = null;
+            _enemyRadii.Clear();
         }
 
         private void Stop()
@@ -587,15 +449,12 @@ namespace Pal3.Game.GameSystems.MiniGames
             RestoreCamera();
             RestorePlayerRenderers();
             ClearShip();
-            if (_hud != null)
-            {
-                _hud.SetActive(false);
-                Object.Destroy(_hud);
-                _hud = null;
-            }
-            _hudRoot = _gearHint = null;
-            _routeLabel = _healthLabel = _speedLabel = null;
-            _healthBar = null;
+            _messages.SetSailing(false);
+            _hud?.Dispose();
+            _hud = null;
+            _header = _healthBar = null;
+            _routeLabel = _healthLabel = _speedLabel = _gearHint = null;
+            Array.Clear(_rudders, 0, _rudders.Length);
             Array.Clear(_gearFaces, 0, _gearFaces.Length);
         }
 
@@ -605,14 +464,9 @@ namespace Pal3.Game.GameSystems.MiniGames
             _motion.ObserveRudder(0);
         }
 
-        private void UpdateHudVisibility()
-        {
-            if (_hud != null)
-                _hud.SetActive(CanControl);
-        }
-
         internal void ClearHeldInputs()
         {
+            _hud?.Cancel();
             ReleaseRudder();
             _accumulator = 0;
         }

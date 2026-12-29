@@ -18,10 +18,10 @@ namespace Pal3.Game.MiniGames
         internal Action<int> AppraisalResult;
         internal Action AppraisalStarted;
         internal Action<string> TaskCompleted;
+        internal Func<UnityEngine.InputSystem.InputDevice> ActiveInputDevice;
 #if PAL3
         // Returned image ownership transfers to the individual fly screen.
         internal Func<UnityEngine.Texture2D> CaptureFlyBackground;
-        internal Func<UnityEngine.InputSystem.InputDevice> EncampInputDevice;
         internal Action<uint> EncampSeed;
         internal Func<int> EncampNext;
         internal Func<uint> EncampUiMilliseconds;

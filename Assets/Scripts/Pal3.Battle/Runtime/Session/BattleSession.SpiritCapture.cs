@@ -33,10 +33,17 @@ namespace Pal3.Battle
         private readonly List<SpiritOrbRun> _spiritOrbs = new();
         private readonly HashSet<string> _spiritCapturedActors = new(StringComparer.Ordinal);
 
+        // The HUD reads the live flight by index. Replay callers still get an independent snapshot.
+        public int SpiritOrbCount => _spiritOrbs.Count;
+
+        public BattleSpiritOrbSnapshot SpiritOrbAt(int index) => Snapshot(_spiritOrbs[index]);
+
+        private static BattleSpiritOrbSnapshot Snapshot(SpiritOrbRun orb) =>
+            new(orb.Id, orb.Actor, orb.Element, orb.Orb.Position, orb.Destination, orb.Acceleration, orb.Orb.Origin);
+
         public IReadOnlyList<BattleSpiritOrbSnapshot> SpiritOrbs => _spiritOrbs.Count == 0
             ? Array.Empty<BattleSpiritOrbSnapshot>()
-            : Array.AsReadOnly(_spiritOrbs.Select(orb =>
-                new BattleSpiritOrbSnapshot(orb.Id, orb.Actor, orb.Element, orb.Orb.Position, orb.Destination, orb.Acceleration, orb.Orb.Origin)).ToArray());
+            : Array.AsReadOnly(_spiritOrbs.Select(Snapshot).ToArray());
 
         public bool WasSpiritCaptured(string actorId) => actorId != null && _spiritCapturedActors.Contains(actorId);
 

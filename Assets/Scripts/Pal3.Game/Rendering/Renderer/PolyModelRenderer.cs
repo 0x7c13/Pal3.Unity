@@ -10,7 +10,6 @@ namespace Pal3.Game.Rendering.Renderer
     using System.Collections.Generic;
     using Core.DataReader.Pol;
     using Core.Primitives;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Engine.Coroutine;
@@ -55,6 +54,9 @@ namespace Pal3.Game.Rendering.Renderer
         private Color _tintColor;
         private bool _forceOpaqueWater;
         private bool _animateWater;
+
+        internal WaterSurfaceRegistry WaterRegistry { get; set; } = WaterSurfaceRegistry.Shared;
+
         private PolModelMode _modelMode;
         private List<(RenderModelOpacity materials, ITexture2D firstFrame, WaterSurfaceCandidate candidate)> _waterSurfaces;
         private List<WaterSurfaceCandidate> _waterCandidates;
@@ -111,7 +113,9 @@ namespace Pal3.Game.Rendering.Renderer
         {
             Dispose();
             _textureFactory = textureFactory ?? ServiceLocator.Instance.Get<ITextureFactory>();
-            _textureProvider = textureProvider;
+            // Static battle fields can outlive the preview that supplied the textures.
+            // Only animated POL water requests additional frames after Render.
+            _textureProvider = animateWater ? textureProvider : null;
             _materialManager = materialManager;
             _isStaticObject = isStaticObject;
             _tintColor = tintColor ?? Color.White;
@@ -372,7 +376,9 @@ namespace Pal3.Game.Rendering.Renderer
                             sourceMaterial: mesh.Textures[i].Material,
                             allowOpaqueAlphaOptimization: !vertexAlpha && _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
                                 _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
-                        materials.SetOpacity(_opacity);
+                        // Fresh opaque materials already have the requested tint.
+                        if (_opacity != 1f || blendFlag != GameBoxBlendFlag.Opaque)
+                            materials.SetOpacity(_opacity);
                         _meshMaterials.Add(key, materials);
                     }
                 }
@@ -402,7 +408,7 @@ namespace Pal3.Game.Rendering.Renderer
                         geometry = null;
                     }
                     if (geometry == null)
-                        batches.Add(key, geometry = new PolMeshBatch());
+                        batches.Add(key, geometry = new PolMeshBatch(map.SourceIndices.Length, map.Triangles.Length));
                 }
                 else
                 {
@@ -412,7 +418,7 @@ namespace Pal3.Game.Rendering.Renderer
                 }
 
 #if UNITY_EDITOR
-                geometry.Sources.Add(new PolMeshBatchInfoPresenter.SourceGroup
+                geometry.Sources.Add(new Diagnostics.PolMeshBatchDebugInfo.SourceGroup
                 {
                     nodeName = meshNode.Name,
                     materialGroupIndex = i,
@@ -430,9 +436,9 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance, lightweightWaterTexture, waterSurfaceIndex);
 #if UNITY_EDITOR
-                    MaterialInfoPresenter presenter = entity.AddComponent<MaterialInfoPresenter>();
-                    presenter.blendFlag = blendFlag;
-                    presenter.material = mesh.Textures[i].Material;
+                    var debugInfo = entity.AddComponent<Diagnostics.MaterialDebugInfo>();
+                    debugInfo.blendFlag = blendFlag;
+                    debugInfo.material = mesh.Textures[i].Material;
 #endif
                 }
             }
@@ -456,9 +462,7 @@ namespace Pal3.Game.Rendering.Renderer
             _meshRenderers.Add(renderer);
             _meshEntities.Add(entity);
             Mesh mesh = renderer.RenderStatic(geometry.Positions, geometry.Triangles, geometry.Normals,
-                geometry.MainUvs, geometry.LightmapUvs, materials.Materials);
-            if (geometry.Colors.Count > 0)
-                mesh.SetColors(geometry.Colors);
+                geometry.MainUvs, geometry.LightmapUvs, materials.Materials, geometry.Colors);
             if (sourceBounds.HasValue)
                 mesh.bounds = sourceBounds.Value;
             materials.Bind(renderer, apply: false, vertexColors: geometry.Colors.Count > 0, environment: _isStaticObject);
@@ -481,7 +485,7 @@ namespace Pal3.Game.Rendering.Renderer
                     _waterSurfaces[waterSurfaceIndex] = (entry.materials, entry.firstFrame, candidate);
                 }
 
-                WaterSurfaceRegistry.Shared.Register(candidate);
+                WaterRegistry.Register(candidate);
             }
             if (appearance?.UnlitBackground == true)
             {
@@ -500,8 +504,7 @@ namespace Pal3.Game.Rendering.Renderer
                 meshRenderer.receiveShadows = false;
             }
 #if UNITY_EDITOR
-            PolMeshBatchInfoPresenter presenter = entity.AddComponent<PolMeshBatchInfoPresenter>();
-            presenter.sources = geometry.Sources.ToArray();
+            entity.AddComponent<Diagnostics.PolMeshBatchDebugInfo>().sources = geometry.Sources.ToArray();
 #endif
             return entity;
         }
@@ -571,7 +574,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             foreach (WaterSurfaceCandidate candidate in _waterCandidates)
             {
-                WaterSurfaceRegistry.Shared.Register(candidate);
+                WaterRegistry.Register(candidate);
             }
         }
 
@@ -584,7 +587,7 @@ namespace Pal3.Game.Rendering.Renderer
 
             foreach (WaterSurfaceCandidate candidate in _waterCandidates)
             {
-                WaterSurfaceRegistry.Shared.Unregister(candidate);
+                WaterRegistry.Unregister(candidate);
             }
         }
 

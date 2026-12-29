@@ -499,6 +499,33 @@ namespace Pal3.BattleEditor.Tests
             Replay(fixture);
         }
 
+        [TestCase("PAL3", true)]
+        [TestCase("PAL3A", false)]
+        public void EnemyGroupPoisonCanReachAFallenCompanionOnlyInPal3(string variant, bool poisoned)
+        {
+            BattleScenario scenario = Scenario(variant, 107);
+            scenario.Participants.Add(Actor("B", BattleSide.Ally, BattleSlot.Fire, 0));
+            scenario.Participants[1].Skills.Add(new BattleSkill { Id = 9001, Level = 4, Mastered = true });
+            var spell = new BattleAbilityDefinition(new BattleAbilityData
+            {
+                Id = 9001,
+                IsMagic = true,
+                SkillTypeId = 2,
+                Range = BattleTargetRange.OpponentAll,
+                Attributes = new[] { new BattleAttributeEffect(0, BattleValueMode.Absolute, -30) },
+                States = new[] { new BattleStatusEffect(BattleState.PoisonWater, false) }
+            });
+            var fixture = Create(scenario, new[] { spell }, false, true);
+            fixture.Session.SetAiProfile("E", 2 | 32);
+            AdvanceUntil(fixture.Session, () => Snapshot(fixture.Session, "A").States.Any(s => s.State == BattleState.PoisonWater));
+
+            BattleActorSnapshot fallen = Snapshot(fixture.Session, "B");
+            Assert.That(fallen.Hp, Is.Zero);
+            Assert.That(fallen.States.Any(s => s.State == BattleState.Death), Is.True);
+            Assert.That(fallen.States.Any(s => s.State == BattleState.PoisonWater), Is.EqualTo(poisoned));
+            Replay(fixture);
+        }
+
         [Test]
         public void FullMpBossUsesItsDedicatedMagicAndStartsEffect559()
         {

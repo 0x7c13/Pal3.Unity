@@ -53,7 +53,7 @@ namespace Pal3.BattleEditor.Tests
         [Test]
         public void PixelSpeedDigitsReversalMaximumAndZeroFollowTheNativeProgressControl()
         {
-            var p = new NativeVitalProgress();
+            var p = new VitalProgress();
             p.SetTarget(1000, 1000);
             p.Advance(.1f);
             Assert.That(p.Pixels, Is.EqualTo(10.8f).Within(.00001));
@@ -85,7 +85,7 @@ namespace Pal3.BattleEditor.Tests
         [Test]
         public void DigitsUseNearestEvenAndProgressIsIndependentOfRenderFrequency()
         {
-            var rounded = new NativeVitalProgress();
+            var rounded = new VitalProgress();
             rounded.SetTarget(1, 1);
             rounded.Advance(38f / 108f);
             Assert.That(rounded.Value, Is.Zero, "Native default x87 rounding of .5 is even, not away from zero.");
@@ -93,7 +93,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(rounded.Value, Is.EqualTo(2));
             foreach (int hz in new[] { 30, 60, 120 })
             {
-                var p = new NativeVitalProgress();
+                var p = new VitalProgress();
                 p.SetTarget(100, 100);
                 for (int i = 0; i < hz / 2; i++)
                     p.Advance(1f / hz);
@@ -220,10 +220,10 @@ namespace Pal3.BattleEditor.Tests
             using var gui = new OffscreenGui(() =>
             {
                 view.UseVitalDisplay(animated);
-                draw.Invoke(view, new object[] { actual, new Vector2(0, 30), sword, 1f });
+                draw.Invoke(view, new object[] { actual, new Vector2(0, 30), sword, 1f, false });
                 view.UseVitalDisplay(new BattleHudVitalDisplay());
-                draw.Invoke(view, new object[] { expected, new Vector2(220, 30), sword, 1f });
-                draw.Invoke(view, new object[] { actual, new Vector2(440, 30), sword, 1f });
+                draw.Invoke(view, new object[] { expected, new Vector2(220, 30), sword, 1f, false });
+                draw.Invoke(view, new object[] { actual, new Vector2(440, 30), sword, 1f, false });
                 view.UseVitalDisplay(animated);
             });
             gui.Paint(size);

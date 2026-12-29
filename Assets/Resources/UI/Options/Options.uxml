@@ -1,0 +1,19 @@
+<ui:UXML xmlns:ui="UnityEngine.UIElements">
+    <ui:VisualElement name="options" class="fill">
+        <ui:VisualElement name="veil" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="glints" class="fill" picking-mode="Ignore" />
+        <ui:VisualElement name="page" class="fill" />
+        <ui:VisualElement name="hints" picking-mode="Ignore">
+            <Pal3.Game.UI.Toolkit.GameLabel name="move-key" class="key" text="↑ ↓" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="move" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="adjust-key" class="key" text="← →" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="adjust" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="confirm-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="confirm" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="compare-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="compare" class="hint" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel name="back-key" class="key" picking-mode="Ignore" />
+            <Pal3.Game.UI.Toolkit.GameLabel text="返回" picking-mode="Ignore" />
+        </ui:VisualElement>
+    </ui:VisualElement>
+</ui:UXML>

@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.WorldMap
 {
     using System;
+    using UI.Field;
     using System.Collections.Generic;
     using Actor.Controllers;
     using Audio;
@@ -24,7 +25,6 @@ namespace Pal3.Game.GameSystems.WorldMap
     using Script;
     using Scene;
     using State;
-    using TMPro;
     using UnityEngine;
     using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
@@ -44,7 +44,6 @@ namespace Pal3.Game.GameSystems.WorldMap
         private readonly ScriptManager _scriptManager;
         private readonly SceneManager _sceneManager;
         private readonly GameResourceProvider _resources;
-        private readonly TMP_FontAsset _font;
         private readonly Guid _stateLockerGuid = Guid.NewGuid();
         private readonly Dictionary<int, int> _regionEnablementInfo = new();
         private readonly HashSet<int> _newRegions = new();
@@ -58,7 +57,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         public WorldMapManager(EventSystem eventSystem, GameStateManager gameStateManager,
             SceneManager sceneManager, InputManager inputManager, ScriptManager scriptManager,
-            GameResourceProvider resources, CanvasGroup legacyCanvas, GameObject legacyButton, GameObject legacyBackground)
+            GameResourceProvider resources)
         {
             _eventSystem = Requires.IsNotNull(eventSystem, nameof(eventSystem));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
@@ -66,14 +65,9 @@ namespace Pal3.Game.GameSystems.WorldMap
             _inputManager = Requires.IsNotNull(inputManager, nameof(inputManager));
             _scriptManager = Requires.IsNotNull(scriptManager, nameof(scriptManager));
             _resources = Requires.IsNotNull(resources, nameof(resources));
-            _font = legacyButton.GetComponentInChildren<TextMeshProUGUI>().font;
-            legacyCanvas.alpha = 0;
-            legacyCanvas.interactable = legacyCanvas.blocksRaycasts = false;
-            legacyBackground.GetComponent<CanvasGroup>().alpha = 0;
             _playerInputActions = inputManager.GetPlayerInputActions();
             _playerInputActions.Gameplay.ToggleWorldMap.performed += ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ToggleWorldMap.performed += ToggleWorldMapOnPerformed;
-            _playerInputActions.UI.ExitCurrentShowingMenu.performed += HideWorldMapOnPerformed;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
         }
 
@@ -83,16 +77,9 @@ namespace Pal3.Game.GameSystems.WorldMap
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
             _playerInputActions.Gameplay.ToggleWorldMap.performed -= ToggleWorldMapOnPerformed;
             _playerInputActions.UI.ToggleWorldMap.performed -= ToggleWorldMapOnPerformed;
-            _playerInputActions.UI.ExitCurrentShowingMenu.performed -= HideWorldMapOnPerformed;
         }
 
         private void ToggleWorldMapOnPerformed(InputAction.CallbackContext _) => ToggleWorldMap();
-
-        private void HideWorldMapOnPerformed(InputAction.CallbackContext _)
-        {
-            if (_isVisible && !_view.CancelDialog())
-                CloseForPlayer();
-        }
 
         public bool IsVisible() => _isVisible;
 
@@ -123,39 +110,41 @@ namespace Pal3.Game.GameSystems.WorldMap
             return player == null || (player.IsPlayerInputEnabled() && player.IsPlayerActorControlEnabled());
         }
 
-        private static string ManualFlightRestriction(ScnSceneInfo info)
+        private string T(string simplified, string traditional) => _resources.Codepage == 950 ? traditional : simplified;
+
+        private string ManualFlightRestriction(ScnSceneInfo info)
         {
 #if PAL3
-            return info.IsCity("Q14") ? "鬼界外围不能御剑飞行" : null;
+            return info.IsCity("Q14") ? T("鬼界外围不能御剑飞行", "鬼界外圍不能御劍飛行") : null;
 #elif PAL3A
             // BigMap 106 and 109 have no return route. Q11 is only entered from Q06 script 2011.
             if (info.IsCity("Q04"))
-                return "里蜀山不能御剑飞行";
+                return T("里蜀山不能御剑飞行", "裡蜀山不能御劍飛行");
             if (info.IsCity("Q06"))
-                return "京城不能御剑飞行";
+                return T("京城不能御剑飞行", "京城不能御劍飛行");
             if (info.IsCity("Q11"))
-                return "此处不能御剑飞行";
+                return T("此处不能御剑飞行", "此處不能御劍飛行");
 
             // Q02/1123, Q07/1033 and Q10/1050 prohibit leaving at night.
             // Q02/Y is the daytime terrace. Its night variant is YY.
             if ((info.IsCity("Q02") || info.IsCity("Q07") || info.IsCity("Q10")) &&
                 info.SceneName.Length > 1 && info.SceneName.EndsWith("y", StringComparison.OrdinalIgnoreCase))
-                return "夜间不能御剑离开此地";
+                return T("夜间不能御剑离开此地", "夜間不能御劍離開此地");
 
             // Q02/1008 shares the temple interior between day and night.
             if (info.Is("Q02", "QN03") && StoryStage is >= 20900 and < 21200 or >= 60400 and < 61100
                 or >= 71500 and < 71600 or >= 100400 and < 100700)
-                return "夜间不能御剑离开此地";
+                return T("夜间不能御剑离开此地", "夜間不能御劍離開此地");
 
             // Q03/6002 leaves the exit inactive until the meeting in Q03/2001.
             if (info.IsCity("Q03") && StoryStage is >= 30700 and < 30900)
-                return "暂时不能离开绿萝山";
+                return T("暂时不能离开绿萝山", "暫時不能離開綠蘿山");
 
             // Match the temporary exit locks in Q05/1501 and Q08/1401–1402.
             if (info.IsCity("Q05") && StoryStage is >= 50600 and < 60100)
-                return "胜州诸事未了，暂时不能离开";
+                return T("胜州诸事未了，暂时不能离开", "勝州諸事未了，暫時不能離開");
             if (info.IsCity("Q08") && StoryStage is >= 90700 and < 91000)
-                return "救温慧要紧，暂时不能离开军营";
+                return T("救温慧要紧，暂时不能离开军营", "救溫慧要緊，暫時不能離開軍營");
 
             return null;
 #endif
@@ -244,20 +233,29 @@ namespace Pal3.Game.GameSystems.WorldMap
             return _isVisible;
         }
 
+        internal bool CanShowFlightShortcut => CanTravelFromCurrentScene(notify: false) &&
+            MapUnlocked(_sceneManager.GetCurrentScene().GetSceneInfo());
+
+        private bool MapUnlocked(ScnSceneInfo? manualDeparture)
+        {
+            if (_regionEnablementInfo.Count > 0)
+                return true;
+#if PAL3A
+            // Q02/2022 unlocks the exit after Wen Hui's dialogue. The first
+            // regions are populated by 1501 only when the player actually departs.
+            return manualDeparture is { } departure && departure.IsCity("Q02") && StoryStage == 30101;
+#elif PAL3
+            return false;
+#endif
+        }
+
         private void Show(ScnSceneInfo? manualDeparture = null)
         {
             if (_isVisible)
                 return;
-            bool unlocked = _regionEnablementInfo.Count > 0;
-#if PAL3A
-            // Q02/2022 unlocks the exit after Wen Hui's dialogue. The first
-            // regions are populated by 1501 only when the player actually departs.
-            if (!unlocked && manualDeparture is { } departure && departure.IsCity("Q02"))
-                unlocked = StoryStage == 30101;
-#endif
-            if (!unlocked)
+            if (!MapUnlocked(manualDeparture))
             {
-                Pal3.Instance.Execute(new UIDisplayNoteCommand("大地图尚未开启"));
+                Pal3.Instance.Execute(new UIDisplayNoteCommand(T("大地图尚未开启", "大地圖尚未開啟")));
                 return;
             }
             if (!_gameStateManager.TryGoToState(GameState.UI))
@@ -282,10 +280,8 @@ namespace Pal3.Game.GameSystems.WorldMap
                     if (state > 0)
                         _newRegions.Add(region);
 #endif
-                _view = new WorldMapView(_resources, _font, _eventSystem, _regionEnablementInfo, _newRegions,
+                _view = WorldMapView.Create(_inputManager, _resources, _regionEnablementInfo, _newRegions,
                     _sceneManager.GetCurrentScene()?.GetSceneInfo().CityName,
-                    () => _inputManager.GetLastActiveInputDevice() == Mouse.current,
-                    _inputManager.GetLastActiveInputDevice() is Keyboard or Gamepad,
                     SelectRegion, Arrive, CloseForPlayer);
                 _isVisible = true;
 #if PAL3
@@ -306,22 +302,18 @@ namespace Pal3.Game.GameSystems.WorldMap
         {
             if (!_isVisible || _view.IsFlying || _view.HasDialog)
                 return;
-            string name = WorldMapConstants.WorldMapRegions[region];
+            string name = _view.RegionName(region);
             if (_regionEnablementInfo.GetValueOrDefault(region) != 2)
-                _view.ShowDialog($"现在不能前往{name}。");
+                _view.ShowDialog(T("现在不能前往", "現在不能前往") + name + "。");
             else
             {
-                Action answerAccepted = null;
-#if PAL3
-                answerAccepted = () => Pal3.Instance.Execute(new PlaySfxCommand("wa001", 1));
-#endif
-                _view.ShowDialog($"要前往{name}吗？", () =>
+                _view.ShowDialog($"要前往{name}" + T("吗？", "嗎？"), () =>
                 {
                     if (_isVisible && _regionEnablementInfo.GetValueOrDefault(region) == 2)
                         _view.BeginFlight(region);
                     else
                         _view?.DismissDialog();
-                }, answerAccepted);
+                });
             }
         }
 
@@ -358,11 +350,13 @@ namespace Pal3.Game.GameSystems.WorldMap
         {
             bool wasVisible = _isVisible;
             _isVisible = false;
+            if (wasVisible)
+                _sceneManager.SetMenuCameraSuspended(false);
 #if PAL3
             _restoreMapNavigation?.Invoke();
             _restoreMapNavigation = null;
 #endif
-            _view?.Dispose();
+            _view?.Close();
             _view = null;
             _gameStateManager.RemoveGamePlayStateLocker(_stateLockerGuid);
             if (wasVisible && restoreMusic)
@@ -410,7 +404,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         public void Execute(ActiveInputDeviceChangedNotification command)
         {
-            if (command.Device is Keyboard or Gamepad && _gameStateManager.GetCurrentState() == GameState.UI)
+            if (InputManager.IsNavigationDevice(command.Device) && _gameStateManager.GetCurrentState() == GameState.UI)
                 _view?.RestoreNavigationFocus();
         }
 

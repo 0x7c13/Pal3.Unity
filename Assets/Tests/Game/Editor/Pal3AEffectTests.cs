@@ -95,6 +95,8 @@ namespace Pal3.Game.Tests
             group.TextureFrames = new[] { new[] { 0.2f, 0.3f, 0.7f, 0.8f } };
             file.Groups = new[] { group };
             var root = new GameObject("SPar native billboard");
+            var camera = new GameObject("SPar camera").AddComponent<UnityEngine.Camera>();
+            camera.enabled = false;
             var task = new EffectTask { StartTime = -1, Duration = 10, SpeedX = 10, RotAxisZ = 900, XStretchSpeed = 100, SpeedAlpha = -255 };
             var node = new SparNode(root, definition, new[] { task }, Vector3.zero, 0, resources, 1);
             try
@@ -114,9 +116,25 @@ namespace Pal3.Game.Tests
                 Assert.That(mesh.uv[2].y, Is.EqualTo(0.7f).Within(0.000001));
                 int[] indices = mesh.triangles;
                 Assert.That(Vector3.Cross(vertices[indices[1]] - vertices[indices[0]], vertices[indices[2]] - vertices[indices[0]]).z, Is.LessThan(0));
+
+                camera.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+                node.Render(camera);
+                var rotated = mesh.vertices;
+                Assert.That(Vector3.Distance(vertices[0], rotated[0]), Is.GreaterThan(.05f));
+                Matrix4x4 view = camera.worldToCameraMatrix;
+                camera.transform.rotation = Quaternion.identity;
+                camera.worldToCameraMatrix = view;
+                // Scaling the effect must leave local billboard vertices unchanged.
+                root.transform.localScale = Vector3.one * .4f;
+                node.Render(camera);
+                var scripted = mesh.vertices;
+                Assert.That(scripted.Length, Is.EqualTo(rotated.Length));
+                for (int i = 0; i < rotated.Length; i++)
+                    Assert.That(Vector3.Distance(scripted[i], rotated[i]), Is.LessThan(.00001f));
             }
             finally
             {
+                UnityEngine.Object.DestroyImmediate(camera.gameObject);
                 node.Dispose();
             }
         }

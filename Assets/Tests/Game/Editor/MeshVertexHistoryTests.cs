@@ -61,24 +61,34 @@ namespace Pal3.Game.Tests
             var cameraObject = new GameObject("Camera in another scene");
             var otherScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
             var mesh = new Mesh();
+            var history = owner.AddComponent<MeshVertexHistory>();
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            // This runtime component does not execute automatically in EditMode.
+            void Enable() => typeof(MeshVertexHistory).GetMethod("OnEnable", flags).Invoke(history, null);
+            void Disable() => typeof(MeshVertexHistory).GetMethod("OnDisable", flags).Invoke(history, null);
             try
             {
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(cameraObject, otherScene);
                 var camera = cameraObject.AddComponent<Camera>();
                 camera.enabled = false;
                 mesh.vertices = new[] { Vector3.zero };
-                var history = owner.AddComponent<MeshVertexHistory>();
-                var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                Enable();
                 typeof(MeshVertexHistory).GetMethod("Initialize", flags).Invoke(history, new[] { mesh });
-                var commit = typeof(MeshVertexHistory).GetMethod("EndFrame", flags);
-                void Frame() => commit.Invoke(history, new object[] { default(UnityEngine.Rendering.ScriptableRenderContext), new List<Camera> { camera } });
+                var commit = typeof(MeshVertexHistory).GetMethod("EndFrame", BindingFlags.Static | BindingFlags.NonPublic);
+                void Frame() => commit.Invoke(null, new object[] { default(UnityEngine.Rendering.ScriptableRenderContext), new List<Camera> { camera } });
                 Vector4 Previous()
                 {
                     var vertices = new List<Vector4>();
                     mesh.GetUVs(4, vertices);
                     return vertices[0];
                 }
-                mesh.vertices = new[] { Vector3.one };
+                var upload = (System.Action<Vector3[]>)typeof(MeshVertexHistory).GetMethod("SetVertices", flags)
+                    .CreateDelegate(typeof(System.Action<Vector3[]>), history);
+                upload(new[] { Vector3.up });
+                upload(new[] { Vector3.one });
+                Frame();
+                Assert.That(Previous().x, Is.Zero, "A non-temporal camera must not copy the pending pose.");
+                camera.depthTextureMode = DepthTextureMode.MotionVectors;
                 camera.cullingMask = 0;
                 Frame();
                 Assert.That(Previous().x, Is.Zero, "A camera excluding the object layer must not commit it.");
@@ -88,11 +98,32 @@ namespace Pal3.Game.Tests
                 Assert.That(Previous().x, Is.Zero, "An explicit camera scene cannot commit another scene's objects.");
                 camera.scene = default;
                 Assert.That(camera.gameObject.scene, Is.Not.EqualTo(owner.scene));
+                camera.cameraType = CameraType.Preview;
+                Frame();
+                Assert.That(Previous().x, Is.Zero, "A snapshot must not consume the pending pose.");
+                camera.cameraType = CameraType.Game;
                 Frame();
                 Assert.That(Previous(), Is.EqualTo(new Vector4(1, 1, 1, 2)), "A normal camera renders across host-scene boundaries.");
+
+                // A marker in the history channel exposes redundant writes on stationary frames.
+                mesh.SetUVs(4, new[] { Vector4.zero });
+                mesh.SetUVs(0, new[] { Vector2.one });
+                Frame();
+                Assert.That(Previous(), Is.EqualTo(Vector4.zero));
+                upload(new[] { Vector3.right });
+                Frame();
+                Assert.That(Previous(), Is.EqualTo(new Vector4(1, 0, 0, 2)));
+
+                Disable();
+                upload(new[] { Vector3.forward });
+                Frame();
+                Assert.That(Previous(), Is.EqualTo(new Vector4(1, 0, 0, 2)));
+                Enable();
+                Assert.That(Previous(), Is.EqualTo(new Vector4(0, 0, 1, 2)), "Reappearing geometry must not inherit a hidden animation.");
             }
             finally
             {
+                Disable();
                 Object.DestroyImmediate(owner);
                 Object.DestroyImmediate(cameraObject);
                 Object.DestroyImmediate(mesh);

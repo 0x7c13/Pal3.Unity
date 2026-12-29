@@ -255,12 +255,20 @@ namespace Pal3.MiniGameEditor
                         if (!_paused && (viewport.Contains(evt.mousePosition) || evt.type == EventType.MouseUp ||
                             evt.type == EventType.MouseDrag && _session.HasPointerCapture))
                         {
-                            Vector2 point = new((evt.mousePosition.x - viewport.x) / scale, 600 - (evt.mousePosition.y - viewport.y) / scale);
+                            // Gameplay aims in texture pixels. The UI panel still picks on its 800 x 600 stage.
+                            Vector2 uv = new((evt.mousePosition.x - viewport.x) / viewport.width, (viewport.yMax - evt.mousePosition.y) / viewport.height);
+                            Vector2 point = uv * new Vector2(800, 600);
                             if (evt.type is EventType.MouseMove or EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag)
-                                _input.Pointer(point);
+                                _input.Pointer(uv * new Vector2(_session.Texture.width, _session.Texture.height),
+                                    evt.type == EventType.MouseDown ? evt.button : -1);
                             if (evt.type == EventType.MouseMove)
                             {
                                 _session.Pointer(point, false, false);
+                                evt.Use();
+                            }
+                            else if (evt.type == EventType.ScrollWheel)
+                            {
+                                _session.Pointer(point, false, false, evt.delta);
                                 evt.Use();
                             }
                             else if (evt.button == 0 && (evt.type is EventType.MouseDown or EventType.MouseUp or EventType.MouseDrag))
@@ -269,11 +277,7 @@ namespace Pal3.MiniGameEditor
                                 evt.Use();
                             }
                             else if (evt.button == 1 && evt.type == EventType.MouseDown)
-                            {
-                                _input.Key(KeyCode.Mouse1, true);
-                                _input.Key(KeyCode.Mouse1, false);
                                 evt.Use();
-                            }
                         }
                         if (!_paused && !sidebarHasKeyboardFocus && evt.keyCode != KeyCode.None &&
                             evt.type is EventType.KeyDown or EventType.KeyUp)

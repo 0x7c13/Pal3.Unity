@@ -26,17 +26,45 @@ namespace Pal3.Game.Rendering.Renderer
 
     internal sealed class Bone
     {
-        public string Name { get; }
-        public IGameEntity GameEntity { get; }
-        public BoneNode BoneNode { get; }
+        public string Name
+        {
+            get;
+        }
 
-        public Matrix4x4 BindPoseModelToBoneSpace { get; set; }
-        public Matrix4x4 CurrentPoseToModelMatrix { get; set; }
-        public Matrix4x4 SkinningMatrix { get; set; }
+        public IGameEntity GameEntity
+        {
+            get;
+        }
 
-        public MovBoneAnimationTrack? AnimationTrack { get; private set; }
+        public BoneNode BoneNode
+        {
+            get;
+        }
 
-        public uint[] FrameTicks { get; private set; }
+        public Matrix4x4 BindPoseModelToBoneSpace
+        {
+            get; set;
+        }
+
+        public Matrix4x4 CurrentPoseToModelMatrix
+        {
+            get; set;
+        }
+
+        public Matrix4x4 SkinningMatrix
+        {
+            get; set;
+        }
+
+        public MovBoneAnimationTrack? AnimationTrack
+        {
+            get; private set;
+        }
+
+        public uint[] FrameTicks
+        {
+            get; private set;
+        }
 
         public Bone(string name, IGameEntity gameEntity, BoneNode boneNode)
         {
@@ -90,7 +118,7 @@ namespace Pal3.Game.Rendering.Renderer
         private Color _tintColor;
         private RenderModelOpacity _materials;
 
-        private readonly Dictionary<int, Bone> _bones = new ();
+        private readonly Dictionary<int, Bone> _bones = new();
 
         private IGameEntity _rootBoneEntity;
         private IGameEntity[] _meshEntities;
@@ -115,7 +143,10 @@ namespace Pal3.Game.Rendering.Renderer
         private Vector3[][] _bindNormals;
         private Vector3[][] _posedNormals;
 
-        public bool IsInitialized { get; private set; }
+        public bool IsInitialized
+        {
+            get; private set;
+        }
 
         protected override void OnEnableGameEntity()
         {
@@ -225,7 +256,7 @@ namespace Pal3.Game.Rendering.Renderer
 
         public void PauseAnimation()
         {
-            if (_animationCts is {IsCancellationRequested: false})
+            if (_animationCts is { IsCancellationRequested: false })
             {
                 _animationCts.Cancel();
             }
@@ -326,11 +357,13 @@ namespace Pal3.Game.Rendering.Renderer
 
         public bool IsVisibleToCamera()
         {
-            if (!IsInitialized) return false;
+            if (!IsInitialized)
+                return false;
 
             foreach (RenderMeshComponent renderMeshComponent in _renderMeshComponents)
             {
-                if (renderMeshComponent.MeshRenderer.IsVisible) return true;
+                if (renderMeshComponent.MeshRenderer.IsVisible)
+                    return true;
             }
 
             return false;
@@ -392,10 +425,11 @@ namespace Pal3.Game.Rendering.Renderer
             for (int subMeshIndex = 0; subMeshIndex < _renderMeshComponents.Length; subMeshIndex++)
             {
                 UpdateVerticesWithCurrentSkeleton(subMeshIndex);
-                Mesh mesh = _renderMeshComponents[subMeshIndex].Mesh;
-                mesh.SetVertices(_renderMeshComponents[subMeshIndex].MeshDataBuffer.VertexBuffer);
-                if (_bindNormals != null) mesh.SetNormals(_renderMeshComponents[subMeshIndex].MeshDataBuffer.NormalBuffer);
-                mesh.RecalculateBounds();
+                var component = _renderMeshComponents[subMeshIndex];
+                component.MeshRenderer.SetDynamicVertices(component.MeshDataBuffer.VertexBuffer);
+                if (_bindNormals != null)
+                    component.Mesh.SetNormals(component.MeshDataBuffer.NormalBuffer);
+                component.Mesh.RecalculateBounds();
             }
         }
 
@@ -407,7 +441,7 @@ namespace Pal3.Game.Rendering.Renderer
             boneEntity.Transform.SetLocalPositionAndRotation(boneNode.GameBoxTranslation.ToUnityPosition(),
                 boneNode.GameBoxRotation.MshQuaternionToUnityQuaternion());
 
-            Bone bone = new (boneNode.Name, boneEntity, boneNode);
+            Bone bone = new(boneNode.Name, boneEntity, boneNode);
 
             if (parentBone == null)
             {
@@ -432,7 +466,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         private void RenderMesh()
         {
-            if (_mshFile.SubMeshes.Length == 0) return;
+            if (_mshFile.SubMeshes.Length == 0)
+                return;
 
             if (_renderMeshComponents == null ||
                 _renderMeshComponents.Length != _mshFile.SubMeshes.Length)
@@ -597,7 +632,8 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 int sourceIndex = sourceIndices[i];
                 mesh.VertexBuffer[i] = allVertices[sourceIndex];
-                if (posedNormals != null) mesh.NormalBuffer[i] = posedNormals[normalIndices[i]];
+                if (posedNormals != null)
+                    mesh.NormalBuffer[i] = posedNormals[normalIndices[i]];
             }
         }
 
@@ -631,7 +667,8 @@ namespace Pal3.Game.Rendering.Renderer
 
         public void Dispose()
         {
-            if (!IsInitialized) return;
+            if (!IsInitialized)
+                return;
 
             IsInitialized = false;
             _heldAt = null;
@@ -645,7 +682,8 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 foreach (RenderMeshComponent renderMeshComponent in _renderMeshComponents)
                 {
-                    if (renderMeshComponent == null) continue;
+                    if (renderMeshComponent == null)
+                        continue;
                     if (renderMeshComponent.MeshRenderer != null)
                     {
                         renderMeshComponent.MeshRenderer.Dispose();

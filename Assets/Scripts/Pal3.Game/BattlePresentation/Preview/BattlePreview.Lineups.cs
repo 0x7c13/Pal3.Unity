@@ -48,10 +48,11 @@ namespace Pal3.BattleEditor
             try
             {
                 Shader shader = Shader.Find("Pal3/Effect") ?? throw new InvalidOperationException("The original effect shader is missing.");
+                var lineup = center ? _data.LineupCenter : _data.Lineup;
                 view.Material = new Material(shader)
                 {
                     hideFlags = HideFlags.HideAndDontSave,
-                    mainTexture = View.GetTexture("basedata.cpk\\cbscene\\fivelineup" + (center ? "_center" : "") + ".tga")
+                    mainTexture = lineup.Texture ?? View.GetTexture(lineup.Path)
                 };
                 view.Material.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
                 view.Material.SetInt("_DstBlend", (int)BlendMode.One);

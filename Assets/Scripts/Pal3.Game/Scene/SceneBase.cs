@@ -128,23 +128,18 @@ namespace Pal3.Game.Scene
             }
         }
 
-        private void InitMeshData()
+        internal static string GetModelPrefix(ScnSceneInfo scene)
         {
             char separator = CpkConstants.DirectorySeparatorChar;
+            string lightMap = scene.LightMap == 1 ? $"1{separator}" : string.Empty;
+            return $"{scene.CityName}{CpkConstants.FileExtension}{separator}{scene.Model}{separator}{lightMap}{scene.Model}";
+        }
 
-            string meshFileRelativePath = $"{ScnFile.SceneInfo.CityName}{CpkConstants.FileExtension}{separator}" +
-                                   $"{ScnFile.SceneInfo.Model}{separator}";
-
-            // Switch to night version of the mesh model when LightMap flag is set to 1
-            if (ScnFile.SceneInfo.LightMap == 1)
-            {
-                meshFileRelativePath += $"1{separator}";
-            }
-
-            string sceneMetadataFilePrefix = meshFileRelativePath + ScnFile.SceneInfo.Model;
-
+        private void InitMeshData()
+        {
+            string sceneMetadataFilePrefix = GetModelPrefix(ScnFile.SceneInfo);
             ITextureResourceProvider sceneTextureProvider = _resourceProvider.CreateTextureResourceProvider(
-                CoreUtility.GetDirectoryName(sceneMetadataFilePrefix, separator));
+                CoreUtility.GetDirectoryName(sceneMetadataFilePrefix, CpkConstants.DirectorySeparatorChar));
 
             PolFile polFile = _resourceProvider.GetGameResourceFile<PolFile>(sceneMetadataFilePrefix + ".pol");
 #if PAL3
@@ -234,6 +229,9 @@ namespace Pal3.Game.Scene
                 Tilemap.RestoreBishanLotusBank();
             else if (ScnFile.SceneInfo.Is("m17", "3"))
                 Tilemap.RestoreTowerChestWallMargin();
+#elif PAL3A
+            if (ScnFile.SceneInfo.Is("m03", "1"))
+                Tilemap.CloseLvluozhangExitBoundary();
 #endif
         }
 

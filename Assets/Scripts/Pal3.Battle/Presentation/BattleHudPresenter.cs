@@ -12,7 +12,7 @@ namespace Pal3.Battle.Presentation
 
     public enum BattleHudPage
     {
-        Commands, Skills, Magic, Items, Targets, Formation, Protection, Ai
+        Commands, Skills, Magic, Items, Targets, Formation, Protection, Ai, Sword
     }
 
     public sealed class BattleHudAbility
@@ -250,6 +250,9 @@ namespace Pal3.Battle.Presentation
             get; private set;
         }
 
+        public string ProtectionConfirmation => ProtectionSelection == null && _session.ProtectionTarget != null
+            ? "取消援护 · 消耗本回合" : "确认援护";
+
         public string ProtectionSelection
         {
             get; private set;
@@ -264,6 +267,9 @@ namespace Pal3.Battle.Presentation
 
         public BattleCommand Command => new(Controller, _action, Target, _ability);
 
+        public bool TargetingMagic => Page == BattleHudPage.Targets && _action == BattleAction.Skill &&
+            _session?.Definitions?.Skills.TryGetValue(_ability, out var ability) == true && IsMagicMenu(ability);
+
         public BattleTargetRange Range => _session?.GetActionTargetRange(Command) ?? BattleTargetRange.None;
 
         public IReadOnlyList<BattleActorSnapshot> Targets => _session?.GetTargetCandidates(Command) ?? Array.Empty<BattleActorSnapshot>();
@@ -272,8 +278,15 @@ namespace Pal3.Battle.Presentation
 
         public IReadOnlyList<BattleCostEstimate> Costs => _session?.GetCostEstimate(Command) ?? Array.Empty<BattleCostEstimate>();
 
-        public void Synchronize(BattleSession session)
+        public void Synchronize(BattleSession session) => Synchronize(session, out _);
+
+        private readonly BattleSession.ActorPresentationBuffer _targetBuffer = new();
+
+        // The HUD uses these targets synchronously until the next update.
+        // Targets still returns a snapshot for callers that retain it.
+        public void Synchronize(BattleSession session, out IReadOnlyList<BattleActorSnapshot> targets)
         {
+            targets = Array.Empty<BattleActorSnapshot>();
             string waiting = session?.Status == BattleSessionStatus.Running ? session.WaitingActor : null;
             if (ReferenceEquals(_session, session) && Controller != null &&
                 (Controller == session?.PendingInputActor || waiting == null && session?.IsInputPending(Controller) == true))
@@ -311,13 +324,11 @@ namespace Pal3.Battle.Presentation
             {
                 if (PressedTargetReplaced)
                     CancelPointer();
-                IReadOnlyList<BattleActorSnapshot> targets = Targets;
+                targets = _targetBuffer.CaptureTargets(session, Command);
                 if (targets.Count == 0)
                     Back();
-                else if (!targets.Any(actor => actor.Id == Target))
-                {
+                else if (!ContainsTarget(targets, Target))
                     FocusDefaultTarget();
-                }
             }
         }
 
@@ -326,8 +337,7 @@ namespace Pal3.Battle.Presentation
             BattleState state;
             if (Page == BattleHudPage.Items || Page == BattleHudPage.Targets && _action == BattleAction.Item)
                 state = BattleState.Forbidden;
-            else if (Page == BattleHudPage.Magic || Page == BattleHudPage.Targets && _action == BattleAction.Skill &&
-                _session?.Definitions?.Skills.TryGetValue(_ability, out var ability) == true && IsMagicMenu(ability))
+            else if (Page == BattleHudPage.Magic || TargetingMagic)
                 state = BattleState.Seal;
             else
                 return false;
@@ -384,7 +394,8 @@ namespace Pal3.Battle.Presentation
         {
             if (Controller == null)
                 return;
-            SetProtectionDraft(page == BattleHudPage.Protection ? _session.ProtectionTarget : null);
+            string target = page == BattleHudPage.Protection ? _session.ProtectionTarget : null;
+            SetProtectionDraft(target != null && _session.TryGetHudVitals(target, out var vitals) && vitals.Hp > 0 ? target : null);
             if (page == BattleHudPage.Ai)
                 BeginAiDraft();
             else if (Page == BattleHudPage.Ai)
@@ -727,9 +738,17 @@ namespace Pal3.Battle.Presentation
             _focusId = Target == null ? null : "target:" + Target;
         }
 
+        private static bool ContainsTarget(IReadOnlyList<BattleActorSnapshot> targets, string id)
+        {
+            for (int i = 0; i < targets.Count; i++)
+                if (targets[i].Id == id)
+                    return true;
+            return false;
+        }
+
         public bool HoverTarget(string target)
         {
-            if (Page != BattleHudPage.Targets || !Targets.Any(actor => actor.Id == target))
+            if (Page != BattleHudPage.Targets || !_session.IsTargetCandidate(Command, target))
                 return false;
             Target = target;
             _focusId = "target:" + target;
@@ -768,11 +787,13 @@ namespace Pal3.Battle.Presentation
             return true;
         }
 
-        public bool CommitFormation()
+        public bool CommitFormation() => CloseFormation(cancel: false);
+
+        private bool CloseFormation(bool cancel)
         {
             if (Page != BattleHudPage.Formation || Controller == null || _session.WaitingActor != Controller)
                 return false;
-            bool ended = _session.EndFormation(Controller);
+            bool ended = _session.EndFormation(Controller, cancel);
             Reset();
             Synchronize(_session);
             return ended;
@@ -874,15 +895,9 @@ namespace Pal3.Battle.Presentation
 
         public bool Back()
         {
-            if (Page == BattleHudPage.Formation && FormationActor != null)
-            {
-                FormationActor = null;
-                ResetFocus();
-                return false;
-            }
-            _aiDraft.Clear();
             if (Page == BattleHudPage.Formation)
-                return CommitFormation();
+                return CloseFormation(cancel: true);
+            _aiDraft.Clear();
             ProtectionSelection = null;
             Page = Page == BattleHudPage.Targets ? _returnPage : BattleHudPage.Commands;
             Target = null;

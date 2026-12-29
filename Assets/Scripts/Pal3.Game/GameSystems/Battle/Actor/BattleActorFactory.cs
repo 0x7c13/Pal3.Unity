@@ -9,7 +9,6 @@ namespace Pal3.Game.GameSystems.Battle.Actor
     using Battle;
     using Controllers;
     using Data;
-    using Dev.Presenters;
     using Engine.Core.Abstraction;
     using Engine.Core.Implementation;
     using Game.Actor;
@@ -29,10 +28,8 @@ namespace Pal3.Game.GameSystems.Battle.Actor
 
             try
             {
-                // Attach CombatActorInfo to the GameEntity for better debuggability
 #if UNITY_EDITOR
-                BattleActorInfoPresenter combatActorInfoPresent = actorGameEntity.AddComponent<BattleActorInfoPresenter>();
-                combatActorInfoPresent.combatActorInfo = actor.Info;
+                actorGameEntity.AddComponent<Diagnostics.BattleActorDebugInfo>().combatActorInfo = actor.Info;
 #endif
 
                 ActorActionController actionController;

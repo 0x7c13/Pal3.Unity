@@ -51,5 +51,11 @@ namespace Engine.Utilities
 
             DontDestroyOnLoad(gameObject);
         }
+
+        protected virtual void OnDestroy()
+        {
+            if (ReferenceEquals(_instance, this))
+                _instance = null;
+        }
     }
 }

@@ -25,6 +25,7 @@ namespace Pal3.MiniGameEditor
         {
             internal uint Buttons, Suppressed;
             internal Vector2 Stick, Arrows, Aim;
+            internal float LeftTrigger, RightTrigger;
         }
 
         internal void Key(KeyCode key, bool down)
@@ -72,10 +73,13 @@ namespace Pal3.MiniGameEditor
             state.Stick = new Vector2(Axis(pad.leftStick.x, state.Stick.x), Axis(pad.leftStick.y, state.Stick.y));
             state.Arrows = new Vector2(Axis(pad.dpad.x, state.Arrows.x), Axis(pad.dpad.y, state.Arrows.y));
             state.Aim = new Vector2(Axis(pad.rightStick.x, state.Aim.x), Axis(pad.rightStick.y, state.Aim.y));
+            state.LeftTrigger = Axis(pad.leftTrigger, state.LeftTrigger);
+            state.RightTrigger = Axis(pad.rightTrigger, state.RightTrigger);
             var next = new MiniGameInput
             {
                 Direction = Vector2.ClampMagnitude(pad.leftStick.ProcessValue(state.Stick) + state.Arrows, 1),
                 Aim = pad.rightStick.ProcessValue(state.Aim),
+                Zoom = state.RightTrigger - state.LeftTrigger,
                 Primary = Button(GamepadButton.South, pad.buttonSouth),
                 Cancel = Button(GamepadButton.East, pad.buttonEast),
                 Alternate = Button(GamepadButton.West, pad.buttonWest),
@@ -87,12 +91,13 @@ namespace Pal3.MiniGameEditor
             };
             if (_device == 0)
             {
-                if (next.Direction.sqrMagnitude <= .01f && next.Aim.sqrMagnitude <= .01f && state.Buttons == 0)
+                if (next.Direction.sqrMagnitude <= .01f && next.Aim.sqrMagnitude <= .01f && Mathf.Abs(next.Zoom) <= .05f && state.Buttons == 0)
                     return;
                 _device = pad.deviceId;
             }
             _pad.Direction = next.Direction;
             _pad.Aim = next.Aim;
+            _pad.Zoom = next.Zoom;
             _pad.Primary |= next.Primary;
             _pad.Cancel |= next.Cancel;
             _pad.Alternate |= next.Alternate;
@@ -106,7 +111,14 @@ namespace Pal3.MiniGameEditor
             _pad.RightHeld = (held & (1u << (int)GamepadButton.RightShoulder)) != 0;
         }
 
-        internal void Pointer(Vector2? position) => _pointerPosition = position;
+        internal void Pointer(Vector2? position, int pressedButton = -1)
+        {
+            _pointerPosition = position;
+            if (pressedButton == 0)
+                _pressed.Add(KeyCode.Mouse0);
+            else if (pressedButton == 1)
+                _pressed.Add(KeyCode.Mouse1);
+        }
 
         internal MiniGameInput Consume()
         {
@@ -128,6 +140,7 @@ namespace Pal3.MiniGameEditor
             result.Rotate |= Pressed(KeyCode.R);
             result.Toggle |= Pressed(KeyCode.I);
             result.Delete |= Pressed(KeyCode.Delete, KeyCode.Backspace);
+            result.PointerPressed = Pressed(KeyCode.Mouse0);
             result.Secondary |= Pressed(KeyCode.Mouse1);
             _pressed.Clear();
             _pad.Primary = _pad.Cancel = _pad.Alternate = _pad.Previous = _pad.Next = _pad.Buy = _pad.Delete = _pad.Toggle = false;

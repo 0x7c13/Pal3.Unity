@@ -33,6 +33,8 @@ namespace Engine.Display
         private bool _pending;
         private bool _hasPlan;
         private float _backoffAfter;
+        private const int InitialRetrySeconds = 3;
+        private int _retrySeconds = InitialRetrySeconds;
         private float _submitRetryAfter;
         private bool _dirty = true;
 
@@ -69,7 +71,13 @@ namespace Engine.Display
                     if (_awaitingGeneration != 0 && snapshot.completedGeneration == _awaitingGeneration)
                     {
                         _pending = !snapshot.windowApplied || !snapshot.surfaceApplied;
-                        _receiptState = $"window={snapshot.windowApplied}, surface={snapshot.surfaceApplied}";
+                        if (_pending)
+                            _receiptState = $"window={snapshot.windowApplied}, surface={snapshot.surfaceApplied}";
+                        else
+                        {
+                            _retrySeconds = InitialRetrySeconds;
+                            _submitRetryAfter = 0;
+                        }
                     }
                 }
             }
@@ -90,6 +98,7 @@ namespace Engine.Display
                 _pending = true;
                 _awaitingGeneration = 0;
                 _submitRetryAfter = 0;
+                _retrySeconds = InitialRetrySeconds;
                 _dirty = false;
             }
             if (!_pending || !_plan.Mode.HasNativeId || Time.realtimeSinceStartup < _backoffAfter ||
@@ -114,15 +123,19 @@ namespace Engine.Display
 
         private void Submit(AndroidJavaObject activity)
         {
-            if (_awaitingGeneration != 0)
-                _warn?.Invoke($"Android display request {_awaitingGeneration} incomplete ({_receiptState}); retrying.");
+            if (_awaitingGeneration != 0 && _submitRetryAfter > 0)
+            {
+                if (_retrySeconds == InitialRetrySeconds)
+                    _warn?.Invoke($"Android display request {_awaitingGeneration} incomplete ({_receiptState}); retrying.");
+                _retrySeconds = Math.Min(60, _retrySeconds * 2);
+            }
             _receiptState = "no receipt";
             _generation++;
             _awaitingGeneration = _generation;
             _bridge.Call("request", activity, _generation, _plan.Mode.Id, (float)_plan.Mode.RefreshRate, (float)_plan.PresentationRate);
             // Posting is not completion. Poll the generation's receipt before
             // considering it applied; UI failures and missing surfaces retry.
-            _submitRetryAfter = Time.realtimeSinceStartup + 3;
+            _submitRetryAfter = Time.realtimeSinceStartup + _retrySeconds;
         }
 
         private static AndroidJavaObject CurrentActivity()

@@ -27,11 +27,14 @@ namespace Pal3.Core.DataReader.Txt
 
             foreach (string taskLine in taskLines)
             {
-                if (taskLine.TrimStart().StartsWith(";")) continue;
+                if (taskLine.TrimStart().StartsWith(";"))
+                    continue;
 
-                string[] splitLine = taskLine.Split('$');
+                // A field ends at '&'. Task 062 has a script comment after the terminator.
+                int end = taskLine.IndexOf('&');
+                string[] splitLine = (end < 0 ? taskLine : taskLine[..end]).Split('$');
                 string tag = splitLine[0].Trim();
-                string value = splitLine.Length > 1 ? splitLine[1].Trim().Trim('$', '&') : string.Empty;
+                string value = splitLine.Length > 1 ? splitLine[1].Trim() : string.Empty;
 
                 switch (tag)
                 {

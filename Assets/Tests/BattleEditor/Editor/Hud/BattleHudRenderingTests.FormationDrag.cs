@@ -90,7 +90,7 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void FormationOutsideTapCancelsOnlyWithoutSpendingTheTurn(bool touch)
+        public void FormationOutsideTapRestoresLineupWithoutSpendingTheTurn(bool touch)
         {
             using var editor = new BattleEditorSession();
             string actor = StartFormation20(editor);
@@ -114,15 +114,36 @@ namespace Pal3.BattleEditor.Tests
 
             Assert.That(editor.Battle.BeginFormation(actor), Is.True);
             canvas.Paint();
-            canvas.View.SendPointer(BattleHudIntentKind.PointerDown, 420, blank, touch);
             Assert.That(editor.Battle.SwapFormation(actor, BattleSlot.Fire), Is.True);
-            canvas.View.SendPointer(BattleHudIntentKind.PointerUp, 420, blank, touch);
-            Assert.That(editor.Battle.ActiveFormationController, Is.EqualTo(actor));
             canvas.Paint();
-            Tap(blank, blank);
-            Assert.That(editor.Battle.ActiveFormationController, Is.EqualTo(actor));
+            Tap(blank, blank + Vector2.up * 90);
             Assert.That(editor.Battle.HasFormationChanges, Is.True);
-            Assert.That(editor.Battle.Actors.Single(a => a.Id == actor).Slot, Is.EqualTo(BattleSlot.Fire));
+            Vector2 outside = viewport.SafeRect.min + new Vector2(60, 20);
+            Tap(outside, outside);
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(editor.Battle.ActiveFormationController, Is.Null);
+            Assert.That(editor.Battle.WaitingActor, Is.EqualTo(actor));
+            Assert.That(editor.Battle.Actors.Single(a => a.Id == actor).Slot, Is.EqualTo(BattleSlot.Water));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FormationEscapeAndGamepadCancelRestoreLineupWithActorSelected(bool gamepad)
+        {
+            using var editor = new BattleEditorSession();
+            string actor = StartFormation20(editor);
+            using var canvas = new Canvas(editor) { Area = new Rect(20, 35, 1280, 850) };
+            Assert.That(editor.Battle.SwapFormation(actor, BattleSlot.Fire), Is.True);
+            canvas.Paint();
+            Assert.That(canvas.View.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "actor:" + actor)), Is.True);
+            if (gamepad)
+                Assert.That(canvas.View.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Cancel)), Is.True);
+            else
+                canvas.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.Escape });
+            canvas.Paint();
+            Assert.That(canvas.View.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(editor.Battle.WaitingActor, Is.EqualTo(actor));
+            Assert.That(editor.Battle.Actors.Single(a => a.Id == actor).Slot, Is.EqualTo(BattleSlot.Water));
         }
 
         [TestCase(false)]

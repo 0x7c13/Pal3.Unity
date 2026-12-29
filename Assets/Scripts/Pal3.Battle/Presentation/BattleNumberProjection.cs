@@ -20,6 +20,8 @@ namespace Pal3.Battle.Presentation
         // for formatting it. The HUD uses a reusable buffer for all captions.
         public string Text => _literal ?? _prefix + _value.ToString(CultureInfo.InvariantCulture) + _suffix;
 
+        public bool IsMiss => _literal == "MISS";
+
         public int WriteText(Span<char> destination)
         {
             if (_literal != null)

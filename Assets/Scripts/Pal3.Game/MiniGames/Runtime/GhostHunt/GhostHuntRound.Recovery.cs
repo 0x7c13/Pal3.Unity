@@ -93,8 +93,7 @@ namespace Pal3.Game.MiniGames
                 _nativeAiFsm.Stop(ghost.Ai);
         }
 
-        private void SyncGhostVisibility(Ghost ghost) => MiniGameModelStage.SetVisible(ghost.Actor.Root,
-            !_editing && ghost.Recovery.ActorEnabled);
+        private void SyncGhostVisibility(Ghost ghost) => ghost.Actor.SetVisible(!_editing && ghost.Recovery.ActorEnabled);
 
         private float StartPlayerHurt(int damage)
         {

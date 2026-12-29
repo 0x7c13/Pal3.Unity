@@ -24,7 +24,14 @@ namespace Pal3.BattleEditor
         internal const int SparkAngles = SparkGrid * SparkGrid;
         internal const int SparkCell = 48;
         internal const string Digits = "0123456789-";
-        internal const string Captions = "MIS蛊蠱文钱錢";
+        internal const string Captions = "蛊蠱文钱錢";
+
+        // The lettering and detached feather occupy the former M, I and S cells.
+        internal static RectInt MissStrip => new(0, 3 * RowHeight, 3 * RowHeight, RowHeight);
+
+        internal static RectInt Miss => new(MissStrip.x, MissStrip.y, 232, RowHeight);
+
+        internal static RectInt Feather => new(MissStrip.x + 236, MissStrip.y + 24, 48, 48);
 
         internal static RectInt Glyph(char character, int row)
         {
@@ -34,13 +41,13 @@ namespace Pal3.BattleEditor
                 int width = row == 0 ? DigitWidth : BrushWidth;
                 return new RectInt(index * width, row * RowHeight, width, RowHeight);
             }
-            return new RectInt(Captions.IndexOf(character) * RowHeight, 3 * RowHeight, RowHeight, RowHeight);
+            return new RectInt(MissStrip.xMax + Captions.IndexOf(character) * RowHeight, 3 * RowHeight, RowHeight, RowHeight);
         }
 
         internal static RectInt Spark(int index) => new(Width - SparkCell * SparkGrid + index % SparkGrid * SparkCell,
             index / SparkGrid * SparkCell, SparkCell, SparkCell);
 
-        internal static RectInt HealingCross => new(Captions.Length * RowHeight + 8, 3 * RowHeight + 24, SparkCell, SparkCell);
+        internal static RectInt HealingCross => new(MissStrip.xMax + Captions.Length * RowHeight + 8, 3 * RowHeight + 24, SparkCell, SparkCell);
 
         internal static RectInt Slash => new(Width - 192, SparkGrid * SparkCell, 192, 128);
 

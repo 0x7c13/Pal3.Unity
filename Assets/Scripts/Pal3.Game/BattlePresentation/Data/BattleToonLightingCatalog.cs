@@ -97,6 +97,7 @@ namespace Pal3.BattleEditor
 #if UNITY_EDITOR
         private static string _text;
 #endif
+        private static readonly BattleSceneAppearance DefaultAppearance = new(ToonLightingProfile.Default);
         private static Dictionary<string, BattleSceneAppearance> _profiles;
 
         public static ToonLightingProfile Resolve(string variant, string scene) => ResolveScene(variant, scene).Lighting;
@@ -106,7 +107,7 @@ namespace Pal3.BattleEditor
             if (variant is not ("PAL3" or "PAL3A"))
                 throw new ArgumentException("Unknown battle lighting variant.", nameof(variant));
             EnsureLoaded();
-            return _profiles.TryGetValue(variant + "/" + scene, out BattleSceneAppearance profile) ? profile : new BattleSceneAppearance(ToonLightingProfile.Default);
+            return _profiles.TryGetValue(variant + "/" + scene, out BattleSceneAppearance profile) ? profile : DefaultAppearance;
         }
 
         internal static void PrepareForMaze()

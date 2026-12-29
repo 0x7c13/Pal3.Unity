@@ -32,7 +32,6 @@ namespace Pal3.Game.GameSystems.Task
         private readonly HashSet<string> _completedSlots = new();
         private readonly HashSet<string> _pendingPictures = new();
         private readonly Dictionary<string, byte[]> _pictures = new();
-        private const int MaxPictureBytes = 32 * 1024;
         private const int MaxPictures = 32;
 
         private readonly List<string> _openedTasks = new();
@@ -85,7 +84,7 @@ namespace Pal3.Game.GameSystems.Task
 
             // A script can open several tasks together, even before the first world camera update.
             byte[] picture = SaveScreenshot.CaptureTaskPicture(camera);
-            if (picture is { Length: <= MaxPictureBytes })
+            if (picture is { Length: <= SaveScreenshot.MaximumTaskPictureBytes })
             {
                 foreach (string id in _pendingPictures)
                 {
@@ -190,7 +189,7 @@ namespace Pal3.Game.GameSystems.Task
                 foreach (string id in _order)
                 {
                     if (_pictures.Count < MaxPictures && _tasks.ContainsKey(id) &&
-                        pictures.TryGetValue(id, out var image) && image is { Length: <= MaxPictureBytes } &&
+                        pictures.TryGetValue(id, out var image) && image is { Length: <= SaveScreenshot.MaximumTaskPictureBytes } &&
                         SaveScreenshot.IsValid(image))
                         _pictures[id] = image;
                 }
@@ -306,7 +305,7 @@ namespace Pal3.Game.GameSystems.Task
             _openedTasks.Remove(command.TaskId);
             _openedTasks.Add(command.TaskId);
             SetStage(command.TaskId);
-            if (_tasks.ContainsKey(command.TaskId) && !_pictures.ContainsKey(command.TaskId))
+            if (_pictures.Count < MaxPictures && _tasks.ContainsKey(command.TaskId) && !_pictures.ContainsKey(command.TaskId))
                 _pendingPictures.Add(command.TaskId);
         }
 

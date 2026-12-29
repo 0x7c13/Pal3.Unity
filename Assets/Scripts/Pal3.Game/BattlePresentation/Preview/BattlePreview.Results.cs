@@ -17,18 +17,31 @@ namespace Pal3.BattleEditor
     {
         private readonly Dictionary<string, BattleResultRoleBody> _resultBodies = new(StringComparer.Ordinal);
         private BattleSession _resultBattle;
+        private (BattleResultStep Step, string Text, BattleAbilityDefinition Skill) _prompt;
         private int _resultStep = -1, _musicStops;
         private double _resultStart;
         private readonly Dictionary<string, Texture2D> _resultTextures = new(StringComparer.Ordinal);
         private ResultCardData[] _resultCards;
+        private int _resultWarmIndex;
+
+        private static readonly string[] VictoryTextures =
+        {
+            "bigwin", "back", "face/SLOT", "face/HP-GP-MP", "face/HP", "face/GP", "face/MP"
+        };
 
         internal sealed class ResultCardData
         {
             public BattleActorSnapshot Actor;
             public string Face;
             public string Title;
+            public string PreviousTitle;
+            public int LevelStep = -1;
             public int Experience;
             public string[] MagicUses;
+            public string[] Vitals;
+            public string[] PreviousVitals;
+            public int ShownExperience;
+            public string ExperienceLabel;
             public readonly BattleHudCanvas.VitalLabel Hp = new();
             public readonly BattleHudCanvas.VitalLabel Sp = new();
             public readonly BattleHudCanvas.VitalLabel Mp = new();
@@ -44,7 +57,9 @@ namespace Pal3.BattleEditor
         {
             ResetFrames();
             _resultBattle = combat;
+            _prompt = default;
             _resultCards = null;
+            _resultWarmIndex = 0;
             _resultStart = combat.Tick * BattleSession.StepSeconds;
             _resultStep = -1;
             _musicStops = 0;
@@ -229,6 +244,8 @@ namespace Pal3.BattleEditor
                 BattleGui.Fill(viewport, new Color(0, 0, 0, result.ScreenOpacity));
         }
 
+        private string ResultLabel(string simple, string traditional) => _data.Resources.Codepage == 950 ? traditional : simple;
+
         private ResultCardData CaptureResultCard(BattleActorSnapshot actor)
         {
             BattleResult result = _resultBattle.Result;
@@ -241,21 +258,81 @@ namespace Pal3.BattleEditor
             for (int i = 0; i < counts.Length; i++)
                 counts[i] = (uses?[i] ?? 0).ToString();
 
+            string[] Vitals(BattleActorSnapshot snapshot) =>
+                new[] { "精 " + snapshot.Hp, ResultLabel("气 ", "氣 ") + snapshot.Sp, "神 " + snapshot.Mp };
+
+            string name = _data.Database.CombatActorInfos[actor.ActorId].Name;
             return new ResultCardData
             {
                 Actor = actor,
                 Face = "face/" + identity,
-                Title = $"{_data.Database.CombatActorInfos[actor.ActorId].Name} {actor.Level} 级",
+                Vitals = Vitals(actor),
+                PreviousVitals = before.Level < actor.Level ? Vitals(before) : null,
+                Title = $"{name} {actor.Level} {ResultLabel("级", "級")}",
+                PreviousTitle = before.Level < actor.Level ? $"{name} {before.Level} {ResultLabel("级", "級")}" : null,
                 Experience = result.Rewards.FirstOrDefault(reward => reward.Actor == actor.Id)?.ExperienceGained ?? 0,
                 MagicUses = counts
             };
         }
 
-        private void DrawResultStatistics(BattleResultPresentation presentation)
+        private void PrepareResultCards(BattleResultPresentation presentation)
         {
             // The presentation roster is fixed until completion, including PAL3A escape overrides.
-            _resultCards ??= presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
+            if (_resultCards != null)
+                return;
+            _resultCards = presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
                 .OrderBy(actor => actor.NativeIndex).Select(CaptureResultCard).ToArray();
+            // Use the sequence index so skipping an award cannot leave its old level on screen.
+            foreach (var card in _resultCards)
+            {
+                if (card.PreviousTitle == null)
+                    continue;
+                for (int i = 0; i < presentation.Sequence.Count; i++)
+                {
+                    var step = presentation.Sequence[i];
+                    if (step.Kind == BattleResultStepKind.LevelUp && step.Actor == card.Actor.Id)
+                    {
+                        card.LevelStep = i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Use the music fade and victory banner to load one image per game
+        // update. Skipping ahead still uses the normal draw-time fallback.
+        internal void WarmVictoryCard(BattleResultPresentation result)
+        {
+            if (_resultWarmIndex < 0 || _resultBattle.Result.Winner != BattleSide.Ally ||
+                result.Current?.Kind is not (BattleResultStepKind.MusicFadeOut or BattleResultStepKind.WinBanner))
+                return;
+
+            try
+            {
+                int index = _resultWarmIndex++;
+                if (index < VictoryTextures.Length)
+                {
+                    ResultTexture(VictoryTextures[index]);
+                    return;
+                }
+
+                PrepareResultCards(result);
+                int face = index - VictoryTextures.Length;
+                if (face < _resultCards.Length)
+                    ResultTexture(_resultCards[face].Face);
+                if (face + 1 >= _resultCards.Length)
+                    _resultWarmIndex = -1;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A missing optional image must not interrupt settlement.
+                _resultWarmIndex = -1;
+            }
+        }
+
+        private void DrawResultStatistics(BattleResultPresentation presentation)
+        {
+            PrepareResultCards(presentation);
             for (int index = 0; index < _resultCards.Length; index++)
             {
                 ResultCardData data = _resultCards[index];
@@ -315,20 +392,35 @@ namespace Pal3.BattleEditor
                 ResultSprite(texture == "HP" ? "face/HP" : texture == "GP" ? "face/GP" : "face/MP", BattleHudCanvas.ProgressFill(rect, fraction, true), scale);
         }
 
-        private void DrawResultPrompt(BattleResultStep step)
+        internal string ResultPrompt(BattleResultStep step, out BattleAbilityDefinition skill)
         {
-            string actor = step.Actor == null ? "" : _data.Database.CombatActorInfos[_resultBattle.Result.Actors.First(candidate => candidate.Id == step.Actor).ActorId].Name;
-            string panel = "levelup";
-            string ability = _resultBattle.Definitions.Skills.TryGetValue(step.Id, out BattleAbilityDefinition skill) ? skill.Name : step.Id.ToString();
+            if (_prompt.Step == step)
+            {
+                skill = _prompt.Skill;
+                return _prompt.Text;
+            }
+            string actor = _resultBattle.TryGetHudActor(step.Actor, out var source)
+                ? _data.Database.CombatActorInfos[source.ActorId].Name : "";
+            string ability = _resultBattle.Definitions.Skills.TryGetValue(step.Id, out skill) ? skill.Name : step.Id.ToString();
             string text = step.Kind switch
             {
-                BattleResultStepKind.LevelUp => $"{actor}升到 {step.Value} 级",
-                BattleResultStepKind.SkillLearned => $"{actor}学会 {ability}",
-                BattleResultStepKind.SkillImproved => $"{actor} {ability} 升到 {step.Value} 级",
-                BattleResultStepKind.Money => $"得到 {step.Value} 文钱",
+                BattleResultStepKind.LevelUp => $"{actor}升到 {step.Value} {ResultLabel("级", "級")}",
+                BattleResultStepKind.SkillLearned => $"{actor}{ResultLabel("学会", "學會")} {ability}",
+                BattleResultStepKind.SkillImproved => $"{actor} {ability} 升到 {step.Value} {ResultLabel("级", "級")}",
+                BattleResultStepKind.Money when step.Value == 0 => ResultLabel("金钱已达上限", "金錢已達上限"),
+                BattleResultStepKind.Item when step.Value == 0 => $"{_data.Database.GameItemInfos[step.Id].Name}{ResultLabel("已达携带上限", "已達攜帶上限")}",
+                BattleResultStepKind.Money => $"得到 {step.Value} {ResultLabel("文钱", "文錢")}",
                 BattleResultStepKind.Item => $"得到 {_data.Database.GameItemInfos[step.Id].Name}" + (step.Value == 1 ? "" : " " + step.Value),
                 _ => ""
             };
+            _prompt = (step, text, skill);
+            return text;
+        }
+
+        private void DrawResultPrompt(BattleResultStep step)
+        {
+            string text = ResultPrompt(step, out var skill);
+            string panel = "levelup";
             Vector2 size = new(233, 64);
             if (step.Kind is BattleResultStepKind.Money or BattleResultStepKind.Item)
             {

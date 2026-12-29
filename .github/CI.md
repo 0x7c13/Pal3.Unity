@@ -32,6 +32,16 @@ badges prefer the default branch and can keep showing old push builds after a
 workflow switches to PR-only triggers. The badge links filter the build history
 to pull requests as well.
 
+Run `dotnet run --project Tools/CI/FontCoverage` from the repository root to check
+runtime C# literals for both games on the five target platforms, UXML text and
+bundled plugin titles and descriptions. The pull request check reports the first
+file and Unicode value for each missing character. Add supported characters to
+`Assets/Resources/Fonts/charset.txt` and bake them into `LXGWWenKai-Regular SDF`
+before submitting both files. For a symbol outside the bundled TTF, choose a
+supported equivalent or draw an icon. The check reads the serialized atlas and
+does not require Unity or the original game data. When replacing game data,
+scan its decoded strings locally as well.
+
 The separate `Code style` workflow runs the .NET CLI in `Tools/CodeStyle`, using
 `.editorconfig` and the SDK pinned in `global.json`.
 It calls the SDK's `dotnet format` for whitespace and StyleCop 1.3.180 layout rules

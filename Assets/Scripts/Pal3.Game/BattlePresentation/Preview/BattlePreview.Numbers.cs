@@ -17,7 +17,10 @@ namespace Pal3.BattleEditor
         private const int CaptionCapacity = 16;
         private BattleSession _numberOwner;
         private BattleNumberProjection _numbers;
-        private readonly Texture2D _numberAtlas = Resources.Load<Texture2D>(BattleNumberAtlas.Path);
+        private static Texture2D _startupNumberAtlas;
+        private readonly Texture2D _numberAtlas = _startupNumberAtlas != null
+            ? _startupNumberAtlas
+            : Resources.Load<Texture2D>(BattleNumberAtlas.Path);
 
         public IReadOnlyList<BattleNumberFrame> NumberFrames => _numbers?.Sample() ?? Array.Empty<BattleNumberFrame>();
 
