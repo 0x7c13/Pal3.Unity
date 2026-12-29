@@ -89,10 +89,12 @@ namespace Pal3.Game.Actor.Controllers
         private bool _isMovingBackwards;
         // Null for directional input, -1 for a same-floor tap, otherwise the paired NAV slot.
         private int? _tapPortal;
+        private IGameEntity _tapBlocker;
         private Vector3 _tapLanding;
 #if PAL3A
         private Vector3 _tapGoal;
         private long _tapSurfaceVersion;
+        private bool _tapBlocked;
         private const int MaxSurfaceReplans = 2;
         private int _tapReplansLeft;
         private bool _pointerStepBlocked;
@@ -406,6 +408,8 @@ namespace Pal3.Game.Actor.Controllers
             return nearestPosition;
         }
 
+        internal int MovementGeneration => _movementGeneration;
+
         internal bool HasScriptedMovement => _movementWaiter?.ShouldWait() == true;
 
         internal bool IsWaitingToResumePath => _isWaitingToResumePath;
@@ -417,6 +421,10 @@ namespace Pal3.Game.Actor.Controllers
 
         public void CancelMovement()
         {
+            _tapBlocker = null;
+#if PAL3A
+            _tapBlocked = false;
+#endif
             _tapPortal = null;
             _patrolApproach?.Clear();
             _retryPatrolAt = 0f;
@@ -1004,6 +1012,25 @@ namespace Pal3.Game.Actor.Controllers
             Transform.Position = recovered;
         }
 
+        // A passing actor can clear the route while the player still touches a wall.
+        internal bool CanRetryBlockedTap()
+        {
+#if PAL3A
+            if (_tapBlocked && _tapSurfaceVersion != CurrentSurfaceVersion)
+                return true;
+#endif
+            if (_tapBlocker == null)
+                return false;
+            foreach (var contact in _activeColliders)
+            {
+                if (contact.ColliderGameEntity == _tapBlocker)
+                    return false;
+            }
+            return true;
+        }
+
+        internal bool FollowingTapDetour => _tapPortal.HasValue && _currentPath.HasNextWayPoint();
+
         internal void CancelTapMovement()
         {
             // Ground taps use -1 and stair taps use the portal index. Script paths have neither.
@@ -1267,6 +1294,8 @@ namespace Pal3.Game.Actor.Controllers
             if (navigationCheck == null && IsDuringCollision() && _actionController.GetRigidBody() is { isKinematic: false } &&
                 FindBlockingEntity(currentPosition, newPosition) is { } blocker)
             {
+                if (_tapPortal.HasValue)
+                    _tapBlocker = blocker;
                 // Ground taps end at any solid obstruction. A pointer approach
                 // has its own interaction range and progress checks.
 #if PAL3
@@ -1962,6 +1991,10 @@ namespace Pal3.Game.Actor.Controllers
         {
             PathVersion++;
             _slideSpeed = null;
+            _tapBlocker = null;
+#if PAL3A
+            _tapBlocked = false;
+#endif
             _tapPortal = tapPortal;
             _patrolApproach?.Clear();
             _retryPatrolAt = 0f;
@@ -2105,6 +2138,9 @@ namespace Pal3.Game.Actor.Controllers
             if (!reachedDestination && _slideSpeed.HasValue)
                 PathVersion++;
             _slideSpeed = null;
+#if PAL3A
+            _tapBlocked = !reachedDestination && _tapPortal.HasValue;
+#endif
             _tapPortal = null;
             bool preservePoseAndFacing = _isMovingBackwards;
             _isMovingBackwards = false;

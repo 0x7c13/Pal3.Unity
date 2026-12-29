@@ -650,6 +650,7 @@ namespace Pal3.Game
 
         private void CancelHeldInput()
         {
+            _playerGamePlayManager?.CancelHeldGroundMovement();
             _videoManager?.CancelSkipHold();
 #if PAL3
             _sailingMiniGame?.ClearHeldInputs();

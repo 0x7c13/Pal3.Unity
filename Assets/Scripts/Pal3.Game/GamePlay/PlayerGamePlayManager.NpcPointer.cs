@@ -24,6 +24,7 @@ namespace Pal3.Game.GamePlay
 
         private void CancelPointerApproach()
         {
+            CancelHeldGroundMovement();
             _validTapPoints.Clear();
             object owner = _pointerOwner;
             _pointerOwner = null;

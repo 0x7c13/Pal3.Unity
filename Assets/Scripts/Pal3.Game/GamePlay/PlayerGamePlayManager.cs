@@ -318,8 +318,23 @@ namespace Pal3.Game.GamePlay
             _playerActorManager.IsPlayerActorControlEnabled() && _playerActorManager.IsPlayerInputEnabled() &&
             !IsDoorEntryBlockingMovement();
 
+        private (Mouse Mouse, double PressedAt, bool Run, int Generation) _groundPress;
+        private float _groundRefreshElapsed;
+        private Vector2? _lastHeldPoint;
+        private double? _groundTapReleasedAt;
+
+        internal void CancelHeldGroundMovement()
+        {
+            _groundPress = default;
+            _groundTapReleasedAt = null;
+        }
+
         private void OnTapPerformed(InputAction.CallbackContext context)
         {
+            // MultiTap only performs on release and times out if the second press is held.
+            bool run = _groundTapReleasedAt is { } released &&
+                context.time - released <= InputSystem.settings.multiTapDelayTime;
+            _groundTapReleasedAt = null;
             _tappedDoorOwner = null;
             _validTapPoints.Clear();
             if (!CanAcceptPointerMovement())
@@ -334,12 +349,25 @@ namespace Pal3.Game.GamePlay
                     return;
                 }
                 _lastInputTapPosition = position;
+                if (MoveToTapPosition(run))
+                {
+                    _groundPress = (mouse, context.time, run, _playerActorMovementController.MovementGeneration);
+                    _groundRefreshElapsed = 0f;
+                    _lastHeldPoint = null;
+                }
             }
-            MoveToTapPosition(false);
         }
 
-        private void OnTapCanceled(InputAction.CallbackContext _)
+        private void OnTapCanceled(InputAction.CallbackContext context)
         {
+            if (_groundPress.Mouse != null)
+            {
+                // A Button cancellation can report the release itself as context.startTime.
+                if (context.time - _groundPress.PressedAt <= InputSystem.settings.defaultTapTime)
+                    _groundTapReleasedAt = context.time;
+                _groundPress = default;
+            }
+
             // MultiTap shares the mouse button but counts presses independently.
             // End the discarded click here so the next pair can still run.
             if (!_discardLoadRelease)

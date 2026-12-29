@@ -18,6 +18,7 @@ namespace Pal3.Game.GamePlay
     using Scene;
     using Scene.SceneObjects.Common;
     using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.UI;
 
     using Quaternion = UnityEngine.Quaternion;
@@ -51,7 +52,10 @@ namespace Pal3.Game.GamePlay
 
             Vector2 movement = _inputActions.Gameplay.Movement.ReadValue<Vector2>();
             if (movement.magnitude <= 0.01f)
+            {
+                UpdateHeldGroundMovement(deltaTime);
                 return;
+            }
 
             MovementMode movementMode = movement.magnitude < 0.7f ? MovementMode.Walk : MovementMode.Run;
             ActorActionType movementAction = movementMode == MovementMode.Walk ? ActorActionType.Walk : ActorActionType.Run;
@@ -145,25 +149,66 @@ namespace Pal3.Game.GamePlay
             return blocked;
         }
 
-        private void MoveToTapPosition(bool isDoubleTap)
+        private UnityEngine.Ray _groundRay;
+
+        private bool MoveToTapPosition(bool isDoubleTap)
         {
-            _validTapPoints.Clear();
-            if (!_lastInputTapPosition.HasValue)
-                return;
+            if (_lastInputTapPosition is not { } point || IsPointerOverUi(point))
+                return false;
 
-            if (IsPointerOverUi(_lastInputTapPosition.Value))
-                return;
             CancelPointerApproach();
-            GameScene currentScene = _sceneManager.GetCurrentScene();
             if (TryInteractWithTappedTarget())
+                return false;
+
+            MoveToGround(point, isDoubleTap, held: false);
+            return true;
+        }
+
+        private void UpdateHeldGroundMovement(float deltaTime)
+        {
+            if (_groundPress.Mouse == null)
                 return;
 
-            int hitCount = _physicsManager.CameraRaycastFromScreenPoint(
-                _lastInputTapPosition.Value,
-                _hitResults);
+            // A scripted stop or teleport cancels the path without installing a movement waiter.
+            if (_groundPress.Generation != _playerActorMovementController.MovementGeneration ||
+                _playerActorMovementController.HasScriptedMovement)
+            {
+                CancelHeldGroundMovement();
+                return;
+            }
 
+            _groundRefreshElapsed += deltaTime;
+            // The hold gesture uses input time even when the player speeds up the game.
+            if (_lastHeldPoint.HasValue ? _groundRefreshElapsed < 0.08f : InputState.currentTime - _groundPress.PressedAt < 0.5)
+                return;
+
+            // Give a route around an obstacle time to advance before the following camera
+            // triggers another search. Moving the mouse still steers at the normal rate.
+            var point = _groundPress.Mouse.position.ReadValue();
+            if (_lastHeldPoint == point && _playerActorMovementController.FollowingTapDetour && _groundRefreshElapsed < 0.4f)
+                return;
+
+            _groundRefreshElapsed = 0f;
+            _lastHeldPoint = point;
+            MoveToGround(point, _groundPress.Run, held: true);
+        }
+
+        private void MoveToGround(Vector2 screenPoint, bool run, bool held)
+        {
+            var ray = _cameraManager.GetScreenPointRay(screenPoint);
+            if (held)
+            {
+                if (ray.origin == _groundRay.origin && ray.direction == _groundRay.direction &&
+                    !_playerActorMovementController.CanRetryBlockedTap())
+                    return;
+                if (IsPointerOverUi(screenPoint))
+                    return;
+            }
+
+            _validTapPoints.Clear();
+            int hitCount = _physicsManager.CameraRaycastFromScreenPoint(screenPoint, _hitResults);
+            GameScene currentScene = _sceneManager.GetCurrentScene();
             Tilemap tilemap = currentScene.GetTilemap();
-            var ray = _cameraManager.GetScreenPointRay(_lastInputTapPosition.Value);
             for (int layer = 0; layer < tilemap.GetLayerCount(); layer++)
             {
                 if (currentScene.TryRaycastNavLayer(ray, layer, out var point) &&
@@ -188,7 +233,19 @@ namespace Pal3.Game.GamePlay
                 }
             }
 
-            StartTapMovement(isDoubleTap, tappedPlatform);
+            StartTapMovement(run, tappedPlatform);
+            // Try a real stair crossing first. RoleCtrl also projects onto the player's
+            // plane when the only NAV hit is an unreachable floor.
+            if (held && _validTapPoints.Count == 0)
+            {
+                var plane = new UnityEngine.Plane(Vector3.up, _playerActorGameEntity.Transform.Position);
+                if (plane.Raycast(ray, out float distance))
+                {
+                    _validTapPoints[_playerActorMovementController.GetCurrentLayerIndex()] = (ray.GetPoint(distance), false);
+                    StartTapMovement(run);
+                }
+            }
+            _groundRay = _validTapPoints.Count > 0 ? ray : default;
         }
 
         private void StartTapMovement(bool isDoubleTap, StandingPlatformController tappedPlatform = null)
