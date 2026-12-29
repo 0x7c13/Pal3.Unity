@@ -102,7 +102,7 @@ namespace Pal3.Game.Tests
             yield return null;
             Assert.That(chest.CanInteractNativeChest41FromPointer(scene, player), Is.True);
             Pal3.Instance.Execute(new PlayerInteractionRequest());
-            yield return Wait(() => !chest.IsActivated, "open M09/1 chest 8 from below");
+            yield return Native17WaitForRendered(() => !chest.IsActivated, "open M09/1 chest 8 from below");
             Assert.That(inventory.GetQuantity(6406), Is.EqualTo(count + 1));
         }
 
