@@ -75,15 +75,12 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
-        private bool IsCorpse(int id) => _inventory.TryGetItemInfo(id, out var item) && item.Type == ItemType.Corpse;
-
-        private void RecordCorpse(int id, bool notify = true)
+        private void RecordCorpse(int id)
         {
-            if (IsCorpse(id) && !HasCollectedCorpse(id))
+            if (_actors.IsCorpse(id) && !HasCollectedCorpse(id))
             {
                 _state.CollectedCorpses.Add(id);
-                if (notify)
-                    CorpseUpdates.Unread.Add(id);
+                CorpseUpdates.Unread.Add(id);
             }
         }
 
@@ -104,7 +101,7 @@ namespace Pal3.Game.GameSystems.Battle
             _state.PlayerMemory = BattlePlayerMemoryStorage.Capture(_repeatCommands, _menuMemory, _state.PlayerMemory);
             var snapshot = _state.Copy();
             // Omit an empty history only when restoring from the bag would give the same result.
-            if (snapshot.CollectedCorpses.Count == 0 && _inventory?.GetItemsInBagOrder().Any(item => IsCorpse(item.Key)) != true)
+            if (snapshot.CollectedCorpses.Count == 0 && _inventory?.GetItemsInBagOrder().Any(item => _actors.IsCorpse(item.Key)) != true)
                 snapshot.CollectedCorpses = null;
             return snapshot;
         }
@@ -121,13 +118,10 @@ namespace Pal3.Game.GameSystems.Battle
 #endif
             // Publish complete replacements only after validation and construction.
             // Missing old-v2 memory therefore clears both caches, never merges slots.
-            replacement.CollectedCorpses ??= new();
-            _state = replacement;
             // Original and older saves retain only the corpses still in the bag.
-            if (snapshot is { CollectedCorpses: null } && _inventory != null)
-                foreach (var item in _inventory.GetItemsInBagOrder())
-                    if (item.Value > 0)
-                        RecordCorpse(item.Key, notify: false);
+            replacement.CollectedCorpses ??= snapshot != null && _inventory != null
+                ? _actors.CorpseHistoryFromBag(_inventory.GetItemsInBagOrder()) : new();
+            _state = replacement;
             _repeatCommands = commands;
             _menuMemory = menu;
         }

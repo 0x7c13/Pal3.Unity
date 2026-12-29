@@ -77,7 +77,7 @@ namespace Pal3.Game.Tests
             private static void SetPermission(bool enabled)
             {
                 var settings = Get<Settings.GameSettings>();
-                Assert.That(settings.TrySaveGlobalSettings(settings.IsTurnBasedCombatEnabled, settings.GameSpeed, enabled, out _), Is.True);
+                Assert.That(settings.TrySaveGlobalSettings(settings.IsTurnBasedCombatEnabled, settings.GameSpeed, enabled, settings.AlwaysEnableJusticeBook, out _), Is.True);
             }
 
             public void Dispose() => SetPermission(_original);

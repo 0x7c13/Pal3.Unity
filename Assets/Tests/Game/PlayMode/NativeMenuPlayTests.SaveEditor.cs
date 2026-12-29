@@ -255,6 +255,7 @@ namespace Pal3.Game.Tests
             Assert.That(copy.Minimap.VisitedScenes, Does.Contain(copy.Minimap.CurrentScene));
             Assert.That(copy.Items.Count, Is.EqualTo(items.Length));
             Assert.That(copy.Items.Values.All(count => count == 99), Is.True);
+            Assert.That(copy.Battle.CollectedCorpses, Is.Empty, "Adding items must not unlock the corpse catalogue on load.");
             for (int actor = 0; actor < 5; actor++)
             {
                 var progress = copy.Progress[actor];

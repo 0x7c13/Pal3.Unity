@@ -170,8 +170,6 @@ namespace Pal3.Game.UI
             return resumed;
         }
 
-        internal void ResetBindings() => _boundTextures.Clear();
-
         internal void KeepBound(Texture texture) => _boundTextures.Add(texture);
 
         // Keep retry and missing-resource state for this page, but only pin

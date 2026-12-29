@@ -114,11 +114,12 @@ namespace Pal3.Game.UI
         {
             bool combatEnabled = _gameSettings.IsTurnBasedCombatEnabled;
             bool allowMazeSaving = _gameSettings.AllowMazeSaving;
+            bool alwaysEnableJusticeBook = _gameSettings.AlwaysEnableJusticeBook;
             var speeds = GameSettings.GameSpeeds;
             int speedIndex = speeds.IndexOf(_gameSettings.GameSpeed);
             void SaveAndReturn()
             {
-                if (_gameSettings.TrySaveGlobalSettings(combatEnabled, speeds[speedIndex], allowMazeSaving, out Exception error))
+                if (_gameSettings.TrySaveGlobalSettings(combatEnabled, speeds[speedIndex], allowMazeSaving, alwaysEnableJusticeBook, out Exception error))
                 {
                     ShowEditorSources();
                     return;
@@ -130,25 +131,34 @@ namespace Pal3.Game.UI
 
             void Draw(int index)
             {
-                var page = new LibraryPage("全局设置", SaveAndReturn) { Index = index, Status = "所有存档生效   ·   返回时保存" };
-                page.Add("开启战斗", combatEnabled ? "开启" : "关闭", () =>
+                var page = new LibraryPage("全局设置", SaveAndReturn) { Index = index, Status = "所有存档生效   ·   返回时保存", Draft = new DraftPanel() };
+                void Toggle(string name, bool enabled, Action<bool> set, string detail)
                 {
-                    combatEnabled = !combatEnabled;
-                    Draw(0);
-                },
-                    "关闭后接触敌人自动判胜，必败战斗除外。", "切换").ValueOnly = true;
+                    int row = page.Rows.Count;
+                    var entry = page.Add(name, enabled ? "开启" : "关闭", () =>
+                    {
+                        set(!enabled);
+                        Draw(row);
+                    }, detail, "切换");
+                    entry.ValueOnly = true;
+                    entry.Toggle = enabled;
+                }
+
+                Toggle("开启战斗", combatEnabled, v => combatEnabled = v, "关闭后接触敌人自动判胜，必败战斗除外。");
                 page.Add("游戏速度", $"{speeds[speedIndex]:0.#} 倍", () =>
                 {
                     speedIndex = (speedIndex + 1) % speeds.Count;
                     Draw(1);
                 },
                     "调整游戏整体速度，默认 1 倍。", "切换").ValueOnly = true;
-                page.Add("随时存档", allowMazeSaving ? "开启" : "关闭", () =>
-                {
-                    allowMazeSaving = !allowMazeSaving;
-                    Draw(2);
-                },
-                    "开启后可在迷宫自由行动时手动存档。", "切换").ValueOnly = true;
+                Toggle("随时存档", allowMazeSaving, v => allowMazeSaving = v, "开启后可在迷宫自由行动时手动存档。");
+#if PAL3
+                const string bookAccess = "关闭后，需在剧情中获得降妖谱才能从「收藏」查看。";
+#elif PAL3A
+                const string bookAccess = "关闭后，恢复存档原有权限。未解锁时可向常傅借阅。";
+#endif
+                Toggle("开启降妖谱", alwaysEnableJusticeBook, v => alwaysEnableJusticeBook = v,
+                    "开启后，所有存档均可随时从「收藏」查看降妖谱，不改变剧情进度。\n" + bookAccess);
                 ShowLibrary(page);
             }
             Draw(0);
@@ -158,10 +168,11 @@ namespace Pal3.Game.UI
         {
             var page = new LibraryPage("逆天改命", ReturnFromEditor)
             {
+                Draft = new DraftPanel { Sources = true, Source = "仅另存副本   ·   保留原档" },
                 Status = $"本地存档   ·   {slots.Length}",
                 Index = _editSourceIndex,
                 Selected = i => _editSourceIndex = i,
-                Description = "暂无本地存档，可打开 .arc 或 .save 文件。修改只写入新副本。"
+                Description = "可打开 .arc 或 .save 文件，编辑后另存为新副本。"
             };
             page.Tool("打开存档文件", PickEditorDocument);
             page.Tool("全局设置", ShowEditorGlobalSettings);

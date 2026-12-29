@@ -30,23 +30,37 @@ namespace Pal3.Game.UI.Saves
             _resources.GetGameItemInfos().TryGetValue(id, out var item) && !string.IsNullOrWhiteSpace(item.Name)
                 ? item.Name : $"物品 {id}";
 
+        private EditorPage[] Sections() => new EditorPage[]
+        {
+            new("总览", "Tasks", EditorHome),
+            new("角色", "Status", EditorStats, actor: true),
+            new("物品", "Inventory", EditorItems, search: true),
+            new("装备", "Equipment", EditorEquipment, actor: true),
+            new("仙术", "Skills", EditorSkills, actor: true),
+            new("队伍", "Formation", EditorParty, actor: true),
+            new("战斗", "Options/fire", EditorCombat),
+#if PAL3
+            new("魔剑", "Sword", EditorSpecial),
+#elif PAL3A
+            new("五灵", "CatalogueIcons", EditorSpecial),
+#endif
+            new("世界", "Options/mountain", EditorWorld),
+            new("快捷", "Options/common", EditorPresets)
+        };
+
         private void EditorHome()
         {
-            _editHint = "草稿可撤销   ·   另存后读取新档生效";
-            EditorNumber("金钱", Editing.Money, 999999999, v => Editing.Money = v);
-            EditorSection("角色属性", "等级 / 精气神", EditorStats, true);
-            EditorSection("物品", $"{Editing.Items.Count} 种", EditorItems);
-            EditorSection("装备", "六个部位", EditorEquipment, true);
-            EditorSection("仙术与特技", "习得 / 熟练", EditorSkills, true);
-            EditorSection("队伍与好感", $"{Editing.Formation.Count} 人", EditorParty, true);
-            EditorSection("战斗与状态", "图鉴 / 仙宝", EditorCombat);
-#if PAL3
-            EditorSection("魔剑与经营", "净化 / 当铺", EditorSpecial);
-#elif PAL3A
-            EditorSection("五灵轮与称号", "图谱 / 任务", EditorSpecial);
-#endif
-            EditorSection("世界与剧情", "地图 / 变量", EditorWorld);
-            EditorSection("快捷修改", "批量操作", EditorPresets);
+            _editHint = "所有修改先保存在草稿里。另存副本后，读取新档即可生效。";
+            EditorNumber("金钱", Editing.Money, 999999999, v => Editing.Money = v, display: $"{Editing.Money:N0} 文");
+            for (int i = 0; i < 5; i++)
+            {
+                int actor = i;
+                EditorLink(_progress.GetName(i), $"Lv. {_editDraft.Preview(i).Level}", () =>
+                {
+                    _editActor = actor;
+                    SelectSection(Array.FindIndex(_sections, page => page.Build == EditorStats));
+                });
+            }
         }
 
         private void EditorStats()
@@ -54,7 +68,7 @@ namespace Pal3.Game.UI.Saves
             int id = _editActor;
             var actor = _editDraft.Preview(id);
             var maximum = _editDraft.Maximum(id);
-            _editHint = "升级同步经验、特技并回满精气神。";
+            _editHint = "调整等级将同步经验、特技并回满精气神。";
             EditorNumber("等级", actor.Level, 100, level => _editDraft.SetLevel(id, level), 1);
             EditorNumber("经验", actor.Experience, 999999999, v => _editDraft.Actor(id).Experience = v,
                 hint: "仅修改累计经验。要同步等级和特技，请直接改等级。");
@@ -136,7 +150,7 @@ namespace Pal3.Game.UI.Saves
 #endif
                 int offset = Editing.Favor.GetValueOrDefault(actor, FavorManager.InitialOffset(actor));
                 EditorNumber(name + "好感", FavorManager.FromOffset(offset), 999,
-                    value => Editing.Favor[actor] = FavorManager.ToOffset(value), -999, "显示值包含游戏的 20 点基础好感。",
+                    value => Editing.Favor[actor] = FavorManager.ToOffset(value), -999, "好感是该角色的独立数值，包含 20 点基础好感。切换上方人物不会改变此项。",
                     target: name + "好感", warning: v => v < 0 ? NegativeFavorWarning : null);
             }
         }
@@ -188,35 +202,60 @@ namespace Pal3.Game.UI.Saves
                     Option(0);
                     foreach (int item in _resources.GetGameItemInfos().Keys.Where(item => _progress.CanEquip(id, slot, item)).OrderBy(i => i))
                         Option(item);
-                }, search: true);
+                }, search: true, item: equipped);
             }
+        }
+
+        private readonly List<(string Name, IEnumerable<KeyValuePair<int, GameItemInfo>> Items)> _filters = new();
+        private int _filter;
+
+        private void ChooseFilter()
+        {
+            var inventory = _editorPages.Peek();
+            EditorPush("物品分类", () =>
+            {
+                _editHint = "切换分类会清除当前查找条件。";
+                for (int i = 0; i < _filters.Count; i++)
+                {
+                    int index = i;
+                    EditorLink(_filters[i].Name, i == _filter ? "当前" : $"{_filters[i].Items.Count()} 种", () =>
+                    {
+                        if (index != _filter)
+                        {
+                            _filter = index;
+                            inventory.Query = "";
+                            inventory.Focus = 0;
+                        }
+                        EditorBack();
+                    });
+                }
+            }, choice: true, focus: _filter);
         }
 
         private void EditorItems()
         {
-            var items = _resources.GetGameItemInfos().Where(x => x.Key > 0).OrderBy(x => x.Key).ToArray();
-            EditorSection("全部物品", $"{items.Length} 种", () => EditorItemList(items), search: true);
-            EditorSection("已持有", $"{Editing.Items.Count} 种", () => EditorItemList(items.Where(p => Editing.Items.ContainsKey(p.Key))), search: true);
-            EditorSection("常用消耗品", "药品 / 投掷", () =>
-                EditorItemList(items.Where(p => p.Value.Type is ItemType.Healing or ItemType.Throwable)), search: true);
-            EditorSection("余量不足", "1 至 9 件", () =>
-                EditorItemList(items.Where(p => Editing.Items.GetValueOrDefault(p.Key) is > 0 and < 10)), search: true);
-            EditorSection("未持有", "背包中没有", () =>
-                EditorItemList(items.Where(p => !Editing.Items.ContainsKey(p.Key))), search: true);
-            foreach (var group in items.GroupBy(p => p.Value.Type).OrderBy(g => g.Key))
-                EditorSection(EditorItemTypes.ElementAtOrDefault((int)group.Key) ?? group.Key.ToString(), $"{group.Count()} 种",
-                    () => EditorItemList(group), search: true);
-        }
-
-        private void EditorItemList(IEnumerable<KeyValuePair<int, GameItemInfo>> items)
-        {
+            if (_filters.Count == 0)
+            {
+                var all = _resources.GetGameItemInfos().Where(x => x.Key > 0).OrderBy(x => x.Key).ToArray();
+                _filters.Add(("全部物品", all));
+                // The draft snapshot changes on undo. Re-evaluate ownership against Editing each time.
+                _filters.Add(("已持有", all.Where(p => Editing.Items.ContainsKey(p.Key))));
+                _filters.Add(("常用消耗品", all.Where(p => p.Value.Type is ItemType.Healing or ItemType.Throwable)));
+                _filters.Add(("余量不足", all.Where(p => Editing.Items.GetValueOrDefault(p.Key) is > 0 and < 10)));
+                _filters.Add(("未持有", all.Where(p => !Editing.Items.ContainsKey(p.Key))));
+                foreach (var group in all.GroupBy(p => p.Value.Type).OrderBy(g => g.Key))
+                    _filters.Add((EditorItemTypes.ElementAtOrDefault((int)group.Key) ?? group.Key.ToString(), group));
+            }
+            var items = _filters[_filter].Items;
             _editHint = "设为 0 即移除。批量仅补充药品、投掷、矿石和尸块。";
             var page = _editorPages.Peek();
             var eligible = new List<int>();
             foreach (var (id, item) in items)
             {
                 string label = $"{EditorItemName(id)}  {id}";
-                if (page.Matches(label) && item.Type is ItemType.Healing or ItemType.Throwable or ItemType.Ore or ItemType.Corpse)
+                if (!page.Matches(label))
+                    continue;
+                if (item.Type is ItemType.Healing or ItemType.Throwable or ItemType.Ore or ItemType.Corpse)
                     eligible.Add(id);
                 string Warning(int count)
                 {
@@ -278,7 +317,7 @@ namespace Pal3.Game.UI.Saves
 
         private void EditorSkillList(KeyValuePair<int, SkillInfo>[] all, Func<ActorProgress, int, SkillInfo, bool> matches)
         {
-            _editHint = "战斗仍有角色限制";
+            _editHint = "选择技能可修改习得状态和使用次数。战斗时仍受角色限制。";
             int actor = _editActor;
             var progress = _editDraft.Preview(actor);
             var page = _editorPages.Peek();
@@ -316,9 +355,9 @@ namespace Pal3.Game.UI.Saves
             var progress = _editDraft.Preview(actor);
             bool known = progress.SkillUses.TryGetValue(id, out int uses);
             string name = $"{_progress.GetName(actor)} · {skill.Name} {id}";
-            _editHint = name + "   " + (EditorLearnable(skill) ? skill.Description : "非适用技能，写入记录后仍受角色、武器和战斗规则限制。");
+            _editHint = name + "   " + (EditorLearnable(skill) ? ItemDetails.CleanServiceText(skill.Description) : "非适用技能，写入记录后仍受角色、武器和战斗规则限制。");
             EditorLink(known ? "遗忘" : "习得", known ? "已习得" : "未习得", () =>
-                EditorChange(name + (known ? "   已习得 → 未习得" : "   未习得 → 已习得"), () => _editDraft.SetSkill(actor, id, skill, known ? -1 : 0)), toggle: true);
+                EditorChange(name + (known ? "   已习得 → 未习得" : "   未习得 → 已习得"), () => _editDraft.SetSkill(actor, id, skill, known ? -1 : 0)), toggle: known);
             EditorNumber("使用次数", uses, SaveEditorDraft.MaximumUses, v => _editDraft.SetSkill(actor, id, skill, v),
                 hint: "修改次数将同步习得并按累计次数重算仙术等级。", target: name + " · 使用次数");
             int level = known ? PlayerProgressManager.GetSkillProficiency(progress, id, skill) : 0;

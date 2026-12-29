@@ -75,14 +75,7 @@ namespace Pal3.Game.UI
 
         internal void ReleaseInactiveThumbnails()
         {
-            if (_menuArt != null && _library?.VisiblePicture is RenderTexture preview)
-            {
-                _menuArt.ResetThumbnailBindings();
-                _menuArt.ItemThumbnails.KeepBound(preview);
-                _menuArt.ReleaseInactiveThumbnails(true);
-            }
-            else
-                _menuArt?.ReleaseInactiveThumbnails(_party != null);
+            _menuArt?.ReleaseInactiveThumbnails(_party != null || _library?.CurrentPage?.Draft?.Models != null);
         }
 
         private bool _itemPreviewWarmed;

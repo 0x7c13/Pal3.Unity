@@ -43,6 +43,11 @@ namespace Pal3.Game.Settings
             get; private set;
         }
 
+        internal bool AlwaysEnableJusticeBook
+        {
+            get; private set;
+        }
+
         private readonly string _streamingAssetsPath;
         private readonly string _persistentDataPath;
         private readonly string _executableDirectory;
@@ -339,6 +344,7 @@ namespace Pal3.Game.Settings
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
             AllowMazeSaving = SettingsStore.TryGet(nameof(AllowMazeSaving), out bool mazeSaving) && mazeSaving;
+            AlwaysEnableJusticeBook = SettingsStore.TryGet(nameof(AlwaysEnableJusticeBook), out bool justiceBook) && justiceBook;
             ApplyGameSpeed(SettingsStore.TryGet(nameof(GameSpeed), out float speed) && GameSpeeds.Contains(speed) ? speed : 1f);
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
@@ -529,9 +535,10 @@ namespace Pal3.Game.Settings
         }
 
         internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, out Exception error) =>
-            TrySaveGlobalSettings(combatEnabled, speed, AllowMazeSaving, out error);
+            TrySaveGlobalSettings(combatEnabled, speed, AllowMazeSaving, AlwaysEnableJusticeBook, out error);
 
-        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, bool allowMazeSaving, out Exception error)
+        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, bool allowMazeSaving,
+            bool alwaysEnableJusticeBook, out Exception error)
         {
             error = null;
             if (!GameSpeeds.Contains(speed))
@@ -543,7 +550,8 @@ namespace Pal3.Game.Settings
             bool changeCombat = combatEnabled != IsTurnBasedCombatEnabled;
             bool changeSpeed = speed != GameSpeed;
             bool changeMaze = allowMazeSaving != AllowMazeSaving;
-            if (!changeCombat && !changeSpeed && !changeMaze)
+            bool changeBook = alwaysEnableJusticeBook != AlwaysEnableJusticeBook;
+            if (!changeCombat && !changeSpeed && !changeMaze && !changeBook)
                 return true;
 
             bool snapshotCaptured = false;
@@ -553,16 +561,21 @@ namespace Pal3.Game.Settings
             bool hadSpeed = false;
             bool previousMaze = false;
             bool hadMaze = false;
+            bool previousBook = false;
+            bool hadBook = false;
             try
             {
                 hadCombat = changeCombat && SettingsStore.TryGet(TurnBasedCombatPreference, out previousCombat);
                 hadMaze = changeMaze && SettingsStore.TryGet(nameof(AllowMazeSaving), out previousMaze);
+                hadBook = changeBook && SettingsStore.TryGet(nameof(AlwaysEnableJusticeBook), out previousBook);
                 hadSpeed = changeSpeed && SettingsStore.TryGet(nameof(GameSpeed), out previousSpeed);
                 snapshotCaptured = true;
                 if (changeCombat)
                     SettingsStore.Set(TurnBasedCombatPreference, combatEnabled);
                 if (changeMaze)
                     SettingsStore.Set(nameof(AllowMazeSaving), allowMazeSaving);
+                if (changeBook)
+                    SettingsStore.Set(nameof(AlwaysEnableJusticeBook), alwaysEnableJusticeBook);
                 if (changeSpeed)
                     SettingsStore.Set(nameof(GameSpeed), speed);
                 SaveSettings();
@@ -573,6 +586,8 @@ namespace Pal3.Game.Settings
                     TryRestoreRawStoreKey(TurnBasedCombatPreference, hadCombat, previousCombat);
                 if (snapshotCaptured && changeMaze)
                     TryRestoreRawStoreKey(nameof(AllowMazeSaving), hadMaze, previousMaze);
+                if (snapshotCaptured && changeBook)
+                    TryRestoreRawStoreKey(nameof(AlwaysEnableJusticeBook), hadBook, previousBook);
                 if (snapshotCaptured && changeSpeed)
                     TryRestoreRawStoreKey(nameof(GameSpeed), hadSpeed, previousSpeed);
                 error = exception;
@@ -582,6 +597,7 @@ namespace Pal3.Game.Settings
             if (changeCombat)
                 ApplyTurnBasedCombat(combatEnabled);
             AllowMazeSaving = allowMazeSaving;
+            AlwaysEnableJusticeBook = alwaysEnableJusticeBook;
             ApplyGameSpeed(speed);
             return true;
         }
@@ -915,6 +931,7 @@ namespace Pal3.Game.Settings
             SettingsStore.DeleteKey(FireShadowsSettingsKey);
             SettingsStore.DeleteKey(TurnBasedCombatPreference);
             SettingsStore.DeleteKey(nameof(AllowMazeSaving));
+            SettingsStore.DeleteKey(nameof(AlwaysEnableJusticeBook));
             SettingsStore.DeleteKey(PreferredGameDataFolderPathKey);
 
             // Re-initialize settings

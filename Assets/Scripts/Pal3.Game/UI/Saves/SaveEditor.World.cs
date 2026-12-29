@@ -178,8 +178,8 @@ namespace Pal3.Game.UI.Saves
                         compose[actor] = recipes = new Dictionary<int, int>();
                     if (value < 0)
                         recipes.Remove(id);
-                    else if (recipes.Count == 6 && !recipes.ContainsKey(id))
-                        throw new InvalidOperationException("已学满六种，请先遗忘一种。");
+                    else if (recipes.Count >= 6 && !recipes.ContainsKey(id))
+                        throw new InvalidOperationException("已达学习上限，请先将已学药方减至五种。");
                     else
                         recipes[id] = value;
                     _editDraft.Special.ClearMedicineRate(actor, id);
@@ -308,7 +308,7 @@ namespace Pal3.Game.UI.Saves
                 string label = raw ? $"{name} {index}" : name;
                 string state = active == mask ? "已获得" : active != 0 ? "部分 · 补齐" : "未获得";
                 string change = $"{(raw ? "原始标记" : "称号")} · {label}   {state} → {(active == mask ? "未获得" : "已获得")}";
-                EditorLink(label, state, () => EditorChange(change, () => _editDraft.SetTitle(index, active != mask, raw)), toggle: true);
+                EditorLink(label, state, () => EditorChange(change, () => _editDraft.SetTitle(index, active != mask, raw)), toggle: active == mask);
             }
         }
 

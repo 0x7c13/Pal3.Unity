@@ -37,6 +37,9 @@ namespace Pal3.Game.UI.Saves
             _editDraft = new SaveEditorDraft(snapshot, progress);
             _editActor = Math.Clamp(snapshot.Player, 0, 4);
             _editSource = source;
+            _sections = Sections();
+            _titles = Array.ConvertAll(_sections, page => page.Title);
+            _icons = Array.ConvertAll(_sections, page => page.Icon);
             _draftImage = SaveScreenshot.Decode(snapshot.Screenshot);
         }
 
@@ -46,13 +49,30 @@ namespace Pal3.Game.UI.Saves
                 UnityEngine.Object.Destroy(_draftImage);
         }
 
-        internal void Show() => EditorPush("逆天改命", EditorHome);
+        private readonly EditorPage[] _sections;
+        private readonly string[] _titles;
+        private readonly string[] _icons;
+        private int _section;
+
+        internal void Show() => SelectSection(0);
+
+        private void SelectSection(int index)
+        {
+            _section = index;
+            _editorPages.Clear();
+            _editorPages.Push(_sections[0]);
+            if (index != 0)
+                _editorPages.Push(_sections[index]);
+            DrawEditor();
+        }
 
         private void EditorBack()
         {
             if (_editorPages.Count > 1)
             {
                 _editorPages.Pop();
+                if (_editorPages.Count == 1)
+                    _section = 0;
                 DrawEditor();
             }
             else if (_editDraft.Changes.Count == 0)

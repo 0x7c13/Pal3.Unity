@@ -23,3 +23,18 @@
 #library .unity-base-slider__tracker { background-color: rgba(255, 229, 194, 0.13); border-width: 0; }
 #library .unity-base-slider__dragger { background-color: rgba(255, 223, 167, 0.72); border-width: 0; border-radius: 3px; }
 #library .unity-base-slider__dragger-border { display: none; }
+
+#library .draft-cell.selected {
+    background-color: rgba(235, 187, 92, .105);
+    border-width: 1px;
+    border-color: rgba(255, 220, 151, .57);
+}
+#library .draft-cell.selected GameLabel { color: #ffe0a1; }
+#library .tool.draft-primary {
+    background-color: rgba(207, 162, 88, .15);
+    border-color: #ebc885;
+}
+#library .tool.draft-primary.selected {
+    background-color: rgba(207, 162, 88, .35);
+    border-color: #ffedbe;
+}

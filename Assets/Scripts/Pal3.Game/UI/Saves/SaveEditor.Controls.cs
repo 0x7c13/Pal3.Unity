@@ -17,8 +17,18 @@ namespace Pal3.Game.UI.Saves
     {
         private sealed class EditorPage
         {
-            internal string Title;
-            internal Action Build;
+            internal EditorPage(string title, string icon, Action build, bool actor = false, bool search = false)
+            {
+                Title = title;
+                Icon = icon;
+                Build = build;
+                Actor = actor;
+                Search = search;
+            }
+
+            internal readonly string Icon;
+            internal readonly string Title;
+            internal readonly Action Build;
             internal string Query = "";
             internal int Focus;
             internal bool Actor;
@@ -29,20 +39,20 @@ namespace Pal3.Game.UI.Saves
             internal bool Matches(string label) => string.IsNullOrEmpty(Query) || label.Contains(Query, StringComparison.OrdinalIgnoreCase);
         }
 
-        private readonly List<(string Label, string Value, Action Action, int Item, bool Toggle)> _editRows = new();
+        private readonly List<(string Label, string Value, Action Action, int Item, bool? Toggle, string Hint)> _editRows = new();
         private string _editHint;
 
-        private void EditorPush(string title, Action build, bool actor = false, bool search = false, bool choice = false)
+        private void EditorPush(string title, Action build, bool actor = false, bool search = false, bool choice = false, int focus = 0)
         {
-            _editorPages.Push(new EditorPage { Title = title, Build = build, Actor = actor, Search = search, Choice = choice });
+            _editorPages.Push(new EditorPage(title, _sections[_section].Icon, build, actor, search) { Choice = choice, Focus = focus });
             DrawEditor();
         }
 
-        private void EditorLink(string label, string value, Action action, int item = 0, bool toggle = false) =>
-            _editRows.Add((label, value, action, item, toggle));
+        private void EditorLink(string label, string value, Action action, int item = 0, bool? toggle = null, string hint = null) =>
+            _editRows.Add((label, value, action, item, toggle, hint));
 
-        private void EditorSection(string title, string value, Action build, bool actor = false, bool search = false) =>
-            EditorLink(title, value, () => EditorPush(title, build, actor, search));
+        private void EditorSection(string title, string value, Action build, bool actor = false, bool search = false, int item = 0) =>
+            EditorLink(title, value, () => EditorPush(title, build, actor, search), item);
 
         private void EditorChange(string description, Action action, bool back = false)
         {
@@ -70,7 +80,7 @@ namespace Pal3.Game.UI.Saves
         {
             string target = EditorTarget(label);
             EditorLink(label, on ? "已开启" : "关闭", () =>
-                EditorChange(target + (on ? "   开 → 关" : "   关 → 开"), () => set(!on)), toggle: true);
+                EditorChange(target + (on ? "   开 → 关" : "   关 → 开"), () => set(!on)), toggle: on);
         }
 
         private void EditorNumber(string label, int value, int max, Action<int> set, int min = 0,
@@ -100,7 +110,7 @@ namespace Pal3.Game.UI.Saves
                         _menu.ConfirmAction(change + "\n" + risk, "仍然修改", DrawEditor, Apply);
                     else
                         Apply();
-                }), item);
+                }, item: item), item, hint: hint);
         }
 
         private void EditorChoice(string title, int current, string[] options, Action<int> set)
@@ -115,58 +125,94 @@ namespace Pal3.Game.UI.Saves
                     EditorLink(options[i], index == current ? "当前" : "选择",
                         index == current ? EditorBack : () => EditorChange($"{target}   {before} → {options[index]}", () => set(index), true));
                 }
-            }, choice: true));
+            }, choice: true, focus: current));
+        }
+
+        private DraftPanel Panel(EditorPage current)
+        {
+            var panel = new DraftPanel
+            {
+                Source = $"{SceneDisplayName.Get(Editing.City, Editing.Scene)}   ·   {_editSource}",
+                Icons = _icons,
+                Hint = _editHint,
+                Actor = _editActor,
+                Home = current.Build == EditorHome,
+                Shot = _draftImage,
+                Grid = current.Build == EditorItems || _sections[_section].Build == EditorEquipment && current.Search,
+                Query = current.Query
+            };
+            if (current.Actor || panel.Home)
+            {
+                panel.Members = Enumerable.Range(0, 5).Select(id =>
+                    (_progress.GetName(id), _editDraft.Preview(id).Level, _menu.PartyPortrait((PlayerActorId)id))).ToArray();
+            }
+            return panel;
         }
 
         private void DrawEditor()
         {
             EditorPage current = _editorPages.Peek();
             _editRows.Clear();
-            _editHint = "选择项目以查看或修改，左右翻页。";
+            _editHint = null;
             current.Batch = null;
             current.Build();
             var matches = string.IsNullOrEmpty(current.Query) ? _editRows
                 : _editRows.Where(row => current.Matches(row.Label)).ToList();
+            var panel = Panel(current);
+            current.Focus = Mathf.Clamp(current.Focus, 0, Mathf.Max(0, matches.Count - 1));
             var page = new LibraryPage(current.Title, EditorBack)
             {
-                Status = $"{_editSource}   ·   改动 {_editDraft.Changes.Count} 次",
-                Description = "未找到符合条件的项目。",
+                Draft = panel,
+                Tabs = _titles,
+                Tab = _section,
+                Switch = SelectSection,
+                PreviewFirst = panel.Grid,
+                FocusTools = panel.Grid,
                 Index = current.Focus,
                 Selected = i => current.Focus = i
             };
             if (current.Actor)
             {
-                page.Tabs = Enumerable.Range(0, 5).Select(id => _progress.GetName(id)).ToArray();
-                page.Tab = _editActor;
-                page.Switch = id =>
+                panel.ChooseActor = id =>
                 {
                     _editActor = id;
                     current.Focus = 0;
                     DrawEditor();
                 };
             }
-            string location = SceneDisplayName.Get(Editing.City, Editing.Scene);
+            if (current.Build == EditorItems)
+            {
+                panel.Category = _filters[_filter].Name;
+                page.Tool("物品分类", ChooseFilter);
+            }
+            if (panel.Grid || current.Build == EditorEquipment)
+            {
+                panel.Models = _menu.ItemMenu();
+                page.ReleasePictures = panel.Models.ClearThumbnails;
+            }
             foreach (var row in matches)
             {
-                var entry = page.Add(row.Label, row.Value, row.Action, $"{row.Value}\n{_editHint}\n{location}   ·   原档保留", row.Toggle ? "切换" : "查看");
-                entry.ValueOnly = row.Toggle;
-                if (current.Build == EditorHome && _draftImage != null)
+                var entry = page.Add(row.Label, row.Value, row.Action, row.Hint ?? _editHint);
+                entry.Item = row.Item;
+                entry.Toggle = row.Toggle;
+                entry.ValueOnly = row.Toggle.HasValue;
+                if (panel.Grid)
                 {
-                    entry.Picture = () => _draftImage;
-                    entry.Crop = true;
+                    entry.Verb = panel.Category != null ? "修改数量" :
+                        row.Value == "当前" ? "返回" : row.Item == 0 ? "卸下装备" : "换上装备";
+                    if (row.Item > 0)
+                    {
+                        entry.Name = EditorItemName(row.Item);
+                        entry.Detail = row.Hint ?? _resources.GetGameItemInfos()[row.Item].Description;
+                    }
                 }
-                else if (row.Item > 0)
-                {
-                    entry.DeferPicture = true;
-                    entry.Picture = () => _menu.TryItemModel(row.Item, out string model, out string skin)
-                        ? _menu.MenuAssets.GetItemThumbnail(model, skin) : null;
-                }
-                else if (current.Actor)
-                {
-                    entry.Icon = () => _menu.MenuAssets.Get(MainMenu.GetSavePortraitArtPath(_editActor));
-                    entry.Picture = () => _menu.PartyPortrait((PlayerActorId)_editActor);
-                    entry.PortraitHeight = 1 - (MenuArt.Hairline(MainMenu.Expansion, _editActor) - 24) / 512f;
-                }
+            }
+            if (current.Build == EditorStats)
+            {
+                var actor = _editDraft.Preview(_editActor);
+                var maximum = _editDraft.Maximum(_editActor);
+                for (int i = 0; i < 3; i++)
+                    page.Rows[i + 2].Fraction = (actor.AttributeOverrides[i] ?? maximum[i]) / (float)Math.Max(1, maximum[i]);
             }
             if (current.Search)
             {
@@ -185,13 +231,15 @@ namespace Pal3.Game.UI.Saves
                 });
             }
             if (current.Batch != null && matches.Count > 0)
-                page.Tool("批量修改", current.Batch);
+                page.Tool(panel.Grid ? "批量补充" : "批量修改", current.Batch);
+            if (panel.Home)
+                page.Tool("退出编辑", ExitEditor);
             if (_editDraft.CanUndo)
             {
                 page.Tool("撤销", () =>
                 {
                     _editDraft.Undo();
-                    if (current.Choice)
+                    if (current.Choice || current.Build == EditorLog && _editDraft.Changes.Count == 0)
                         _editorPages.Pop();
                     DrawEditor();
                 });
@@ -199,10 +247,9 @@ namespace Pal3.Game.UI.Saves
             if (_editDraft.Changes.Count > 0)
             {
                 if (current.Build != EditorLog && !current.Choice)
-                    page.Tool("改动记录", () => EditorPush("改动记录", EditorLog));
+                    page.Tool($"改动记录 {_editDraft.Changes.Count}", () => EditorPush("改动记录", EditorLog));
                 page.Tool("另存副本", ConfirmEditorCopy);
             }
-            page.Tool("退出编辑", ExitEditor);
             _menu.ShowLibrary(page);
         }
 
@@ -216,10 +263,10 @@ namespace Pal3.Game.UI.Saves
 
         private void EditorLog()
         {
-            _editHint = "最近的修改排在前面，可逐步撤销最近 20 次操作。";
+            _editHint = "可逐步撤销最近 20 次操作。";
             int index = _editDraft.Changes.Count;
             foreach (string line in _editDraft.Changes.Reverse())
-                EditorLink($"第 {index--} 次", line, () => _menu.LibraryMessage("改动详情", line, DrawEditor));
+                EditorLink($"第 {index--} 次", line, () => _menu.LibraryMessage("改动详情", line, DrawEditor), hint: line + "\n" + _editHint);
         }
 
         private sealed class EditorKeys
@@ -275,17 +322,33 @@ namespace Pal3.Game.UI.Saves
         }
 
         private void EditorIntegerPad(string title, long value, long min, long max, string hint,
-            Action<long> commit, Action<string> search = null)
+            Action<long> commit, Action<string> search = null, int item = 0)
         {
             bool finding = search != null;
             string buffer = finding ? "" : value.ToString();
             bool replace = true;
-            var page = new LibraryPage(title, DrawEditor) { Keypad = true };
-            string range = finding ? "可输入部分名称或编号" : $"原值 {value}    ·    范围 {min} 至 {max}";
+            var panel = Panel(_editorPages.Peek());
+            panel.Item = item;
+            panel.Hint = hint;
+            var page = new LibraryPage(item > 0 ? EditorItemName(item) : title, DrawEditor)
+            {
+                Keypad = true,
+                Draft = panel,
+                Tab = _section,
+                Tabs = _titles
+            };
+            if (item > 0)
+            {
+                panel.Models = _menu.ItemMenu();
+                page.ReleasePictures = panel.Models.ClearThumbnails;
+            }
+            string range = finding ? "可输入部分名称或编号" : $"范围 {min} 至 {max}";
             void Display(string info)
             {
                 page.Status = buffer.Length == 0 ? "请输入" : buffer;
-                page.Description = range + "\n" + info;
+                if (!finding)
+                    page.Status = $"{value}   →   {page.Status}";
+                page.Description = info == hint ? range : info;
                 _menu.RefreshKeypad(page);
             }
             void Apply()
@@ -347,6 +410,7 @@ namespace Pal3.Game.UI.Saves
                         Set(Shift(10));
                 });
             }
+            page.Tool("取消", DrawEditor);
             page.Tool(finding ? "查找" : "应用", Apply);
             page.Index = page.Rows.Count + page.Tools.Count - 1;
             Display(hint);

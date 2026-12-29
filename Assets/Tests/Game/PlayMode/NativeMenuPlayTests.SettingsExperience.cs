@@ -712,6 +712,14 @@ namespace Pal3.Game.Tests
                 }
                 yield return TapSetting(row.Q("value"));
                 Assert.That(screen.CurrentPage.Rows[1].Value, Is.Not.EqualTo(entry.Value));
+
+                var book = screen.CurrentPage.Rows.Single(e => e.Name == "开启降妖谱");
+                row = ((IList)Field(screen, "_buttons")).Cast<VisualElement>().First(v => v.userData == book);
+                yield return Wait(() => row.worldBound.width > 0, "justice book toggle layout");
+                yield return TapSetting(row.Q(className: "word"));
+                Assert.That(screen.CurrentPage.Rows.Single(e => e.Name == book.Name).Toggle, Is.EqualTo(book.Toggle));
+                yield return TapSetting(row.Q("value"));
+                Assert.That(screen.CurrentPage.Rows.Single(e => e.Name == book.Name).Toggle, Is.EqualTo(!book.Toggle));
             }
             finally
             {

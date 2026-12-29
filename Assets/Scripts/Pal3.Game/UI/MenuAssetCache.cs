@@ -94,8 +94,6 @@ namespace Pal3.Game.UI
         internal Texture GetItemThumbnail(string modelPath, string textureOverride) =>
             ItemThumbnails.Get(modelPath, textureOverride).Texture;
 
-        internal void ResetThumbnailBindings() => _itemThumbnails?.ResetBindings();
-
         internal void ReleasePageThumbnails() => _itemThumbnails?.ReleasePage();
 
         internal void ReleaseInactiveThumbnails(bool pageVisible) => _itemThumbnails?.ReleaseInactive(pageVisible);

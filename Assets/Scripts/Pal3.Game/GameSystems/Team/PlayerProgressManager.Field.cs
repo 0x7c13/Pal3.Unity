@@ -95,6 +95,11 @@ namespace Pal3.Game.GameSystems.Team
                     (skill.Type == SkillType.Technique && skill.ApplicableActors?.Contains(caster) == true));
         }
 
+        internal bool IsCorpse(int id) => _items.TryGetValue(id, out var item) && item.Type == ItemType.Corpse;
+
+        internal List<int> CorpseHistoryFromBag(IEnumerable<KeyValuePair<int, int>> items) =>
+            items.Where(item => item.Value > 0 && IsCorpse(item.Key)).Select(item => item.Key).ToList();
+
         internal bool TryGetSkillInfo(int id, out SkillInfo skill) => _skills.TryGetValue(id, out skill);
 
         internal bool CanUseFieldItem(int itemId, PlayerActorId? target) =>

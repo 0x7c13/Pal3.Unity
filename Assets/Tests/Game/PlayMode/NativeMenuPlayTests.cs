@@ -126,6 +126,10 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var menu = Get<MainMenu>();
+            var settings = Get<Settings.GameSettings>();
+            var crafting = Get<GameSystems.Special.CraftingManager>();
+            void SetOverride(bool enabled) => Assert.That(settings.TrySaveGlobalSettings(
+                settings.IsTurnBasedCombatEnabled, settings.GameSpeed, settings.AllowMazeSaving, enabled, out _), Is.True);
 #if PAL3A
             Pal3.Instance.Execute(new GameSwitchRenderingStateCommand(17));
             yield return null;
@@ -134,7 +138,7 @@ namespace Pal3.Game.Tests
             Assert.That(Field(borrowed, "_hall"), Is.EqualTo(0));
             Call(borrowed, "Back");
             Assert.That(menu.IsOpen, Is.False);
-            Assert.That(Get<GameSystems.Special.CraftingManager>().JusticeBookEnabled, Is.False);
+            Assert.That(crafting.JusticeBookEnabled, Is.False);
 #endif
             menu.ShowMenu();
             try
@@ -154,7 +158,18 @@ namespace Pal3.Game.Tests
                 Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, null);
                 Assert.That(Field(screen, "_entries"), Is.Not.Null);
 
+                SetOverride(true);
+                Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(0));
+                Assert.That(crafting.Capture().JusticeBookEnabled, Is.False);
+                Call(menu, "ShowSpecialPage", MenuSection.Catalogue);
+                yield return null;
+                Assert.That(Field(Field(menu, "_party"), "_hall"), Is.EqualTo(0));
+                SetOverride(false);
+                Assert.That(crafting.JusticeBookEnabled, Is.False);
+
+                SetOverride(true);
                 Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(1));
+                SetOverride(false);
                 Call(menu, "ShowSpecialPage", MenuSection.Catalogue);
                 yield return null;
                 screen = Field(menu, "_party");
@@ -165,6 +180,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 menu.HideMenu();
+                SetOverride(false);
                 Pal3.Instance.Execute(new FeatureEnableJusticeBookCommand(0));
             }
         }

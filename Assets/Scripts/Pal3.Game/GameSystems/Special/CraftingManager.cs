@@ -168,7 +168,8 @@ namespace Pal3.Game.GameSystems.Special
         }
 #endif
 
-        internal bool JusticeBookEnabled => _state.JusticeBookEnabled;
+        // Story commands and saves only touch the per-game flag, even while access is forced.
+        internal bool JusticeBookEnabled => _state.JusticeBookEnabled || ServiceLocator.Instance.Get<Settings.GameSettings>().AlwaysEnableJusticeBook;
 
 #if PAL3
         internal bool SwordPurifyingEnabled => _state.SwordPurifyingEnabled;

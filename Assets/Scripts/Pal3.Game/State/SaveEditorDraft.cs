@@ -270,6 +270,10 @@ namespace Pal3.Game.State
 
         internal void SetQuantity(int id, int count)
         {
+            // Missing history is inferred from the bag on load. Preserve it before changing any corpses.
+            if (Save.Battle?.CollectedCorpses == null && _players?.IsCorpse(id) == true)
+                Battle.CollectedCorpses = _players.CorpseHistoryFromBag(Save.Items);
+
 #if PAL3A
             int title = TitleIndex(id);
             if (title != 0)

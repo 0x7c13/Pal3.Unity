@@ -30,13 +30,14 @@ namespace Pal3.Game.UI.Toolkit
             internal Action Open;
             internal Func<Sprite> Icon;
             internal Func<Texture> Picture;
-            internal bool DeferPicture;
+            internal int Item;
+            internal bool? Toggle;
+            internal float? Fraction;
             internal Func<System.Threading.Tasks.Task<Texture>> DisplayPicture;
             internal Func<string> Read;
             internal bool Danger;
             internal bool ValueOnly;
             internal bool Crop;
-            internal float PortraitHeight;
         }
 
         internal readonly string Title;
@@ -58,6 +59,7 @@ namespace Pal3.Game.UI.Toolkit
         internal LibraryPreview Preview;
         internal bool Fullscreen;
         internal bool RichText;
+        internal DraftPanel Draft;
         internal bool Keypad;
         internal bool Dialog;
         internal string Illustration;
@@ -78,11 +80,11 @@ namespace Pal3.Game.UI.Toolkit
         internal void Tool(string label, Action action) => Tools.Add(new Entry { Name = label, Open = action });
     }
 
-    internal sealed class LibraryScreen : MenuPage
+    internal sealed partial class LibraryScreen : MenuPage
     {
         private enum Command
         {
-            Back, Previous, Next, Open, Close
+            Back, Previous, Next, Open, Close, Rotate
         }
 
         private LibraryPage _data;
@@ -99,8 +101,6 @@ namespace Pal3.Game.UI.Toolkit
 
         private LibraryPage.Entry _previewed;
 
-        internal Texture VisiblePicture => _detail?.Q<Image>()?.image;
-
         private readonly List<VisualElement> _buttons = new();
         private MenuPrompts _prompts;
         private int _start;
@@ -113,12 +113,15 @@ namespace Pal3.Game.UI.Toolkit
 
         private LibraryPage.Entry Current => _data.Index >= _data.Rows.Count ? null : _data.Rows[_data.Index];
 
-        protected override bool UsesRightStick => !_reader && !_large && _data is { Dialog: false } &&
+        // Reserve the stick for the entire grid, even on the unequip tile with no model.
+        protected override bool UsesRightStick => ScrollableDetail || DraftGrid || _data?.Draft?.Item > 0;
+
+        private bool ScrollableDetail => !_reader && !_large && _data is { Dialog: false } &&
             _reading?.verticalScroller.highValue > 0;
 
         protected override bool HorizontalNavigation => true;
         protected override bool TabNavigation => !_large && !_reader && _data.Switch != null;
-        protected override bool HasShortcut => !_large && !_reader && _data.Tools.Count > 0;
+        protected override bool HasShortcut => !_large && !_reader && (_data.Tools.Count > 0 || _data.Draft?.ChooseActor != null);
 
         internal static LibraryScreen Create(Transform owner, InputManager input, InputPromptStyle preference,
             Func<bool> canUse, bool rose, LibraryPage data, Color? background = null, bool traditional = false) =>
@@ -144,6 +147,11 @@ namespace Pal3.Game.UI.Toolkit
 
         internal void Show(LibraryPage data)
         {
+            // Value-only settings and plugin toggles rebuild their page after each change.
+            bool refreshValue = _data != null && _data.Title == data.Title && _data.Tab == data.Tab &&
+                _data.Draft?.Actor == data.Draft?.Actor && _focus == data.Index &&
+                Current is { ValueOnly: true } current && (uint)data.Index < data.Rows.Count &&
+                data.Rows[data.Index].Name == current.Name;
             ResetInput();
             ReleaseResources();
             _data = data;
@@ -153,7 +161,7 @@ namespace Pal3.Game.UI.Toolkit
             if (data.Keypad)
                 _focus = data.Index = data.Rows.Count + data.Tools.Count - 1;
             _reader = _large = false;
-            Layout();
+            Layout(animate: !refreshValue);
         }
 
         internal LibraryPage CurrentPage => _data;
@@ -168,7 +176,7 @@ namespace Pal3.Game.UI.Toolkit
                 return;
             button.Q<Label>("value").text = entry.Value;
             if (Current == entry)
-                Detail();
+                Detail(animate: false);
         }
 
         internal void SetStatus(string value)
@@ -186,25 +194,42 @@ namespace Pal3.Game.UI.Toolkit
                 ResetNavigation();
                 Layout();
             }
+            else if (_data.Back != null)
+                _data.Back();
             else
-                _data.Back?.Invoke();
+                SuppressDefaultSound();
         }
 
         protected override void ReleaseResources()
         {
+            ReleaseDraftArt();
             _data?.ReleasePictures?.Invoke();
             _data?.Release?.Invoke();
         }
 
         protected override bool AcceptsPointer(VisualElement target) =>
-            target.enabledInHierarchy && target.userData is LibraryPage.Entry or Command or int;
+            target.enabledInHierarchy && target.userData is LibraryPage.Entry or Command or int or Action;
 
-        protected override bool CanDrag(VisualElement target) => _large || target.ClassListContains("row") || IsValueTarget(target);
+        protected override bool InterruptsTouch(VisualElement target, Vector2 position) => _data.Dialog;
+
+        protected override bool CanDrag(VisualElement target) => _large || target.userData is Command.Rotate || target.ClassListContains("row") || IsValueTarget(target);
 
         protected override void OnDrag(VisualElement target, Vector2 origin, Vector2 position)
         {
+            if (target.userData is Command.Rotate)
+            {
+                RotateDraft((position - PreviousDragPosition) * (280 / _preview.width));
+                return;
+            }
+            if (DraftGrid && Mathf.Abs(origin.x - position.x) > Mathf.Abs(origin.y - position.y))
+            {
+                _swipe = Mathf.Abs(origin.x - position.x) > _unit * 2 ? (origin.x > position.x ? _capacity : -_capacity) : 0;
+                return;
+            }
             float delta = _large ? origin.x - position.x : origin.y - position.y;
             int rows = _large ? 1 : Mathf.Max(1, Mathf.RoundToInt(Mathf.Abs(delta) / target.layout.height));
+            if (DraftGrid)
+                rows *= GridColumns;
             _swipe = Mathf.Abs(delta) <= Mathf.Max(18, _unit) ? 0 : delta > 0 ? rows : -rows;
         }
 
@@ -213,6 +238,12 @@ namespace Pal3.Game.UI.Toolkit
             int delta = _swipe;
             _swipe = 0;
             if (drop.HasValue && delta != 0)
+                MoveRows(delta);
+        }
+
+        private void MoveRows(int delta)
+        {
+            if (_data.Rows.Count > 0)
                 Focus(Mathf.Clamp(_data.Index + delta, 0, _data.Rows.Count - 1));
         }
 
@@ -220,14 +251,22 @@ namespace Pal3.Game.UI.Toolkit
         {
             if (_reader || _data.Dialog || _data.Keypad || _reading != null && _reading.worldBound.Contains(e.mousePosition))
                 return;
-            if (TakeWheelStep(e, .09f))
-                Step(e.delta.y > 0 ? 1 : -1);
+            if (!TakeWheelStep(e, .09f))
+                return;
+            int direction = e.delta.y > 0 ? 1 : -1;
+            if (DraftGrid)
+                MoveRows(direction * GridColumns);
+            else
+                Step(direction);
         }
 
         protected override void OnResume()
         {
-            if (VisiblePicture is RenderTexture preview && preview != null && !preview.IsCreated())
-                Detail();
+            if (_data.Draft?.Models != null)
+            {
+                _data.Draft.Models.ResumeThumbnails();
+                Layout(animate: false);
+            }
         }
 
         protected override void OnFrame()
@@ -235,7 +274,7 @@ namespace Pal3.Game.UI.Toolkit
             if (_safe != SafeArea(GameViewport.Bounds, Screen.width, Screen.height))
             {
                 ResetInput();
-                Layout();
+                Layout(animate: false);
             }
             if (_detail != null && _enterAt >= 0)
             {
@@ -246,7 +285,9 @@ namespace Pal3.Game.UI.Toolkit
                 if (t >= 1)
                     _enterAt = -1;
             }
-            if (Ready && UsesRightStick)
+            if (Ready && _data.Draft?.Models != null)
+                UpdateDraftArt();
+            if (Ready && ScrollableDetail)
             {
                 if (Keyboard.current is { enabled: true } keys && (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame))
                 {
@@ -263,9 +304,14 @@ namespace Pal3.Game.UI.Toolkit
                 _data.Tick?.Invoke(this);
         }
 
+        // A dedicated shortcut enters the tool bar. Keep list navigation inside the rows.
+        private int FocusCount => _large || _data.FocusTools && _focus < _data.Rows.Count
+            ? _data.Rows.Count
+            : _data.Rows.Count + _data.Tools.Count;
+
         private void Step(int delta)
         {
-            int count = _data.Rows.Count + (_large ? 0 : _data.Tools.Count);
+            int count = FocusCount;
             if (count == 0)
                 return;
             Focus(Mathf.Clamp(_focus + delta, 0, count - 1));
@@ -311,14 +357,14 @@ namespace Pal3.Game.UI.Toolkit
             Highlight();
         }
 
-        private void Highlight()
+        private void Highlight(bool animate = true)
         {
             foreach (var button in _buttons)
             {
                 var entry = (LibraryPage.Entry)button.userData;
                 bool active = _focus < _data.Rows.Count ? entry == Current :
                     entry == _data.Tools[_focus - _data.Rows.Count];
-                Feedback.Select(button, active, "selected");
+                Feedback.Select(button, active, "selected", animate);
             }
         }
 
@@ -327,7 +373,7 @@ namespace Pal3.Game.UI.Toolkit
             if (_data.FocusTools && _data.Rows.Count > 0)
             {
                 bool inTools = _focus >= _data.Rows.Count;
-                if (command == MenuCommand.Shortcut || !inTools && UsingJoystick && command == MenuCommand.Right)
+                if (command == MenuCommand.Shortcut || !DraftGrid && !inTools && UsingJoystick && command == MenuCommand.Right)
                 {
                     Focus(inTools ? _data.Index : _data.Rows.Count);
                     return;
@@ -356,6 +402,8 @@ namespace Pal3.Game.UI.Toolkit
                 }
                 return;
             }
+            if (_data.Draft != null && MoveDraft(command))
+                return;
             if (_data.Keypad && command is MenuCommand.Previous or MenuCommand.Next or MenuCommand.Left or MenuCommand.Right)
             {
                 Step(command switch
@@ -381,7 +429,7 @@ namespace Pal3.Game.UI.Toolkit
                     int direction = command == MenuCommand.Next ? 1 : -1;
                     if (HasShortcut && !_data.Dialog && _data.Rows.Count > 0)
                     {
-                        int count = _data.Rows.Count + _data.Tools.Count;
+                        int count = FocusCount;
                         Focus((_focus + direction + count) % count);
                     }
                     else
@@ -400,7 +448,12 @@ namespace Pal3.Game.UI.Toolkit
                     SwitchTab(command == MenuCommand.NextTab ? 1 : -1);
                     break;
                 case MenuCommand.Shortcut:
-                    _data.Tools[0].Open?.Invoke();
+                    if (_data.Draft?.ChooseActor != null)
+                        _data.Draft.ChooseActor((_data.Draft.Actor + 1) % _data.Draft.Members.Length);
+                    else if (_data.Keypad)
+                        _data.Tools[^1].Open();
+                    else
+                        _data.Tools[0].Open?.Invoke();
                     break;
                 case MenuCommand.Confirm:
                     Activate(target);
@@ -411,13 +464,26 @@ namespace Pal3.Game.UI.Toolkit
         private void Activate(VisualElement target)
         {
             object id = target?.userData;
+            if (id is Command.Rotate)
+            {
+                SuppressDefaultSound();
+                return;
+            }
             if (id is Command.Back or Command.Close || id == null && (_reader || _large))
+            {
+                UiSound.Play(UiCue.Back);
                 Back();
+            }
             else if (id is Command.Previous or Command.Next)
+            {
+                UiSound.Play(UiCue.Tab);
                 Turn(id is Command.Next ? 1 : -1, true);
+            }
+            else if (id is Action action)
+                action();
             else if (id is int tab)
             {
-                if (tab != _data.Tab)
+                if (tab != _data.Tab || _data.Draft != null)
                     _data.Switch(tab);
             }
             else
@@ -425,15 +491,26 @@ namespace Pal3.Game.UI.Toolkit
                 var entry = id as LibraryPage.Entry ?? (_focus < _data.Rows.Count || id is Command.Open
                     ? Current : _focus - _data.Rows.Count < _data.Tools.Count ? _data.Tools[_focus - _data.Rows.Count] : null);
                 if (entry == null)
+                {
+                    SuppressDefaultSound();
                     return;
+                }
                 if (id is LibraryPage.Entry row)
                 {
                     int index = _data.Rows.IndexOf(row);
                     if (index >= 0)
                     {
-                        Focus(index);
-                        if (row.ValueOnly && !IsValueTarget(target))
-                            return;
+                        if (row.ValueOnly && row.Open != null && IsValueTarget(target))
+                        {
+                            // Show will focus the new row. Avoid animating the row about to be removed.
+                            _data.Selected?.Invoke(index);
+                        }
+                        else
+                        {
+                            Focus(index);
+                            if (row.ValueOnly)
+                                return;
+                        }
                         // Repeated taps on a save row must never open the delete dialog.
                         if (!row.ValueOnly && _data.PreviewFirst && (row.Danger || row != _previewed))
                         {
@@ -443,18 +520,28 @@ namespace Pal3.Game.UI.Toolkit
                     }
                 }
                 if (entry.Open != null)
+                {
+                    UiCue? cue = entry.Toggle is bool on ? (on ? UiCue.Off : UiCue.On)
+                        : _data.Dialog ? (entry == _data.Rows[0] ? UiCue.Back : UiCue.Confirm)
+                        : null;
                     entry.Open();
+                    if (cue is UiCue sound)
+                        UiSound.Play(sound);
+                }
                 else if (entry.Read != null || _data.Fullscreen && (entry.Icon != null || entry.Picture != null))
                 {
+                    UiSound.Play(UiCue.Open);
                     _reader = entry.Read != null;
                     _large = !_reader;
                     ResetNavigation();
                     Layout();
                 }
+                else if (id is not LibraryPage.Entry)
+                    SuppressDefaultSound();
             }
         }
 
-        private void Layout()
+        private void Layout(bool animate = true)
         {
             _safe = SafeArea(GameViewport.Bounds, Screen.width, Screen.height);
             _buttons.Clear();
@@ -475,6 +562,11 @@ namespace Pal3.Game.UI.Toolkit
             float y = _safe.center.y - h / 2;
             float line = Mathf.Max(44, 3 * u);
             DragThreshold = Mathf.Max(10, .65f * u);
+            if (_data.Draft != null)
+            {
+                LayoutDraft(tall, animate);
+                return;
+            }
             if (_data.Dialog || _data.Rows.Count == 0 && _data.Tools.Count == 0 && _data.Tabs is not { Length: > 0 })
             {
                 Dialog(x, y, w, h, line, tall);
@@ -541,11 +633,6 @@ namespace Pal3.Game.UI.Toolkit
                     bottom = toolY - .8f * u;
             }
             float body = bottom - y;
-            if (_data.Keypad)
-            {
-                Keypad(x, y, w, body, tall);
-                return;
-            }
             if (_reader)
             {
                 _preview = new Rect(x, y, w, body);
@@ -578,8 +665,8 @@ namespace Pal3.Game.UI.Toolkit
             Box(_page, new Rect(x, y, list, 1), "line");
             for (int i = _start; i < Mathf.Min(entries, _start + _capacity); i++)
                 Row(_data.Rows[i], i, new Rect(x, y + row * (i - _start), list, row));
-            Highlight();
-            Detail();
+            Highlight(animate);
+            Detail(animate);
         }
 
         private void Dialog(float x, float y, float w, float h, float line, bool tall)
@@ -621,33 +708,6 @@ namespace Pal3.Game.UI.Toolkit
         {
             _page.Q<Label>("number").text = _data.Status;
             _page.Q<Label>("range").text = _data.Description;
-        }
-
-        private void Keypad(float x, float y, float w, float h, bool tall)
-        {
-            var u = _unit;
-            float width = tall ? w : w * .46f;
-            float area = tall ? h * .29f : h;
-            float start = tall ? y : y + h * .18f;
-            Text(_page, _data.Status, new Rect(x, start, width, u * 3.4f), 1.65f, "gold").name = "number";
-            var description = Text(_page, _data.Description, new Rect(x, start + u * 3.5f, width,
-                area * (tall ? 1 : .72f) - u * 3.5f), .96f, "muted", TextAnchor.UpperLeft);
-            description.name = "range";
-            description.style.whiteSpace = WhiteSpace.Normal;
-            float key = width / 3;
-            float step = Mathf.Min(u * 4, (tall ? h - area : h) * 3 / _data.Rows.Count);
-            float top = tall ? y + area : y;
-            for (int i = 0; i < _data.Rows.Count; i++)
-            {
-                var entry = _data.Rows[i];
-                var rect = new Rect(x + w - width + i % 3 * key, top + i / 3 * step, key - .4f * u, step - .36f * u);
-                var hit = HitBox(_page, rect, entry);
-                hit.AddToClassList("tool");
-                _buttons.Add(hit);
-                Text(hit, entry.Name, new Rect(Vector2.zero, rect.size), i < 12 ? 1.16f : .98f,
-                    i < 12 ? null : "muted", TextAnchor.MiddleCenter);
-            }
-            Highlight();
         }
 
         private void Arrow(float x, float cy, int direction)
@@ -694,8 +754,6 @@ namespace Pal3.Game.UI.Toolkit
             if (entry?.Picture?.Invoke() is { } texture)
             {
                 var image = Add(parent, new Image { image = texture, scaleMode = entry.Crop ? ScaleMode.ScaleAndCrop : ScaleMode.ScaleToFit }, rect);
-                if (entry.PortraitHeight > 0)
-                    image.uv = new Rect(0, 0, 1, entry.PortraitHeight);
                 if (entry.DisplayPicture != null)
                     image.schedule.Execute(async () =>
                     {
@@ -724,12 +782,18 @@ namespace Pal3.Game.UI.Toolkit
             frame.generateVisualContent += DrawCorners;
         }
 
-        private void Detail()
+        private void Detail(bool animate = true)
         {
             _detail?.RemoveFromHierarchy();
             _detail = Box(_page, _preview);
             _reading = null;
-            _enterAt = Time.unscaledTime;
+            if (animate)
+                _enterAt = Time.unscaledTime;
+            if (_data.Draft is { Sources: false } draft)
+            {
+                DraftDetail(draft);
+                return;
+            }
             var item = Current;
             float w = _preview.width;
             float h = _preview.height;
@@ -752,12 +816,9 @@ namespace Pal3.Game.UI.Toolkit
                 var bounds = new Rect(0, inset, w, height);
                 var frame = !_reader && open && !item.Danger && !item.ValueOnly && _data.Illustration == null
                     ? HitBox(_detail, bounds, Command.Open) : Box(_detail, bounds);
-                float pad = item?.PortraitHeight > 0 ? 1 : item?.Crop == true || _data.Illustration != null ? 6 : Mathf.Min(.72f * u, height * .08f);
+                float pad = item?.Crop == true || _data.Illustration != null ? 6 : Mathf.Min(.72f * u, height * .08f);
                 if (_data.Preview == LibraryPreview.Music)
                     frame.generateVisualContent += DrawMusic;
-                else if (item?.DeferPicture == true)
-                    // Changing selection detaches the frame and cancels its pending model render.
-                    frame.schedule.Execute(() => DrawPicture(frame, item, pad, w, height)).StartingIn(PreviewDelayMs);
                 else
                     DrawPicture(frame, item, pad, w, height);
             }
@@ -861,7 +922,11 @@ namespace Pal3.Game.UI.Toolkit
                 return;
             _hints.Clear();
             if (_prompts.Mode is MenuDevice.Pointer or MenuDevice.Touch)
+            {
+                if (_data.Draft?.Source != null)
+                    Text(_hints, _data.Draft.Icons != null ? _data.Draft.Source + "   ·   草稿" : _data.Draft.Source, new Rect(Vector2.zero, _footer.size), .91f, "muted");
                 return;
+            }
             bool pad = _prompts.Mode == MenuDevice.Gamepad;
             float x = 0;
             void Hint(string key, string text)
@@ -877,19 +942,24 @@ namespace Pal3.Game.UI.Toolkit
                 Text(_hints, text, new Rect(x, 0, label, _footer.height), .88f, "muted");
                 x += label;
             }
+            if (_data.Draft?.ChooseActor != null)
+                Hint(_prompts.Shortcut, "换人");
             Hint(pad ? "↕" : "↑ ↓", _reader ? T("滚动", "滾動") : T("选择", "選擇"));
             if (!_reader)
                 Hint(_prompts.Confirm, T("确认", "確認"));
             Hint(_prompts.Back, "返回");
-            if (UsesRightStick && !_prompts.JoystickHints)
-                Hint(pad ? "RS" : "PgUp/Dn", T("滚动详情", "滾動詳情"));
+            // The list wraps without entering the tools, so keep their shortcut visible on narrow screens.
+            bool tools = HasShortcut && _data.FocusTools && _data.Rows.Count > 0;
+            if (tools && !(DraftGrid && _prompts.JoystickHints))
+                Hint(_prompts.JoystickHints ? "→" : _prompts.Shortcut, "工具");
+            if (pad && !_prompts.JoystickHints && _modelArt != null && !ScrollableDetail)
+                Hint("RS", T("旋转", "旋轉"));
+            if (ScrollableDetail && !_prompts.JoystickHints)
+                Hint(pad ? "RS" : "PgUp/Dn", tools && _footer.width < 30 * _unit ? T("滚动", "滾動") : T("滚动详情", "滾動詳情"));
             if (TabNavigation)
                 Hint(_prompts.JoystickHints ? "← →" : pad ? _prompts.LeftShoulder + " " + _prompts.RightShoulder : "Q E", T("切页", "切頁"));
-            if (HasShortcut && !_data.Keypad)
-            {
-                bool tools = _data.FocusTools && _data.Rows.Count > 0;
-                Hint(tools && _prompts.JoystickHints ? "→" : _prompts.Shortcut, tools ? "工具" : _data.Tools[0].Name);
-            }
+            if (HasShortcut && !_data.Keypad && !tools && _data.Draft?.ChooseActor == null)
+                Hint(_prompts.Shortcut, _data.Tools[0].Name);
         }
     }
 }
