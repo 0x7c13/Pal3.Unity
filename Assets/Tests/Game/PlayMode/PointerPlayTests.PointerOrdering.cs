@@ -72,6 +72,43 @@ namespace Pal3.Game.Tests
             CheckQueuedFieldTaps(portrait: true, interleaveMouse: true);
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator FieldHandoffLatePortraitReleaseDoesNotEndTheReplacementPress()
+        {
+            yield return BootAndEnter();
+            var screen = _activeFieldInput.AddDevice<Touchscreen>();
+            yield return null;
+            var view = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+            using var taps = new FieldTapCounter(view, true);
+            var portrait = view.MenuButton;
+            var point = portrait.Bounds.center;
+            SendContact(screen, 1, point, TouchPhase.Began);
+            yield return null;
+            yield return null;
+            Assert.That(portrait.Pressed, Is.True);
+
+            // Physical Up(A), Down(B) on slot zero. Deliver the Toolkit
+            // callbacks in reverse order, before releasing B.
+            var timeline = Get<InputManager>().Pointers;
+            timeline.Record(Time.frameCount, (screen.deviceId, 1), PointerPhase.Ended, point, touchSlot: 0);
+            InputState.Change(screen.touches[0].touchId, 2);
+            timeline.Record(Time.frameCount, (screen.deviceId, 2), PointerPhase.Began, point);
+            var finger = new UnityEngine.Touch { fingerId = 0, position = point, phase = UnityEngine.TouchPhase.Began };
+            using var down = UnityEngine.UIElements.PointerDownEvent.GetPooled(finger, EventModifiers.None);
+            finger.phase = UnityEngine.TouchPhase.Ended;
+            using var up = UnityEngine.UIElements.PointerUpEvent.GetPooled(finger, EventModifiers.None);
+            Call(portrait, "Down", down);
+            Assert.That(taps.Count, Is.EqualTo(1));
+            Call(portrait, "Up", up);
+            Assert.That(taps.Count, Is.EqualTo(1), "the previous release is already settled");
+            Assert.That(portrait.Pressed, Is.True);
+
+            timeline.Record(Time.frameCount, (screen.deviceId, 2), PointerPhase.Ended, point, touchSlot: 0);
+            Call(portrait, "Up", up);
+            Assert.That(taps.Count, Is.EqualTo(2));
+            Assert.That(portrait.Pressed, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator FieldHandoffRoutesTheNextPressAfterASwipe()
         {
             yield return BootAndEnter();
@@ -437,7 +474,7 @@ namespace Pal3.Game.Tests
             yield return null;
             var portrait = ((UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view")).MenuButton;
             int holds = 0;
-            void Count() => holds++;
+            void Count(PointerFrame _) => holds++;
             Vector2 origin = portrait.Bounds.center;
             portrait.Held += Count;
             try

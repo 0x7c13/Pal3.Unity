@@ -18,9 +18,12 @@ namespace Pal3.Game.UI
         private readonly IVisualElementScheduledItem _hold;
         private int _pointer = -1;
         private Vector2 _origin;
+        private (int Device, int Touch) _pressKey;
+        private int _pressSerial;
+        private int _settledSerial;
 
         internal Action Clicked;
-        internal Action Held;
+        internal Action<PointerFrame> Held;
 
         internal bool Enabled
         {
@@ -88,21 +91,28 @@ namespace Pal3.Game.UI
             if (!FieldTouchInteractionArea.IsTap(frame) ||
                 frame.Down >= 0 && !Contains(frame.Changes[frame.Down].Position))
                 return;
-            if (Pressed)
+            int settledSerial = 0;
+            if (Pressed && TryReadPress(out var previous))
             {
                 // Toolkit dispatches by pointer slot. A later finger can arrive before the old Up.
-                var previous = FieldTouchInteractionArea.Contact(_pointer);
                 if (previous.Up < 0 || previous.Up >= frame.Down)
                 {
                     if (frame.Released && frame.Up < previous.Down)
                         CompleteTap(frame);
                     return;
                 }
+                if (_pointer == e.pointerId)
+                    settledSerial = previous.Serial;
                 Finish(previous, previous.Changes[previous.Up].Position);
                 if (!Enabled)
                     return;
             }
+            else if (Pressed)
+                CancelHold();
             _pointer = e.pointerId;
+            _pressKey = frame.Key;
+            _pressSerial = frame.Serial;
+            _settledSerial = settledSerial;
             _origin = frame.Down >= 0 ? frame.Changes[frame.Down].Position : _hud.ScreenPoint(e.position);
             _element.CapturePointer(_pointer);
             _element.style.opacity = .78f;
@@ -112,14 +122,22 @@ namespace Pal3.Game.UI
 
         private bool Inside(Vector2 point) => Contains(point) && (point - _origin).sqrMagnitude <= 100;
 
+        // The current device or the occupant of a touch slot may have
+        // changed since Down. Only hand off the original contact.
+        private bool TryReadPress(out PointerFrame frame)
+        {
+            frame = FieldTouchInteractionArea.Gesture(_pressKey);
+            return frame.Serial == _pressSerial;
+        }
+
         private void Hold()
         {
             if (!Pressed)
                 return;
-            var frame = FieldTouchInteractionArea.Contact(_pointer);
+            bool sameContact = TryReadPress(out var frame);
             CancelHold();
-            if (FieldTouchInteractionArea.IsTap(frame))
-                Held?.Invoke();
+            if (sameContact && FieldTouchInteractionArea.IsTap(frame))
+                Held?.Invoke(frame);
         }
 
         private void Up(PointerUpEvent e)
@@ -127,6 +145,10 @@ namespace Pal3.Game.UI
             if (_pointer != e.pointerId || e.button != 0)
                 return;
             var frame = _hud.ReleaseContact(_pointer, out bool keepPress);
+            // The replacement Down already finished this release. Still let
+            // ReleaseContact advance its cursor and restore capture for the new press.
+            if (_settledSerial != 0 && frame.Serial == _settledSerial)
+                return;
             if (keepPress)
             {
                 CompleteTap(frame);
@@ -179,6 +201,9 @@ namespace Pal3.Game.UI
                 return;
             int id = _pointer;
             _pointer = -1;
+            _pressKey = default;
+            _pressSerial = 0;
+            _settledSerial = 0;
             _hold.Pause();
             _element.style.opacity = 1;
             if (_element.HasPointerCapture(id))

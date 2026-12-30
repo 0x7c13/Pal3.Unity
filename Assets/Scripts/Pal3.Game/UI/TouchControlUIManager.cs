@@ -149,10 +149,10 @@ namespace Pal3.Game.UI
                 Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
         }
 
-        private void OpenLeaderPicker()
+        private void OpenLeaderPicker(PointerFrame hold)
         {
             if (CanUseFieldControls && !IsTitleReplayActive)
-                Engine.Services.ServiceLocator.GetExisting<UI.MainMenu>()?.OpenLeaderPicker(_player);
+                Engine.Services.ServiceLocator.GetExisting<UI.MainMenu>()?.OpenLeaderPicker(_player, hold);
         }
 
         private void OpenMenu()

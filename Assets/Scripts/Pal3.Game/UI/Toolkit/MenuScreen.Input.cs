@@ -244,7 +244,7 @@ namespace Pal3.Game.UI.Toolkit
 
         protected virtual bool CanDrag(VisualElement target) => false;
 
-        private static Vector2 PanelPoint(Vector2 point) => new(point.x, Screen.height - point.y);
+        protected static Vector2 PanelPoint(Vector2 point) => new(point.x, Screen.height - point.y);
 
         protected bool TryPinch(Rect area, out Vector2 first, out Vector2 second)
         {
@@ -608,6 +608,21 @@ namespace Pal3.Game.UI.Toolkit
             _sliderCapture = default;
             ResetNavigation();
             OnInputReset();
+        }
+
+        // A newly enabled action map reports held controls on its next
+        // input update. Sample the bindings before that first Navigate event.
+        protected void IgnoreHeldNavigation()
+        {
+            foreach (var control in _actions.Navigate.controls)
+            {
+                // The Navigate composite reads its stick directions as buttons.
+                if (control.device.enabled && control.IsPressed())
+                {
+                    _waitForNeutral = true;
+                    return;
+                }
+            }
         }
 
         // A held direction belongs to the list that received the initial press.
