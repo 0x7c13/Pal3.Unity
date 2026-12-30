@@ -33,6 +33,7 @@ namespace Pal3.Game.GamePlay
         private const float TileSize = 12f;
         private const int EmptyOwner = -1;
         private readonly ScnSceneInfo _scene;
+        private readonly ScenePatch _patch;
         private readonly NavLayer[] _layers;
         private readonly ScnObjectInfo[] _authored;
         private readonly Func<int, ObjectSnapshot> _capture;
@@ -65,6 +66,7 @@ namespace Pal3.Game.GamePlay
         {
             _createFromAuthored = true;
             _scene = scene.GetSceneInfo();
+            _patch = ScenePatch.For(_scene);
             _authored = resources.GetGameResourceFile<ScnFile>(
                 FileConstants.GetScnFileVirtualPath(_scene.CityName, _scene.SceneName)).ObjectInfos;
             _authoredRestore = index => scene.GetSceneObject(_authored[index].Id)?.UsesNativeScriptMovementRestore == true;
@@ -93,6 +95,7 @@ namespace Pal3.Game.GamePlay
             _createFromAuthored = createFromAuthored;
             _authoredRestore = _ => true;
             _scene = scene;
+            _patch = ScenePatch.For(_scene);
             _layers = layers;
             _authored = authored;
             _capture = capture;
@@ -827,7 +830,7 @@ namespace Pal3.Game.GamePlay
                 AddCircle(result.Tiles, WorldToTile(transform.MultiplyPoint3x4(Vector3.zero),
                     projection), radius, _layers[result.Layer]);
             }
-            else if (type == 11 || type == 23 && _scene.Is("m15", "2") || type == 22 && _scene.Is("m22", "3"))
+            else if (type == 11 || _patch.UseAxisAlignedFootprint(info.Type))
                 AddRect(result.Tiles, ProjectAabb(box, projection), _layers[result.Layer]);
             else
                 AddObb(result.Tiles, box, _layers[result.Layer], projection);

@@ -515,8 +515,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private int LayerRank(int index)
         {
 #if PAL3
-            var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
-            if (_miniMapTextures.Length == 2 && (scene.Is("q08", "q08") || scene.Is("q08", "q08f") || scene.Is("q08", "q08p")))
+            if (_miniMapTextures.Length == 2 && _sceneManager.GetCurrentScene().Patch.ReverseMapLayers)
                 return (index + 1) % 2;
 #elif PAL3A
             // PAL3A normal HUD keeps its NAV layer order.
@@ -636,7 +635,7 @@ namespace Pal3.Game.GameSystems.Minimap
             SceneType sceneType = current.GetSceneInfo().SceneType;
 #if PAL3
             // The final New Immortal Realm floor is labelled outdoor in the scene file.
-            if (current.GetSceneInfo().Is("m25", "3"))
+            if (current.Patch.UseMazeMap)
                 sceneType = SceneType.Maze;
 #endif
             _currentTilemap = current.GetTilemap();
