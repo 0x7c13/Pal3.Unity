@@ -18,10 +18,8 @@ namespace Pal3.Game.UI.Trade
         {
             get
             {
-#if PAL3
                 if (Current.UsesCart || _browse.BasketCount > 0)
                     return InList && Current.CartQuantity == _quantity ? Act.Checkout : Act.Add;
-#endif
                 return Act.Single;
             }
         }
@@ -44,13 +42,12 @@ namespace Pal3.Game.UI.Trade
             bool north = pad is { enabled: true } && pad.buttonNorth.wasPressedThisFrame;
             bool west = pad is { enabled: true } && pad.buttonWest.wasPressedThisFrame;
             InputDevice device = north || west ? pad : keys;
-#if PAL3
             if (_order != null)
             {
                 if (north || Pressed(KeyCodeInput.F2))
                     return ShortcutAction(device, Act.Clear);
                 if (!_order.FixedPrice && (west || Pressed(KeyCodeInput.Space)))
-                    return ShortcutAction(device, Act.FullPrice);
+                    return ShortcutAction(device, Act.Settle);
                 return false;
             }
             if (_browse.CycleSaleSort != null && (Pressed(KeyCodeInput.Tab) || pad?.leftStickButton.wasPressedThisFrame == true))
@@ -59,10 +56,9 @@ namespace Pal3.Game.UI.Trade
             {
                 if (north || Pressed(KeyCodeInput.F2))
                     return ShortcutAction(device, Act.Checkout);
-                if (west || Pressed(KeyCodeInput.Space))
+                if (CanEditLine && (west || Pressed(KeyCodeInput.Space)))
                     return ShortcutAction(device, EditLine);
             }
-#endif
             if (Current == null)
                 return false;
             if (Pressed(KeyCodeInput.I) || pad?.rightStickButton.wasPressedThisFrame == true)
@@ -130,7 +126,6 @@ namespace Pal3.Game.UI.Trade
                 }
                 return;
             }
-#if PAL3
             // Generic joysticks only expose directions, submit and back. At the
             // lower limit, move left to the second action and right to return.
             if (UsingJoystick && command is MenuCommand.Left or MenuCommand.Right)
@@ -142,7 +137,7 @@ namespace Pal3.Game.UI.Trade
                 {
                     Act? next = null;
                     if (_order != null)
-                        next = left ? Act.FullPrice : null;
+                        next = left ? Act.Settle : null;
                     else if (left && FinishSale && (_alternate.HasValue || !CanEditLine))
                         next = Act.Checkout;
                     else if (left || _alternate == Act.Checkout && CanEditLine)
@@ -156,20 +151,32 @@ namespace Pal3.Game.UI.Trade
                 Perform(alternate);
                 return;
             }
-#endif
+            if (_order is { Sale: true } && hit is not Act)
+            {
+                if (confirm && hit is ValueTuple<int, int> edit)
+                    _order.AdjustSale(edit.Item1, edit.Item2);
+                else if (confirm)
+                    OrderAction(Act.Settle);
+                else if (command is MenuCommand.Left or MenuCommand.Right)
+                    _order.AdjustSale(_index, step);
+                else
+                {
+                    _index = Math.Clamp(_index + step, 0, _order.Lines.Count - 1);
+                    DrawOrderList();
+                }
+                return;
+            }
             if (confirm && hit is Act action)
                 Perform(action);
-#if PAL3
             else if (_order != null)
             {
                 if (confirm)
-                    OrderAction(_order.FixedPrice ? Act.FullPrice : Act.Quote);
+                    OrderAction(_order.FixedPrice ? Act.Settle : Act.Quote);
                 else if (command is MenuCommand.Previous or MenuCommand.Next)
                     PageBy(step);
                 else
                     ChangeFold(step);
             }
-#endif
             else if (confirm && hit is int id)
             {
                 if (id >= 0)
@@ -192,7 +199,6 @@ namespace Pal3.Game.UI.Trade
             }
         }
 
-#if PAL3
         private Act? _alternate;
 
         private bool CanEditLine => Current != null && _browse.UpdateBasket != null &&
@@ -210,14 +216,13 @@ namespace Pal3.Game.UI.Trade
                 return;
             var panel = _order == null ? _price : _details;
             Act main = _order == null ? Primary : Act.Quote;
-            Act other = _order == null ? EditLine : Act.FullPrice;
+            Act other = _order == null ? EditLine : Act.Settle;
             foreach (var button in panel.Children())
             {
                 if (button.userData is Act action && (action == main || action == other))
                     Feedback.Select(button, button.enabledSelf && action == (alternate ?? main));
             }
         }
-#endif
 
         private void OnWheel(WheelEvent e)
         {

@@ -86,20 +86,6 @@ namespace Pal3.Game.GameSystems.Trading
         }
 
 #if PAL3
-        private bool TrySettleBasket(IReadOnlyDictionary<int, int> basket, long total, bool purchase,
-            ShopEquipmentFitting fitting)
-        {
-            if (purchase)
-                return TryBuyOrder(basket, total, fitting);
-
-            var changes = basket.ToDictionary(line => line.Key, line => -(long)line.Value);
-            if (!_inventory.TryApplyInventoryChanges(changes, total))
-                return false;
-
-            _refusingDealer = null;
-            return true;
-        }
-
         // Forced full-price purchases and separate non-negotiable items go straight to the bag.
         private bool TryBuyOrder(IReadOnlyDictionary<int, int> order, long amount, ShopEquipmentFitting fitting) =>
             fitting == null ? _inventory.TryBuyShopOrder(order, amount) : fitting.TryBuy(_inventory, order, amount);

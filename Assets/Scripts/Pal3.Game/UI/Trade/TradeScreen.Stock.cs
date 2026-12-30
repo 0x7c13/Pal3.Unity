@@ -148,14 +148,12 @@ namespace Pal3.Game.UI.Trade
             var price = Text(_price, "", new Rect(384 * u, 7 * u, w - 384 * u, 44 * u), 1.14f, "gold", TextAnchor.MiddleRight);
             var note = Text(_price, "", new Rect(384 * u, 51 * u, w - 384 * u, 39 * u), .9f, "muted", TextAnchor.MiddleRight);
             float x = 0;
-#if PAL3
             if (_browse.UpdateBasket != null && (InList || Primary == Act.Single))
             {
                 Button(_price, new Rect(0, 103 * u, w * .43f, 68 * u), InList ? T("移出清单", "移出清單") : T("加入清单", "加入清單"),
                     EditLine, false, InList || max > 0);
                 x = w * .46f;
             }
-#endif
             var submit = Button(_price, new Rect(x, 103 * u, w - x, 68 * u), "", Primary, true, max > 0);
             _refreshAmount = () =>
             {
@@ -165,10 +163,8 @@ namespace Pal3.Game.UI.Trade
                 price.text = $"{total:N0} 文";
                 note.text = max <= 0 ? Current.LimitedByMoney ? Buying ? T("钱款不足", "錢款不足") : T("钱款已满", "錢款已滿")
                     : T("持有已满", "持有已滿") : Bargain ? T("可议价", "可議價") : T("余款 ", "餘款 ") + $"{balance:N0}";
-#if PAL3
                 if (max > 0 && !Bargain && _browse.BasketCount > Current.CartQuantity)
                     note.text = T("单项小计", "單項小計");
-#endif
                 SetButtonEnabled(less.parent, _quantity > 1);
                 SetButtonEnabled(more.parent, _quantity < max);
                 SetButtonEnabled(maximum.parent, _quantity < max);

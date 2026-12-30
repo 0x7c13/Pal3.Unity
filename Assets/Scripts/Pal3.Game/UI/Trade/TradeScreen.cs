@@ -22,7 +22,7 @@ namespace Pal3.Game.UI.Trade
         private enum Act
         {
             Less, More, Maximum, Inspect, Single, Add, Remove, Checkout, Sort, Fit,
-            Previous, Next, Clear, Quote, FullPrice, Yes, No
+            Previous, Next, Clear, Quote, Settle, Yes, No
         }
 
         private const int PageSize = 6;
@@ -43,19 +43,15 @@ namespace Pal3.Game.UI.Trade
         private string _question;
         private string _summary;
         private bool _yes;
-#if PAL3
-        private TradeBargainModel _order;
+        private TradeOrderModel _order;
         private int _fold;
-#endif
 
         private TradeOffer Current => _browse != null && _index >= 0 ? _browse.Offers[_index] : null;
         private int Start => Math.Max(0, _index / PageSize * PageSize);
         private bool Buying => _browse.Purchase;
         private bool Bargain => Current?.UsesCart ?? (Buying && _browse.AllowsBargaining);
-#if PAL3
         private bool ReviewEquipment => _browse.CartItemCount > 0 && (Bargain || _browse.BasketCount == 0);
         private bool FinishSale => _browse.ConfirmSale != null && _browse.BasketCount == 0;
-#endif
         private bool InList => Current?.CartQuantity > 0;
         private string Verb => Buying ? T("购买", "購買") : "出售";
 
@@ -111,9 +107,7 @@ namespace Pal3.Game.UI.Trade
             if (reuse && previous >= 0 && _index >= 0 && Start == previousStart)
             {
                 DismissNotice();
-#if PAL3
                 _alternate = null;
-#endif
                 if (previous != _index)
                 {
                     HighlightStock(previous, false);
@@ -130,14 +124,15 @@ namespace Pal3.Game.UI.Trade
                 Notify(model.Feedback);
         }
 
-#if PAL3
-        internal void Checkout(TradeBargainModel order)
+        internal void Checkout(TradeOrderModel order)
         {
+            // Keep the row controls stationary for successive quantity edits.
+            bool editing = _order is { Sale: true } && order.Sale;
             _order = order;
             _fold = Math.Max(order.MinimumFold, order.FirstDiscount);
-            _index = 0;
+            _index = order.SelectedLine;
             Present(Mode.Checkout, order.ShopName, order.Sale ? T("出售清单", "出售清單") : T("待购清单", "待購清單"),
-                order.Money, order.Back);
+                order.Money, order.Back, same: editing);
         }
 
         internal void Result(string shop, string heading, string response, int money, Action leave, Action remaining)
@@ -150,7 +145,6 @@ namespace Pal3.Game.UI.Trade
             _index = 0;
             Present(Mode.Receipt, shop, heading, money, leave);
         }
-#endif
 
         private void Present(Mode mode, string shop, string heading, int money, Action back, bool same = false)
         {
@@ -165,10 +159,8 @@ namespace Pal3.Game.UI.Trade
                 _browse = null;
                 _detail = null;
             }
-#if PAL3
             if (mode != Mode.Checkout)
                 _order = null;
-#endif
             _mode = mode;
             _shop = string.IsNullOrWhiteSpace(shop) ? T("商铺", "商鋪") : shop;
             _menu.Money = money;
@@ -190,13 +182,12 @@ namespace Pal3.Game.UI.Trade
                 CloseOverlay();
                 return;
             }
-#if PAL3
             if (_mode == Mode.Stock && (_browse.CartItemCount > 0 || _browse.BasketCount > 0))
             {
-                Ask("返回店家？", T("未结算的清单和试穿将被清空。", "未結算的清單和試穿將被清空。"), _back);
+                Ask("返回店家？", Buying ? T("未结算的清单和试穿将被清空。", "未結算的清單和試穿將被清空。") :
+                    T("未结算的出售清单将被清空。", "未結算的出售清單將被清空。"), _back);
                 return;
             }
-#endif
             _back();
         }
 
@@ -220,13 +211,11 @@ namespace Pal3.Game.UI.Trade
                 return;
             if (_browse != null && start < _browse.Offers.Count)
                 Select(Math.Min(_browse.Offers.Count - 1, start + _index % PageSize));
-#if PAL3
             else if (_order != null && start < _order.Lines.Count)
             {
                 _index = start;
                 DrawOrderList();
             }
-#endif
         }
 
         private void SetQuantity(int count)
@@ -248,7 +237,6 @@ namespace Pal3.Game.UI.Trade
                 PageBy(action == Act.Next ? 1 : -1);
                 return;
             }
-#if PAL3
             if (_order != null)
             {
                 OrderAction(action);
@@ -271,7 +259,6 @@ namespace Pal3.Game.UI.Trade
                     Notify(T("清单尚无商品", "清單尚無商品"));
                 return;
             }
-#endif
             var offer = Current;
             if (offer == null)
                 return;
@@ -295,7 +282,6 @@ namespace Pal3.Game.UI.Trade
                         DrawFitting();
                     }
                     break;
-#if PAL3
                 case Act.Add:
                 case Act.Remove:
                     int count = action == Act.Add ? _quantity : 0;
@@ -312,7 +298,6 @@ namespace Pal3.Game.UI.Trade
                         _browse.UpdateBasket?.Invoke(offer.ItemId, count);
                     Notify(count == 0 ? T("已移出清单", "已移出清單") : T("清单已更新", "清單已更新"));
                     break;
-#endif
                 case Act.Single:
                     if (offer.MaxQuantity <= 0)
                         return;

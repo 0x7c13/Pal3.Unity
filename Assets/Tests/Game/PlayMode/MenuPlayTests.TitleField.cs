@@ -32,8 +32,15 @@ namespace Pal3.Game.Tests
             var titles = Get<TitleAchievementManager>();
             var inventory = Get<InventoryManager>();
             var state = new TitleAchievementProgress();
-            state.Counters[1] = 98;
+            state.Counters[1] = 97;
             titles.Restore(state);
+            inventory.RestoreInventory(0, new Dictionary<int, int> { [6201] = 1, [6205] = 1 });
+            var sale = new Dictionary<int, int> { [6201] = 1, [6205] = 2 };
+            Assert.That(inventory.TrySellOrder(sale, 20), Is.False);
+            Assert.That(titles.Capture().Counters[1], Is.EqualTo(97));
+            sale[6205] = 1;
+            Assert.That(inventory.TrySellOrder(sale, 15), Is.True);
+            Assert.That(titles.Capture().Counters[1], Is.EqualTo(98), "A sale counts once, regardless of the number of lines.");
             inventory.RestoreInventory(100, new Dictionary<int, int> { [6201] = 5 });
             Assert.That(inventory.TryTrade(6201, 1, 50, purchase: true), Is.True);
             Assert.That(titles.Capture().Counters[1], Is.EqualTo(98), "Exactly fifty is outside the native condition.");

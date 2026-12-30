@@ -44,19 +44,19 @@ namespace Pal3.Game.UI.Trade
         internal Action ConfirmSale;
 #if PAL3
         internal GameSystems.Trading.ShopEquipmentFitting Fitting;
+#endif
         internal Action<int, int> UpdateBasket;
         internal Action ReviewBasket;
         internal long BasketCount;
+        internal long SaleTotal;
         internal string SaleSortLabel;
         internal Action CycleSaleSort;
-#endif
         internal Action<int, int> UpdateCart;
         internal Action<int> RemoveFromCart;
         internal Action OpenCheckout;
         internal Action Back;
     }
 
-#if PAL3
     internal sealed class TradeCartLine
     {
         internal int ItemId;
@@ -67,7 +67,7 @@ namespace Pal3.Game.UI.Trade
         internal int Fitted;
     }
 
-    internal sealed class TradeBargainModel
+    internal sealed class TradeOrderModel
     {
         internal string ShopName;
         internal IReadOnlyList<TradeCartLine> Lines;
@@ -83,12 +83,13 @@ namespace Pal3.Game.UI.Trade
         internal int Refusals;
         internal int Patience;
         internal string Feedback;
-        internal Action BuyFullPrice;
+        internal Action Settle;
         internal Action<int> MakeOffer;
+        internal int SelectedLine;
+        internal Action<int, int> AdjustSale;
         internal Action ClearCart;
         internal Action Back;
     }
-#endif
 
     internal sealed class TradeDetail
     {

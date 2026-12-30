@@ -9,15 +9,18 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using System.Reflection;
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
     using GameSystems.Inventory;
     using GameSystems.Team;
+    using GameSystems.Trading;
     using NUnit.Framework;
     using UI;
     using UI.Party;
     using UI.Saves;
+    using UI.Trade;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
@@ -47,6 +50,9 @@ namespace Pal3.Game.Tests
             }
             else
             {
+                // Take coordinates after the shop panel has finished its entrance.
+                if (screen is TradeScreen)
+                    yield return new WaitForSecondsRealtime(.35f);
                 var root = ((MonoBehaviour)screen).GetComponent<UIDocument>().rootVisualElement;
                 var target = root.Query<VisualElement>().ToList().FirstOrDefault(e => e.enabledInHierarchy &&
                     (action is string id ? e.userData?.ToString() == id : Equals(e.userData, action)));
@@ -180,6 +186,90 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetQuantity(6201), Is.EqualTo(before - 3), input);
                 Assert.That(progress.GetCurrentAttributes(1)[0], Is.EqualTo(1), input);
             }
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SaleReviewEditsTwoLinesBeforeCommittingOnce()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<InventoryManager>();
+            inventory.TryAdd(6201, 12);
+            inventory.TryAdd(6205, 12);
+            var menu = Get<MainMenu>();
+            int original = inventory.GetQuantity(6201);
+            int balance = inventory.GetTotalMoney();
+            var invalid = new Dictionary<int, int> { [6201] = 1, [6205] = inventory.GetQuantity(6205) + 1 };
+            Assert.That(inventory.TrySellOrder(invalid, 10), Is.False);
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(original));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(balance));
+            var shop = Activator.CreateInstance(typeof(ServiceScript), BindingFlags.NonPublic | BindingFlags.Instance,
+                null, new object[] { "M_Name $Test&\nProp\nItem_ID $6201&" }, null);
+            Call(Get<TradingManager>(), "ShowShop", shop, "test", false);
+            yield return Wait(() => Field(menu, "_party") is TradeScreen, "shop");
+            var screen = Field(menu, "_party");
+            TradeBrowseModel Browse() => (TradeBrowseModel)Field(screen, "_browse");
+            TradeOrderModel Order() => (TradeOrderModel)Field(screen, "_order");
+            yield return MenuPress(screen, "mouse", 1);
+            Assert.That(Browse(), Is.Not.Null, "sell");
+            Assert.That(Browse().Purchase, Is.False);
+            foreach (string input in MenuInputs)
+            {
+                int first = inventory.GetQuantity(6201);
+                int second = inventory.GetQuantity(6205);
+                int money = inventory.GetTotalMoney();
+                Browse().SelectCategory(1);
+                Browse().SelectItem(6201);
+                Assert.That(Browse().SelectedItemId, Is.EqualTo(6201));
+                yield return MenuPress(screen, input, "More", Key.RightArrow, GamepadButton.DpadRight);
+                Assert.That(Field(screen, "_quantity"), Is.EqualTo(2), input + " increase");
+                yield return MenuPress(screen, input, "Add", Key.Space, GamepadButton.West);
+                Assert.That(Browse().BasketCount, Is.EqualTo(2), input);
+                Browse().SelectCategory(0);
+                Browse().SelectItem(6205);
+                yield return MenuPress(screen, input, "Add");
+                Assert.That(Browse().BasketCount, Is.EqualTo(3), input);
+                yield return MenuPress(screen, input, "Checkout", Key.F2, GamepadButton.North);
+                Assert.That(Order().Lines.Count, Is.EqualTo(2), input);
+                yield return MenuPress(screen, input, (0, -1), Key.LeftArrow, GamepadButton.DpadLeft);
+                Assert.That(Order().Lines.Sum(line => line.Quantity), Is.EqualTo(2), input);
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(first), input);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money), input);
+                long income = Order().Subtotal;
+                if (input == "touch")
+                {
+                    yield return MenuPress(screen, input, (0, 1));
+                    yield return MenuPress(screen, input, (0, -1));
+                    Assert.That(Order().Subtotal, Is.EqualTo(income));
+                }
+                if (input == "keyboard")
+                {
+                    yield return MenuPress(screen, input, null, Key.Escape);
+                    Assert.That(Browse().BasketCount, Is.EqualTo(2));
+                    Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money));
+                    yield return MenuPress(screen, input, "Checkout", Key.F2);
+                }
+                yield return MenuPress(screen, input, "Settle");
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(first - 1), input);
+                Assert.That(inventory.GetQuantity(6205), Is.EqualTo(second - 1), input);
+                Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money + income), input);
+                Assert.That(Browse().BasketCount, Is.Zero);
+            }
+            // Cancel a single sale, then verify the game's own purchase flow remains available.
+            Browse().SelectItem(6201);
+            int remaining = inventory.GetQuantity(6201);
+            yield return MenuPress(screen, "keyboard", "Single");
+            Assert.That(Field(screen, "_commit"), Is.Not.Null);
+            yield return MenuPress(screen, "keyboard", "No");
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(remaining));
+            yield return MenuPress(screen, "keyboard", null, Key.Escape);
+            yield return MenuPress(screen, "keyboard", 0);
+            Assert.That(Browse().Purchase, Is.True);
+#if PAL3
+            Assert.That(Browse().UpdateBasket, Is.Not.Null);
+#elif PAL3A
+            Assert.That(Browse().UpdateBasket, Is.Null);
+#endif
             menu.HideMenu();
         }
 
