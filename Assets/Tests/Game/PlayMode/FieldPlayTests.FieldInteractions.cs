@@ -30,6 +30,77 @@ namespace Pal3.Game.Tests
     {
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanCampInteractionAfterTheWarningReachesTheDisguiseScene()
+        {
+            yield return BootAndEnter();
+            var variables = Get<IUserVariableStore<ushort, int>>();
+            variables.Set(32768, 90601);
+            var scene = SceneStorageLoad("q08", "q08");
+            var scripts = Get<ScriptManager>();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 212, 160));
+            Assert.That(scripts.AddScript(6001), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "camp restored");
+            Assert.That(scene.GetActor(16).GetScriptId(), Is.EqualTo(2002));
+            Assert.That(scene.GetActor(16).TurnsForInteraction, Is.False, "the fallen captain keeps his scripted pose");
+            Assert.That(scene.GetActor(1).GetScriptId(), Is.EqualTo(2004));
+
+            // Walking past the soldiers triggers the original warning, then returns
+            // Nangong Huang to a tile where Wen Hui is closer than any soldier.
+            Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(212, 157, 0, movedByScript: false));
+            yield return Wait(() => NpcPointerDialogueVisible("就算这些家伙"), "roadblock warning");
+            for (int i = 0; i < 60 && scripts.GetNumberOfRunningScripts() != 0; i++)
+                yield return NaturalOpeningKey(Key.Space);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay &&
+                scripts.GetNumberOfRunningScripts() == 0, "control restored after warning");
+
+            Assert.That(variables.Get(32768), Is.EqualTo(90601));
+            var player = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(212, 160)));
+            yield return ActivatePoint(new Vector2(Screen.width * .75f, Screen.height * .4f), "touch");
+            yield return Wait(() => NpcPointerDialogueVisible("你动作快点"), "soldier interaction, not Wen Hui's hint");
+            Assert.That(player.GetTilePosition(), Is.EqualTo(new Vector2Int(212, 154)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanCampPointerCanInspectAnyFallenSoldierAndStillTalkToWenHui()
+        {
+            yield return BootAndEnter();
+            var variables = Get<IUserVariableStore<ushort, int>>();
+            variables.Set(32768, 90601);
+            var scene = SceneStorageLoad("q08", "q08");
+            var scripts = Get<ScriptManager>();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 212, 160));
+            Pal3.Instance.Execute(new CameraSetDefaultTransformCommand(0));
+            Pal3.Instance.Execute(new CameraSetYawCommand(2.51f));
+            Assert.That(scripts.AddScript(6001), Is.True);
+            yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "camp restored");
+            yield return null;
+
+            var gameplay = Get<PlayerGamePlayManager>();
+            Vector2 Point(int id) => UnityEngine.Camera.main.WorldToScreenPoint(scene.GetActorGameEntity(id)
+                .GetComponent<ActorActionController>().GetRendererBounds().center);
+            Assert.That(gameplay.GetFieldCursor(Point(1)), Is.EqualTo(FieldCursor.Talk));
+            foreach (int id in new[] { 14, 15, 16 })
+                Assert.That(gameplay.GetFieldCursor(Point(id)), Is.EqualTo(FieldCursor.Check), $"soldier {id}");
+
+            variables.Set(32768, 90700);
+            Assert.That(gameplay.GetFieldCursor(Point(14)), Is.EqualTo(FieldCursor.Normal));
+            variables.Set(32768, 90601);
+            scene.GetActorGameEntity(0).Transform.LookAt(scene.GetActorGameEntity(1).Transform.Position);
+            yield return ActivatePoint(new Vector2(Screen.width * .75f, Screen.height * .4f), "touch");
+            yield return Wait(() => NpcPointerDialogueVisible("本小姐才不想碰"), "Wen Hui keeps her hint");
+            for (int i = 0; i < 60 && scripts.GetNumberOfRunningScripts() != 0; i++)
+                yield return NaturalOpeningKey(Key.Space);
+            yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay &&
+                scripts.GetNumberOfRunningScripts() == 0, "control restored after Wen Hui's hint");
+            Assert.That(variables.Get(32768), Is.EqualTo(90601));
+            yield return NpcPointerMouseClick(Point(14));
+            yield return Wait(() => NpcPointerDialogueVisible("你动作快点"), "soldier without an individual script");
+            Assert.That(scene.GetActorGameEntity(0).GetComponent<ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(212, 154)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShushanCampCaptionUsesTheOriginalTwoRowFrame()
         {
             yield return BootAndEnter();

@@ -289,6 +289,9 @@ namespace Pal3.Game.GamePlay
                 _sceneManager.GetCurrentScene() == null)
                 return;
 
+            if (TryInspectActor())
+                return;
+
             bool canJump = CanJumpFromCurrentTile();
 #if PAL3A
             if (canJump)
@@ -622,6 +625,28 @@ namespace Pal3.Game.GamePlay
                     _gameStateManager.TryGoToState(GameState.Gameplay);
                 }
             }
+        }
+
+        // An inspection is scripted in place. It may be shared by multiple
+        // actors, so use the same resolution for facing, hover and click.
+        private (int Id, IGameEntity Entity)? InspectionTarget(int? pointedActor)
+        {
+            var scene = _sceneManager.GetCurrentScene();
+            if (_playerActorMovementController == null ||
+                scene?.Patch.Inspect(scene, _playerActorMovementController, pointedActor) is not int target)
+                return null;
+
+            var entity = scene.GetActorGameEntity(target);
+            return entity.IsNullOrDisposed() ? null : (target, entity);
+        }
+
+        private bool TryInspectActor(int? pointedActor = null)
+        {
+            if (InspectionTarget(pointedActor) is not { } target)
+                return false;
+
+            StartInteraction(InteractWithActorAsync(target.Id, target.Entity));
+            return true;
         }
 
         private IEnumerator InteractWithActorAsync(int actorId, IGameEntity actorGameEntity)
