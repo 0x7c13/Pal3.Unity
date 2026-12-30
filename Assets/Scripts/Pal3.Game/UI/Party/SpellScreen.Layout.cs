@@ -103,6 +103,8 @@ namespace Pal3.Game.UI.Party
                 new Rect(x - size / 2, y - size / 2, size, size));
         }
 
+        protected override Rect NoticeBounds => FooterNoticeBounds;
+
         protected override void BuildContent(bool entering)
         {
             _atlas = Load<Texture2D>("UI/Party/SpellArt");
@@ -143,7 +145,6 @@ namespace Pal3.Game.UI.Party
                 Hint(_prompts.Confirm, "知道了", ActionId.Cast, true);
                 return;
             }
-            BackHint(BlockTabs);
             if (NeedsRecipient)
                 Hint("", T("请选择其他队员", "請選擇其他隊員"), null, false);
             else if (Selected is { Usable: true } spell)
@@ -152,6 +153,9 @@ namespace Pal3.Game.UI.Party
                     spell.Single ? T("选择目标", "選擇目標") : "施放" + spell.Name;
                 Hint(_prompts.Confirm, action, ActionId.Cast, true);
             }
+            else if (Selected is { Field: true })
+                Hint("", Selected.Status, null);
+            BackHint(BlockTabs);
             if (BlockTabs)
                 return;
             if (_prompts.JoystickChords)

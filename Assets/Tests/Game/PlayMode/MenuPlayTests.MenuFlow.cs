@@ -17,9 +17,11 @@ namespace Pal3.Game.Tests
     using GameSystems.Team;
     using GameSystems.Trading;
     using NUnit.Framework;
+    using Settings;
     using UI;
     using UI.Party;
     using UI.Saves;
+    using UI.Toolkit;
     using UI.Trade;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -53,14 +55,37 @@ namespace Pal3.Game.Tests
                 // Take coordinates after the shop panel has finished its entrance.
                 if (screen is TradeScreen)
                     yield return new WaitForSecondsRealtime(.35f);
-                var root = ((MonoBehaviour)screen).GetComponent<UIDocument>().rootVisualElement;
-                var target = root.Query<VisualElement>().ToList().FirstOrDefault(e => e.enabledInHierarchy &&
-                    (action is string id ? e.userData?.ToString() == id : Equals(e.userData, action)));
-                Assert.That(target, Is.Not.Null, $"{input}: {action}");
-                var center = target.worldBound.center;
-                yield return ActivatePoint(new Vector2(center.x, Screen.height - center.y), input);
+                yield return ActivatePoint(MenuPoint(screen, action), input);
             }
             yield return null;
+        }
+
+        private static IEnumerator RepeatRecovery(object screen, string input, string action)
+        {
+            yield return null;
+            yield return null;
+            // Keep tapping the original position as the primary action changes from targeting to use.
+            if (input is "mouse" or "touch")
+            {
+                var point = MenuPoint(screen, action);
+                for (int i = 0; i < 3; i++)
+                    yield return ActivatePoint(point, input);
+            }
+            else
+            {
+                for (int i = 0; i < 3; i++)
+                    yield return MenuPress(screen, input, action);
+            }
+        }
+
+        private static Vector2 MenuPoint(object screen, object action)
+        {
+            var root = ((MonoBehaviour)screen).GetComponent<UIDocument>().rootVisualElement;
+            var target = root.Query<VisualElement>().ToList().FirstOrDefault(e => e.enabledInHierarchy &&
+                (action is string id ? e.userData?.ToString() == id : Equals(e.userData, action)));
+            Assert.That(target, Is.Not.Null, action.ToString());
+            var center = target.worldBound.center;
+            return new Vector2(center.x, Screen.height - center.y);
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -143,41 +168,59 @@ namespace Pal3.Game.Tests
             Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(1, 1));
             progress.Execute(new PlayerSetProgressCommand(0, 42, progress.GetEquipment(0, EquipmentSlot.Weapon)));
             progress.Execute(new ActorAddSkillCommand(0, 302));
-            inventory.TryAdd(6201, 16);
+            inventory.TryAdd(6201, 24);
             menu.ShowMenu();
-            foreach (string input in MenuInputs)
+            var cases = MenuInputs.Select(input => (input, InputPromptStyle.Automatic))
+                .Append(("mouse", InputPromptStyle.Keyboard))
+                .Append(("mouse", InputPromptStyle.Gamepad));
+            foreach (var (input, prompts) in cases)
             {
                 progress.Execute(new TeamSetAttributeToFullCommand());
                 progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
                 progress.TrySetSkillUses(0, 302, 0);
                 menu.ShowSpells(0, selected: 302);
-                var screen = Field(menu, "_party");
+                MenuScreen CurrentPage()
+                {
+                    var page = (MenuScreen)Field(menu, "_party");
+                    page.UpdatePreference(prompts);
+                    return page;
+                }
+
+                var screen = CurrentPage();
                 if (input is "mouse" or "touch")
                 {
                     var spell = ((List<Spell>)Field(screen, "_rows")).Single(s => s.Id == 302);
                     yield return MenuPress(screen, input, spell);
                     Assert.That(Field(screen, "_target"), Is.EqualTo(-1), input);
                 }
-                yield return MenuPress(screen, input, "Cast");
+                yield return RepeatRecovery(screen, input, "Cast");
                 Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
-                yield return MenuPress(screen, input, "Cast");
-                Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
-                yield return MenuPress(screen, input, "Cast");
                 Assert.That(progress.GetSkills(0).Single(s => s.Id == 302).Uses, Is.EqualTo(2), input);
 
                 progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
                 int before = inventory.GetQuantity(6201);
                 menu.ShowInventory(selected: 6201);
-                screen = Field(menu, "_party");
-                yield return MenuPress(screen, input, "Use");
-                yield return MenuPress(screen, input, "Use");
-                yield return MenuPress(screen, input, "Use");
+                screen = CurrentPage();
+                yield return RepeatRecovery(screen, input, "Use");
                 Assert.That(inventory.GetQuantity(6201), Is.EqualTo(before - 2), input);
 
-                progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, progress.GetMaximumAttributes(0)[0] - 1));
+                int almostFull = progress.GetMaximumAttributes(0)[0] - 1;
+                if (input is "mouse" or "touch")
+                {
+                    progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, almostFull));
+                    menu.ShowInventory(selected: 6201);
+                    screen = CurrentPage();
+                    yield return MenuPress(screen, input, "Use");
+                    var point = MenuPoint(screen, "Use");
+                    yield return ActivatePoint(point, input);
+                    yield return ActivatePoint(point, input);
+                    Assert.That(Field(screen, "_overlay"), Is.Null, input);
+                    before--;
+                }
+                progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, almostFull));
                 progress.Execute(new ActorSetAttributeValueCommand(1, (int)ActorAttributeType.Hp, 1));
                 menu.ShowInventory(selected: 6201);
-                screen = Field(menu, "_party");
+                screen = CurrentPage();
                 yield return MenuPress(screen, input, "Use");
                 yield return MenuPress(screen, input, "Use");
                 Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
