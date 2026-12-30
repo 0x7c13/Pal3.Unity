@@ -19,6 +19,10 @@ namespace Pal3.Game.Scene
                 RestoreBishanLotusBank(map);
             if (_scene.Is("m17", "3"))
                 RestoreTowerChestWallMargin(map);
+            // Script 1001 removes the boxes for Xuejian's walk to the painting.
+            // Row 6 is clear across the entire width of both boxes.
+            if (_scene.Is("q05", "n02"))
+                map.RegisterStaticBarriers(recoveryRow: 6, 7, 8);
 #elif PAL3A
             if (_scene.Is("m03", "1"))
                 CloseLvluozhangExitBoundary(map);
