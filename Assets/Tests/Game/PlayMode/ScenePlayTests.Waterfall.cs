@@ -25,7 +25,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
-            bool previous = settings.ToonWaterReflection;
+            var previous = settings.ToonWaterQuality;
             try
             {
                 Get<MainMenu>().HideMenu();
@@ -39,6 +39,11 @@ namespace Pal3.Game.Tests
                 MeshRenderer[] falls = scene.GetComponentsInChildren<MeshRenderer>()
                     .Where(renderer => renderer.sharedMaterial.shader.name == "Pal3/Waterfall").ToArray();
                 Assert.That(falls, Is.Not.Empty);
+                var originalFall = falls[0].sharedMaterial;
+                settings.ToonWaterQuality = WaterQuality.Enhanced;
+                Assert.That(falls[0].sharedMaterial, Is.SameAs(originalFall));
+                settings.ToonWaterQuality = WaterQuality.RealtimeReflection;
+                Assert.That(falls[0].sharedMaterial, Is.SameAs(originalFall));
                 WaterLook look = scene.WaterStyle.ForSurface(WaterMaterialStyle.DefaultPalette, 0);
                 foreach (MeshRenderer fall in falls)
                 {
@@ -97,7 +102,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                settings.ToonWaterReflection = previous;
+                settings.ToonWaterQuality = previous;
             }
         }
     }

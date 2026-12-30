@@ -161,7 +161,7 @@ namespace Pal3.Game.UI.Options
                 area.position -= new Vector2(w * .08f, tear);
                 Photo(band, area, before);
             }
-            float badge = (resolution || Current.Preview is SettingPreview.Style or SettingPreview.Plugins ? 5 : 3.5f) * u;
+            float badge = (resolution || Current.Preview is SettingPreview.Style or SettingPreview.Plugins or SettingPreview.Water ? 5 : 3.5f) * u;
             var leftLabel = Badge(frame, T("关闭", "關閉"), new Rect(.45f * u, .45f * u, badge, 1.65f * u), u);
             var rightLabel = Badge(frame, T("开启", "開啟"), new Rect(w - badge - .45f * u, .45f * u, badge, 1.65f * u), u);
             if (Current.Preview == SettingPreview.Upscaling)
@@ -189,6 +189,11 @@ namespace Pal3.Game.UI.Options
                     case SettingPreview.Style:
                         leftLabel.text = Current.Choices[0];
                         rightLabel.text = Current.Choices[1];
+                        break;
+                    case SettingPreview.Water:
+                        // The comparison photographs show the two endpoints only.
+                        rightLabel.text = T("实时反射", "即時反射");
+                        second = value == (int)Settings.WaterQuality.RealtimeReflection;
                         break;
                     case SettingPreview.Depth:
                         int level = value == 1 ? 1 : 2;

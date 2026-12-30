@@ -469,7 +469,7 @@ namespace Pal3.Game
                     _scriptManager,
                     _gameSettings,
                     _inputManager,
-                    _renderingSettingsManager.Upscaling.ResetMainHistory)
+                    OnCameraCut)
             );
 
             ServiceLocator.Instance.Register(_playerGamePlayManager =
@@ -999,6 +999,12 @@ namespace Pal3.Game
                 if (actor.WeaponActorId == actorId)
                     scene.GetActorGameEntity(actor.Id)?.GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
             }
+        }
+
+        private void OnCameraCut()
+        {
+            _renderingSettingsManager.Upscaling.ResetMainHistory();
+            _waterReflectionController?.NotifyCameraCut();
         }
 
         private void OnLowMemory()

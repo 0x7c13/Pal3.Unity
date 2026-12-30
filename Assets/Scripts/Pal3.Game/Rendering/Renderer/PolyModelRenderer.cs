@@ -58,7 +58,7 @@ namespace Pal3.Game.Rendering.Renderer
         internal WaterSurfaceRegistry WaterRegistry { get; set; } = WaterSurfaceRegistry.Shared;
 
         private PolModelMode _modelMode;
-        private List<(RenderModelOpacity materials, ITexture2D firstFrame, WaterSurfaceCandidate candidate)> _waterSurfaces;
+        private List<(RenderModelOpacity materials, ITexture2D firstFrame, MeshRenderer renderer, WaterSurfaceCandidate candidate)> _waterSurfaces;
         private List<WaterSurfaceCandidate> _waterCandidates;
         private UnityEngine.Coroutine _waterAnimation;
 
@@ -218,8 +218,8 @@ namespace Pal3.Game.Rendering.Renderer
             foreach (RenderModelOpacity materials in _meshMaterials.Values)
                 materials.SetOpacity(_opacity);
             if (_waterSurfaces != null)
-                foreach (var (materials, _, _) in _waterSurfaces)
-                    materials.SetOpacity(_opacity);
+                foreach (var surface in _waterSurfaces)
+                    surface.materials.SetOpacity(_opacity);
         }
 
         public Bounds GetRendererBounds()
@@ -348,7 +348,6 @@ namespace Pal3.Game.Rendering.Renderer
                 var bakedLightmap = lightmapIndex >= 0 ? textures[lightmapIndex] : default;
 
                 RenderModelOpacity materials;
-                ITexture2D lightweightWaterTexture = null;
                 int waterSurfaceIndex = -1;
                 if (_modelMode == PolModelMode.Game && _materialManager.NativeLighting == null && appearance?.UnlitBackground != true &&
                     mainTexture.name.StartsWith(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, StringComparison.OrdinalIgnoreCase))
@@ -360,11 +359,7 @@ namespace Pal3.Game.Rendering.Renderer
                     materials.SetOpacity(_opacity);
                     _waterSurfaces ??= new();
                     waterSurfaceIndex = _waterSurfaces.Count;
-                    _waterSurfaces.Add((materials, mainTexture.texture, null));
-                    if (_animateWater && _materialManager.UsesToonRendering)
-                    {
-                        lightweightWaterTexture = mainTexture.texture;
-                    }
+                    _waterSurfaces.Add((materials, mainTexture.texture, null, null));
                 }
                 else
                 {
@@ -434,7 +429,7 @@ namespace Pal3.Game.Rendering.Renderer
                     opaqueVertexAlpha: regular && blendFlag == GameBoxBlendFlag.Opaque);
                 if (!batchable)
                 {
-                    IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance, lightweightWaterTexture, waterSurfaceIndex);
+                    IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance, waterSurfaceIndex);
 #if UNITY_EDITOR
                     var debugInfo = entity.AddComponent<Diagnostics.MaterialDebugInfo>();
                     debugInfo.blendFlag = blendFlag;
@@ -454,7 +449,7 @@ namespace Pal3.Game.Rendering.Renderer
             return id;
         }
 
-        private IGameEntity RenderGeometry(string name, PolMeshBatch geometry, RenderModelOpacity materials, Bounds? sourceBounds = null, PolSurfaceAppearance? appearance = null, ITexture2D lightweightWaterTexture = null, int waterSurfaceIndex = -1)
+        private IGameEntity RenderGeometry(string name, PolMeshBatch geometry, RenderModelOpacity materials, Bounds? sourceBounds = null, PolSurfaceAppearance? appearance = null, int waterSurfaceIndex = -1)
         {
             IGameEntity entity = GameEntityFactory.Create(name, GameEntity, worldPositionStays: false);
             entity.IsStatic = _isStaticObject;
@@ -466,26 +461,22 @@ namespace Pal3.Game.Rendering.Renderer
             if (sourceBounds.HasValue)
                 mesh.bounds = sourceBounds.Value;
             materials.Bind(renderer, apply: false, vertexColors: geometry.Colors.Count > 0, environment: _isStaticObject);
-            if (lightweightWaterTexture != null &&
-                materials.Materials is { Length: > 0 } waterMaterials &&
-                waterMaterials[0].NativeObject is UnityEngine.Material originalWaterMaterial &&
-                WaterSurfaceCandidate.TryAnalyzeHorizontalGeometry(geometry.Positions, geometry.Triangles, out WaterGeometryAnalysis analysis))
+            if (waterSurfaceIndex >= 0)
             {
-                var candidate = new WaterSurfaceCandidate(
-                    renderer.GetComponent<MeshRenderer>(),
-                    originalWaterMaterial,
-                    lightweightWaterTexture,
-                    analysis,
-                    _isStaticObject,
-                    _forceOpaqueWater);
-                (_waterCandidates ??= new()).Add(candidate);
-                if (waterSurfaceIndex >= 0 && _waterSurfaces != null && waterSurfaceIndex < _waterSurfaces.Count)
+                var surface = _waterSurfaces[waterSurfaceIndex];
+                surface.renderer = renderer.GetComponent<MeshRenderer>();
+                if (_animateWater && _materialManager.UsesToonRendering && surface.firstFrame != null &&
+                    materials.Materials is { Length: > 0 } waterMaterials &&
+                    waterMaterials[0].NativeObject is UnityEngine.Material originalWaterMaterial &&
+                    WaterSurfaceCandidate.TryAnalyzeHorizontalGeometry(geometry.Positions, geometry.Triangles, out WaterGeometryAnalysis analysis))
                 {
-                    var entry = _waterSurfaces[waterSurfaceIndex];
-                    _waterSurfaces[waterSurfaceIndex] = (entry.materials, entry.firstFrame, candidate);
+                    surface.candidate = new WaterSurfaceCandidate(surface.renderer, originalWaterMaterial,
+                        surface.firstFrame, analysis, _isStaticObject, _forceOpaqueWater);
+                    (_waterCandidates ??= new()).Add(surface.candidate);
+                    WaterRegistry.Register(surface.candidate);
                 }
 
-                WaterRegistry.Register(candidate);
+                _waterSurfaces[waterSurfaceIndex] = surface;
             }
             if (appearance?.UnlitBackground == true)
             {
@@ -511,44 +502,34 @@ namespace Pal3.Game.Rendering.Renderer
 
         private IEnumerator AnimateWaterTextures()
         {
-            var frames = new ITexture2D[ANIMATED_WATER_ANIMATION_FRAMES];
-            for (int i = 1; i < frames.Length; i++)
-            {
-                string name = ANIMATED_WATER_TEXTURE_DEFAULT_NAME_PREFIX +
-                    $"{i + 1:00}" + ANIMATED_WATER_TEXTURE_DEFAULT_EXTENSION;
-                frames[i] = _textureCache.TryGetValue(name, out ITexture2D texture)
-                    ? texture
-                    : _textureProvider.GetTexture(name);
-            }
-
+            // Enhanced surfaces use procedural waves. Resolve an original frame
+            // only when a surface needs it, remembering missing frames as well.
+            var frames = new (bool Loaded, ITexture2D Texture)[ANIMATED_WATER_ANIMATION_FRAMES];
             object delay = CoroutineYieldInstruction.WaitForGameSeconds(1 / ANIMATED_WATER_ANIMATION_FPS);
             while (true)
             {
-                foreach (var (materials, firstFrame, candidate) in _waterSurfaces)
+                for (int i = 0; i < frames.Length; i++)
                 {
-                    if (candidate is { IsUsingReflectionMaterial: true })
+                    foreach (var (materials, firstFrame, renderer, candidate) in _waterSurfaces)
                     {
-                        continue;
-                    }
+                        // Combat restores the field's original materials but hides
+                        // its renderers. Keep time without loading invisible frames.
+                        if (candidate is { IsUsingReflectionMaterial: true } || renderer == null ||
+                            !renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy)
+                            continue;
 
-                    materials.ChangeTexture(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, firstFrame);
-                }
-                yield return delay;
-
-                for (int i = 1; i < frames.Length; i++)
-                {
-                    ITexture2D frame = frames[i];
-                    if (frame != null)
-                    {
-                        foreach (var (materials, _, candidate) in _waterSurfaces)
+                        if (i != 0 && !frames[i].Loaded)
                         {
-                            if (candidate is { IsUsingReflectionMaterial: true })
-                            {
-                                continue;
-                            }
-
-                            materials.ChangeTexture(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, frame);
+                            string name = ANIMATED_WATER_TEXTURE_DEFAULT_NAME_PREFIX +
+                                $"{i + 1:00}" + ANIMATED_WATER_TEXTURE_DEFAULT_EXTENSION;
+                            frames[i] = (true, _textureCache.TryGetValue(name, out var cached)
+                                ? cached
+                                : _textureProvider.GetTexture(name));
                         }
+
+                        ITexture2D frame = i == 0 ? firstFrame : frames[i].Texture;
+                        if (frame != null)
+                            materials.ChangeTexture(ANIMATED_WATER_TEXTURE_DEFAULT_NAME, frame);
                     }
 
                     yield return delay;
@@ -625,9 +606,9 @@ namespace Pal3.Game.Rendering.Renderer
 
             if (_waterSurfaces != null)
             {
-                foreach (var (materials, _, _) in _waterSurfaces)
+                foreach (var surface in _waterSurfaces)
                 {
-                    materials.Dispose();
+                    surface.materials.Dispose();
                 }
                 _waterSurfaces = null;
             }

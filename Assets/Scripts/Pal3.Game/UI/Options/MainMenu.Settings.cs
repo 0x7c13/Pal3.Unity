@@ -197,9 +197,11 @@ namespace Pal3.Game.UI
                         on => s.SpellEffects = on ? EffectQuality.Ultra : EffectQuality.Original);
                     Toggle(T("环境光遮蔽", "環境光遮蔽"), "shadow", SettingPreview.Ambient, T("加深墙角和物体接触处的阴影，让景物更有层次。", "加深牆角和物體接觸處的陰影，讓景物更有層次。"),
                         null, s.ToonContactShadows, on => s.ToonContactShadows = on);
-                    Toggle(T("高级水面", "高級水面"), "wave", SettingPreview.Water,
-                        T("水面映出岸边的景物，透过浅滩的波纹还能看到水底的石块。", "水面映出岸邊的景物，透過淺灘的波紋還能看到水底的石塊。"),
-                        T("在水边感到卡顿时，可关闭此项", "在水邊感到卡頓時，可關閉此項"), s.ToonWaterReflection, on => s.ToonWaterReflection = on);
+                    Choice(T("高级水面", "高級水面"), "wave", SettingPreview.Water,
+                        T("开启后可见水波和浅水折射。实时反射还会映出人物和岸边景物。", "開啟後可見水波和淺水折射。即時反射還會映出人物和岸邊景物。"),
+                        T("实时反射影响流畅度时，可改选「开启」", "即時反射影響流暢度時，可改選「開啟」"),
+                        new[] { T("关闭", "關閉"), T("开启", "開啟"), T("开启+实时反射", "開啟+即時反射") },
+                        (int)s.ToonWaterQuality, i => s.ToonWaterQuality = (WaterQuality)i);
                     Toggle(T("雪地足迹", "雪地足跡"), "snow", SettingPreview.Snow,
                         T("走过雪地时，角色会在积雪上留下脚印。", "走過雪地時，角色會在積雪上留下腳印。"),
                         null, s.ToonSnow, on => s.ToonSnow = on);

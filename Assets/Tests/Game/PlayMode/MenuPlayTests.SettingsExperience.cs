@@ -647,6 +647,54 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SettingsWaterOffersThreeQualityLevels()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            var original = settings.ToonWaterQuality;
+            bool toon = settings.ToonRendering;
+            try
+            {
+                settings.ToonRendering = true;
+                settings.ToonWaterQuality = WaterQuality.RealtimeReflection;
+                menu.ShowMenu();
+                Call(menu, "OpenSettings", UI.Options.SettingsTab.Effects, 0);
+                var screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                var items = (System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items");
+                int index = items.FindIndex(item => item.Preview == UI.Options.SettingPreview.Water);
+                Assert.That(index, Is.GreaterThanOrEqualTo(0));
+                Assert.That(items[index].Choices, Has.Length.EqualTo(3));
+                Assert.That(items[index].Value, Is.EqualTo(2));
+                var row = (VisualElement)((IList)Field(screen, "_rows"))[index];
+                yield return Wait(() => row.worldBound.width > 0, "water choice layout");
+                yield return TapSetting(row.Q(className: "word"));
+                Assert.That(screen.FocusIndex, Is.EqualTo(index));
+                yield return TapSetting(row.Q("value"));
+                var choices = (ScrollView)Field(screen, "_choices");
+                Assert.That(choices.childCount, Is.EqualTo(3));
+                var middle = choices[(int)WaterQuality.Enhanced];
+                yield return Wait(() => middle.worldBound.width > 0, "water choice popup");
+                yield return TapSetting(middle);
+                Assert.That(Field(screen, "_overlay"), Is.Null);
+                Assert.That(settings.ToonWaterQuality, Is.EqualTo(WaterQuality.Enhanced));
+
+                foreach (var expected in new[] { WaterQuality.Off, WaterQuality.RealtimeReflection, WaterQuality.Enhanced })
+                {
+                    Call(screen, "Adjust", -1);
+                    Assert.That(settings.ToonWaterQuality, Is.EqualTo(expected));
+                }
+            }
+            finally
+            {
+                settings.ToonWaterQuality = original;
+                settings.ToonRendering = toon;
+                settings.SaveSettings();
+                menu.HideMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SettingsToggleOnlyChangesFromItsCaptionOrSwitch()
         {
             yield return BootAndEnter();

@@ -117,7 +117,7 @@ namespace Pal3.Game.Rendering.Title
                 ToonCameraLighting.Attach(_camera, settings).SetScene(_root, false, false);
 #endif
                 SceneDetailLayer details = settings.ToonSceneDetails ? AttachDetails(resources, room, pol, terrain) : null;
-                if (settings.ToonWaterReflection && terrain.WaterRegistry.Count > 0)
+                if (settings.ToonWaterQuality != WaterQuality.Off && terrain.WaterRegistry.Count > 0)
                 {
                     var water = WaterSceneStyle.Resolve((city, scene), tint.ToUnityColor(), false, false);
                     model.GetComponent<CvdModelRenderer>()?.SetWaterfalls(

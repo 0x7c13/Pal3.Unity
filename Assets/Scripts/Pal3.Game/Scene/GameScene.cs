@@ -289,6 +289,7 @@ namespace Pal3.Game.Scene
             {
                 AttachScenePacks();
                 SetupEnvironmentLighting(address);
+                _waterfallsEnabled = ActiveWaterfallLook.HasValue;
                 _mesh.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
@@ -679,14 +680,20 @@ namespace Pal3.Game.Scene
         }
 
         private WaterLook _waterfallLook;
+        private bool _waterfallsEnabled;
 
         private WaterLook? ActiveWaterfallLook =>
-            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true } ? _waterfallLook : null;
+            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterQuality: not WaterQuality.Off } ? _waterfallLook : null;
 
         private void OnLightingSettingsChanged(string propertyName)
         {
-            if (propertyName == nameof(GameSettings.ToonWaterReflection))
+            if (propertyName == nameof(GameSettings.ToonWaterQuality))
             {
+                // Both enhanced modes use the same waterfall geometry and material.
+                if (_waterfallsEnabled == ActiveWaterfallLook.HasValue)
+                    return;
+
+                _waterfallsEnabled = ActiveWaterfallLook.HasValue;
                 _mesh?.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
                 foreach (SceneObject item in _activatedSceneObjectAllocations)
                 {
@@ -717,7 +724,7 @@ namespace Pal3.Game.Scene
                 return;
             float now = (float)clock.UnscaledTimeSinceStartup;
             // A waterfall can run without any pool, when the reflection controller sleeps.
-            if (_lightingSettings.ToonWaterReflection)
+            if (_lightingSettings.ToonWaterQuality != WaterQuality.Off)
                 Shader.SetGlobalFloat(WaterReflectionController.WaterTimeId, now);
 
             if (now < _nextFireUpdate)

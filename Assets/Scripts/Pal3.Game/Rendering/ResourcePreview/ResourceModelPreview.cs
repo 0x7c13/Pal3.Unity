@@ -1101,7 +1101,11 @@ namespace Pal3.ResourceBrowser
 
         internal bool RequiresMotionVectors => _runtimeUpscaling?.IsTemporal == true && FrameEffect?.UsesFixedResolution != true;
 
-        internal void ResetCameraHistory() => _runtimeUpscaling?.ResetCameraHistory(_camera);
+        internal void ResetCameraHistory()
+        {
+            _runtimeUpscaling?.ResetCameraHistory(_camera);
+            _water?.ResetCameraHistory();
+        }
 
         public RenderTexture Render(int width, int height) => RenderCore(width, height, previousLayers: null);
 
@@ -1138,8 +1142,7 @@ namespace Pal3.ResourceBrowser
                 var cameraType = _camera.cameraType;
                 try
                 {
-                    _water?.Prepare(_camera, _toonLightingProfile, UsesToonRendering &&
-                        _runtimeSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true });
+                    _water?.Prepare(_camera, _toonLightingProfile, UsesToonRendering ? _runtimeSettings : null);
                     // URP applies the global render scale and forces temporal AA on
                     // Game cameras even when the target is already a small trail buffer.
                     if (fixedResolution)
