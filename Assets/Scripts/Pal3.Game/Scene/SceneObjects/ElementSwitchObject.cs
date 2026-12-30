@@ -70,7 +70,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             // M05/1 has walkable corridors on both sides of the same thin
             // wall. The lever and its elemental light face local +Z.
-            if (!SceneInfo.Is("m05", "1") || !string.Equals(ObjectInfo.Name, "_b.cvd", System.StringComparison.OrdinalIgnoreCase))
+            if (!Patch.FrontFacingLever(ObjectInfo.Name))
                 return true;
             var transform = GetGameEntity().Transform;
             return UnityEngine.Vector3.Dot(player - transform.Position, transform.Forward) > 0f;

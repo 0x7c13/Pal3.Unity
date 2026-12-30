@@ -509,7 +509,7 @@ namespace Pal3.Game.State
         }
 
 #if PAL3
-        internal static readonly (string City, string Room, int Id) DivineTreeMaster = ("m16", "4", 22);
+        internal static (string City, string Room, int Id) DivineTreeMaster => Scene.ScenePatch.DivineTreeMaster;
 
         internal bool? NativeDivineTreeFlowersOpen
         {

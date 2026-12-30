@@ -72,12 +72,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 {
                     // Add collider to block player
                     _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
-                    // Nearby wall margins shrink these three Bagua panels to posts.
-                    // Keep fitting M17/6 #3 so the exit at x=212 stays open.
-                    bool bagua = (SceneInfo.Is("m17", "4") && ObjectInfo.Id == 1 ||
-                        SceneInfo.Is("m17", "6") && ObjectInfo.Id is 5 or 6) &&
-                        ObjectInfo.Name.Equals("_f1.cvd", System.StringComparison.OrdinalIgnoreCase);
-                    if (!bagua && ObjectInfo.Parameters[0] == 0 && ObjectInfo.Parameters[1] == 0)
+                    if (!Patch.UseFullPanel(ObjectInfo) && ObjectInfo.Parameters[0] == 0 && ObjectInfo.Parameters[1] == 0)
                         _meshCollider.FitSwitchBase(ObjectInfo.LayerIndex);
                 }
             }
@@ -155,8 +150,7 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 // M17/3 scripts 500 and 501 trigger their own door with opcode 124.
                 // Play the door once before 85 hides it, without restarting the key script.
-                if (!ctx.StartedByPlayer && SceneInfo.Is("m17", "3") &&
-                    (ObjectInfo.Id, ObjectInfo.ScriptId) is (3, 500) or (4, 501) &&
+                if (!ctx.StartedByPlayer && Patch.OpensOwnDoor(ObjectInfo) &&
                     ServiceLocator.GetExisting<ScriptManager>()?.ExecutingScript is { ScriptType: PalScriptType.Scene } script &&
                     script.ScriptId == ObjectInfo.ScriptId)
                 {
@@ -281,11 +275,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
         }
 
-        private bool IsDivineTreeMasterFlower()
-        {
-            var master = State.SceneStateManager.DivineTreeMaster;
-            return ObjectInfo.Parameters[2] == 1 && ObjectInfo.Id == master.Id && SceneInfo.Is(master.City, master.Room);
-        }
+        private bool IsDivineTreeMasterFlower() => Patch.IsFlowerMaster(ObjectInfo);
 
         public override void Deactivate()
         {

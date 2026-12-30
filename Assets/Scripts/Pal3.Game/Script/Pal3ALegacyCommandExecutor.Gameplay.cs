@@ -44,20 +44,21 @@ namespace Pal3.Game.Script
             // The native Ghost scene is y01, even if modern rendering retains
             // a frozen overworld allocation. Its flower write is off-scene.
             var scene = useLiveScene ? _scenes.GetCurrentScene() : null;
-            var live = scene?.GetSceneInfo().Is("m16", "4") == true ? scene.GetSceneObject(22) : null;
+            var master = Scene.ScenePatch.DivineTreeMaster;
+            var live = scene?.GetSceneInfo().Is(master.City, master.Room) == true ? scene.GetSceneObject(master.Id) : null;
             ScnObjectInfo info;
             if (live != null)
                 info = live.ObjectInfo;
             else
             {
-                string path = FileConstants.GetScnFileVirtualPath("m16", "4");
+                string path = FileConstants.GetScnFileVirtualPath(master.City, master.Room);
                 if (!_resources.FileExists(path))
                     return;
-                var objects = _resources.GetGameResourceFile<ScnFile>(path).ObjectInfos.Where(item => item.Id == 22).ToArray();
+                var objects = _resources.GetGameResourceFile<ScnFile>(path).ObjectInfos.Where(item => item.Id == master.Id).ToArray();
                 if (objects.Length == 0)
                     return;
                 info = objects[0];
-                if (_sceneStates.TryGetSceneObjectStateOverride("m16", "4", 22, out var saved))
+                if (_sceneStates.TryGetSceneObjectStateOverride(master.City, master.Room, master.Id, out var saved))
                     info = saved.ApplyOverrides(info);
             }
             byte state = info.SwitchState == 0 ? (byte)1 : (byte)0;
@@ -67,7 +68,7 @@ namespace Pal3.Game.Script
                 updatedInfo.SwitchState = state;
                 live.ObjectInfo = updatedInfo;
             }
-            _sceneStates.Execute(new SceneSaveGlobalObjectSwitchStateCommand("m16", "4", 22, state));
+            _sceneStates.Execute(new SceneSaveGlobalObjectSwitchStateCommand(master.City, master.Room, master.Id, state));
             FlowerToggled = true;
         }
 

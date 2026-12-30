@@ -31,14 +31,9 @@ namespace Pal3.Game.Scene.SceneObjects
             : base(objectInfo, sceneInfo)
         {
 #if PAL3
-            // The night quay's centre uses 313 (story refusal/night ferry),
-            // but three side trigger rectangles retain daytime ferry 287.
-            // Use the same authored night script across the entire quay.
-            if (string.Equals(sceneInfo.CityName, "q01", System.StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(sceneInfo.SceneName, "ba", System.StringComparison.OrdinalIgnoreCase) &&
-                objectInfo.Id is 53 or 54 or 56 && objectInfo.ScriptId == 287)
+            if (Patch.TriggerScript(objectInfo) is { } scriptId)
             {
-                objectInfo.ScriptId = 313;
+                objectInfo.ScriptId = scriptId;
                 ObjectInfo = objectInfo;
             }
 #endif
@@ -122,7 +117,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
 #if PAL3A
             // M14/1402 fades out before loading Shidong. Only Q10/2001 disables input.
-            if (ObjectInfo.ScriptId == 1402 && SceneInfo.Is("m14", "4"))
+            if (Patch.FreezeForTransition(ObjectInfo.ScriptId))
                 return true;
 #endif
             return ObjectInfo.LinkedObjectId != INVALID_SCENE_OBJECT_ID;

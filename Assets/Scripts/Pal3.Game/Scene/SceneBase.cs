@@ -377,7 +377,7 @@ namespace Pal3.Game.Scene
             if (sceneObject is RareChestObject chest)
                 chest.RestorePal3Chest(state);
             if (sceneObject is ElevatorDoorObject door && state?.GameBoxPosition != null)
-                door.RestoreLegacyDoorHeight(authored);
+                door.Patch.RestoreDoorHeight(door, authored);
             if (sceneObject is GravitySwitchObject plate && state?.GameBoxPosition != null)
                 plate.RestoreLegacyDepression(authored, state);
             if (sceneObject is PushableObject box && state != null)

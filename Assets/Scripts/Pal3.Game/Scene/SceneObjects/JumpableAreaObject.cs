@@ -29,11 +29,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             _gamePlayManager = ServiceLocator.Instance.Get<PlayerGamePlayManager>();
 #if PAL3
-            // Gu Teng Forest has a trigger only at the save-point end of the log.
-            // Keep the other end separate so the middle and the isolated tile
-            // at (91, 40) cannot become landing sites. Preserve SCN allocation order.
-            if (sceneInfo.Is("m10", "2") && objectInfo.Id == 37 && objectInfo.LayerIndex == 1)
-                _otherLogEnd = new GameBoxRect(87, 37, 96, 39);
+            _otherLogEnd = Patch.AdditionalJumpArea(objectInfo);
 #endif
         }
 

@@ -320,17 +320,11 @@ namespace Pal3.Game.Scene.SceneObjects
             if (heightReachable && frontClear)
                 return SavingPointInteractionRules.IsStraightLineClear(from, front, CanApproach);
 
-            // M18-1 places the fire chest's front in the NAV clearance margin.
-            // M18-3 slopes up immediately beside the water chest. Keep the
-            // authored front when possible, otherwise walk to nearby ground.
-            bool fireLedge = ObjectInfo.Id == 12 && SceneInfo.Is("m18", "1") &&
-                tiles.TryGetTile(front, layer, out var margin) && margin.DistanceToNearestObstacle == 1;
-            bool waterSlope = ObjectInfo.Id == 9 && SceneInfo.Is("m18", "3") && !heightReachable && frontClear;
-            if (!fireLedge && !waterSlope)
+            if (!Patch.AllowAlternateChestApproach(ObjectInfo.Id, tiles, front, layer, heightReachable, frontClear))
                 return false;
 
             float reach = (Math.Max(box.Size.x, box.Size.z) * .5f + 108f) / 20f;
-            if (!TryFindPanguChestApproach(tiles, owners, start, target, height, reach, out var nearby))
+            if (!TryFindNearbyChestApproach(tiles, owners, start, target, height, reach, out var nearby))
                 return false;
             target = nearby;
             targetGB = nearby.ToGameBoxPosition();
@@ -339,7 +333,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private const float NativeChestHeightTolerance = 36f / 20f;
 
-        private bool TryFindPanguChestApproach(Tilemap tiles, NativeMinimapObjectMap owners, Vector3 start,
+        private bool TryFindNearbyChestApproach(Tilemap tiles, NativeMinimapObjectMap owners, Vector3 start,
             Vector3 target, float height, float reach, out Vector3 best)
         {
             const int radius = 3;
