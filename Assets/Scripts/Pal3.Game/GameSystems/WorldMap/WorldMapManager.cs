@@ -112,89 +112,13 @@ namespace Pal3.Game.GameSystems.WorldMap
 
         private string T(string simplified, string traditional) => _resources.Codepage == 950 ? traditional : simplified;
 
-        private string ManualFlightRestriction(ScnSceneInfo info)
-        {
-#if PAL3
-            return info.IsCity("Q14") ? T("鬼界外围不能御剑飞行", "鬼界外圍不能御劍飛行") : null;
-#elif PAL3A
-            // BigMap 106 and 109 have no return route. Q11 is only entered from Q06 script 2011.
-            if (info.IsCity("Q04"))
-                return T("里蜀山不能御剑飞行", "裡蜀山不能御劍飛行");
-            if (info.IsCity("Q06"))
-                return T("京城不能御剑飞行", "京城不能御劍飛行");
-            if (info.IsCity("Q11"))
-                return T("此处不能御剑飞行", "此處不能御劍飛行");
-
-            // Q02/1123, Q07/1033 and Q10/1050 prohibit leaving at night.
-            // Q02/Y is the daytime terrace. Its night variant is YY.
-            if ((info.IsCity("Q02") || info.IsCity("Q07") || info.IsCity("Q10")) &&
-                info.SceneName.Length > 1 && info.SceneName.EndsWith("y", StringComparison.OrdinalIgnoreCase))
-                return T("夜间不能御剑离开此地", "夜間不能御劍離開此地");
-
-            // Q02/1008 shares the temple interior between day and night.
-            if (info.Is("Q02", "QN03") && StoryStage is >= 20900 and < 21200 or >= 60400 and < 61100
-                or >= 71500 and < 71600 or >= 100400 and < 100700)
-                return T("夜间不能御剑离开此地", "夜間不能御劍離開此地");
-
-            // Q03/6002 leaves the exit inactive until the meeting in Q03/2001.
-            if (info.IsCity("Q03") && StoryStage is >= 30700 and < 30900)
-                return T("暂时不能离开绿萝山", "暫時不能離開綠蘿山");
-
-            // Match the temporary exit locks in Q05/1501 and Q08/1401–1402.
-            if (info.IsCity("Q05") && StoryStage is >= 50600 and < 60100)
-                return T("胜州诸事未了，暂时不能离开", "勝州諸事未了，暫時不能離開");
-            if (info.IsCity("Q08") && StoryStage is >= 90700 and < 91000)
-                return T("救温慧要紧，暂时不能离开军营", "救溫慧要緊，暫時不能離開軍營");
-
-            return null;
-#endif
-        }
-
-        private static int StoryStage =>
-            ServiceLocator.Instance.Get<IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId);
-
-#if PAL3A
-        // A shortcut bypasses the route to the exit as well as script 1501.
-        // Apply the same region changes only on entry, never in a capability query.
-        private void ApplyManualDepartureRegions(ScnSceneInfo info)
-        {
-            if (info.IsCity("Q10"))
-            {
-                Execute(new WorldMapEnableRegionCommand(14, 2));
-            }
-            else if ((info.IsCity("Q05") && StoryStage == 60100) ||
-                (info.IsCity("Q02") && StoryStage == 180500))
-            {
-                // Q02/6027 normally hides both destinations on entering the rear mountain.
-                Execute(new WorldMapEnableRegionCommand(0, 0));
-                Execute(new WorldMapEnableRegionCommand(1, 0));
-            }
-            else if (info.IsCity("Q02") && StoryStage >= 21200)
-            {
-                Execute(new WorldMapEnableRegionCommand(0, 2));
-                Execute(new WorldMapEnableRegionCommand(1, 2));
-                Execute(new WorldMapEnableRegionCommand(2, 2));
-                Execute(new WorldMapEnableRegionCommand(4, 2));
-            }
-        }
-#endif
-
         private bool CanReturnFromMaze(GameScene scene, ScnSceneInfo info)
         {
             int region = WorldMapDefinition.FindCity(info.CityName);
             if (region < 0 || _regionEnablementInfo.GetValueOrDefault(region) != 2)
                 return false;
-#if PAL3
-            // Respect M22/107 and M23/108, and the mandatory scene on
-            // first arrival in M25/1001 before either reunion completes.
-            if ((region is 4 or 14 && StoryStage < 110900) || (region == 33 && StoryStage < 151100))
+            if (scene.Patch.BlockMazeReturn(region))
                 return false;
-#elif PAL3A
-            // M06/1401 and 1601 lead back to Shengzhou before the story
-            // permits world map travel, even when region 8 is selectable.
-            if (region == 8 && StoryStage < 60100)
-                return false;
-#endif
             int player = ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId();
             var movement = scene.GetActorGameEntity(player)?.GetComponent<ActorMovementController>();
             return movement != null && WorldMapDefinition.IsMazeLanding(region, info,
@@ -211,7 +135,7 @@ namespace Pal3.Game.GameSystems.WorldMap
                 return false;
 
             var info = scene.GetSceneInfo();
-            string blockedMessage = ManualFlightRestriction(info);
+            string blockedMessage = scene.Patch.ManualFlightRestriction(_resources.Codepage == 950);
             bool blockedByMaze = info.SceneType == SceneType.Maze && !CanReturnFromMaze(scene, info);
             restrictedByScene = blockedByMaze || blockedMessage != null;
             if (!HasPlayerMapControl() || _gameStateManager.GetCurrentState() == GameState.Combat || blockedByMaze)
@@ -243,7 +167,7 @@ namespace Pal3.Game.GameSystems.WorldMap
 #if PAL3A
             // Q02/2022 unlocks the exit after Wen Hui's dialogue. The first
             // regions are populated by 1501 only when the player actually departs.
-            return manualDeparture is { } departure && departure.IsCity("Q02") && StoryStage == 30101;
+            return manualDeparture is { } departure && ScenePatch.For(departure).UnlockBeforeDeparture;
 #elif PAL3
             return false;
 #endif
@@ -271,7 +195,7 @@ namespace Pal3.Game.GameSystems.WorldMap
                 _restoreMapNavigation = _inputManager.ReserveUiRightStick(_eventSystem);
 #elif PAL3A
                 if (manualDeparture.HasValue)
-                    ApplyManualDepartureRegions(manualDeparture.Value);
+                    ScenePatch.For(manualDeparture.Value).ApplyManualDepartureRegions(this);
 
                 // 0x44F2E4 resets the blink on open. 0x44F2A1 tests each enabled region,
                 // independently of whether it was marked new by a script.

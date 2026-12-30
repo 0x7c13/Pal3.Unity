@@ -135,7 +135,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             // The field challenge timer takes over the same area during play.
             screen.Tick = null;
             screen.HideReadout();
-            if (_scenes.GetCurrentScene()?.GetSceneInfo().Is("m18", "_b") != true)
+            if (_scenes.GetCurrentScene()?.Patch.IsWolfReplay != true)
             {
                 Cancel();
                 return;

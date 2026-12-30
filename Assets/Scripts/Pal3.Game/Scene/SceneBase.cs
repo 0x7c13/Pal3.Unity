@@ -39,6 +39,11 @@ namespace Pal3.Game.Scene
         protected float ActorMovementMaxYDifferentialCrossLayer;
         protected float ActorMovementMaxYDifferentialCrossPlatform;
 
+        internal ScenePatch Patch
+        {
+            get; private set;
+        }
+
         protected Tilemap Tilemap;
         protected ScnFile ScnFile;
         protected NavFile NavFile;
@@ -89,6 +94,7 @@ namespace Pal3.Game.Scene
             _sceneObjectIdsToNotLoadFromSaveState = new HashSet<int>(sceneObjectIdsToNotLoadFromSaveState);
 
             ScnFile = scnFile;
+            Patch = ScenePatch.For(scnFile.SceneInfo);
 
             InitActorMovementMaxYDifferentialValues();
             InitMeshData();

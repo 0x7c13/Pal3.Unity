@@ -142,7 +142,7 @@ namespace Pal3.Game.GameSystems.Rest
                     yield break;
 
                 int after = command.AfterRestScriptId;
-                bool scriptedStay = TryGetScriptedStay(command.HotelScriptName, ref after);
+                bool scriptedStay = ScenePatch.TryOverrideStay(command.HotelScriptName, _variables, ref after);
                 CancellationToken fade = default;
                 if (!scriptedStay)
                 {
@@ -234,19 +234,6 @@ namespace Pal3.Game.GameSystems.Rest
             }
         }
 
-        private bool TryGetScriptedStay(string file, ref int after)
-        {
-#if PAL3A
-            if (_variables.Get(ScriptConstants.MainStoryVariableId) == 140300 && IsHotel(file, "q10rest.txt"))
-            {
-                // Script 2007 owns the fade, room load and actor staging for this night.
-                after = 2007;
-                return true;
-            }
-#endif
-            return false;
-        }
-
         private GameScene ApplyStoryRest(string file, GameScene scene)
         {
 #if PAL3
@@ -254,16 +241,12 @@ namespace Pal3.Game.GameSystems.Rest
             _loadingRestRoom = true;
             try
             {
-                if (story == 11101 && IsHotel(file, "q01rest.txt"))
+                if (ScenePatch.StayDestination(file, story) is { } stay)
                 {
-                    _variables.Set(ScriptConstants.MainStoryVariableId, 11200);
-                    return _scenes.LoadScene("q01", "xn01");
-                }
-                if (story == 120301 && IsHotel(file, "q13rest.txt"))
-                {
-                    _variables.Set(ScriptConstants.MainStoryVariableId, 120302);
-                    GameScene room = _scenes.LoadScene("q13", "n06");
-                    Pal3.Instance.Execute(new CameraSetDefaultTransformCommand(2));
+                    _variables.Set(ScriptConstants.MainStoryVariableId, stay.Stage);
+                    GameScene room = _scenes.LoadScene(stay.City, stay.Room);
+                    if (stay.Camera is int option)
+                        Pal3.Instance.Execute(new CameraSetDefaultTransformCommand(option));
                     return room;
                 }
             }
@@ -274,9 +257,6 @@ namespace Pal3.Game.GameSystems.Rest
 #endif
             return scene;
         }
-
-        private static bool IsHotel(string file, string name) =>
-            string.Equals(file, "DealScript\\rest\\" + name, StringComparison.OrdinalIgnoreCase);
 
         private void ClearRest()
         {

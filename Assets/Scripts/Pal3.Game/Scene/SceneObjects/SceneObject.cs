@@ -109,6 +109,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public ScnSceneInfo SceneInfo;
 
+        internal ScenePatch Patch => ScenePatch.For(SceneInfo);
+
         public GraphicsEffectType GraphicsEffectType
         {
             get;

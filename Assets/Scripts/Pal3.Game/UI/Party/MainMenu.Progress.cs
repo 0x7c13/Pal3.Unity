@@ -40,14 +40,7 @@ namespace Pal3.Game.UI
                 !_scriptManager.HasCurrentSceneScript(EarthOrbScriptId))
                 return false;
 
-            string city = scene.CityName.ToUpperInvariant();
-#if PAL3
-            return city != "M22";
-#elif PAL3A
-            const int lockedMountShuStory = 170900;
-            return city is not ("M08" or "M10" or "M11" or "M18") &&
-                (city != "M02" || _userVariableStore.Get(ScriptConstants.MainStoryVariableId) != lockedMountShuStory);
-#endif
+            return Scene.ScenePatch.For(scene).CanUseEarthOrb(_userVariableStore);
         }
 
         private void UseEarthOrb()
