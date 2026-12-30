@@ -470,6 +470,10 @@ namespace Pal3.Game.UI.Party
             face.style.overflow = Overflow.Hidden;
             float width = Mathf.Min(r.width, r.height * 1.2f);
             float hair = MenuArt.Hairline(_menu.Rose, member.Artwork) / 256f;
+            // Keep the hairline aligned, but cover the bottom of the round mask even
+            // when less than half of the source portrait contains the character.
+            if (cropTop)
+                width = Mathf.Max(width, 1.05f * r.height / (2 - hair));
             float y = (cropTop ? -.05f : .02f) * r.height - hair * width;
             Add(face, new Image { image = member.Portrait }, new Rect((r.width - width) / 2, y, width, width * 2));
         }

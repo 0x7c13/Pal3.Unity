@@ -296,11 +296,21 @@ namespace Pal3.Game.UI.Party
                 if (spell.Rank == 0)
                     Text(hit, fixedRank ? spell.Range : "—", new Rect(.58f * w, 0, .23f * w, row), .94f * u / U, "muted", TextAnchor.MiddleCenter);
                 else
-                    for (int nRank = 1; nRank <= 4; nRank++)
+                {
+                    bool showPips = u >= .75f;
+                    float center = .695f * w;
+                    if (showPips)
                     {
-                        var color = nRank <= spell.Rank ? Tint(spell.Group) : new Color(1, 1, 1, .17f);
-                        Diamond(hit, .695f * w + (nRank - 2.5f) * 22 * u, row / 2, 10 * u, color);
+                        for (int rank = 1; rank <= 4; rank++)
+                        {
+                            var color = rank <= spell.Rank ? Tint(spell.Group) : new Color(1, 1, 1, .17f);
+                            Diamond(hit, center + (rank - 5) * 14 * u, row / 2, 8 * u, color);
+                        }
+                        center += 31 * u;
                     }
+                    Text(hit, $"Lv. {spell.Rank}", new Rect(center - 32 * u, 0, 64 * u, row),
+                        1.04f * u / U, "gold", TextAnchor.MiddleCenter);
+                }
                 var cost = Text(hit, spell.Cost, new Rect(.81f * w, 0, w * .15f, row),
                     1.09f * u / U, "muted", TextAnchor.MiddleRight);
                 cost.style.color = spell.Affordable ? Accent : Vitals[0];

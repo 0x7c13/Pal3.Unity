@@ -127,10 +127,7 @@ namespace Pal3.Game.UI.Party
                         SwitchGroup(group);
                         break;
                     case Spell spell:
-                        if (spell != Selected)
-                            Select(_rows.IndexOf(spell));
-                        else if (spell.Single && spell.Usable)
-                            Activate();
+                        Select(_rows.IndexOf(spell));
                         break;
                     case int index:
                         if (_target == index)
