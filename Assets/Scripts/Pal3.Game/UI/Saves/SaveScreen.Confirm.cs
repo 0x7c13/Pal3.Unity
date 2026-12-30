@@ -18,11 +18,6 @@ namespace Pal3.Game.UI.Saves
             button.AddToClassList("button");
             button.AddToClassList(style);
             float u = _unit;
-            if (action == SaveAction.Replace)
-            {
-                _fill = Box(button, new Rect(0, 0, rect.width - 2, rect.height - 3), "progress");
-                SetFill(_fill, 0);
-            }
             float gap = Mathf.Max(3, u * .23f);
             Box(button, new Rect(gap, gap, rect.width - 2 * gap - 2, rect.height - 2 * gap - 2), "inset");
             if (choice)
@@ -74,7 +69,7 @@ namespace Pal3.Game.UI.Saves
             string warning = diff > 0 ? T("旧档的游玩时长多出 ", "舊檔的遊玩時長多出 ") + delta :
                 T($"原来的 {old.Slot:00} 号进度将被替换", $"原來的 {old.Slot:00} 號進度將被替換");
             Text(_page, "△  " + warning, warningArea, .98f, "warning");
-            ConfirmButtons(SaveAction.Replace, T("长按覆盖 ", "長按覆蓋 ") + old.Slot.ToString("00"));
+            ConfirmButtons(SaveAction.Replace, T("确认覆盖 ", "確認覆蓋 ") + old.Slot.ToString("00"));
         }
 
         private void ConfirmRead()

@@ -189,7 +189,8 @@ namespace Pal3.Game.UI
                     break;
                 case SaveAction.Create:
                 case SaveAction.Replace:
-                    var target = cards[slot];
+                    if (!cards.TryGetValue(slot, out var target))
+                        return;
                     bool replace = action == SaveAction.Replace;
                     if (_isInInitView || target.Revision.Occupied != replace || !target.CanSaveManual)
                         return;
@@ -203,12 +204,12 @@ namespace Pal3.Game.UI
             if (_saveManager.SaveGameStateToSlot(slot, revision, out bool changed, _saves.CurrentView))
             {
                 PlayUiFeedbackSfx(SfxSave);
-                OpenSaves(_settingsSaveBrowser ? SavePage.Save : SavePage.System,
+                OpenSaves(SavePage.System,
                     T($"已保存至 {slot:00} 号存档", $"已保存至 {slot:00} 號存檔"));
             }
             else
             {
-                OpenSaves(SavePage.Save, changed ? SaveChangedMessage : T("无法保存当前进度", "無法保存目前進度"));
+                OpenSaves(SavePage.System, changed ? SaveChangedMessage : T("无法保存当前进度", "無法保存目前進度"));
             }
         }
 

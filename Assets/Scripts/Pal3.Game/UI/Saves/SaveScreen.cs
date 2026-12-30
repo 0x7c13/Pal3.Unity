@@ -13,12 +13,11 @@ namespace Pal3.Game.UI.Saves
     using Settings;
     using Toolkit;
     using UnityEngine;
+    using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
     internal sealed partial class SaveScreen : PartyNavigation
     {
-        private const float HoldDuration = 1.2f;
-
         private SaveBrowser _model;
         private Action<SaveAction, int> _run;
         private Action<SaveScreen> _populate;
@@ -40,10 +39,7 @@ namespace Pal3.Game.UI.Saves
         private SaveEntry _shown;
         private Image _previewImage;
         private RenderTexture _backdrop;
-        private VisualElement _fill;
-        private VisualElement _holding;
-        private bool _pointerHold;
-        private float _start;
+        private int? _recentFocus;
 
         protected override MenuSection Page => MenuSection.System;
 
@@ -55,7 +51,9 @@ namespace Pal3.Game.UI.Saves
 
         private bool CanFilter => _model.Page == SavePage.Load && _model.HasEntries;
 
-        protected override bool HorizontalNavigation => Confirming || ShoulderNavigation;
+        private bool HasRecent => _model.Page == SavePage.System && _model.CanSave && _model.Recent.Count > 0;
+
+        protected override bool HorizontalNavigation => Confirming || ShoulderNavigation || HasRecent;
 
         protected override bool ShoulderNavigation => CanFilter || _model.Page == SavePage.Pick;
 
@@ -95,16 +93,19 @@ namespace Pal3.Game.UI.Saves
                 return;
             Destroy(_currentView);
             ShowCurrentView();
-            // Rebinding the image leaves the active selection and hold-to-replace gesture intact.
             if (_currentImage != null)
                 _currentImage.image = _currentView;
         }
 
         internal void Populate(IEnumerable<SaveEntry> entries, int empty, bool failed = false, bool protectedSlots = false)
         {
+            // New and recent slots appear asynchronously. Preserve a deliberate choice (e.g. Settings).
+            var focused = _model.Page == SavePage.System && _choices.Count > 0 ? _choices[_focus].userData : null;
             _model.Populate(entries, empty, failed, protectedSlots);
-            if (_model.Page is SavePage.Save or SavePage.Load)
+            if (_model.Page is SavePage.System or SavePage.Load)
                 Layout();
+            if (focused is SaveAction action)
+                FocusAction(action);
         }
 
         internal void Notify(string message)
@@ -132,7 +133,13 @@ namespace Pal3.Game.UI.Saves
             switch (_model.Page)
             {
                 case SavePage.Compare:
-                    Go(SavePage.Pick);
+                    if (_recentFocus is int index)
+                    {
+                        _recentFocus = null;
+                        Go(SavePage.System, index);
+                    }
+                    else
+                        Go(SavePage.Pick);
                     break;
                 case SavePage.Read:
                 case SavePage.Manage when !_model.ManageOnly:
@@ -141,16 +148,13 @@ namespace Pal3.Game.UI.Saves
                 case SavePage.Import:
                     Go(_model.ManageOnly || _model.HasEntries ? SavePage.Manage : SavePage.Load);
                     break;
-                case SavePage.Pick:
-                    Go(SavePage.Save, 1);
-                    break;
-                case SavePage.Load or SavePage.Save or SavePage.ReturnTitle or SavePage.Quit when _model.HasSystemPage:
+                case SavePage.Pick or SavePage.Load or SavePage.ReturnTitle or SavePage.Quit when _model.HasSystemPage:
                     var action = _model.Page switch
                     {
                         SavePage.Load => SaveAction.Load,
                         SavePage.Quit => SaveAction.Quit,
                         SavePage.ReturnTitle => SaveAction.ReturnTitle,
-                        _ => SaveAction.Save
+                        _ => SaveAction.Pick
                     };
                     Go(SavePage.System);
                     FocusAction(action);
@@ -163,7 +167,7 @@ namespace Pal3.Game.UI.Saves
 
         private void Activate(SaveAction action)
         {
-            if (action is SaveAction.Save or SaveAction.Load or SaveAction.Manage or SaveAction.Pick or
+            if (action is SaveAction.Load or SaveAction.Manage or SaveAction.Pick or
                 SaveAction.Import or SaveAction.ReturnTitle or SaveAction.Quit)
                 UiSound.Play(UiCue.Open);
             else if (action == SaveAction.Back)
@@ -178,14 +182,15 @@ namespace Pal3.Game.UI.Saves
                 case SaveAction.Load:
                     Go(SavePage.Load);
                     break;
-                case SaveAction.Save:
-                    Go(SavePage.Save);
-                    break;
                 case SaveAction.Manage:
                     Go(SavePage.Manage);
                     break;
                 case SaveAction.Pick:
                     Go(SavePage.Pick);
+                    break;
+                case SaveAction.Sort:
+                    _model.ToggleSort();
+                    Layout();
                     break;
                 case SaveAction.ShowAll:
                     Filter(0);
@@ -222,11 +227,12 @@ namespace Pal3.Game.UI.Saves
                         _run(_model.Page == SavePage.Quit ? SaveAction.Quit : SaveAction.ReturnTitle, 0);
                     break;
                 case SaveAction.Create:
-                    _run(action, _model.Empty);
+                    if (_model.CanSave && _model.Empty > 0)
+                        _run(action, _model.Empty);
                     break;
                 case SaveAction.Replace:
-                    // A click or release is never an overwrite.
-                    SuppressDefaultSound();
+                    if (_model.Page == SavePage.Compare && _model.CanSave && _model.Selected is { Writable: true, Automatic: 0 } selected)
+                        _run(action, selected.Slot);
                     break;
                 default:
                     _run(action, _model.Selected?.Slot ?? 0);
@@ -235,17 +241,9 @@ namespace Pal3.Game.UI.Saves
         }
 
         protected override bool AcceptsPointer(VisualElement target) =>
-            target.enabledInHierarchy && target.userData is SaveAction or int or MenuSection or MenuCommand.Back;
+            target.enabledInHierarchy && target.userData is SaveAction or SaveEntry or int or MenuSection or MenuCommand.Back;
 
         protected override bool InterruptsTouch(VisualElement target, Vector2 position) => Confirming;
-
-        protected override void OnPress(VisualElement target)
-        {
-            if (target.userData is SaveAction.Back)
-                OnInputReset();
-            else if (target.userData is SaveAction.Replace)
-                BeginHold(target, true);
-        }
 
         protected override void OnCommand(MenuCommand command, VisualElement target)
         {
@@ -254,11 +252,6 @@ namespace Pal3.Game.UI.Saves
             if (command == MenuCommand.Back || command == MenuCommand.Confirm && target?.userData is SaveAction.Back or MenuCommand.Back)
             {
                 Activate(SaveAction.Back);
-                return;
-            }
-            if (_holding != null)
-            {
-                SuppressDefaultSound();
                 return;
             }
             bool list = _model.Page is SavePage.Load or SavePage.Pick;
@@ -275,8 +268,12 @@ namespace Pal3.Game.UI.Saves
                 case MenuCommand.Left:
                 case MenuCommand.Right:
                     int direction = command == MenuCommand.Left ? -1 : 1;
-                    if (list)
+                    if (_model.Page == SavePage.Pick)
+                        Activate(SaveAction.Sort);
+                    else if (list)
                         Filter(_model.Filter + direction);
+                    else if (HasRecent)
+                        Focus(direction > 0 ? _choices.Count - _model.Recent.Count : 0);
                     else
                         MoveFocus(direction);
                     break;
@@ -300,15 +297,14 @@ namespace Pal3.Game.UI.Saves
                         return;
                     }
                     if (target == null && _choices.Count != 0)
-                    {
                         target = _choices[_focus];
-                        if (target.userData is SaveAction.Replace)
-                        {
-                            SuppressDefaultSound();
-                            if (SubmitHeld)
-                                BeginHold(target, false);
-                            return;
-                        }
+                    if (_model.Page == SavePage.System && target?.userData is SaveEntry recent)
+                    {
+                        _recentFocus = _choices.IndexOf(target);
+                        _model.Show(SavePage.Pick);
+                        _model.SelectFilter(0, recent);
+                        Go(SavePage.Compare);
+                        return;
                     }
                     if (target is { enabledInHierarchy: true, userData: SaveAction action })
                         Activate(action);
@@ -347,25 +343,26 @@ namespace Pal3.Game.UI.Saves
             Layout();
         }
 
-        private void BeginHold(VisualElement button, bool pointer)
+        protected override bool ReadPageShortcut()
         {
-            _holding = button;
-            _pointerHold = pointer;
-            _start = Time.unscaledTime;
-            Focus(_choices.IndexOf(button));
-        }
+            if (_sort == null)
+                return false;
+            if (Keyboard.current is { enabled: true } keys && keys.spaceKey.wasPressedThisFrame)
+                ChangeDevice(keys);
+            else if (Gamepad.current is { enabled: true } pad && pad.buttonWest.wasPressedThisFrame)
+                ChangeDevice(pad);
+            else
+                return false;
 
-        protected override void OnInputReset()
-        {
-            _holding = null;
-            if (_fill != null)
-                SetFill(_fill, 0);
+            Activate(SaveAction.Sort);
+            UiSound.Play();
+            return true;
         }
 
         protected override void OnFrame()
         {
-            // Wait until the owner has installed this screen. The top-level tabs need no disk access.
-            if (_populate != null && !_model.ManageOnly && _model.Page is SavePage.Load or SavePage.Save or SavePage.Manage)
+            // Load the recent slots once the owner has installed the screen.
+            if (_populate != null && !_model.ManageOnly && (_model.Page is SavePage.Load or SavePage.Manage || _model.Page == SavePage.System && _model.CanSave))
             {
                 var populate = _populate;
                 _populate = null;
@@ -387,22 +384,6 @@ namespace Pal3.Game.UI.Saves
                 _notice.style.display = DisplayStyle.None;
                 _until = 0;
                 UpdateHints();
-            }
-            if (_holding == null)
-                return;
-            if (!Interactive || !(_pointerHold ? Pressed(_holding) : SubmitHeld))
-            {
-                OnInputReset();
-                Focus(0);
-                return;
-            }
-            float progress = (Time.unscaledTime - _start) / HoldDuration;
-            SetFill(_fill, progress);
-            if (progress >= 1)
-            {
-                int slot = _model.Selected.Slot;
-                ResetInput();
-                _run(SaveAction.Replace, slot);
             }
         }
 
