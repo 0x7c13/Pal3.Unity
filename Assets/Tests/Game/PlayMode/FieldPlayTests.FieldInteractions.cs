@@ -1575,7 +1575,7 @@ namespace Pal3.Game.Tests
             Assert.That(scripts.AddScript(1501), Is.True);
             yield return Wait(() => scripts.GetNumberOfRunningScripts() == 0, "Anxi after the events");
             foreach (int id in new[] { 1, 2, 3 })
-                Assert.That(scene.IsAnxiEventCompanion(id), Is.False);
+                Assert.That(scene.Patch.IsAnxiEventCompanion(scene, id), Is.False);
 
             void AssertPlaced()
             {

@@ -105,15 +105,8 @@ namespace Pal3.Game.Scene
 
         private void InitActorMovementMaxYDifferentialValues()
         {
-            ActorMovementMaxYDifferentialCrossLayer = ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_LAYER_DEFAULT;
+            ActorMovementMaxYDifferentialCrossLayer = Patch.CrossLayerStep ?? ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_LAYER_DEFAULT;
             ActorMovementMaxYDifferentialCrossPlatform = ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_PLATFORM_DEFAULT;
-
-#if PAL3 // Make sure actor cannot walk out of the trap holes in m10_2
-            if (ScnFile.SceneInfo.Is("m10", "2"))
-            {
-                ActorMovementMaxYDifferentialCrossLayer = 0.2f;
-            }
-#endif
         }
 
         protected bool IsNightScene()
@@ -123,7 +116,7 @@ namespace Pal3.Game.Scene
 #elif PAL3A
             if (ScnFile.SceneInfo.LightMap == 1 ||
                 ScnFile.SceneInfo.SceneName.EndsWith("y", StringComparison.OrdinalIgnoreCase) ||
-                ScnFile.SceneInfo.IsCity("q11")) // 蜀山深夜场景
+                Patch.ForceNight)
 #endif
             {
                 return true;
@@ -148,19 +141,7 @@ namespace Pal3.Game.Scene
                 CoreUtility.GetDirectoryName(sceneMetadataFilePrefix, CpkConstants.DirectorySeparatorChar));
 
             PolFile polFile = _resourceProvider.GetGameResourceFile<PolFile>(sceneMetadataFilePrefix + ".pol");
-#if PAL3
-            if (ScnFile.SceneInfo.Is("m25", "2"))
-                polFile = AlignM25CorridorRoof(polFile);
-#endif
-            // Baked vegetation keys use the original POL digest, even when the
-            // scene and the tree renderer share a corrected copy of its timber.
-            ScenePlacementSource = polFile;
-#if PAL3
-            if (ScnFile.SceneInfo.IsCity("m10"))
-            {
-                polFile = M10Timber.Ground(ScnFile.SceneInfo.Model, polFile);
-            }
-#endif
+            (ScenePlacementSource, polFile) = Patch.PrepareGeometry(polFile);
             ScenePolyMesh = (polFile, sceneTextureProvider);
 
             // Only few of the scenes use CVD models, so we need to check first
@@ -177,53 +158,6 @@ namespace Pal3.Game.Scene
             //     LgtFile = _resourceProvider.GetGameResourceFile<LgtFile>(sceneMetadataFilePrefix + ".lgt");
             // }
         }
-
-#if PAL3
-        private static PolFile AlignM25CorridorRoof(PolFile source)
-        {
-            // These two translucent panels share a cross section but overlap by 67 GameBox units.
-            // Move the short panel's end to the crossbeam, keeping a full motif on both sides.
-            int panelIndex = Array.FindIndex(source.NodeDescriptions, node => node.Name == "Box1541");
-            int neighborIndex = Array.FindIndex(source.NodeDescriptions, node => node.Name == "Box1579");
-            if ((uint)panelIndex >= source.Meshes.Length || (uint)neighborIndex >= source.Meshes.Length)
-                return source;
-
-            static bool HasRoofPattern(PolMesh mesh) => Array.Exists(mesh.Textures, texture =>
-                Array.Exists(texture.Material.TextureFileNames, name =>
-                    string.Equals(name, "m25-2-05.tga", StringComparison.OrdinalIgnoreCase)));
-
-            PolMesh panel = source.Meshes[panelIndex];
-            PolMesh neighbor = source.Meshes[neighborIndex];
-            float start = panel.GameBoxBoundsMin.Z;
-            float end = panel.GameBoxBoundsMax.Z;
-            float seam = neighbor.GameBoxBoundsMax.Z;
-            if (MathF.Abs(start - 299.48f) > .01f || MathF.Abs(end - 543.49f) > .01f ||
-                MathF.Abs(seam - 366.75f) > .01f || !HasRoofPattern(panel) || !HasRoofPattern(neighbor))
-                return source;
-
-            // Keep the provider's cached POL and all the original UV seams intact.
-            var positions = (Core.Primitives.GameBoxVector3[])panel.VertexInfo.GameBoxPositions.Clone();
-            bool moved = false;
-            for (int i = 0; i < positions.Length; i++)
-            {
-                if (MathF.Abs(positions[i].Z - start) < .01f)
-                {
-                    positions[i].Z = seam;
-                    moved = true;
-                }
-                else if (MathF.Abs(positions[i].Z - end) > .01f)
-                    return source;
-            }
-
-            if (!moved)
-                return source;
-            panel.VertexInfo.GameBoxPositions = positions;
-            panel.GameBoxBoundsMin.Z = seam;
-            var meshes = (PolMesh[])source.Meshes.Clone();
-            meshes[panelIndex] = panel;
-            return new PolFile(source.Version, source.NodeDescriptions, meshes, source.TagNodes);
-        }
-#endif
 
         private void InitNavData()
         {
@@ -419,12 +353,9 @@ namespace Pal3.Game.Scene
                     _sceneStateManager.TryGetMonsterActivation(ScnFile.SceneInfo, npcInfo.Id, out bool active))
                     npcInfo.InitActive = active ? 1 : 0;
 #if PAL3A
-                // M19 script 2002 swaps Xing Xuan for NPC 23 during Si Tang's
-                // death. Keep the NPC's own script identity and animation.
-                if (npcInfo.Id == 23 && ScnFile.SceneInfo.Is("m19", "4") &&
-                    npcInfo.Name == ActorConstants.MainActorNameMap[PlayerActorId.XingXuan])
+                if (Patch.AppearanceSource(npcInfo) is { } source)
                 {
-                    Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo, PlayerProgress, PlayerActorId.XingXuan);
+                    Actors[npcInfo.Id] = new GameActor(_resourceProvider, npcInfo, PlayerProgress, source);
                     continue;
                 }
 #endif

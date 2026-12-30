@@ -676,7 +676,7 @@ namespace Pal3.Game.State
                 if (mainActor)
                 {
                     float scale = _sceneStateManager.GetMainActorScale(id).Target;
-                    if (scale != 1f || HasLegacySmallForm(result, id))
+                    if (scale != 1f || ScenePatch.LegacyActorScale(result, id).HasValue)
                         state.Scale = scale;
                 }
                 // Native SetArcInfo restores non-HOLD poses even for temporarily inactive NPCs.
@@ -1199,16 +1199,6 @@ namespace Pal3.Game.State
             tasks.Distinct(StringComparer.Ordinal).Count() == tasks.Length;
 #endif
 
-        private static bool HasLegacySmallForm(GameSaveSnapshot snapshot, int actorId)
-        {
-#if PAL3
-            return false;
-#elif PAL3A
-            return actorId == (int)PlayerActorId.WangPengXu &&
-                snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId) is 41300 or 41400;
-#endif
-        }
-
         internal static bool IsResourceName(string name) =>
             name is { Length: > 0 and <= 64 } && name.All(character =>
                 character is >= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '_' or '-');
@@ -1362,9 +1352,9 @@ namespace Pal3.Game.State
                 foreach (PlayerActorId actor in ActorConstants.MainActorCombatActorIdMap.Keys)
                 {
                     int id = (int)actor;
-                    float? scale = snapshot.Actors.GetValueOrDefault(id)?.Scale;
-                    if (scale.HasValue || HasLegacySmallForm(snapshot, id))
-                        _sceneStateManager.RestoreMainActorScale(id, scale ?? 0.3f);
+                    float? scale = snapshot.Actors.GetValueOrDefault(id)?.Scale ?? ScenePatch.LegacyActorScale(snapshot, id);
+                    if (scale.HasValue)
+                        _sceneStateManager.RestoreMainActorScale(id, scale.Value);
                 }
                 RestoreProgressState(snapshot);
                 _sceneStateManager.RestoreOverrides(snapshot.World);
@@ -1427,16 +1417,7 @@ namespace Pal3.Game.State
                 ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().Restore(snapshot.Minimap);
             _userVariableStore.RestoreGlobals(snapshot.Variables);
 #if PAL3A
-            // Older builds gave item 6649 without running Q09 script 3014.
-            // Entry 6007 exposes the pickup at stage 1, but 1021 requires
-            // stage 2 AND the item. Never rewind later stages or infer a
-            // pickup from visibility alone. Do not mutate the source slot.
-            if (snapshot.Variables.TryGetValue(0x800F, out int pickupStage) && pickupStage == 1 &&
-                snapshot.Items.GetValueOrDefault(6649) > 0 &&
-                snapshot.World.Any(item => item.Id == 3 && item.City.Equals("q09", StringComparison.OrdinalIgnoreCase) &&
-                    item.Scene.Equals("sn01c", StringComparison.OrdinalIgnoreCase) &&
-                    item.State is { TimesCount: 0, RewardCollected: false }))
-                _userVariableStore.Set(0x800F, 2);
+            ScenePatch.RestoreLegacyPickup(snapshot, _userVariableStore);
 #endif
             _teamManager.RestoreParty(snapshot.Formation, snapshot.InactiveFormation);
             _savedAudioLevels = (float[])snapshot.AudioLevels?.Clone();
@@ -1478,15 +1459,7 @@ namespace Pal3.Game.State
 #if PAL3
             if (special == null)
             {
-                // Earlier v2 checkpoints lack both flags. The original story unlocks purification
-                // at 40100 and sword travel in Q11 script 1001 at 111000.
-                int story = snapshot.Variables.GetValueOrDefault(ScriptConstants.MainStoryVariableId);
-                special = new GameSystems.Special.SpecialGameplayState
-                {
-                    SwordPurifyingEnabled = story >= 40100,
-                    SwordSkillEnabled = story >= 111000,
-                    SwordFacesKnown = snapshot.Battle?.MagicSword?.PurificationCount is null or 0,
-                };
+                special = ScenePatch.InferLegacyUnlocks(snapshot);
             }
 #endif
             return special;
@@ -1587,7 +1560,7 @@ namespace Pal3.Game.State
                     RestoreActor(scene, actor, state);
 #if PAL3
                 Scene.SceneObjects.PushableObject.RestoreRoomPositions(scene, snapshot.Player, snapshot.RoomBoxPositions);
-                if (scene.GetSceneInfo().Is("m17", "7"))
+                if (scene.Patch.HasTowerLifts)
                 {
                     UnityEngine.Physics.SyncTransforms();
                     foreach (var obj in scene.GetAllSceneObjects().Values)
@@ -1635,7 +1608,7 @@ namespace Pal3.Game.State
             string cue = snapshot.ScriptMusic ?? string.Empty;
             int loop = snapshot.ScriptMusicLoop;
 #if PAL3A
-            if (Audio.AudioManager.IsStaleWindMusic(snapshot.City, snapshot.Scene, cue, loop))
+            if (ScenePatch.IsStaleWindMusic(snapshot.City, snapshot.Scene, cue, loop))
                 cue = string.Empty;
 #endif
             if (!string.Equals(_audioManager.CheckpointScriptMusic ?? string.Empty, cue, StringComparison.OrdinalIgnoreCase) ||
@@ -1741,9 +1714,7 @@ namespace Pal3.Game.State
 #if PAL3
             // Old arrival animations hid companions after the entry script.
             // Keep the entry pose only when the scene still assigns the event.
-            if (state.Active == false && (scene.IsGuchengAltarCompanion(id) ||
-                state.Script == 1253 && scene.IsLongKuiAtDeyangWell(id) ||
-                scene.IsAnxiEventCompanion(id) && state.Script == scene.GetActor(id).GetScriptId()))
+            if (state.Active == false && scene.Patch.KeepCompanionPose(scene, id, state))
                 return;
 #endif
             IGameEntity entity = scene.GetActorGameEntity(id);

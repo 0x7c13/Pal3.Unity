@@ -355,8 +355,7 @@ namespace Pal3.Game
             miniGameContext.EncampActorEmissiveFactor = () =>
             {
                 var scene = _sceneManager.GetCurrentScene() ?? throw new InvalidOperationException("Encampment requires its entry scene lighting.");
-                var info = scene.GetSceneInfo();
-                return info.LightMap != 1 || info.Is("m19", null) || info.Is("m20", null) || info.Is("m25", null) ? .7f : 0f;
+                return scene.Patch.EncampEmissiveFactor;
             };
 #elif PAL3A
             miniGameContext.TaskCompleted = id => Execute(new TaskCompleteCommand(id));

@@ -5,7 +5,6 @@
 
 namespace Pal3.Game.State
 {
-    using System;
     using Core.Contract.Enums;
 
     internal static class SceneStorageRules
@@ -13,16 +12,6 @@ namespace Pal3.Game.State
         internal static bool AllowsOrdinarySave(SceneType type, bool allowMazeSaving) =>
             type is SceneType.OutDoor or SceneType.InDoor || type == SceneType.Maze && allowMazeSaving;
 
-        internal static bool AllowsUserLoad(string city)
-        {
-#if PAL3
-            // Native SystemUI rejects loading within both ship mazes.
-            return !string.Equals(city, "m04", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(city, "m05", StringComparison.OrdinalIgnoreCase);
-#elif PAL3A
-            // PAL3A SystemUI.LoadNote has no corresponding source-city test.
-            return true;
-#endif
-        }
+        internal static bool AllowsUserLoad(string city) => Scene.ScenePatch.AllowsUserLoad(city);
     }
 }

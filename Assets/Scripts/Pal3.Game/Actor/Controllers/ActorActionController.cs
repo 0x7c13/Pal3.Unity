@@ -367,14 +367,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             string actionName = ActorConstants.ActionToNameMap[actorActionType];
 #if PAL3
-            // A save can restore red Long Kui after leader binding. Model 106 lacks
-            // c04 and c07. Use the normal player form only when that action is needed.
-            if (actorActionType is ActorActionType.Jump or ActorActionType.Skill &&
-                _actor.Id == (int)PlayerActorId.LongKui && _actor.Name == ActorConstants.LongKuiRedModeActorName &&
-                !_actor.HasAction(actionName) && ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == _actor.Id)
-            {
-                Pal3.Instance.Execute(new LongKuiSwitchModeCommand(0));
-            }
+            Scene.ScenePatch.PrepareActorAction(_actor, actorActionType, actionName);
 #endif
             PerformAction(actionName, overwrite, loopCount, waiter);
         }

@@ -26,8 +26,7 @@ namespace Pal3.Game.State
             switch (type)
             {
                 case 0:
-                    return NativeArchiveQueryNames.Matches(scene.CityName, "m22") &&
-                        NativeArchiveQueryNames.Matches(scene.SceneName, "4");
+                    return Scene.ScenePatch.For(scene).ArchiveUnchangedTrigger;
                 case 1:
                 case 2:
                 case 3:

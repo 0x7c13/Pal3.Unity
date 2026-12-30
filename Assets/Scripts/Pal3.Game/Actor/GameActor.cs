@@ -24,8 +24,7 @@ namespace Pal3.Game.Actor
         public void SetNoTurn(int noTurn) => _noTurnOverride = noTurn;
 
 #if PAL3
-        // Horses, dogs, cats and cattle play a sound without a conversation.
-        internal bool TurnsForInteraction => NoTurn == 0 && Name is not ("280" or "281" or "282" or "294");
+        internal bool TurnsForInteraction => NoTurn == 0 && !Scene.ScenePatch.KeepsFacing(Name);
 #elif PAL3A
         internal bool TurnsForInteraction => NoTurn == 0;
 #endif

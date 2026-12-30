@@ -204,7 +204,7 @@ namespace Pal3.Game.State
                     float parameter = current.GetParameterValue(2);
                     return parameter != 2f && !float.IsNaN(parameter);
                 case 11:
-                    return current.ScriptId == 0 && !NativeArchiveQueryNames.Matches(city, "m02") &&
+                    return current.ScriptId == 0 && Scene.ScenePatch.CopyGhostPushable(city) &&
                         current.GetParameterValue(0) > 0f;
                 case 25:
                     return current.GetParameterValue(0) > 0f;
