@@ -230,15 +230,7 @@ namespace Pal3.Game.Scene
             NavFile = _resourceProvider.GetGameResourceFile<NavFile>(
                 FileConstants.GetNavFileVirtualPath(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.Model));
             Tilemap = new Tilemap(NavFile);
-#if PAL3
-            if (ScnFile.SceneInfo.Is("m01", "1"))
-                Tilemap.RestoreBishanLotusBank();
-            else if (ScnFile.SceneInfo.Is("m17", "3"))
-                Tilemap.RestoreTowerChestWallMargin();
-#elif PAL3A
-            if (ScnFile.SceneInfo.Is("m03", "1"))
-                Tilemap.CloseLvluozhangExitBoundary();
-#endif
+            Patch.ConfigureNavigation(Tilemap);
         }
 
         protected bool IgnoresSavedObjectState(int id) => _sceneObjectIdsToNotLoadFromSaveState.Contains(id);

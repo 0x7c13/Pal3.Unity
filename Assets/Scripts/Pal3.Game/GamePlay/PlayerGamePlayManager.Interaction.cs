@@ -462,13 +462,8 @@ namespace Pal3.Game.GamePlay
         internal bool CanReachFieldObject(SceneObject target, int layer)
         {
             Vector3 player = _playerActorGameEntity.Transform.Position;
-            // Both banks share NAV layer zero. The sluice model reaches
-            // down the cliff, but its handle is on the upper bank.
-            if (target is SwitchObject && target.SceneInfo.Is("m01", "1") && target.ObjectInfo.Id == 9)
-                return player.y >= target.GetGameEntity().Transform.Position.y - 1.8f;
-
-            if (target is CollectableObject { IsYuzhouJadeCup: true })
-                return target.ObjectInfo.LayerIndex == layer;
+            if (target.Patch.CanReach(target, player, layer) is bool reachable)
+                return reachable;
 
             if (target is not CollectableObject || target.ObjectInfo.Parameters[1] == 1)
                 return true;
@@ -487,11 +482,7 @@ namespace Pal3.Game.GamePlay
             Tilemap map = scene.GetTilemap();
             var from = map.GetTilePosition(player, layer);
             Vector3 position = target.GetGameEntity().Transform.Position;
-            var to = map.GetTilePosition(position, layer);
-            // Tower VI's suspended item is two tiles outside its aisle.
-            // Test the approach to its ledge instead of the empty anchor.
-            if (target.SceneInfo.Is("m17", "5") && target.ObjectInfo.Id == 9 && to == new Vector2Int(196, 37))
-                to = new Vector2Int(196, 39);
+            var to = target.Patch.ApproachTile(target.ObjectInfo.Id, map.GetTilePosition(position, layer));
 
             // Preserve standing platforms and items placed on scenery.
             // A pickup can lie on the wall margin even when the actor cannot stand there.
