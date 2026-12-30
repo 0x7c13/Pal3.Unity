@@ -46,26 +46,9 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 
 #if PAL3
-        internal bool RequiresFootContact =>
-            (SceneInfo.Is("m17", "7") && ObjectInfo.Id is 18 or 19 or 21 or 26) ||
-            (SceneInfo.Is("m25", "2") && ObjectInfo.Id == 7);
+        internal bool RequiresFootContact => Patch.RequiresFootContact(ObjectInfo.Id);
 
-        // Cover the last walkable step without increasing disembark distance.
-        private float BoardingPadding
-        {
-            get
-            {
-                if (RequiresFootContact)
-                    return SceneInfo.Is("m17", "7") && ObjectInfo.Id != 26
-                        ? 18f.ToUnityDistance()
-                        : 12f.ToUnityDistance();
-
-                if (SceneInfo.Is("m17", "4") || (SceneInfo.Is("m17", "6") && ObjectInfo.Id is 7 or 10))
-                    return 18f.ToUnityDistance();
-
-                return 0f;
-            }
-        }
+        private float BoardingPadding => Patch.BoardingPadding(ObjectInfo.Id);
 #endif
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)
@@ -78,37 +61,10 @@ namespace Pal3.Game.Scene.SceneObjects
             Bounds bounds = GetMeshBounds();
             float padding = 12f.ToUnityDistance();
 #if PAL3
-            // These stops leave a gap beyond the last walkable tile. Use the
-            // horizontal padding from PAL3 SceneObj::FillMapRect (type 5).
-            if (SceneInfo.Is("m20", "3") || SceneInfo.Is("m20", "4") ||
-                (SceneInfo.Is("m25", "2") && ObjectInfo.Id == 7))
-                padding *= 2.5f;
-            padding += BoardingPadding;
+            padding = Patch.CarrierPadding(ObjectInfo, padding);
 #endif
-            bounds.size += new Vector3(padding, 0.2f, padding);
-
-#if PAL3
-            if (SceneInfo.Is("m23", "5") &&
-                ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
-            {
-                bounds = new Bounds
-                {
-                    center = bounds.center,
-                    size = new Vector3(8.5f, 13.5f, 8.5f),
-                };
-            }
-#elif PAL3A
-            if (SceneInfo.Is("m10", "2") &&
-                (ObjectInfo.Name.Equals("_f.pol", StringComparison.OrdinalIgnoreCase) ||
-                 ObjectInfo.Name.Equals("_g.pol", StringComparison.OrdinalIgnoreCase)))
-            {
-                bounds = new Bounds
-                {
-                    center = new Vector3(0f, -0.3f, 0f),
-                    size = new Vector3(6f, 0.7f, 6f),
-                };
-            }
-#endif
+            bounds.size += new Vector3(padding, .2f, padding);
+            bounds = Patch.CarrierBounds(ObjectInfo, bounds);
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
@@ -124,8 +80,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             int layer = ObjectInfo.LayerIndex;
 #if PAL3
-            if ((SceneInfo.Is("m17", "7") && ObjectInfo.Id is 18 or 19 or >= 21 and <= 27) ||
-                (SceneInfo.Is("m17", "6") && (ObjectInfo.Id == 8 || ObjectInfo.Id == 9 && IsNearFirstWaypoint())))
+            if (Patch.ApproachFromBank(this))
             {
                 if (FindTowerBank(map, from, layer) is { } route)
                 {
@@ -152,7 +107,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 return;
             }
 #endif
-            if (GetBoardingTile() is not { } tile)
+            if (Patch.BoardingTile(this) is not { } tile)
                 return;
 
             var bank = map.GetWorldPosition(tile, layer);
@@ -165,12 +120,7 @@ namespace Pal3.Game.Scene.SceneObjects
         // inland before turning across the bow of the raft parked there.
         private bool StartsBesideMooredRaft(Vector2Int start)
         {
-            int neighbour = ObjectInfo.Id switch
-            {
-                22 when start.y == 201 && start.x <= 171 => 19,
-                25 when start.y == 277 && start.x >= 190 => 21,
-                _ => -1,
-            };
+            int neighbour = Patch.NeighbouringRaft(ObjectInfo.Id, start);
             if (neighbour < 0)
                 return false;
 
@@ -214,44 +164,15 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 #endif
 
-        private Vector2Int? GetBoardingTile()
-        {
-#if PAL3
-            if (SceneInfo.Is("m17", "6") && !IsNearFirstWaypoint())
-            {
-                if (ObjectInfo.Id == 7)
-                    return new(155, 134);
-                if (ObjectInfo.Id == 9)
-                    return new(191, 171);
-            }
-            if (SceneInfo.Is("m25", "2"))
-            {
-                if (ObjectInfo.Id == 7 && !IsNearFirstWaypoint())
-                    return new(224, 66);
-                if (ObjectInfo.Id == 8 && IsNearFirstWaypoint())
-                    return new(51, 116);
-            }
-#elif PAL3A
-            if (SceneInfo.Is("m07", "3") && ObjectInfo.Id == 3 && !IsNearFirstWaypoint())
-                return new(127, 127);
-#endif
-            return null;
-        }
-
         internal bool CanBoard()
         {
-#if PAL3
-            // The bank reached by carrier 7 also leads to the back of carrier
-            // 10. It must wait for switch 6 even when approached from that side.
-            if (!SceneInfo.Is("m17", "6") || ObjectInfo.Id != 10)
-                return true;
-#elif PAL3A
-            // M11/5 checks the carrier switch at touch time (0x425F65).
+#if PAL3A
             if (HasPendingMotion)
                 return false;
-            if (!SceneInfo.Is("m11", "5"))
-                return true;
 #endif
+            if (!Patch.RequiresCarrierSwitch(ObjectInfo.Id))
+                return true;
+
             // Remake saves can record only the linked switch.
             if (ObjectInfo.SwitchState != 0)
                 return true;
@@ -377,8 +298,7 @@ namespace Pal3.Game.Scene.SceneObjects
             if (HasPendingMotion)
                 yield break;
 #if PAL3
-            if (SceneInfo.Is("m23", "5") &&
-                ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase))
+            if (Patch.HasIntermediateStops(ObjectInfo))
             {
                 try
                 {
@@ -403,7 +323,7 @@ namespace Pal3.Game.Scene.SceneObjects
             }
 #if PAL3A
             // 0x43205C starts same-group carriers without a passenger.
-            if (SceneInfo.Is("m07", "2") && ObjectInfo.LinkedObjectGroupId != 0)
+            if (Patch.StartsCarrierGroup(ObjectInfo))
             {
                 foreach (var obj in ctx.CurrentScene.GetAllSceneObjects().Values)
                 {
@@ -471,22 +391,14 @@ namespace Pal3.Game.Scene.SceneObjects
 #if PAL3A
                 // The short final segment at the upper dock points across a blocked
                 // corner. Leave along the deck so the same path works in reverse.
-                if (SceneInfo.Is("m07", "3") && ObjectInfo.Id == 7 && !isNearFirstWaypoint)
+                if (Patch.LeaveAlongDeck(ObjectInfo.Id, isNearFirstWaypoint))
                     lastSectionForwardVector = carrierEntity.Transform.Forward;
 #endif
 
                 Vector3 actorFinalPosition = actorPositionOnCarrier + lastSectionForwardVector * (deckRadius + 1.5f);
 
-                // Do not ignore obstacles when moving out of the carrier in
-                // PAL3 scene m17-7 and PAL3A scene m11-4 (锁妖塔4层)
-                // since the final position might be blocked by a lifted platform
-#if PAL3
-                bool ignoreObstacle = !SceneInfo.Is("m17", "7");
-#elif PAL3A
-                bool ignoreObstacle = !SceneInfo.Is("m11", "4");
-#else
-                bool ignoreObstacle = true;
-#endif
+                // A raised lift may obstruct the destination bank.
+                bool ignoreObstacle = !Patch.HasTowerLifts;
 
                 // A rotated deck's world AABB can overshoot the bank. If
                 // the usual dismount is off the road, measure the real edge
@@ -652,7 +564,7 @@ namespace Pal3.Game.Scene.SceneObjects
             return NativeCarrierAtEnd;
         }
 
-        private bool IsNearFirstWaypoint()
+        internal bool IsNearFirstWaypoint()
         {
             if (NativeCarrierAtEnd is { } atEnd)
                 return !atEnd;

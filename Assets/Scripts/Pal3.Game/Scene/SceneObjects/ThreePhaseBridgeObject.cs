@@ -44,12 +44,7 @@ namespace Pal3.Game.Scene.SceneObjects
         {
             _motionOrigin = objectInfo.GameBoxPosition;
 
-            // Three-phase bridges in scene M13-3 and M13-4 are moving along Y axis
-            if (sceneInfo.Is("m13", "3") ||
-                sceneInfo.Is("m13", "4"))
-            {
-                _isMovingAlongYAxis = true;
-            }
+            _isMovingAlongYAxis = Patch.VerticalBridge;
         }
 
         internal void RestoreMotionState(GameBoxVector3 authoredPosition, SceneObjectStateOverride state)

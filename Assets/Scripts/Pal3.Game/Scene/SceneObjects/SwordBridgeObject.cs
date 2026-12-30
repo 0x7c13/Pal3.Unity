@@ -40,27 +40,8 @@ namespace Pal3.Game.Scene.SceneObjects
 
             Bounds bounds = GetMeshBounds();
             bounds.size += new Vector3(0.1f, 0.1f, 0.1f);
-            float heightOffset = 0f;
-
-            if (SceneInfo.IsCity("m11") &&
-                ObjectInfo.Name.Equals("_t.pol", StringComparison.OrdinalIgnoreCase))
-            {
-                bounds = new Bounds
-                {
-                    center = new Vector3(0f, -0.4f, -7.5f),
-                    size = new Vector3(6f, 1f, 14.5f),
-                };
-            }
-            else if (SceneInfo.IsCity("m15") &&
-                     ObjectInfo.Name.Equals("_g.pol", StringComparison.OrdinalIgnoreCase))
-            {
-                bounds = new Bounds
-                {
-                    center = new Vector3(0f, 0.5f, -0f),
-                    size = new Vector3(4.5f, 2.8f, 19f),
-                };
-                heightOffset = -1.7f;
-            }
+            float heightOffset;
+            (bounds, heightOffset) = Patch.SwordBridgeBounds(ObjectInfo.Name, bounds);
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex, heightOffset);

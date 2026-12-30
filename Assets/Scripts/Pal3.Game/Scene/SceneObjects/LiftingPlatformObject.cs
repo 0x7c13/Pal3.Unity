@@ -106,17 +106,7 @@ namespace Pal3.Game.Scene.SceneObjects
             Bounds bounds = meshBounds;
             bounds.size += new Vector3(0.6f, 0.2f, 0.6f);
 #if PAL3
-            // Cover the bank margin along the span only. On the diagonal
-            // Penglai bridge two margin cells meet at the negative X end.
-            if (SceneInfo.Is("m06", "3") && ObjectInfo.Id == 10)
-            {
-                bounds.center += Vector3.left * .6f;
-                bounds.size += Vector3.right * 1.2f;
-            }
-            else if (SceneInfo.Is("m19", "2"))
-                bounds.size += Vector3.right * .6f;
-            else if (SceneInfo.Is("m24", "3") && ObjectInfo.Id == 18)
-                bounds.size += Vector3.forward * 1.2f;
+            bounds = Patch.LiftBounds(ObjectInfo.Id, bounds);
 #endif
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
@@ -125,14 +115,12 @@ namespace Pal3.Game.Scene.SceneObjects
             _platformController.CarriedObjectId = ObjectInfo.Parameters[2];
 #if PAL3
             _platformController.CarriesAcrossLayers = ObjectInfo.Parameters[1] != 0;
-            bool towerLift = SceneInfo.Is("m17", "7");
 #elif PAL3A
-            bool towerLift = SceneInfo.Is("m11", "4");
-            if (SceneInfo.Is("m11", "8"))
-                _platformController.UseTowerStones();
+            if (Patch.LiftStones is { } stones)
+                _platformController.UseSteppingStones(stones);
 #endif
             // Preserve the generous boarding trigger, but only support the rider on the deck.
-            if (towerLift)
+            if (Patch.HasTowerLifts)
             {
                 var deck = _platformController;
                 var pose = deck.GetCollider().transform;
@@ -159,12 +147,11 @@ namespace Pal3.Game.Scene.SceneObjects
             // but on the previous layer. Trigger contacts are not rebuilt yet.
             if (_platformController == null || ObjectInfo.Parameters[1] == 0)
                 return;
+            bool towerLift = Patch.HasTowerLifts;
 #if PAL3
-            bool towerLift = SceneInfo.Is("m17", "7");
             if (!towerLift)
                 return;
 #elif PAL3A
-            bool towerLift = SceneInfo.Is("m11", "4");
             if (ObjectInfo.Parameters[2] == 0 || ScriptMovementSpecialState is not (0 or 2))
                 return;
 #endif
@@ -305,14 +292,8 @@ namespace Pal3.Game.Scene.SceneObjects
             if (BeginNativeLift(ctx) is { } arrival)
                 yield return arrival;
 #elif PAL3
-            // Fix a bug in m22-4 where the script can interact with the platform
-            // even though the platform is already activated with correct height.
-            // This is to prevent the unwanted interaction triggered by the script
-            // since the platform is not interactable in this scene by the player anyway.
-            if (SceneInfo.Is("m22", "4"))
-            {
+            if (Patch.SkipLiftActivation)
                 yield break;
-            }
 
             if (PrepareLift(ctx) is { } animation)
                 yield return animation;
