@@ -133,14 +133,14 @@ namespace Pal3.Game.UI.Trade
                 bool left = command == MenuCommand.Left;
                 if (_alternate.HasValue || left && (_order != null
                     ? !_order.FixedPrice && _order.CanPayFullPrice && _fold == Math.Max(_order.MinimumFold, _order.FirstDiscount)
-                    : (CanEditLine || FinishSale) && (Current == null || _quantity <= 1)))
+                    : (HasAlternateEdit || FinishSale) && (Current == null || _quantity <= 1)))
                 {
                     Act? next = null;
                     if (_order != null)
                         next = left ? Act.Settle : null;
-                    else if (left && FinishSale && (_alternate.HasValue || !CanEditLine))
+                    else if (left && FinishSale && (_alternate.HasValue || !HasAlternateEdit))
                         next = Act.Checkout;
-                    else if (left || _alternate == Act.Checkout && CanEditLine)
+                    else if (left || _alternate == Act.Checkout && HasAlternateEdit)
                         next = EditLine;
                     FocusAlternate(next);
                     return;
@@ -158,7 +158,12 @@ namespace Pal3.Game.UI.Trade
                 else if (confirm)
                     OrderAction(Act.Settle);
                 else if (command is MenuCommand.Left or MenuCommand.Right)
+                {
+                    // A held minus belongs to this item, even when removing its last unit.
+                    if (step < 0 && _order.Lines[_index].Quantity == 1)
+                        ResetNavigation();
                     _order.AdjustSale(_index, step);
+                }
                 else
                 {
                     _index = Math.Clamp(_index + step, 0, _order.Lines.Count - 1);
@@ -202,7 +207,9 @@ namespace Pal3.Game.UI.Trade
         private Act? _alternate;
 
         private bool CanEditLine => Current != null && _browse.UpdateBasket != null &&
-            (InList || Primary == Act.Single && Current.MaxQuantity > 0);
+            (InList || Current.MaxQuantity > 0);
+
+        private bool HasAlternateEdit => CanEditLine && (InList || Primary == Act.Single);
 
         private void FocusAlternate(Act? alternate)
         {

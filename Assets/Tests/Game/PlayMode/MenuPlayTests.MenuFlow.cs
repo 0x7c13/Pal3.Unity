@@ -270,9 +270,21 @@ namespace Pal3.Game.Tests
                 Assert.That(Browse().BasketCount, Is.EqualTo(2), input);
                 Browse().SelectCategory(0);
                 Browse().SelectItem(6205);
-                yield return MenuPress(screen, input, "Add");
+                yield return MenuPress(screen, input, "Add", Key.Space, GamepadButton.West);
                 Assert.That(Browse().BasketCount, Is.EqualTo(3), input);
-                yield return MenuPress(screen, input, "Checkout", Key.F2, GamepadButton.North);
+                if (input is "mouse" or "touch")
+                {
+                    // A second tap on the review button must not confirm the sale.
+                    var price = (VisualElement)Field(screen, "_price");
+                    var center = price.Children().Single(button => button.userData?.ToString() == "Checkout").worldBound.center;
+                    var point = new Vector2(center.x, Screen.height - center.y);
+                    yield return ActivatePoint(point, input);
+                    Assert.That(Order(), Is.Not.Null, input);
+                    yield return ActivatePoint(point, input);
+                    Assert.That(Order(), Is.Not.Null, input);
+                }
+                else
+                    yield return MenuPress(screen, input, "Checkout", Key.F2, GamepadButton.North);
                 Assert.That(Order().Lines.Count, Is.EqualTo(2), input);
                 yield return MenuPress(screen, input, (0, -1), Key.LeftArrow, GamepadButton.DpadLeft);
                 Assert.That(Order().Lines.Sum(line => line.Quantity), Is.EqualTo(2), input);
@@ -298,6 +310,21 @@ namespace Pal3.Game.Tests
                 Assert.That(inventory.GetTotalMoney(), Is.EqualTo(money + income), input);
                 Assert.That(Browse().BasketCount, Is.Zero);
             }
+            // Holding minus through the last unit must not continue into the next line.
+            Browse().SelectItem(6201);
+            yield return MenuPress(screen, "gamepad", "Add", Key.Space, GamepadButton.West);
+            Browse().SelectItem(6205);
+            yield return MenuPress(screen, "gamepad", "Add");
+            yield return MenuPress(screen, "gamepad", "Checkout", Key.F2, GamepadButton.North);
+            var pad = Gamepad.current;
+            InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(GamepadButton.DpadLeft));
+            yield return new WaitForSecondsRealtime(.8f);
+            InputSystem.QueueStateEvent(pad, new GamepadState());
+            yield return null;
+            Assert.That(Order().Lines.Single().ItemId, Is.EqualTo(6205));
+            yield return MenuPress(screen, "gamepad", null, Key.LeftArrow, GamepadButton.DpadLeft);
+            Assert.That(Browse().BasketCount, Is.Zero);
+
             // Cancel a single sale, then verify the game's own purchase flow remains available.
             Browse().SelectItem(6201);
             int remaining = inventory.GetQuantity(6201);

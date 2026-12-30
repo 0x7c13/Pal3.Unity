@@ -21,8 +21,13 @@ namespace Pal3.Game.UI.Trade
         private float _leftWidth;
         private float _rightWidth;
 
-        protected override void Navigation() => ShopHeading(
-            _browse?.Page == MenuSection.Pawnshop ? _shop : _shop + "   ·   " + _heading, true);
+        protected override void Navigation()
+        {
+            string title = _browse?.Page == MenuSection.Pawnshop ? _shop : _shop + "   ·   " + _heading;
+            if (_browse is { Purchase: false, BasketCount: > 0 })
+                title += T("   ·   预计收入 ", "   ·   預計收入 ") + $"{_browse.SaleTotal:N0} 文";
+            ShopHeading(title, true);
+        }
 
         protected override void DrawActions()
         {
@@ -58,12 +63,12 @@ namespace Pal3.Game.UI.Trade
                 long count = ReviewEquipment ? _browse.CartItemCount : _browse.BasketCount;
                 string label = FinishSale ? "完成出售" : (ReviewEquipment ? T("待议价", "待議價") : T("清单", "清單")) + $"  {count}";
                 if (!Buying && count > 0)
-                    label = T("清单", "清單") + $" {count} 件 · {_browse.SaleTotal:N0} 文";
-                string key = _prompts.JoystickHints && FinishSale ? CanEditLine ? "← ←" : "←" : _prompts.Shortcut;
+                    label += " 件";
+                string key = _prompts.JoystickHints && FinishSale ? HasAlternateEdit ? "← ←" : "←" : _prompts.Shortcut;
                 Hint(key, _alternate == Act.Checkout ? "◆ " + label : label, Act.Checkout, count > 0 || _alternate == Act.Checkout);
-                if (_prompts.JoystickHints && CanEditLine)
+                if (_prompts.JoystickHints && HasAlternateEdit)
                     Hint("←", InList ? T("数量为一时选移出", "數量為一時選移出") : T("数量为一时选加入", "數量為一時選加入"), EditLine);
-                else if (!Direct && CanEditLine)
+                else if (!Direct && !_prompts.JoystickHints && CanEditLine)
                     Hint(_prompts.Compare, InList ? "移出" : "加入", EditLine);
             }
             if (!Direct && Current != null)

@@ -87,10 +87,13 @@ namespace Pal3.Game.UI.Trade
                 long amount = _order.Money + (_order.Sale ? _order.Subtotal : -_order.Subtotal);
                 Text(_details, T("交易后持有  ", "交易後持有  ") + $"{amount:N0} 文",
                     new Rect(x, 244 * u, inner, 80 * u), 1.25f, "muted", TextAnchor.MiddleCenter);
-                Button(_details, new Rect(x, 530 * u, inner, 74 * u), Settlement, Act.Settle, true, _order.CanSettle);
+                // Keep sale confirmation clear of the button that opens the order.
+                float settleY = _order.Sale ? 377 : 530;
+                Button(_details, new Rect(x, settleY * u, inner, 74 * u), Settlement, Act.Settle, true, _order.CanSettle);
             }
             string feedback = !_order.FixedPrice && Quote > _order.Money ? T("当前报价超出余额", "當前報價超出餘額") : _order.Feedback;
-            Paragraph(_details, feedback, new Rect(x, 377 * u, inner, 130 * u), 1.13f, TextAnchor.MiddleCenter);
+            float feedbackY = _order.Sale ? 475 : 377;
+            Paragraph(_details, feedback, new Rect(x, feedbackY * u, inner, 130 * u), 1.13f, TextAnchor.MiddleCenter);
         }
 
         private void ChangeFold(int step)
