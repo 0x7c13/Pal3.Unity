@@ -43,6 +43,8 @@ namespace Pal3.Game.UI.Saves
             var rect = _footer;
             if (!_portrait)
                 rect.xMin = rect.xMax - 15 * _unit;
+            else if (_model.Page is SavePage.Pick or SavePage.Compare)
+                rect.xMin = rect.center.x;
             return rect;
         }
 

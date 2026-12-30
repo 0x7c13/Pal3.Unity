@@ -55,7 +55,7 @@ namespace Pal3.Game.UI.Saves
             }
             else
             {
-                warningArea.width *= .51f;
+                warningArea.xMax = _footer.xMax - 31 * _unit;
                 first.width = second.width = _body.width * .46f;
                 second.x = _body.xMax - second.width;
                 Text(_page, "→", _body, 2.25f, "gold", TextAnchor.MiddleCenter);
@@ -145,14 +145,7 @@ namespace Pal3.Game.UI.Saves
         {
             var cancel = LibraryButton();
             var commit = _footer;
-            if (action == SaveAction.Replace)
-            {
-                float width = _portrait ? _footer.width : Mathf.Min(_footer.width * .48f, 30 * _unit);
-                cancel.x = _footer.xMax - width;
-                cancel.width = width * .34f;
-                commit.xMin = cancel.xMax + _unit;
-            }
-            else if (_portrait)
+            if (_portrait && action != SaveAction.Replace)
             {
                 if (action == SaveAction.ConfirmLeave)
                     commit.y += commit.height + _unit;
@@ -168,7 +161,7 @@ namespace Pal3.Game.UI.Saves
             }
             else
             {
-                // A second tap anywhere in the original load button must land on Cancel.
+                // A second tap on the original load or review button must land on Cancel.
                 commit.width = cancel.width - _unit;
                 commit.x = cancel.x - _unit - commit.width;
             }

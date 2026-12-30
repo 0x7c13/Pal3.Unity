@@ -89,8 +89,6 @@ namespace Pal3.Game.UI.Toolkit
             OnPrompts(new MenuPrompts(_device, preference));
         }
 
-        protected bool SubmitHeld => _actions.Submit.IsPressed() && !_actions.Submit.WasReleasedThisFrame();
-
         protected bool PointerPressed => _pressed != null || _sliderCapture.Owner != null;
 
         protected bool Pressed(VisualElement target) => target != null && _pressed == target;

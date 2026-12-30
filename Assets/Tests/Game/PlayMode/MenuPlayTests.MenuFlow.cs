@@ -375,6 +375,14 @@ namespace Pal3.Game.Tests
                 }
                 yield return MenuPress(page, input, "Pick");
                 Assert.That(Model().Page, Is.EqualTo(SavePage.Pick), input);
+                if (input is "mouse" or "touch")
+                {
+                    var check = MenuPoint(page, "Check");
+                    yield return ActivatePoint(check, input);
+                    Assert.That(Model().Page, Is.EqualTo(SavePage.Compare), input);
+                    yield return ActivatePoint(check, input);
+                    Assert.That(Model().Page, Is.EqualTo(SavePage.Pick), input + " repeated tap on Check");
+                }
                 foreach (var list in new[] { SavePage.Pick, SavePage.Load })
                 {
                     if (list == SavePage.Load)
