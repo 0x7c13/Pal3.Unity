@@ -5,20 +5,57 @@
 
 namespace Pal3.Game.Tests
 {
+    using System;
     using System.Collections;
+    using System.Collections.Generic;
     using System.Linq;
+    using Command.Extensions;
     using Core.Command.SceCommands;
     using Core.Contract.Enums;
+    using GameSystems.Inventory;
     using GameSystems.Team;
     using NUnit.Framework;
     using UI;
     using UI.Party;
     using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UIElements;
 
     public sealed partial class MenuPlayTests : PlayTestBase
     {
+        private static readonly string[] MenuInputs = { "mouse", "touch", "keyboard", "gamepad" };
+
+        private static IEnumerator MenuPress(object screen, string input, object action,
+            Key key = Key.Enter, GamepadButton button = GamepadButton.South)
+        {
+            yield return null;
+            yield return null;
+            if (input == "keyboard")
+                yield return NaturalOpeningKey(key);
+            else if (input == "gamepad")
+            {
+                var pad = Gamepad.current;
+                if (pad == null || pad.native)
+                    pad = CreateTestDevice<Gamepad>();
+                InputSystem.QueueStateEvent(pad, new GamepadState().WithButton(button));
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+            }
+            else
+            {
+                var root = ((MonoBehaviour)screen).GetComponent<UIDocument>().rootVisualElement;
+                var target = root.Query<VisualElement>().ToList().FirstOrDefault(e => e.enabledInHierarchy &&
+                    (action is string id ? e.userData?.ToString() == id : Equals(e.userData, action)));
+                Assert.That(target, Is.Not.Null, $"{input}: {action}");
+                var center = target.worldBound.center;
+                yield return ActivatePoint(new Vector2(center.x, Screen.height - center.y), input);
+            }
+            yield return null;
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SpellListShowsNumericRanksAndCoversEachPortraitMask()
         {
@@ -63,6 +100,62 @@ namespace Pal3.Game.Tests
                 }
                 yield return null;
                 yield return null;
+            }
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator RecoveryKeepsTheChosenRecipientAcrossConfirmations()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var progress = Get<PlayerProgressManager>();
+            var inventory = Get<InventoryManager>();
+            Pal3.Instance.Execute(new TeamAddOrRemoveActorCommand(1, 1));
+            progress.Execute(new PlayerSetProgressCommand(0, 42, progress.GetEquipment(0, EquipmentSlot.Weapon)));
+            progress.Execute(new ActorAddSkillCommand(0, 302));
+            inventory.TryAdd(6201, 16);
+            menu.ShowMenu();
+            foreach (string input in MenuInputs)
+            {
+                progress.Execute(new TeamSetAttributeToFullCommand());
+                progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+                progress.TrySetSkillUses(0, 302, 0);
+                menu.ShowSpells(0, selected: 302);
+                var screen = Field(menu, "_party");
+                if (input is "mouse" or "touch")
+                {
+                    var spell = ((List<Spell>)Field(screen, "_rows")).Single(s => s.Id == 302);
+                    yield return MenuPress(screen, input, spell);
+                    Assert.That(Field(screen, "_target"), Is.EqualTo(-1), input);
+                }
+                yield return MenuPress(screen, input, "Cast");
+                Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
+                yield return MenuPress(screen, input, "Cast");
+                Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
+                yield return MenuPress(screen, input, "Cast");
+                Assert.That(progress.GetSkills(0).Single(s => s.Id == 302).Uses, Is.EqualTo(2), input);
+
+                progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, 1));
+                int before = inventory.GetQuantity(6201);
+                menu.ShowInventory(selected: 6201);
+                screen = Field(menu, "_party");
+                yield return MenuPress(screen, input, "Use");
+                yield return MenuPress(screen, input, "Use");
+                yield return MenuPress(screen, input, "Use");
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(before - 2), input);
+
+                progress.Execute(new ActorSetAttributeValueCommand(0, (int)ActorAttributeType.Hp, progress.GetMaximumAttributes(0)[0] - 1));
+                progress.Execute(new ActorSetAttributeValueCommand(1, (int)ActorAttributeType.Hp, 1));
+                menu.ShowInventory(selected: 6201);
+                screen = Field(menu, "_party");
+                yield return MenuPress(screen, input, "Use");
+                yield return MenuPress(screen, input, "Use");
+                Assert.That(Field(screen, "_target"), Is.EqualTo(0), input);
+                if (input is "keyboard" or "gamepad")
+                    yield return MenuPress(screen, input, "Use");
+                Assert.That(inventory.GetQuantity(6201), Is.EqualTo(before - 3), input);
+                Assert.That(progress.GetCurrentAttributes(1)[0], Is.EqualTo(1), input);
             }
             menu.HideMenu();
         }

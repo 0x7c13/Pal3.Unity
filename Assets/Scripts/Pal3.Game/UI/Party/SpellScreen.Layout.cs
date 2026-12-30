@@ -144,7 +144,9 @@ namespace Pal3.Game.UI.Party
                 return;
             }
             BackHint(BlockTabs);
-            if (Selected is { Usable: true } spell)
+            if (NeedsRecipient)
+                Hint("", T("请选择其他队员", "請選擇其他隊員"), null, false);
+            else if (Selected is { Usable: true } spell)
             {
                 string action = BlockTabs ? T("对", "對") + _menu.Members[_target].Name + "施放" :
                     spell.Single ? T("选择目标", "選擇目標") : "施放" + spell.Name;

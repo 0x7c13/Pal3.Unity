@@ -73,6 +73,11 @@ namespace Pal3.Game.UI.Party
             BackHint(Targeting);
             if (Item != null)
             {
+                if (NeedsRecipient)
+                {
+                    Hint("", T("请选择其他队员", "請選擇其他隊員"), null, false);
+                    return;
+                }
                 if (Targeting)
                 {
                     Hint(_prompts.Confirm, T("给", "給") + _menu.Members[_target].Name + "使用", ActionId.Use, true);
