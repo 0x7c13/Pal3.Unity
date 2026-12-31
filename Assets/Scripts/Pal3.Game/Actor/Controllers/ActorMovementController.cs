@@ -389,8 +389,20 @@ namespace Pal3.Game.Actor.Controllers
             return platformInfo != null;
         }
 
-        private Vector3 GetNearestLastKnownPositionWhenCollisionEnter()
+        private Vector3 GetCollisionRecoveryPosition(Vector3? beforePhysics)
         {
+            // Contact can last across the entire deck. A nudge past its rim
+            // should only undo that physics step, not the walk from the entrance.
+            if (beforePhysics is { } previous)
+            {
+                foreach (var contact in _activeStandingPlatforms)
+                {
+                    var deck = contact.Platform;
+                    if (deck.DeckOverhang != null && deck.AllowsStandingAt(previous, _currentLayerIndex))
+                        return previous;
+                }
+            }
+
             Vector3 nearestPosition = Transform.Position;
             float distance = float.MaxValue;
 
@@ -664,6 +676,7 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnFixedUpdateGameEntity(float fixedDeltaTime)
         {
+            Vector3? beforePhysics = _positionBeforePhysics;
             _positionBeforePhysics = null;
 
             // Sanity cleanup
@@ -705,27 +718,12 @@ namespace Pal3.Game.Actor.Controllers
                 ITransform actorTransform = Transform;
                 Vector3 currentPosition = actorTransform.Position;
 
-                if (IsNearOrOnTopOfPlatform())
+                if (!IsNearOrOnTopOfPlatform())
                 {
-                    // Do nothing.
-                }
-                else if (!_tilemap.TryGetTile(currentPosition, _currentLayerIndex, out NavTile tile))
-                {
-                    actorTransform.Position = GetNearestLastKnownPositionWhenCollisionEnter();
-                }
-                else
-                {
-                    if (!tile.IsWalkable())
-                    {
-                        actorTransform.Position = GetNearestLastKnownPositionWhenCollisionEnter();
-                    }
+                    if (!_tilemap.TryGetTile(currentPosition, _currentLayerIndex, out NavTile tile) || !tile.IsWalkable())
+                        actorTransform.Position = GetCollisionRecoveryPosition(beforePhysics);
                     else
-                    {
-                        Vector3 adjustedPosition = new(currentPosition.x,
-                            tile.GameBoxYPosition.ToUnityYPosition(),
-                            currentPosition.z);
-                        actorTransform.Position = adjustedPosition;
-                    }
+                        actorTransform.Position = new Vector3(currentPosition.x, tile.GameBoxYPosition.ToUnityYPosition(), currentPosition.z);
                 }
             }
 
