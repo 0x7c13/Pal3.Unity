@@ -55,12 +55,8 @@ namespace Pal3.BattleEditor
             if (!_data.TryActionPath(actor, clipName, out string path))
                 return null;
             BattleAnimationMetadata clip = _data.GetAnimationMetadata(path);
-            BattleAnimationMetadata bounds = clip;
-#if PAL3A
-            // You Niang's t1 extends far beyond her body. Use her idle reach for incoming close attacks.
-            if (actor.ActorId == 714 && string.Equals(clipName, "t1", StringComparison.OrdinalIgnoreCase))
-                bounds = _data.GetAnimationMetadata(_data.ActionPath(actor, _data.IdleAction(actor)));
-#endif
+            BattleAnimationMetadata bounds = BattleAnimationPatch.UseIdleBounds(actor.ActorId, clipName)
+                ? _data.GetAnimationMetadata(_data.ActionPath(actor, _data.IdleAction(actor))) : clip;
             if (!bounds.HasBounds)
                 throw new NotSupportedException($"Actor {actor.ActorId}, clip {clipName}: original collision bounds are missing.");
             var markers = new List<BattlePhysicalMarker>();

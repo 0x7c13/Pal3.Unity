@@ -155,18 +155,33 @@ namespace Pal3.BattleEditor.Tests
         }
 
 #if PAL3A
-        [Test]
-        public void YouNiangSpellKeepsHerBodyRadiusForCloseAttacks()
+        [TestCase(707, "x2")]
+        [TestCase(708, "t1")]
+        [TestCase(712, "t1")]
+        [TestCase(713, "t1")]
+        [TestCase(714, "t1")]
+        [TestCase(715, "t1")]
+        [TestCase(716, "t1")]
+        [TestCase(717, "t1")]
+        [TestCase(718, "t1")]
+        [TestCase(719, "t1")]
+        [TestCase(723, "t1")]
+        public void ExtendedBossAnimationsKeepTheirIdleRadiusForCloseAttacks(int boss, string clip)
         {
-            var setup = new BattleSetup(Scenario(714));
+            var setup = new BattleSetup(Scenario(boss));
             BattleDefinitions definitions = BattleDefinitionCompiler.Build(_data, setup);
             var catalog = new BattleAnimationCatalog(_data, setup, definitions);
             var session = new BattleSession(setup, catalog, definitions: definitions);
+            BattleActorSnapshot source = session.Actors.Single(actor => actor.Side == BattleSide.Ally);
             BattleActorSnapshot target = session.Actors.Single(actor => actor.Side == BattleSide.Enemy);
+            BattleMovementPoint StealPosition() => catalog.AbilityMovement(source, target, definitions.Skills[4101], definitions, false).Single().To;
 
-            BattlePhysicalAnimation cast = catalog.ExternalBody(target, "t1", definitions);
-            Assert.That(cast.Clip, Is.EqualTo("t1"));
-            Assert.That(cast.HalfDepth, Is.EqualTo(catalog.Physical(target.Id).Radius(BattlePose.Idle)));
+            BattleMovementPoint idle = StealPosition();
+            session.SetEffectActorAction(target.Id, clip);
+            target = session.Actors.Single(actor => actor.Side == BattleSide.Enemy);
+            Assert.That(target.NativeAnimationClip, Is.EqualTo(clip));
+            Assert.That(target.NativeAnimationHalfDepth, Is.EqualTo(catalog.Physical(target.Id).Radius(BattlePose.Idle)));
+            Assert.That(StealPosition(), Is.EqualTo(idle));
         }
 #endif
 
