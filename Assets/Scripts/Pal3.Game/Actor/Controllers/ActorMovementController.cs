@@ -782,6 +782,9 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (otherGameEntity.GetComponent<StandingPlatformController>() is { } standingPlatformController)
             {
+                // A pursuing monster can brush the deck at the dock without boarding it.
+                if (standingPlatformController.Carrier != null && _actor.Info.Type == ActorType.CombatNpc)
+                    return;
 #if PAL3A
                 if (standingPlatformController.GetCollider() is not { enabled: true })
                     return;
