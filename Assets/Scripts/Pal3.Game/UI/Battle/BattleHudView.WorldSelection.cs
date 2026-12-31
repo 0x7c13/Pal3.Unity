@@ -176,6 +176,9 @@ namespace Pal3.BattleEditor
         private bool SelectingSingleEnemySpell => _presenter.TargetingMagic && _presenter.Target != null &&
             _presenter.Range == BattleTargetRange.OpponentSingle;
 
+        private bool CanPreviewEnemyOnTouch => SelectingSingleEnemySpell ||
+            _presenter.Page == BattleHudPage.Targets && _presenter.Command.Action == BattleAction.Attack;
+
         private bool MouseCanConfirmInViewport => SelectingAll || _presenter.Page == BattleHudPage.Targets &&
             _presenter.Command.Action == BattleAction.Attack && _presenter.Target != null;
 

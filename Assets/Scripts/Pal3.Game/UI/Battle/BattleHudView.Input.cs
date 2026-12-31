@@ -428,7 +428,7 @@ namespace Pal3.BattleEditor
                 if (_touchWorldPointer == pointerId && phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
                     bool valid = phase == BattleHudIntentKind.PointerUp && !_touchWorldDragged && id == _touchWorldPreview;
-                    bool previewOnly = SelectingSingleEnemySpell && BattleGui.TimeSeconds - _touchWorldPressedAt >= .4;
+                    bool previewOnly = CanPreviewEnemyOnTouch && BattleGui.TimeSeconds - _touchWorldPressedAt >= .4;
                     bool confirm = valid && _touchTargetConfirm && !previewOnly;
                     _touchWorldPointer = null;
                     _touchWorldPreview = null;
@@ -438,7 +438,7 @@ namespace Pal3.BattleEditor
                         _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
                         _touchTargetArmed = valid ? id : null;
                         // Over valid empty ground the picker returns the last highlighted enemy.
-                        bool selectEnemy = phase == BattleHudIntentKind.PointerUp && SelectingSingleEnemySpell && worldControl;
+                        bool selectEnemy = phase == BattleHudIntentKind.PointerUp && CanPreviewEnemyOnTouch && worldControl;
                         _presenter.SetFocus(valid || selectEnemy ? id : _focusBeforeTouch);
                         if (!valid)
                             _pointerTarget = null;

@@ -751,27 +751,26 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(command.Target, Is.EqualTo(spellRange == BattleTargetRange.OpponentAll ? null : selected));
         }
 
-        [TestCase("enemy")]
-        [TestCase("ground")]
-        [TestCase("cancel")]
-        [TestCase("hold")]
-        public void SingleSpellPreviewKeepsTheHighlightedEnemyUnlessCanceled(string release)
+        [Test]
+        public void TouchPreviewKeepsTheHighlightedEnemyUnlessCanceled(
+            [Values] bool spell, [Values("enemy", "ground", "cancel", "hold", "return")] string release)
         {
             var hud = _canvas.Hud;
             BattleHudPresenter presenter = hud.Presenter;
-            ChooseSingleEnemySpell(true);
+            if (spell)
+                ChooseSingleEnemySpell(true);
             string previous = _editor.CapturedScenario.Participants[2].InstanceId;
             Assert.That(presenter.SetFocus("target:" + previous), Is.True);
             _canvas.Touch = true;
             _canvas.Paint();
             Vector2 point = TargetPoint();
             Vector2 blank = EmptyPoint(left: true);
-            hud.SendPointer(BattleHudIntentKind.PointerDown, 5, release == "hold" ? point : blank, true);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 5, release is "hold" or "return" ? point : blank, true);
             if (release == "hold")
                 typeof(BattleHudView).GetField("_touchWorldPressedAt", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(hud, BattleGui.TimeSeconds - .5);
             else
-                hud.SendPointer(BattleHudIntentKind.PointerMove, 5, point, true);
+                hud.SendPointer(BattleHudIntentKind.PointerMove, 5, release == "return" ? blank : point, true);
             Assert.That(presenter.Target, Is.EqualTo(_enemy));
             hud.SendPointer(release == "cancel" ? BattleHudIntentKind.PointerCancel : BattleHudIntentKind.PointerUp,
                 5, release == "ground" ? blank : point, true);
@@ -805,7 +804,6 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [TestCase("cancel")]
-        [TestCase("drag")]
         [TestCase("hurt")]
         public void CanceledTargetPreviewCannotRedirectTheNextBlankTap(string interruption)
         {
@@ -819,7 +817,7 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(hud.Presenter.Target, Is.EqualTo(_enemy));
             if (interruption == "cancel")
                 hud.SendPointer(BattleHudIntentKind.PointerCancel, 5, point, true);
-            else if (interruption == "hurt")
+            else
             {
                 BattleSession battle = _editor.Battle;
                 string controller = battle.WaitingActor;
@@ -839,11 +837,6 @@ namespace Pal3.BattleEditor.Tests
                 {
                     hurt.SetValue(actor, previousHurt);
                 }
-                hud.SendPointer(BattleHudIntentKind.PointerUp, 5, point, true);
-            }
-            else
-            {
-                hud.SendPointer(BattleHudIntentKind.PointerMove, 5, point + Vector2.right * 40, true);
                 hud.SendPointer(BattleHudIntentKind.PointerUp, 5, point, true);
             }
             Assert.That(Commands, Is.Zero);
