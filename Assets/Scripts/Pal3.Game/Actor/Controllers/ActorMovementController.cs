@@ -1172,10 +1172,15 @@ namespace Pal3.Game.Actor.Controllers
         internal MovementResult MoveTowardsOnCurrentLayer(Vector3 targetPosition,
             MovementMode movementMode,
             float maxDistanceDelta,
-            float maxRadiansDelta)
+            float maxRadiansDelta,
+            Vector3? facingDirection = null)
         {
-            return MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle: false, maxDistanceDelta,
-                maxRadiansDelta, allowLayerChange: false);
+            var result = MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle: false, maxDistanceDelta,
+                maxRadiansDelta, allowLayerChange: false, preserveFacing: facingDirection.HasValue);
+            // A corrected step must not redirect a subsequent jump.
+            if (result != MovementResult.Blocked && facingDirection is { } direction)
+                FaceInput(direction, movementMode, maxRadiansDelta);
+            return result;
         }
 
         private MovementResult MoveTowardsInternal(Vector3 targetPosition,
@@ -1388,6 +1393,9 @@ namespace Pal3.Game.Actor.Controllers
                 : IsWithinWaypointArrivalTolerance(actorTransform.Position, targetPosition);
             return reached ? MovementResult.Completed : MovementResult.InProgress;
         }
+
+        internal void FaceInput(Vector3 direction, MovementMode movementMode, float maxRadiansDelta) =>
+            RotateTowards(Vector3.zero, direction, movementMode, maxRadiansDelta);
 
         private void RotateTowards(Vector3 currentPosition,
             Vector3 targetPosition,

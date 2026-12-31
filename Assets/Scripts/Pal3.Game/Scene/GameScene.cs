@@ -500,18 +500,26 @@ namespace Pal3.Game.Scene
                 area.UpdateContact(layerIndex, tile, movedByScript);
         }
 
-        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
-        {
-            foreach (JumpableAreaObject area in _activeJumpAreas)
-            {
-                if (area.Contains(layerIndex, tilePosition, origin))
-                {
-                    return true;
-                }
-            }
+        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null) =>
+            FindJumpableArea(layerIndex, tilePosition, origin) != null;
 
-            return false;
+        private JumpableAreaObject FindJumpableArea(int layer, Vector2Int tile, Vector2Int? origin = null)
+        {
+            foreach (var area in _activeJumpAreas)
+            {
+                if (area.Contains(layer, tile, origin))
+                    return area;
+            }
+            return null;
         }
+
+#if PAL3A
+        internal int GetJumpSlideLimit(int layer, Vector3 position)
+        {
+            var area = FindJumpableArea(layer, Tilemap.GetTilePosition(position, layer));
+            return area == null ? 0 : Patch.JumpSlideLimit(area.ObjectInfo.Id, position.y);
+        }
+#endif
 
         internal void PrepareRoomTransition(ScnSceneInfo next)
         {

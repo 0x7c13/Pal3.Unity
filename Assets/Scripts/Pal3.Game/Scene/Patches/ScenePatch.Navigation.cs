@@ -104,6 +104,38 @@ namespace Pal3.Game.Scene
         // The upper and lower branches share one NAV layer in both rooms.
         internal float? BranchDropLimit => _scene.Is("m16", "1") || _scene.Is("m16", "3") ? 5.5f : null;
 
+        // The narrow paths zigzag along the upper banks of these jump areas.
+        // The lower banks share the trigger, but need no steering assistance.
+        internal int JumpSlideLimit(int areaId, float height)
+        {
+            if (_scene.Is("m16", "1") && areaId is 62 or 63 && height >= 150f.ToUnityYPosition() ||
+                _scene.Is("m16", "3") && areaId is 19 or 22 && height >= 100f.ToUnityYPosition())
+                return 34;
+            return 0;
+        }
+
+        // At a stair-shaped rim, keep only the input component along the open
+        // side. Require a diagonal continuation so we never steer around a gap.
+        internal static Vector3? BranchCornerStep(GameScene scene, int layer, Vector3 position, Vector3 direction)
+        {
+            if (MathF.Abs(direction.x) < .5f || MathF.Abs(direction.z) < .5f)
+                return null;
+
+            var map = scene.GetTilemap();
+            var from = map.GetTilePosition(position, layer);
+            int dx = -Math.Sign(direction.x);
+            int dz = Math.Sign(direction.z);
+            bool Open(int x, int z) =>
+                map.TryGetTile(new Vector2Int(from.x + x, from.y + z), layer, out var tile) &&
+                tile.IsWalkable() && MathF.Abs(tile.GameBoxYPosition.ToUnityYPosition() - position.y) <= scene.MaxWalkingStep;
+
+            bool alongX = Open(dx, 0);
+            if (alongX == Open(0, dz) || !Open(dx, dz))
+                return null;
+
+            return alongX ? Vector3.right * direction.x : Vector3.forward * direction.z;
+        }
+
         internal bool CanJumpUpBranch(Tilemap map, int layer, Vector2Int from, Vector2Int destination,
             float startHeight, float extraRise)
         {

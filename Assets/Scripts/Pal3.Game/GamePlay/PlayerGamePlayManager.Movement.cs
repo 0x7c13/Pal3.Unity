@@ -285,27 +285,56 @@ namespace Pal3.Game.GamePlay
             if (_playerActorMovementController.IsDuringCollision())
                 return result;
 
-            // Don't adjust direction if player actor is inside jumpable area
-            if (IsPlayerActorInsideJumpableArea())
+            bool inJumpArea = IsPlayerActorInsideJumpableArea();
+            if (!inJumpArea)
+                return SlideAlongEdge(80);
+
+#if PAL3
+            return result;
+#elif PAL3A
+            var scene = _sceneManager.GetCurrentScene();
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+            int slideLimit = scene.GetJumpSlideLimit(layer, playerActorPosition);
+            if (slideLimit == 0)
                 return result;
+
+            var landing = FindJumpLanding(scene, layer, playerActorPosition, inputDirection);
+            if (playerActorPosition.y - landing.position.y > scene.MaxWalkingStep)
+            {
+                // Hold the takeoff point but finish turning. A jump uses the actor's actual facing.
+                _playerActorMovementController.FaceInput(inputDirection, movementMode, maxRadiansDelta);
+                return result;
+            }
+
+            result = SlideAlongEdge(slideLimit);
+            if (result != MovementResult.Blocked ||
+                ScenePatch.BranchCornerStep(scene, layer, playerActorPosition, inputDirection) is not { } step)
+                return result;
+
+            return _playerActorMovementController.MoveTowardsOnCurrentLayer(
+                playerActorPosition + step * maxDistanceDelta, movementMode, maxDistanceDelta, maxRadiansDelta,
+                facingDirection: inputDirection);
+#endif
+
+            MovementResult SlideAlongEdge(int limit)
+            {
+                for (int degrees = 2; degrees <= limit; degrees += 2)
+                {
+                    var slide = Slide(degrees);
+                    if (slide != MovementResult.Blocked)
+                        return slide;
+                    slide = Slide(-degrees);
+                    if (slide != MovementResult.Blocked)
+                        return slide;
+                }
+                return MovementResult.Blocked;
+            }
 
             // Sliding probes are not new input. Turning a blocked step
             // toward a wall must not rotate it through a stair entrance.
-            for (int degrees = 2; degrees <= 80; degrees += 2)
-            {
-                result = Slide(degrees);
-                if (result != MovementResult.Blocked)
-                    return result;
-                result = Slide(-degrees);
-                if (result != MovementResult.Blocked)
-                    return result;
-            }
-
             MovementResult Slide(int angle) => _playerActorMovementController.MoveTowardsOnCurrentLayer(
                 playerActorPosition + Quaternion.Euler(0f, angle, 0f) * inputDirection,
-                movementMode, maxDistanceDelta, maxRadiansDelta);
-
-            return result;
+                movementMode, maxDistanceDelta, maxRadiansDelta, facingDirection: inJumpArea ? inputDirection : null);
         }
 
         private string GetMovementSfxName(ActorActionType movementAction)
