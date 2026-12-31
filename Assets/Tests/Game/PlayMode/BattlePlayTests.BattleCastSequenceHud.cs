@@ -362,12 +362,22 @@ namespace Pal3.Game.Tests
             var bounds = HudElementRect(face.parent);
             Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(0));
             Assert.That(bounds.yMax, Is.LessThan(rail.center.y - 2));
-            Assert.That(bounds.width, Is.GreaterThanOrEqualTo(18));
+            Assert.That(bounds.width, Is.EqualTo(30));
             Assert.That(face.tintColor.a, Is.GreaterThan(0));
             float anchor = expectSecondSlot
                 ? Mathf.Lerp(split, rail.x + 986 * (rail.width / 1096), actor.CastGauge / (float)Model.BattleSession.FullCastGauge)
                 : Mathf.Lerp(rail.x + 110 * (rail.width / 1096), split, actor.Gauge / (float)Model.BattleSession.FullGauge);
-            Assert.That(bounds.center.x, Is.EqualTo(anchor).Within(.1f), actor.Pose.ToString());
+            // Portraits spread out when gauges coincide. Follow the rendered line back to the rail.
+            var link = timeline.Children().Where(element => element.style.rotate.value.angle.value != 0)
+                .Select(element =>
+                {
+                    Rect line = HudElementRect(element);
+                    float angle = element.style.rotate.value.angle.ToRadians();
+                    Vector2 half = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * (line.width / 2);
+                    return (Pin: line.center - half, Face: line.center + half);
+                })
+                .Single(line => Vector2.Distance(line.Face, bounds.center) < .1f);
+            Assert.That(link.Pin.x, Is.EqualTo(anchor).Within(.1f), actor.Pose.ToString());
         }
 #endif
     }

@@ -226,6 +226,19 @@ namespace Pal3.BattleEditor
             rule.style.scale = new Scale(new Vector3(width / span, 1, 1));
         }
 
+        private sealed class Link : VisualElement
+        {
+        }
+
+        internal void TimelineLink(Vector2 pin, Vector2 center, Color color)
+        {
+            Vector2 delta = center - pin;
+            Vector2 size = new(delta.magnitude, 1.5f);
+            var link = Next<Link>(new Rect((pin + center - size) * .5f, size));
+            link.style.backgroundColor = color;
+            link.style.rotate = new Rotate(Angle.Radians(Mathf.Atan2(delta.y, delta.x)));
+        }
+
         private sealed class Panel : VisualElement
         {
         }
