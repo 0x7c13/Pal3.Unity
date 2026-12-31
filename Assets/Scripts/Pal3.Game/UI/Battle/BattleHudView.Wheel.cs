@@ -17,20 +17,22 @@ namespace Pal3.BattleEditor
         {
             ("skills", "技", "特技", "技", "特技"), ("protection", "护", "援护", "護", "援護"), ("defend", "防", "防御", "防", "防禦"),
             ("flee", "逃", "逃跑", "逃", "逃跑"), ("items", "物", "物品", "物", "物品"), ("formation", "阵", "阵型", "陣", "陣型"),
-            ("magic", "术", "仙术", "術", "仙術"), ("ai", "策", "战斗策略", "策", "戰鬥策略"), ("attack", "击", "普通攻击", "擊", "普通攻擊")
+            ("magic", "术", "仙术", "術", "仙術"), ("ai", "策", "战斗策略", "策", "戰鬥策略"), ("attack", "击", "普通攻击", "擊", "普通攻擊"),
+            ("repeat", "复", "重复上次行动", "複", "重複上次行動")
         };
 
         private static readonly Color Dim = new(.76f, .78f, .84f, .58f);
 
-        // Petal centres in the 656 x 606 lotus artwork, clockwise from the top.
+        // Clockwise from the top, then attack and repeat, in the 656 x 606 wheel.
         private static readonly Vector2[] Petals =
         {
             new(309, 150), new(424, 219), new(487, 333), new(424, 448),
-            new(309, 514), new(197, 449), new(136, 333), new(194, 219), new(310, 333)
+            new(309, 514), new(197, 449), new(136, 333), new(194, 219), new(310, 333), new(120, 546)
         };
 
         private int _petalStart = -1;
 
+        private Rect _repeatKeyBounds;
         private bool _hoveringDisabledPetal;
 
         private string PreviewPetal(Vector2 point)
@@ -44,6 +46,8 @@ namespace Pal3.BattleEditor
         // before checking availability so disabled petals cannot redirect a tap.
         private string PetalHit(Vector2 point, float padding = 0)
         {
+            if (_repeatKeyBounds.Contains(point))
+                return "repeat";
             string hit = null;
             float best = 1;
             for (int i = 0; i < Petals.Length; i++)
@@ -52,7 +56,8 @@ namespace Pal3.BattleEditor
                 Vector2 delta = point - control.Rect.center;
                 if (i is 0 or 4)
                     delta.y *= .8f;
-                float radius = control.Rect.width * .5f + padding;
+                // Repeat commits immediately. Extra touch padding would overlap the sword gauge.
+                float radius = control.Rect.width * .5f + (control.Id == "repeat" ? 0 : padding);
                 float distance = delta.sqrMagnitude / (radius * radius);
                 if (distance <= best)
                 {
@@ -68,11 +73,7 @@ namespace Pal3.BattleEditor
             float scale = _interaction.Touch ? .396f : _viewport.CanvasSize.x < 900 ? .342f : .37f;
             float t = Entrance;
             float pulse = Mathf.Sin(Time.unscaledTime * 4);
-            // The repeat button extends past the petals. Leave room for the trigger hint above the sword.
-            float left = _viewport.BottomControls.x + 12;
-            Vector2 repeatOffset = new Vector2(715, 458) * scale;
-            float clearance = SwordTriggerLabel != null && IsRenderFocusEnabled("sword") ? 146 : 131;
-            Vector2 origin = new(left, _viewport.CanvasSize.y - clearance - 606 * scale);
+            Vector2 origin = new(_viewport.BottomControls.x + 12, _viewport.CanvasSize.y - 131 - 606 * scale);
             Vector2 center = origin + Petals[8] * scale;
             // Grow the assembled wheel around the attack command without reflowing the glyphs.
             float growth = .8f + t * .2f;
@@ -85,18 +86,32 @@ namespace Pal3.BattleEditor
             _sheet.Lotus(shadow, 0, 0, 656, 606, new Color(0, 0, 0, .24f));
             _sheet.Lotus(wheel, 0, 0, 656, 606);
             float hitScale = _interaction.Touch ? .417f : scale; // Keep the original touch radius.
+            string repeatKey = RepeatButtonLabel;
+            _repeatKeyBounds = default;
             _petalStart = _hitControls.Count;
             for (int i = 0; i < Petals.Length; i++)
             {
                 Vector2 hit = center + (Petals[i] - Petals[8]) * (scale * growth);
-                _hitControls.Add((Compass[i].Id, Circle(hit, hitScale * growth * (i == 8 ? 98 : 67))));
+                float radius = Compass[i].Id switch
+                {
+                    "attack" => 98,
+                    "repeat" => 76, // Include the lower tip of the leaf.
+                    _ => 67
+                };
+                _hitControls.Add((Compass[i].Id, Circle(hit, hitScale * growth * radius)));
+                if (Compass[i].Id == "repeat" && repeatKey != null)
+                {
+                    Vector2 badge = hit + new Vector2(56, 44) * (scale * growth);
+                    _repeatKeyBounds = new Rect(badge.x - 10, badge.y - 8, 20, 16);
+                }
             }
             string hovered = PreviewPetal(_pointer);
             // An opening wheel can move under a stationary mouse. Only actual input moves focus.
-            if (!_hoveringDisabledPetal && hovered != _renderFocusedId)
+            if (!_hoveringDisabledPetal && hovered != "repeat" && hovered != _renderFocusedId)
                 hovered = null;
             string hint = null;
-            string selected = hovered ?? _renderFocusedId;
+            // Hovering Repeat previews a click shortcut. Keep the command that Confirm will execute lit.
+            string selected = _hoveringDisabledPetal ? hovered : _renderFocusedId;
             int highlighted = -1;
             for (int i = 0; i < Compass.Length; i++)
             {
@@ -121,6 +136,15 @@ namespace Pal3.BattleEditor
                 bool enabled = IsRenderFocusEnabled(id);
                 bool hover = hovered == id;
                 bool focus = selectedPetal && (enabled || _navigationInput);
+                if (id == "repeat")
+                {
+                    if (hover && !focus)
+                        hint = enabled ? T("点击重复上次行动", "點擊重複上次行動") : T("暂无可重复的行动", "暫無可重複的行動");
+                    else if (focus)
+                        hint = action;
+                    DrawRepeat(position, label, scale, enabled, focus, hover);
+                    return;
+                }
                 if (hover || _navigationInput && focus && !primary)
                     hint = enabled ? action : action + T(" · 暂不可用", " · 暫不可用");
                 float zoom = _presenter.PressedControlId == id ? .92f : focus ? 1.045f : 1;
@@ -148,21 +172,25 @@ namespace Pal3.BattleEditor
                 _sheet.Text(Circle(position, (primary ? 98 : 63) * unit), label, (primary ? 88 : 59) * unit, ink);
             }
             _sheet.EndLayer();
-            Vector2 repeat = origin + repeatOffset;
-            Rect button = Circle(repeat, 30);
-            _menuBounds = Rect.MinMaxRect(wheel.x, wheel.y - 30, button.xMax, wheel.yMax);
-            _hitControls.Add(("repeat", button));
-            bool available = IsRenderFocusEnabled("repeat");
-            bool over = button.Contains(_pointer) || hovered == null && _renderFocusedId == "repeat";
-            if (over)
-                hint = available ? T("重复上次行动", "重複上次行動") : T("暂无可重复的行动", "暫無可重複的行動");
-            _sheet.Lotus(Circle(repeat, _presenter.PressedControlId == "repeat" ? 25 : over ? 30 : 28),
-                1630, 222, 208, 208, available ? Color.white : Dim);
-            _sheet.Text(button, T("复", "複"), 21, !available ? Dim : over ? Gold : Paper);
-            if (RepeatButtonLabel is { } repeatKey)
-                CommandKey(repeat + new Vector2(21, 18), repeatKey);
-            if (hovered == null && _renderFocusedId == "sword" && _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var sword))
-                hint = sword.Name;
+            if (repeatKey != null)
+                CommandKey(_repeatKeyBounds, repeatKey);
+            _menuBounds = Rect.MinMaxRect(wheel.x, wheel.y - 30, wheel.xMax, wheel.yMax);
+            if (IsRenderFocusEnabled("sword"))
+            {
+                // The gauge and the command both open the existing sword confirmation page.
+                Vector2 sword = origin + new Vector2(715, 458) * scale;
+                Rect button = Circle(sword, 30);
+                _hitControls.Add(("sword", button));
+                _menuBounds.xMax = button.xMax;
+                bool focus = selected == "sword";
+                if (focus && hint == null && _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var skill))
+                    hint = skill.Name;
+                float radius = _presenter.PressedControlId == "sword" ? 25 : focus ? 30 : 28;
+                _sheet.SwordCommand(Circle(sword, radius), focus);
+                _sheet.Text(button, "魔", 21, focus ? Gold : Paper);
+                if (SwordTriggerLabel is { } trigger)
+                    CommandKey(new Rect(sword.x + 9, sword.y + 8, 24, 20), trigger);
+            }
             if (hint == null && _renderFocusedId != "attack" && AttackButtonLabel is { } key && IsRenderFocusEnabled("attack"))
                 hint = key + T("  回到「击」", "  回到「擊」");
             if (hint != null)
@@ -174,11 +202,25 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void CommandKey(Vector2 center, string label)
+        private void DrawRepeat(Vector2 center, string label, float scale, bool enabled, bool focus, bool hover)
         {
-            Rect badge = new(center.x - 12, center.y - 10, 24, 20);
+            // Hover lifts the leaf. Reserve the gold glow for the command bound to Confirm.
+            bool raised = focus || hover && enabled;
+            float zoom = _presenter.PressedControlId == "repeat" ? .92f : raised ? 1.045f : 1;
+            if (focus && enabled)
+                _sheet.Lotus(Circle(center, 110 * scale), 1848, 222, 192, 192, new Color(1, .67f, .2f, .58f));
+            _sheet.RepeatPetal(Circle(center, 146 * scale), Circle(center, 146 * scale * zoom),
+                enabled ? Color.white : new Color(.67f, .70f, .76f));
+            Color ink = enabled ? new Color(Ink.r, Ink.g, Ink.b) : Ink;
+            if (focus && enabled)
+                ink = new Color32(124, 56, 13, 255);
+            _sheet.Text(Circle(center, 63 * scale), label, 64 * scale * zoom, ink);
+        }
+
+        private void CommandKey(Rect badge, string label)
+        {
             _sheet.Fill(badge, Ink, Accent, 4);
-            _sheet.Text(badge, label, 12, Paper);
+            _sheet.Text(badge, label, 11, Paper);
         }
 
         private bool ShowTargetBack => (_touchPointer || _interaction.Touch) && TouchCanConfirmAllies;

@@ -254,8 +254,6 @@ namespace Pal3.BattleEditor
             if (enabled)
                 _sheet.SwordGlow(bar, focus);
 #endif
-            if (enabled && SwordTriggerLabel is { } trigger)
-                CommandKey(new Vector2(bar.center.x, bar.y - 13), trigger);
         }
 
         private readonly List<(BattleActorSnapshot Actor, float X, int Lane, int Count, bool Lit, bool Crowded)> _timeline = new();

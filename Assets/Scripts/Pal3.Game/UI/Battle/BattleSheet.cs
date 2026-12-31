@@ -20,6 +20,7 @@ namespace Pal3.BattleEditor
         private readonly FieldHud _hud;
         private readonly Texture2D _lotus = Load<Texture2D>("UI/BattleLotus");
         private readonly Texture2D _petals = Load<Texture2D>("UI/BattlePetals");
+        private readonly Texture2D _commands = Load<Texture2D>("UI/BattleCommands");
         private readonly Texture2D _brush = Load<Texture2D>("UI/BattleBrush");
         private readonly Texture2D _statuses = Load<Texture2D>("UI/BattleStatus");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
@@ -192,6 +193,18 @@ namespace Pal3.BattleEditor
                 row++;
             Art(rect, _petals, tint, new Rect(column / 5f, (3 - row) / 4f, 1f / 5f, 1f / 4f));
         }
+
+        // Columns 0 and 1 separate the fixed backing from the 85% leaf.
+        internal void RepeatPetal(Rect backing, Rect leaf, Color tint)
+        {
+            float y = FieldHud.Palette == MenuPalette.Rose ? 0 : .5f;
+            Art(backing, _commands, Color.white, new Rect(0, y, 1f / 3, .5f));
+            Art(leaf, _commands, tint, new Rect(1f / 3, y, 1f / 3, .5f));
+        }
+
+        // The sword column contains normal and focused states.
+        internal void SwordCommand(Rect rect, bool focused) =>
+            Art(rect, _commands, Color.white, new Rect(2f / 3, focused ? 0 : .5f, 1f / 3, .5f));
 
         internal SpiritFan Fan(Vector2 pivot) => Next<SpiritFan>(new Rect(pivot - SpiritFan.Origin, SpiritFan.Size));
 
