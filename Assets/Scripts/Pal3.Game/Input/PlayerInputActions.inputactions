@@ -358,6 +358,17 @@
                 },
                 {
                     "name": "",
+                    "id": "bfe9ac35-11c2-42fd-8420-5952e604f3df",
+                    "path": "<Gamepad>/rightShoulder",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "",
+                    "action": "RotateCameraClockwise",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
                     "id": "c4626cea-9349-487c-b348-10e4ee4a60be",
                     "path": "<Keyboard>/d",
                     "interactions": "",
@@ -373,6 +384,17 @@
                     "path": "<Gamepad>/rightStick/left",
                     "interactions": "",
                     "processors": "AxisDeadzone",
+                    "groups": "",
+                    "action": "RotateCameraCounterClockwise",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "196698ce-88ec-474c-9391-bb0a070fec84",
+                    "path": "<Gamepad>/leftShoulder",
+                    "interactions": "",
+                    "processors": "",
                     "groups": "",
                     "action": "RotateCameraCounterClockwise",
                     "isComposite": false,
@@ -513,7 +535,7 @@
                 {
                     "name": "",
                     "id": "8c4ae24e-2744-4423-bd5b-eec9eb539fb0",
-                    "path": "<Gamepad>/leftShoulder",
+                    "path": "<Gamepad>/leftTrigger",
                     "interactions": "",
                     "processors": "",
                     "groups": "",
@@ -535,7 +557,7 @@
                 {
                     "name": "",
                     "id": "b0aec67f-4bb7-4d1b-b205-30dd16894caf",
-                    "path": "<Gamepad>/rightShoulder",
+                    "path": "<Gamepad>/rightTrigger",
                     "interactions": "",
                     "processors": "",
                     "groups": "",

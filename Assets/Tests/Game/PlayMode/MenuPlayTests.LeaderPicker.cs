@@ -28,6 +28,43 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator MazeTriggersSwitchLeadersOncePerPressAndShouldersKeepTheLeader()
+        {
+            yield return EnterLeaderPickerMaze();
+            Get<GameSystems.Team.TeamManager>().RestoreFormation(new()
+            {
+                [0] = 2,
+                [1] = 0,
+                [2] = 4
+            });
+            var player = Get<GamePlay.PlayerActorManager>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                foreach (var (state, leader) in new[]
+                {
+                    (new GamepadState().WithButton(GamepadButton.LeftShoulder), 0),
+                    (new GamepadState().WithButton(GamepadButton.RightShoulder), 0),
+                    (new GamepadState { rightTrigger = 1f }, 1),
+                    (new GamepadState { leftTrigger = 1f }, 0),
+                    (new GamepadState { leftTrigger = 1f }, 2),
+                })
+                {
+                    InputSystem.QueueStateEvent(pad, state);
+                    yield return null;
+                    yield return null;
+                    Assert.That(player.GetPlayerActorId(), Is.EqualTo(leader));
+                    InputSystem.QueueStateEvent(pad, new GamepadState());
+                    yield return null;
+                }
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(pad);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator PortraitHoldTransfersOnlyTheOpeningDragToTheLeaderPicker()
         {
             yield return EnterLeaderPickerMaze();

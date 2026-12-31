@@ -54,23 +54,34 @@ namespace Pal3.Game.Tests
             var pad = CreateTestDevice<Gamepad>();
             try
             {
-                foreach (bool gamepad in new[] { false, true })
+                var inputs = new[]
                 {
-                    InputSystem.QueueStateEvent(keyboard, gamepad ? new KeyboardState() : new KeyboardState(Key.A));
-                    InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = gamepad ? Vector2.right : Vector2.zero });
+                    (new KeyboardState(Key.A), new GamepadState(), 1),
+                    (new KeyboardState(), new GamepadState { rightStick = Vector2.right }, 1),
+                    (new KeyboardState(), new GamepadState { rightStick = Vector2.left }, -1),
+                    (new KeyboardState(), new GamepadState().WithButton(GamepadButton.RightShoulder), 1),
+                    (new KeyboardState(), new GamepadState().WithButton(GamepadButton.LeftShoulder), -1),
+                    (new KeyboardState(), new GamepadState { rightTrigger = 1f }, 0),
+                    (new KeyboardState(), new GamepadState { leftTrigger = 1f }, 0),
+                    (new KeyboardState(), new GamepadState(), 0),
+                };
+                foreach (var (keys, buttons, direction) in inputs)
+                {
+                    InputSystem.QueueStateEvent(keyboard, keys);
+                    InputSystem.QueueStateEvent(pad, buttons);
                     InputSystem.Update();
                     foreach (float speed in new[] { .5f, 1, 2 })
                     {
                         settings.CameraRotationSpeed = speed;
-                        Vector3 before = (Vector3)Field(camera, "_cameraOffset");
+                        Vector3 before = GetCameraOffset(camera);
                         Call(camera, "RotateCameraBasedOnUserInput", .1f);
-                        Vector3 after = (Vector3)Field(camera, "_cameraOffset");
-                        float angle = Vector3.Angle(Vector3.ProjectOnPlane(before, Vector3.up), Vector3.ProjectOnPlane(after, Vector3.up));
-                        Assert.That(angle, Is.EqualTo(12 * speed).Within(.01f));
+                        Vector3 after = GetCameraOffset(camera);
+                        float angle = SignedHorizontalAngleDelta(before, after);
+                        Assert.That(angle, Is.EqualTo(direction * 12 * speed).Within(.01f));
                         before = after;
                         Call(camera, "RotateToOrbitPoint", 12f);
-                        after = (Vector3)Field(camera, "_cameraOffset");
-                        angle = Vector3.Angle(Vector3.ProjectOnPlane(before, Vector3.up), Vector3.ProjectOnPlane(after, Vector3.up));
+                        after = GetCameraOffset(camera);
+                        angle = SignedHorizontalAngleDelta(before, after);
                         Assert.That(angle, Is.EqualTo(12).Within(.01f));
                     }
                 }
