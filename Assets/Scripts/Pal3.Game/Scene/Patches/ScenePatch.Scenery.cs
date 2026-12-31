@@ -91,6 +91,10 @@ namespace Pal3.Game.Scene
         internal Vector3 AlignDisplay(in ScnObjectInfo info, Vector3 position)
         {
 #if PAL3A
+            // Rest the letter on Nangong Huang's hand during the C08 offering pose.
+            if (info.Id == 5 && _scene.Is("q03", "n04") &&
+                string.Equals(info.Name, "jqg", StringComparison.OrdinalIgnoreCase))
+                return position + new Vector3(.2f, .03f, -.04f);
             if (IsInnerCityDungeonBridge(info))
                 return position + Vector3.up * .09f;
             // The animated markers run behind the near floating post. Anchor
