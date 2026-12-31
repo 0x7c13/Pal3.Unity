@@ -12,6 +12,7 @@
     <Compile Include="../../Assets/Tests/Game/Editor/DisplayPolicyTests.cs" />
     <Compile Include="../../Assets/Scripts/Engine/Display/AndroidDisplayPlatform.cs" />
     <Compile Include="AndroidBridgeTests.cs" />
+    <Compile Include="ShaderDependencyTests.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="NUnit" Version="3.13.3" />
     <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />

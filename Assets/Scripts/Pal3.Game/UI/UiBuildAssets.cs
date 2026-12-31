@@ -29,6 +29,7 @@ namespace Pal3.Game.UI
             {
                 "Assets/Resources/Fonts/LXGWWenKai-Regular.ttf",
                 "Assets/Resources/Fonts/LXGWWenKai-Regular SDF.asset",
+                "Assets/Resources/UI/Toolkit/GamePanel.asset",
                 "Assets/Resources/Shaders/Pal3Panorama.shader",
                 "Assets/Resources/Shaders/Pal3WorldMap.shader",
                 "Assets/Resources/Shaders/Pal3BinkVideo.shader",

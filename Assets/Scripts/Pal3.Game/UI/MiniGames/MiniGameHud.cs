@@ -25,10 +25,7 @@ namespace Pal3.Game.MiniGames
         {
             _owner = new GameObject(name);
             _owner.transform.SetParent(parent, false);
-            _panel = ScriptableObject.CreateInstance<PanelSettings>();
-            _panel.themeStyleSheet = MenuScreen.Load<ThemeStyleSheet>("UI/Toolkit/MenuTheme");
-            _panel.scaleMode = PanelScaleMode.ConstantPixelSize;
-            _panel.sortingOrder = order;
+            _panel = MenuScreen.CreatePanel(order);
             var document = _owner.AddComponent<UIDocument>();
             document.panelSettings = _panel;
             document.rootVisualElement.pickingMode = PickingMode.Ignore;
