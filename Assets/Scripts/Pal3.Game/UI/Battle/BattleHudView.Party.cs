@@ -35,9 +35,6 @@ namespace Pal3.BattleEditor
         }
 
         private readonly Dictionary<int, string> _verticalNames = new();
-        private static readonly Color HealthColor = new Color32(255, 134, 115, 255);
-        private static readonly Color SpiritColor = new Color32(75, 215, 249, 255);
-        private static readonly Color ManaColor = new Color32(214, 153, 255, 255);
 
         private void ShowParty(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selected)
         {

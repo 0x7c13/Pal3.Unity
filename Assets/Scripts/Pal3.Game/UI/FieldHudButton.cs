@@ -14,6 +14,7 @@ namespace Pal3.Game.UI
     internal sealed class FieldHudButton
     {
         private readonly VisualElement _element;
+        private readonly VisualElement _pressVisual;
         private readonly Field.FieldHud _hud;
         private readonly IVisualElementScheduledItem _hold;
         private int _pointer = -1;
@@ -49,10 +50,11 @@ namespace Pal3.Game.UI
 
         internal bool Contains(Vector2 point) => Enabled && Bounds.Contains(point);
 
-        internal FieldHudButton(Field.FieldHud hud, VisualElement element)
+        internal FieldHudButton(Field.FieldHud hud, VisualElement element, VisualElement pressVisual = null)
         {
             _hud = hud;
             _element = element;
+            _pressVisual = pressVisual ?? element;
             _element.pickingMode = PickingMode.Ignore;
             _hold = element.schedule.Execute(Hold);
             _hold.Pause();
@@ -115,7 +117,7 @@ namespace Pal3.Game.UI
             _settledSerial = settledSerial;
             _origin = frame.Down >= 0 ? frame.Changes[frame.Down].Position : _hud.ScreenPoint(e.position);
             _element.CapturePointer(_pointer);
-            _element.style.opacity = .78f;
+            _pressVisual.style.opacity = .78f;
             if (Held != null)
                 _hold.ExecuteLater(500);
         }
@@ -205,7 +207,7 @@ namespace Pal3.Game.UI
             _pressSerial = 0;
             _settledSerial = 0;
             _hold.Pause();
-            _element.style.opacity = 1;
+            _pressVisual.style.opacity = 1;
             if (_element.HasPointerCapture(id))
                 _element.ReleasePointer(id);
         }
