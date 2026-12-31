@@ -25,7 +25,7 @@ namespace Pal3.Game.UI.Saves
         private Label _notice;
         private float _until;
         private readonly List<VisualElement> _choices = new();
-        private readonly Dictionary<SaveEntry, Texture2D> _pictures = new();
+        private readonly Dictionary<SaveEntry, (Texture2D Texture, SaveRow Owner)> _pictures = new();
         private int _focus;
         private int _width;
         private int _height;
@@ -399,15 +399,16 @@ namespace Pal3.Game.UI.Saves
             UpdateHints();
         }
 
-        private Texture Picture(SaveEntry entry)
+        private Texture Picture(SaveEntry entry, SaveRow owner = null)
         {
             if (entry != null && entry == _model.Current)
                 return _currentView;
             if (entry?.Picture == null)
                 return null;
-            if (_pictures.TryGetValue(entry, out Texture2D cached))
-                return cached;
-            return _pictures[entry] = _decode(entry.Picture, false);
+            if (!_pictures.TryGetValue(entry, out var picture))
+                picture = (_decode(entry.Picture, false), null);
+            _pictures[entry] = (picture.Texture, owner ?? picture.Owner);
+            return picture.Texture;
         }
 
         // Only the focused card owns a full-resolution texture. A late disk read must never
@@ -516,7 +517,7 @@ namespace Pal3.Game.UI.Saves
 
         private void ClearPictures()
         {
-            foreach (Texture2D texture in _pictures.Values)
+            foreach (var (texture, _) in _pictures.Values)
                 if (texture != null)
                     Destroy(texture);
             _pictures.Clear();

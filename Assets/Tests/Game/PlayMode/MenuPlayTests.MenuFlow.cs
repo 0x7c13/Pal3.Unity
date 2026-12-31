@@ -370,6 +370,47 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ScrollingToLastSaveRetainsReboundThumbnails()
+        {
+            yield return BootAndEnter();
+            using var files = new OriginalDocumentsFixture();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowSystem");
+            var page = (SaveScreen)Field(menu, "_saves");
+            var model = (SaveBrowser)Field(page, "_model");
+            yield return Wait(() => model.Ready, "save slots");
+            var image = new Texture2D(64, 48, TextureFormat.RGB24, false);
+            byte[] picture = image.EncodeToJPG();
+            UnityEngine.Object.Destroy(image);
+            page.Populate(Enumerable.Range(1, 26).Select(i => new SaveEntry
+            {
+                Slot = i,
+                Picture = picture,
+                Location = "蜀山",
+                Leader = "队员",
+                Writable = true
+            }), 27);
+            Call(page, "Go", SavePage.Load, 0);
+            yield return null;
+            yield return null;
+            var list = (ListView)Field(page, "_list");
+            var scroll = (ScrollView)Field(page, "_scroll");
+            for (int i = 0; i <= 21; i++)
+            {
+                scroll.scrollOffset = new Vector2(0, i * list.fixedItemHeight);
+                yield return null;
+                yield return null;
+            }
+            for (int i = 21; i < 26; i++)
+            {
+                var row = list.GetRootElementForIndex(i);
+                Assert.That(row.Q<Image>("thumb").image != null, Is.True, row.name);
+            }
+            menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator RecentManualSaveRequiresExplicitReplacement()
         {
             yield return BootAndEnter();

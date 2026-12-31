@@ -163,7 +163,7 @@ namespace Pal3.Game.UI.Saves
             row.Location.text = entry.Location;
             string tag = entry.Backup ? T("备份 · ", "備份 · ") : entry.Automatic > 0 ? T("自动 · ", "自動 · ") : "";
             row.Date.text = $"{tag}{entry.Date:MM / dd  HH:mm}";
-            row.Thumb.image = Picture(entry);
+            row.Thumb.image = Picture(entry, row);
             row.Placeholder.style.display = row.Thumb.image == null ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
@@ -182,15 +182,16 @@ namespace Pal3.Game.UI.Saves
                 Feedback.Stop();
             row.RemoveFromClassList("chosen");
             row.Thumb.image = null;
-            if (row.Entry != _model.Selected)
-                ReleasePicture(row.Entry);
+            // ListView can bind the replacement row before unbinding the old one.
+            if (row.Entry is { } entry && entry != _model.Selected && _pictures.TryGetValue(entry, out var picture) && picture.Owner == row)
+                ReleasePicture(entry);
             row.Entry = null;
         }
 
         private void ReleasePicture(SaveEntry entry)
         {
-            if (entry != null && _pictures.Remove(entry, out var texture) && texture != null)
-                Destroy(texture);
+            if (_pictures.Remove(entry, out var picture) && picture.Texture != null)
+                Destroy(picture.Texture);
         }
 
         private bool SelectionVisible()
