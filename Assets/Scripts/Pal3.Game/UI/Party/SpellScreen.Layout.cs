@@ -10,30 +10,38 @@ namespace Pal3.Game.UI.Party
     using UnityEngine;
     using UnityEngine.UIElements;
 
-    internal static class SpellArt
+    internal sealed class SpellArt
     {
         internal const int Orbit = 57;
 
-        // 0–32 are individual spells. Technique emblems also occupy the six cells after the orbit.
+        private const int SilverWave = 64;
+        private const int WarGod = 65;
+        private const int DragonClaw = 66;
+
+        private readonly Texture2D _spells = MenuScreen.Load<Texture2D>("UI/Party/SpellArt");
+        private readonly Texture2D _techniques = MenuScreen.Load<Texture2D>("UI/Party/TechniqueArt");
+
         internal static int Glyph(int id) => id switch
         {
             >= 301 and <= 333 => id - 301,
-            4101 => 44,
+            4101 => DragonClaw,
 #if PAL3A
             4102 or 4404 or 4505 => 62,
             4103 or 4108 or 4407 => 42,
             4104 or 4402 or 4501 => 46,
             4105 => 40,
             4106 or 4206 => 39,
-            4107 or 4306 => 60,
+            4107 => SilverWave,
             4201 or 4403 or 4507 => 47,
-            4202 or 4207 => 43,
+            4202 => 43,
             4203 or 4205 or 4503 => 41,
             4204 => 59,
+            4207 => WarGod,
             4301 => 33,
             4302 => 34,
             4304 => 35,
             4305 => 36,
+            4306 => 60,
             4307 => 37,
             4308 or 4406 or 4502 => 45,
             4405 or 4506 => 58,
@@ -43,7 +51,7 @@ namespace Pal3.Game.UI.Party
             4103 or 4302 or 4403 or 4502 => 46,
             4104 or 4301 or 4405 => 45,
             4105 or 4501 => 43,
-            4106 or 4503 => 60,
+            4106 => SilverWave,
             4201 => 33,
             4202 => 41,
             4203 => 40,
@@ -53,6 +61,7 @@ namespace Pal3.Game.UI.Party
             4401 => 35,
             4402 => 61,
             4404 => 62,
+            4503 => 60,
             4504 => 42,
             4505 => 58,
 #endif
@@ -66,8 +75,10 @@ namespace Pal3.Game.UI.Party
             return 1 + remaining * remaining * (.74f - .98f * remaining);
         }
 
-        // 8 x 8 cells. Small list icons and the animated illustration sample the same texture.
-        internal static Rect Uv(int tile) => new(tile % 8 / 8f, (7 - tile / 8) / 8f, .125f, .125f);
+        // Keep the 8 × 8 sheet shared with the sword menu intact. The new strip has three cells.
+        internal (Texture2D Texture, Rect Uv) Get(int tile) => tile >= SilverWave
+            ? (_techniques, new Rect((tile - SilverWave) / 3f, 0, 1f / 3, 1))
+            : (_spells, new Rect(tile % 8 / 8f, (7 - tile / 8) / 8f, .125f, .125f));
     }
 
     internal sealed partial class SpellScreen
@@ -77,7 +88,7 @@ namespace Pal3.Game.UI.Party
         private VisualElement _groups;
         private VisualElement _list;
         private VisualElement _details;
-        private Texture2D _atlas;
+        private SpellArt _art;
         private Rect _leftPane;
         private Rect _rightPane;
 
@@ -98,8 +109,8 @@ namespace Pal3.Game.UI.Party
 
         private Image Art(VisualElement parent, int tile, float x, float y, float size, Color color)
         {
-            var uv = SpellArt.Uv(tile);
-            return Add(parent, new Image { image = _atlas, uv = uv, tintColor = color },
+            var (texture, uv) = _art.Get(tile);
+            return Add(parent, new Image { image = texture, uv = uv, tintColor = color },
                 new Rect(x - size / 2, y - size / 2, size, size));
         }
 
@@ -107,7 +118,7 @@ namespace Pal3.Game.UI.Party
 
         protected override void BuildContent(bool entering)
         {
-            _atlas = Load<Texture2D>("UI/Party/SpellArt");
+            _art ??= new SpellArt();
             float w = _bounds.width;
             float h = _bounds.height - 212 * U;
             float y = _bounds.y + 102 * U;

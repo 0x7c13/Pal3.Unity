@@ -21,7 +21,7 @@ namespace Pal3.BattleEditor
         private readonly Texture2D _petals = Load<Texture2D>("UI/BattlePetals");
         private readonly Texture2D _brush = Load<Texture2D>("UI/BattleBrush");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
-        private readonly Texture2D _spells = Load<Texture2D>("UI/Party/SpellArt");
+        private readonly Game.UI.Party.SpellArt _spells = new();
         private Texture2D _formationArt;
         private Texture2D _formationWheel;
         private readonly VisualElement _root;
@@ -263,8 +263,11 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal void Spell(Rect rect, int tile, Color tint) =>
-            Art(rect, _spells, tint, Game.UI.Party.SpellArt.Uv(tile));
+        internal void Spell(Rect rect, int tile, Color tint)
+        {
+            var (texture, uv) = _spells.Get(tile);
+            Art(rect, texture, tint, uv);
+        }
 
         // Matching blue and rose artwork occupies the upper and lower halves.
         internal void Lotus(Rect rect, float x, float y, float width, float height, Color? tint = null)
