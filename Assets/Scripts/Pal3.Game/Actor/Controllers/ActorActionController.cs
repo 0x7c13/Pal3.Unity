@@ -614,7 +614,7 @@ namespace Pal3.Game.Actor.Controllers
             if (!colliderWasEnabled)
                 RefreshActorCollisions();
             Bounds bounds = GetMeshBounds();
-            _collider.center = ResolveColliderCenter(bounds, _actor);
+            var center = ResolveColliderCenter(bounds, _actor);
 
             // Add a little bit of height to make sure the bottom point of the
             // collider is below the ground. This is to make sure actor can
@@ -628,6 +628,13 @@ namespace Pal3.Game.Actor.Controllers
                 // expected behavior when interacting with standing platform.
                 _collider.radius = ACTOR_COLLIDER_RADIUS_MIN;
             }
+#if PAL3
+            else if (_actor is GameActor { ColliderOverride: { } shape })
+            {
+                center.z = shape.CenterZ;
+                _collider.radius = shape.Radius;
+            }
+#endif
             else
             {
                 _collider.radius = MathF.Min(MathF.Max(
@@ -635,6 +642,7 @@ namespace Pal3.Game.Actor.Controllers
                         ACTOR_COLLIDER_RADIUS_MIN),
                     ACTOR_COLLIDER_RADIUS_MAX);
             }
+            _collider.center = center;
         }
 
         private void SetupRigidBody()

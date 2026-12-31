@@ -1214,6 +1214,9 @@ namespace Pal3.Game.Scene
             if (_actorEntities.ContainsKey(actor.Id))
                 return;
 
+#if PAL3
+            actor.ColliderOverride = Patch.ActorCollider(actor.Info);
+#endif
             IGameEntity actorGameEntity = ActorFactory.CreateActorGameEntity(_resourceProvider,
                 actor,
                 tileMap,

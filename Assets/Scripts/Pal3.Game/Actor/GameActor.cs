@@ -24,6 +24,11 @@ namespace Pal3.Game.Actor
         public void SetNoTurn(int noTurn) => _noTurnOverride = noTurn;
 
 #if PAL3
+        internal (float CenterZ, float Radius)? ColliderOverride
+        {
+            get; set;
+        }
+
         internal bool TurnsForInteraction => NoTurn == 0 && !Scene.ScenePatch.KeepsFacing(Name);
 #elif PAL3A
         internal bool TurnsForInteraction => NoTurn == 0;

@@ -23,6 +23,11 @@ namespace Pal3.Game.Scene
         // Horses, dogs, cats and cattle play a sound without a conversation.
         internal static bool KeepsFacing(string model) => model is "280" or "281" or "282" or "294";
 
+        // The daytime Anning ox's mesh center is forward of its body. Cover
+        // the rump while keeping the original front edge near local Z = 2.1.
+        internal (float CenterZ, float Radius)? ActorCollider(in ScnNpcInfo actor) =>
+            _scene.Is("q07", "q07") && actor.Id == 29 && actor.Name == "294" ? (0.15f, 1.95f) : null;
+
         internal static void PrepareActorAction(ActorBase actor, ActorActionType actorActionType, string actionName)
         {
             // A save can restore red Long Kui after leader binding. Model 106 lacks
