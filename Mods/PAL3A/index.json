@@ -39,8 +39,8 @@
     ]
   },
   "base-flowers": {
-    "hash": "1bc4e3f1e37c71b8b19b86ba7841b9009d0208536480cfab413f9a185a6b90b4",
-    "version": "1.0.1",
+    "hash": "bddfcec41e60f0c7991dd55a5ce4fc7f3ca69a05f12e400b1c4cffce7b51cd92",
+    "version": "1.0.2",
     "universal": false,
     "title": "山野繁花",
     "description": "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。",
