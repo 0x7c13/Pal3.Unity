@@ -40,6 +40,7 @@ namespace Pal3.Game.Camera
     using UnityEngine.InputSystem;
     using UnityEngine.Rendering;
     using UI.Toolkit;
+    using DisplayStyle = UnityEngine.UIElements.DisplayStyle;
     using VisualElement = UnityEngine.UIElements.VisualElement;
     using Length = UnityEngine.UIElements.Length;
     using Color = UnityEngine.Color;
@@ -264,6 +265,7 @@ namespace Pal3.Game.Camera
             _curtainImage = MenuPage.Box(_sceneOverlay.Root, default);
             _curtainImage.style.width = _curtainImage.style.height = Length.Percent(100);
             _curtainImage.style.backgroundColor = Color.clear;
+            _sceneManager.OverworldBattleSuspensionChanged += OnOverworldBattleSuspensionChanged;
 
 #if UNITY_EDITOR
             _isTouchEnabled = true;
@@ -283,6 +285,7 @@ namespace Pal3.Game.Camera
 
         public void Dispose()
         {
+            _sceneManager.OverworldBattleSuspensionChanged -= OnOverworldBattleSuspensionChanged;
             _sceneOverlay.Close();
             ClearClimbCameraLease();
             RenderPipelineManager.beginCameraRendering -= BeginRotatedView;
@@ -868,6 +871,13 @@ namespace Pal3.Game.Camera
                 _cameraAnimationsInProgress--;
                 onFinished?.Invoke();
             }
+        }
+
+        private void OnOverworldBattleSuspensionChanged(bool suspended)
+        {
+            // A script can fade out before combat and wait until after combat to fade back in.
+            // Hide only the curtain so the script retains its fade state and timing.
+            _curtainImage.style.display = suspended ? DisplayStyle.None : DisplayStyle.Flex;
         }
 
         private IEnumerator FadeAsync(bool fadeIn,
