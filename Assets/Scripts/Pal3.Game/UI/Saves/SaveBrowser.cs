@@ -13,12 +13,12 @@ namespace Pal3.Game.UI.Saves
 
     internal enum SavePage
     {
-        System, Load, Save, Pick, Compare, Read, Manage, Import, ReturnTitle, Quit
+        System, Load, Pick, Compare, Read, Manage, Import, ReturnTitle, Quit
     }
 
     internal enum SaveAction
     {
-        Back, Load, Save, Create, Pick, Check, ShowAll, Read, Replace, Manage, Import, ImportCompletion, Delete, Settings, ReturnTitle, Quit, ConfirmLeave
+        Back, Load, Create, Pick, Sort, Check, ShowAll, Read, Replace, Manage, Import, ImportCompletion, Delete, Settings, ReturnTitle, Quit, ConfirmLeave
     }
 
     // Entries carry display data only. The owner retains the exact revisions used for submission.
@@ -62,6 +62,11 @@ namespace Pal3.Game.UI.Saves
             get; private set;
         }
 
+        internal bool NewestFirst
+        {
+            get; private set;
+        }
+
         internal int? InitialSlot
         {
             get; set;
@@ -95,7 +100,7 @@ namespace Pal3.Game.UI.Saves
         internal List<SaveEntry> Rows { get; private set; } = new();
         internal SaveEntry Selected => Rows.Count > 0 ? Rows[Index] : null;
         internal bool HasEntries => _entries.Count > 0;
-        internal bool CanReplace => _entries.Any(e => e.Writable);
+        internal IReadOnlyList<SaveEntry> Recent { get; private set; } = Array.Empty<SaveEntry>();
 
         private List<SaveEntry> _entries = new();
 
@@ -116,6 +121,7 @@ namespace Pal3.Game.UI.Saves
         internal void Populate(IEnumerable<SaveEntry> entries, int empty, bool failed = false, bool protectedSlots = false)
         {
             _entries = entries.OrderByDescending(e => e.Date).ThenBy(e => e.Slot).ToList();
+            Recent = _entries.Where(e => e.Writable && e.Automatic == 0).Take(3).ToArray();
             Empty = empty;
             Ready = true;
             Failed = failed;
@@ -123,19 +129,25 @@ namespace Pal3.Game.UI.Saves
             SelectFilter(Filter, InitialSlot.HasValue ? _entries.Find(e => e.Slot == InitialSlot.Value) : null);
         }
 
+        internal void ToggleSort()
+        {
+            NewestFirst = !NewestFirst;
+            SelectFilter(Filter, Selected);
+        }
+
         internal void SelectFilter(int filter, SaveEntry keep = null)
         {
-            if (Page == SavePage.Pick)
-            {
-                Filter = (filter + 2) % 2;
-                var writable = _entries.Where(e => e.Writable);
-                Rows = Filter == 0 ? writable.OrderBy(e => e.Slot).ToList() : writable.ToList();
-            }
-            else
-            {
-                Filter = (filter + 3) % 3;
-                Rows = Filter == 0 ? _entries : _entries.Where(e => (Filter == AutomaticFilter) == (e.Automatic > 0)).ToList();
-            }
+            bool pick = Page == SavePage.Pick;
+            Filter = pick ? 0 : (filter + 3) % 3;
+            IEnumerable<SaveEntry> visible = _entries;
+            if (pick)
+                visible = visible.Where(e => e.Writable && e.Automatic == 0);
+            else if (Filter != 0)
+                visible = visible.Where(e => (Filter == AutomaticFilter) == (e.Automatic > 0));
+
+            // Slot zero is an automatic save. Keep the numbered manuals together before the automatic slots.
+            Rows = NewestFirst ? visible.ToList() :
+                visible.OrderBy(e => e.Automatic).ThenBy(e => e.Slot).ToList();
             Index = keep == null ? 0 : Math.Max(0, Rows.IndexOf(keep));
         }
 

@@ -389,8 +389,20 @@ namespace Pal3.Game.Actor.Controllers
             return platformInfo != null;
         }
 
-        private Vector3 GetNearestLastKnownPositionWhenCollisionEnter()
+        private Vector3 GetCollisionRecoveryPosition(Vector3? beforePhysics)
         {
+            // Contact can last across the entire deck. A nudge past its rim
+            // should only undo that physics step, not the walk from the entrance.
+            if (beforePhysics is { } previous)
+            {
+                foreach (var contact in _activeStandingPlatforms)
+                {
+                    var deck = contact.Platform;
+                    if (deck.DeckOverhang != null && deck.AllowsStandingAt(previous, _currentLayerIndex))
+                        return previous;
+                }
+            }
+
             Vector3 nearestPosition = Transform.Position;
             float distance = float.MaxValue;
 
@@ -664,6 +676,7 @@ namespace Pal3.Game.Actor.Controllers
 
         protected override void OnFixedUpdateGameEntity(float fixedDeltaTime)
         {
+            Vector3? beforePhysics = _positionBeforePhysics;
             _positionBeforePhysics = null;
 
             // Sanity cleanup
@@ -705,27 +718,12 @@ namespace Pal3.Game.Actor.Controllers
                 ITransform actorTransform = Transform;
                 Vector3 currentPosition = actorTransform.Position;
 
-                if (IsNearOrOnTopOfPlatform())
+                if (!IsNearOrOnTopOfPlatform())
                 {
-                    // Do nothing.
-                }
-                else if (!_tilemap.TryGetTile(currentPosition, _currentLayerIndex, out NavTile tile))
-                {
-                    actorTransform.Position = GetNearestLastKnownPositionWhenCollisionEnter();
-                }
-                else
-                {
-                    if (!tile.IsWalkable())
-                    {
-                        actorTransform.Position = GetNearestLastKnownPositionWhenCollisionEnter();
-                    }
+                    if (!_tilemap.TryGetTile(currentPosition, _currentLayerIndex, out NavTile tile) || !tile.IsWalkable())
+                        actorTransform.Position = GetCollisionRecoveryPosition(beforePhysics);
                     else
-                    {
-                        Vector3 adjustedPosition = new(currentPosition.x,
-                            tile.GameBoxYPosition.ToUnityYPosition(),
-                            currentPosition.z);
-                        actorTransform.Position = adjustedPosition;
-                    }
+                        actorTransform.Position = new Vector3(currentPosition.x, tile.GameBoxYPosition.ToUnityYPosition(), currentPosition.z);
                 }
             }
 
@@ -784,6 +782,9 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (otherGameEntity.GetComponent<StandingPlatformController>() is { } standingPlatformController)
             {
+                // A pursuing monster can brush the deck at the dock without boarding it.
+                if (standingPlatformController.Carrier != null && _actor.Info.Type == ActorType.CombatNpc)
+                    return;
 #if PAL3A
                 if (standingPlatformController.GetCollider() is not { enabled: true })
                     return;
@@ -1171,10 +1172,15 @@ namespace Pal3.Game.Actor.Controllers
         internal MovementResult MoveTowardsOnCurrentLayer(Vector3 targetPosition,
             MovementMode movementMode,
             float maxDistanceDelta,
-            float maxRadiansDelta)
+            float maxRadiansDelta,
+            Vector3? facingDirection = null)
         {
-            return MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle: false, maxDistanceDelta,
-                maxRadiansDelta, allowLayerChange: false);
+            var result = MoveTowardsInternal(targetPosition, movementMode, ignoreObstacle: false, maxDistanceDelta,
+                maxRadiansDelta, allowLayerChange: false, preserveFacing: facingDirection.HasValue);
+            // A corrected step must not redirect a subsequent jump.
+            if (result != MovementResult.Blocked && facingDirection is { } direction)
+                FaceInput(direction, movementMode, maxRadiansDelta);
+            return result;
         }
 
         private MovementResult MoveTowardsInternal(Vector3 targetPosition,
@@ -1387,6 +1393,9 @@ namespace Pal3.Game.Actor.Controllers
                 : IsWithinWaypointArrivalTolerance(actorTransform.Position, targetPosition);
             return reached ? MovementResult.Completed : MovementResult.InProgress;
         }
+
+        internal void FaceInput(Vector3 direction, MovementMode movementMode, float maxRadiansDelta) =>
+            RotateTowards(Vector3.zero, direction, movementMode, maxRadiansDelta);
 
         private void RotateTowards(Vector3 currentPosition,
             Vector3 targetPosition,
@@ -1849,10 +1858,11 @@ namespace Pal3.Game.Actor.Controllers
 
 #if PAL3
             if (_actor.Info.Type == ActorType.MainActor)
-                return _tilemap.RestoreTowerWallPosition(position, _currentLayerIndex);
+                return _tilemap.RestoreMainActorPosition(position, _currentLayerIndex,
+                    isPlayer: _actor.Id == ServiceLocator.GetExisting<PlayerActorManager>()?.GetPlayerActorId());
 #elif PAL3A
             if (_actor.Info.Type == ActorType.MainActor)
-                return _tilemap.RestoreLvluozhangExitPosition(position, _currentLayerIndex);
+                return _tilemap.RestoreExitPosition(position, _currentLayerIndex);
 #endif
             return RestoreMonsterPosition(position);
         }
@@ -2348,7 +2358,8 @@ namespace Pal3.Game.Actor.Controllers
             bool isTeamMovement = false,
             HashSet<Vector2Int> obstacles = null,
             Action onUnreachable = null,
-            bool[] walkability = null)
+            bool[] walkability = null,
+            bool allowNearbyDestination = false)
         {
             int layer = _currentLayerIndex;
             Vector2Int fromTilePosition = _tilemap.GetTilePosition(Transform.Position, layer);
@@ -2373,7 +2384,8 @@ namespace Pal3.Game.Actor.Controllers
                     layer,
                     obstacles,
                     requireReachable: isTeamMovement,
-                    walkability: walkability);
+                    walkability: walkability,
+                    allowNearbyDestination: allowNearbyDestination);
             })
             {
                 IsBackground = true,
@@ -2614,7 +2626,8 @@ namespace Pal3.Game.Actor.Controllers
             }
 #endif
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                (MovementMode)command.Mode, EndOfPathActionType.Idle, MovementToken, walkability: walkability));
+                (MovementMode)command.Mode, EndOfPathActionType.Idle, MovementToken,
+                walkability: walkability, allowNearbyDestination: true));
         }
 
 #if PAL3A
@@ -2624,7 +2637,8 @@ namespace Pal3.Game.Actor.Controllers
                 return;
             BeginScriptedMovement();
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                movementMode: 0, EndOfPathActionType.Idle, MovementToken, specialAction: command.Action));
+                movementMode: 0, EndOfPathActionType.Idle, MovementToken,
+                specialAction: command.Action, allowNearbyDestination: true));
         }
 #endif
 

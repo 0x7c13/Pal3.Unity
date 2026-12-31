@@ -401,7 +401,7 @@ namespace Pal3.Game.Scene.SceneObjects
         internal void ApplyNativeThreePhasePostArchive(GameScene scene)
         {
             if (!IsNativeThreePhase || NativeProcess == null || NativeProcess.Cycle < 0 ||
-                !SceneInfo.CityName.Equals("m13", StringComparison.OrdinalIgnoreCase))
+                !Patch.RestoreBridgeCycle)
                 return;
             _nativeScene = scene;
             _axis = (int)ObjectInfo.GetParameterValue(1);

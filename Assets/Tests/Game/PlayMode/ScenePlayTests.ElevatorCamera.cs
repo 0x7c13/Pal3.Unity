@@ -83,8 +83,8 @@ namespace Pal3.Game.Tests
                     InputSystem.QueueStateEvent(devices.Keyboard,
                         new KeyboardState(Key.UpArrow, Key.Space, Key.Escape, Key.U, Key.M, Key.Tab));
                     InputSystem.QueueStateEvent(devices.Gamepad,
-                        new GamepadState { leftStick = Vector2.up }.WithButton(GamepadButton.South, true)
-                            .WithButton(GamepadButton.Start, true).WithButton(GamepadButton.RightShoulder, true));
+                        new GamepadState { leftStick = Vector2.up, rightTrigger = 1f }.WithButton(GamepadButton.South, true)
+                            .WithButton(GamepadButton.Start, true));
                     yield return null;
                     yield return null;
                     devices.ResetAll();

@@ -138,6 +138,89 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangBranchKeepsJumpHeadingWhileRunningAcrossTheJaggedEdge()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            var scene = LoadMazeWithoutCombatNpcs("m16", "3");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            foreach (var (x, y, offset, angle) in new[] { (49, 192, 0f, 45f), (49, 192, .06f, 45f), (50, 191, 0f, 35f) })
+            {
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                player.Transform.Position += Vector3.forward * offset;
+                Vector3 direction = Quaternion.Euler(0f, angle, 0f) * Vector3.forward;
+                player.Transform.Forward = direction;
+                Vector3 start = player.Transform.Position;
+                for (int frame = 0; frame < 20; frame++)
+                {
+                    var tile = movement.GetTilePosition();
+                    scene.UpdateJumpAreaContacts(0, tile, false);
+                    Call(gameplay, "PlayerActorMoveTowards", direction, MovementMode.Run, 1f / 60f);
+                    // The approach outside the trigger still turns along the wall.
+                    if (scene.IsPositionInsideJumpableArea(0, tile))
+                        Assert.That(Vector3.Angle(player.Transform.Forward, direction), Is.LessThan(.1f), tile.ToString());
+                }
+                Assert.That(Vector3.Dot(player.Transform.Position - start, direction), Is.GreaterThan(2f),
+                    $"({x}, {y}) offset {offset} angle {angle}");
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangBranchKeepsTheLowerBankInReachAfterRunningToTheEdge()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var encounter = new GhostSpecialEncounterIsolation();
+            var scene = LoadMazeWithoutCombatNpcs("m16", "3");
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            var gameplay = Get<PlayerGamePlayManager>();
+            void Run(Vector3 direction, int fps, int frames)
+            {
+                for (int frame = 0; frame < frames; frame++)
+                {
+                    scene.UpdateJumpAreaContacts(0, movement.GetTilePosition(), false);
+                    Call(gameplay, "PlayerActorMoveTowards", direction, MovementMode.Run, 1f / fps);
+                }
+            }
+
+            IEnumerator JumpToBank(int x, int y, int fps)
+            {
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => Get<GameStateManager>().GetCurrentState() == GameState.Gameplay, "area 22 landing");
+                Assert.That(movement.GetTilePosition(), Is.EqualTo(new Vector2Int(x, y)), $"{fps} fps");
+            }
+
+            foreach (int fps in new[] { 30, 60 })
+            {
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 123, 193));
+                Vector3 straight = Quaternion.Euler(0f, 30f, 0f) * Vector3.forward;
+                player.Transform.Forward = straight;
+                Run(straight, fps, fps / 3);
+                yield return JumpToBank(116, 200, fps);
+
+                // Run along the branch, then turn towards the lower bank without resetting facing.
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 124, 195));
+                Vector3 along = (Vector3.right + Vector3.back).normalized;
+                Vector3 across = (Vector3.right + Vector3.forward).normalized;
+                player.Transform.Forward = along;
+                Run(along, fps, fps / 3);
+                Run(across, fps, fps / 3);
+                Assert.That(Vector3.Angle(player.Transform.Forward, across), Is.LessThan(.1f), $"{fps} fps");
+                yield return JumpToBank(116, 196, fps);
+            }
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 124, 195));
+            Vector3 reverse = Quaternion.Euler(0f, 170f, 0f) * Vector3.forward;
+            player.Transform.Forward = reverse;
+            Run(reverse, 60, 2);
+            yield return JumpToBank(124, 185, 60);
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator ShaoyangThirdFloorJumpCrossesArea19()
         {
             using var poses = new GhostEntryProcessIsolation();
@@ -178,6 +261,8 @@ namespace Pal3.Game.Tests
             Check(first, new Vector2Int(165, 222), new Vector2Int(172, 222), tap: true, uphill: true);
             Check(first, new Vector2Int(130, 270), new Vector2Int(136, 271), tap: false, uphill: true);
             Check(first, new Vector2Int(195, 258), new Vector2Int(197, 251), tap: true, uphill: true);
+            Check(first, new Vector2Int(194, 259), new Vector2Int(197, 251), tap: false, uphill: true);
+            Check(first, new Vector2Int(194, 258), new Vector2Int(199, 255), tap: true, uphill: true);
             Check(SceneStorageLoad("m16", "3"), new Vector2Int(45, 192), new Vector2Int(50, 199), tap: false, uphill: false);
 
             void Check(GameScene scene, Vector2Int from, Vector2Int to, bool tap, bool uphill)

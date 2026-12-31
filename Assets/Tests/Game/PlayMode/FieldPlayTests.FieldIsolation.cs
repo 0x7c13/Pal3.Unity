@@ -74,8 +74,9 @@ namespace Pal3.Game.Tests
             Assert.That(prepared, Is.True);
             var maximum = progress.GetMaximumAttributes(leader);
             actors[leader].AttributeOverrides[0] = 1;
+            actors[leader].AttributeOverrides[1] = 7;
             actors[leader].AttributeOverrides[2] = 0;
-            Assert.That(progress.GetFieldVitals(leader), Is.EqualTo((1, maximum[0], 0, maximum[2])));
+            Assert.That(progress.GetFieldVitals(leader), Is.EqualTo((1, maximum[0], 7, maximum[1], 0, maximum[2])));
         }
 
         [UnityTest, Category("LocalGameData")]

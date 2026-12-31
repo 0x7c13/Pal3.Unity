@@ -83,8 +83,7 @@ namespace Pal3.Game.GameSystems.Team
 #if PAL3
                 // Keep the arrival animation from moving companions whose positions
                 // are controlled by the destination event.
-                if (open && (scene.IsLongKuiAtDeyangWell((int)id) || scene.IsGuchengAltarCompanion((int)id) ||
-                    scene.IsAnxiEventCompanion((int)id)))
+                if (open && scene.Patch.KeepCompanionPose(scene, (int)id))
                     continue;
 #endif
                 var entity = scene.GetActorGameEntity((int)id);

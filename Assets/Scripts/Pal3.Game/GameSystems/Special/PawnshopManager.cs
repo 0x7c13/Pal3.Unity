@@ -73,7 +73,7 @@ namespace Pal3.Game.GameSystems.Special
 
         public void Execute(ScenePostLoadingNotification command)
         {
-            if (!command.NewSceneInfo.Is("q01", "1n07a"))
+            if (!Scene.ScenePatch.For(command.NewSceneInfo).RefreshAntiques)
                 return;
             var scene = Engine.Services.ServiceLocator.Instance.Get<Scene.SceneManager>().GetCurrentScene();
             scene.Execute(new SceneRefreshAntiqueDisplayCommand());

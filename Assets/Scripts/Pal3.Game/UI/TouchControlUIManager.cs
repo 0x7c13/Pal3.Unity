@@ -107,13 +107,7 @@ namespace Pal3.Game.UI
 #if PAL3
                 _view.SetLeaderPoison(hasActor ? _progress.GetFieldPoison(identity) : null);
 #endif
-                if (hasActor)
-                {
-                    var vitals = _progress.GetFieldVitals(identity);
-                    _view.SetVitals(vitals.Hp, vitals.MaxHp, vitals.Magic, vitals.MaxMagic);
-                }
-                else
-                    _view.SetVitals(0, 0, 0, 0);
+                Hud.SetVitals(hasActor ? _progress.GetFieldVitals(identity) : default);
                 if (_progress.TryGetActiveFieldEffects(out var effects, out float remaining))
                     _view.SetFieldEffects(effects, remaining, GameSystems.Team.PlayerProgressManager.FieldEffectsDuration);
                 else
@@ -149,10 +143,10 @@ namespace Pal3.Game.UI
                 Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
         }
 
-        private void OpenLeaderPicker()
+        private void OpenLeaderPicker(PointerFrame hold)
         {
             if (CanUseFieldControls && !IsTitleReplayActive)
-                Engine.Services.ServiceLocator.GetExisting<UI.MainMenu>()?.OpenLeaderPicker(_player);
+                Engine.Services.ServiceLocator.GetExisting<UI.MainMenu>()?.OpenLeaderPicker(_player, hold);
         }
 
         private void OpenMenu()

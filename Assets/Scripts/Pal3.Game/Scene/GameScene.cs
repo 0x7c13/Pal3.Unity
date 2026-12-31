@@ -124,7 +124,7 @@ namespace Pal3.Game.Scene
         private SceneStateManager _sceneStateManager;
         private bool _usesToonRendering;
 #if PAL3A
-        private bool _pendingWenHuiReveal;
+        private bool _pendingActorReveal;
         private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
         private SceneObject _nativeDoorControlSource;
 
@@ -289,6 +289,7 @@ namespace Pal3.Game.Scene
             {
                 AttachScenePacks();
                 SetupEnvironmentLighting(address);
+                _waterfallsEnabled = ActiveWaterfallLook.HasValue;
                 _mesh.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
@@ -296,7 +297,7 @@ namespace Pal3.Game.Scene
 
             InitActorObjects(actorTintColor, Tilemap);
 #if PAL3
-            if (ScnFile.SceneInfo.Is("m26", "1"))
+            if (Patch.UseStarForestView)
             {
                 var view = _sceneModel.GetComponent<StarForestView>() ?? _sceneModel.gameObject.AddComponent<StarForestView>();
                 view.Bind(this, _cameraEntity.GetComponent<UnityEngine.Camera>(), _sceneModel);
@@ -335,7 +336,7 @@ namespace Pal3.Game.Scene
             BindCreatedPlatformObjects(ownership);
             ApplyNativeObjectRecords(ownership);
 #if PAL3A
-            RestoreShushanTreasurePortals();
+            Patch.RestorePortals(this);
             CaptureNativeWaterStates();
 #endif
 #if PAL3A
@@ -411,32 +412,6 @@ namespace Pal3.Game.Scene
         {
             return SceneObjects;
         }
-
-#if PAL3
-        // Q12 script 1502 places the companions before the cave and world
-        // map arrival animations run. Script 1003 assumes they are still there.
-        internal bool IsGuchengAltarCompanion(int actorId) =>
-            actorId is (int)PlayerActorId.LongKui or (int)PlayerActorId.ZiXuan &&
-            GetSceneInfo().Is("q12", "q12") && GetActor(actorId) is { IsActive: true } &&
-            ServiceLocator.Instance.Get<Script.IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId) == 110600;
-
-        // Q16 entry script 1501 places each companion independently. Their
-        // event scripts distinguish these poses from a normal party arrival.
-        internal bool IsAnxiEventCompanion(int actorId)
-        {
-            if (!GetSceneInfo().Is("q16", "q16") || GetActor(actorId) is not { IsActive: true } actor)
-                return false;
-
-            return ((PlayerActorId)actorId, actor.GetScriptId()) is
-                (PlayerActorId.XueJian, 1267) or (PlayerActorId.LongKui, 1001) or (PlayerActorId.ZiXuan, 1265);
-        }
-
-        // Q06 entry script 1501 places Long Kui at the well and assigns
-        // dialogue 1253 only while the side quest needs her in the scene.
-        internal bool IsLongKuiAtDeyangWell(int actorId) =>
-            actorId == (int)PlayerActorId.LongKui && GetSceneInfo().Is("q06", "q06") &&
-            GetActor(actorId) is { IsActive: true } actor && actor.GetScriptId() == 1253;
-#endif
 
         public GameActor GetActor(int id)
         {
@@ -525,25 +500,33 @@ namespace Pal3.Game.Scene
                 area.UpdateContact(layerIndex, tile, movedByScript);
         }
 
-        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
-        {
-            foreach (JumpableAreaObject area in _activeJumpAreas)
-            {
-                if (area.Contains(layerIndex, tilePosition, origin))
-                {
-                    return true;
-                }
-            }
+        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null) =>
+            FindJumpableArea(layerIndex, tilePosition, origin) != null;
 
-            return false;
+        private JumpableAreaObject FindJumpableArea(int layer, Vector2Int tile, Vector2Int? origin = null)
+        {
+            foreach (var area in _activeJumpAreas)
+            {
+                if (area.Contains(layer, tile, origin))
+                    return area;
+            }
+            return null;
         }
+
+#if PAL3A
+        internal int GetJumpSlideLimit(int layer, Vector3 position)
+        {
+            var area = FindJumpableArea(layer, Tilemap.GetTilePosition(position, layer));
+            return area == null ? 0 : Patch.JumpSlideLimit(area.ObjectInfo.Id, position.y);
+        }
+#endif
 
         internal void PrepareRoomTransition(ScnSceneInfo next)
         {
             // Restore original meshes and materials before disabling the static model.
             SuspendDetails(true);
             _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
-                _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
+                _sceneModel, _usesToonRendering && Patch.HasOpaqueToonWater());
             if (_resourceProvider.RoomCache.Retains(_sceneModel) && DetailLayer != null &&
                 _showDetails && _appliedRevisions != null && DetailLayer.Snow == null &&
                 GameResourceProvider.SceneDigest(ScnFile) is { } digest)
@@ -569,7 +552,7 @@ namespace Pal3.Game.Scene
                 _parent, worldPositionStays: false);
             _mesh.IsStatic = true; // Scene mesh is static
 
-            bool opaqueWater = _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo);
+            bool opaqueWater = _usesToonRendering && Patch.HasOpaqueToonWater();
             _sceneModel = _resourceProvider.RoomCache.TakeModel(ScnFile.SceneInfo, ScenePolyMesh.PolFile, opaqueWater,
                 _mesh, out var details);
             if (details?.Layer != null)
@@ -606,17 +589,6 @@ namespace Pal3.Game.Scene
                     _materialManager);
                 cvdMeshRenderer.LoopAnimation(SCENE_CVD_ANIMATION_DEFAULT_TIMESCALE);
             }
-        }
-
-        private static bool HasOpaqueToonWater(ScnSceneInfo sceneInfo)
-        {
-#if PAL3
-            return sceneInfo.Is("q17", "q17");
-#elif PAL3A
-            return sceneInfo.IsCity("m07") || sceneInfo.IsCity("m12");
-#else
-            return false;
-#endif
         }
 
         private void RenderSkyBox()
@@ -676,7 +648,7 @@ namespace Pal3.Game.Scene
         {
             var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
             WaterStyle = WaterSceneStyle.Resolve(address, color.ToUnityColor(), _isNight, _isIndoors);
-            _waterfallLook = WaterStyle.ForSurface(WaterMaterialStyle.DefaultPalette, 0, HasOpaqueToonWater(ScnFile.SceneInfo));
+            _waterfallLook = WaterStyle.ForSurface(WaterMaterialStyle.DefaultPalette, 0, Patch.HasOpaqueToonWater());
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
@@ -716,14 +688,20 @@ namespace Pal3.Game.Scene
         }
 
         private WaterLook _waterfallLook;
+        private bool _waterfallsEnabled;
 
         private WaterLook? ActiveWaterfallLook =>
-            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterReflection: true } ? _waterfallLook : null;
+            _lightingSettings is { EnhancedGraphicsActive: true, ToonWaterQuality: not WaterQuality.Off } ? _waterfallLook : null;
 
         private void OnLightingSettingsChanged(string propertyName)
         {
-            if (propertyName == nameof(GameSettings.ToonWaterReflection))
+            if (propertyName == nameof(GameSettings.ToonWaterQuality))
             {
+                // Both enhanced modes use the same waterfall geometry and material.
+                if (_waterfallsEnabled == ActiveWaterfallLook.HasValue)
+                    return;
+
+                _waterfallsEnabled = ActiveWaterfallLook.HasValue;
                 _mesh?.GetComponent<CvdModelRenderer>()?.SetWaterfalls(ActiveWaterfallLook);
                 foreach (SceneObject item in _activatedSceneObjectAllocations)
                 {
@@ -754,7 +732,7 @@ namespace Pal3.Game.Scene
                 return;
             float now = (float)clock.UnscaledTimeSinceStartup;
             // A waterfall can run without any pool, when the reflection controller sleeps.
-            if (_lightingSettings.ToonWaterReflection)
+            if (_lightingSettings.ToonWaterQuality != WaterQuality.Off)
                 Shader.SetGlobalFloat(WaterReflectionController.WaterTimeId, now);
 
             if (now < _nextFireUpdate)
@@ -873,7 +851,7 @@ namespace Pal3.Game.Scene
                 if (sceneObject is TrapObject && ReferenceEquals(GetSceneObject(info.Id), sceneObject))
                     _trapIds.Add(info.Id);
 #if PAL3A
-                if (TryGetProgressActivation(info, out bool progressActive))
+                if (Patch.TryGetProgressActivation(info, out bool progressActive))
                 {
                     if (progressActive)
                         ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
@@ -898,63 +876,6 @@ namespace Pal3.Game.Scene
                 }
             }
         }
-
-#if PAL3A
-        // The original archive keeps the tree and the invisible return triggers,
-        // but not the three portal effects. Read their progress after record copy.
-        private void RestoreShushanTreasurePortals()
-        {
-            if (!ScnFile.SceneInfo.Is("q02", "ht") ||
-                GetSceneObject(29)?.ObjectInfo is not { ScriptId: 1301, Times: 0 } tree)
-                return;
-
-            // 1302 disables the tree upon transfer. 1303 disables both fallback
-            // triggers on return, after which none of the portals should reopen.
-            if (tree.InitActive != 0)
-            {
-                OpenPortal(30, 1302);
-            }
-            else if (GetSceneObject(33)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 } &&
-                GetSceneObject(34)?.ObjectInfo is { ScriptId: 1303, InitActive: 1, Times: > 0 })
-            {
-                OpenPortal(31, 1303);
-                OpenPortal(32, 1303);
-            }
-
-            void OpenPortal(int id, uint scriptId)
-            {
-                if (GetSceneObject(id) is AutoTriggerObject { IsActivated: false } portal &&
-                    portal.ObjectInfo.ScriptId == scriptId && portal.ObjectInfo.Times > 0 &&
-                    !NativeArchiveQueryEligibility.IsEligible(portal.ObjectInfo))
-                    Execute(new SceneActivateObjectCommand(id, 1));
-            }
-        }
-
-        private bool TryGetProgressActivation(in ScnObjectInfo info, out bool active)
-        {
-            int id = info.Id;
-            // PAL3A 41ECE9 reads the ten gift flags, independently of crafting
-            // success or the saved room activation, for every Shushan garden.
-            if (id is >= 60 and <= 69 && info.Type == SceneObjectType.General &&
-                string.Equals(info.Name, "jc57.pol", StringComparison.OrdinalIgnoreCase) &&
-                ScnFile.SceneInfo.IsCity("q02"))
-            {
-                active = id - 60 < ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().ReceivedFlowerSeedCount;
-                return true;
-            }
-
-            active = false;
-            if (id != 163 || !ScnFile.SceneInfo.Is("q01", "q01"))
-                return false;
-
-            var titles = ServiceLocator.Instance.GetAllRegisteredServices()
-                .OfType<GameSystems.Special.TitleAchievementManager>().FirstOrDefault();
-            // Native activation is determined by the separate C1C33C byte,
-            // overriding the SCN default and any saved scene-object activation.
-            active = titles?.IsGoldenStatueActive == true;
-            return true;
-        }
-#endif
 
         private void InitActorObjects(Color tintColor, Tilemap tilemap)
         {
@@ -1037,7 +958,7 @@ namespace Pal3.Game.Scene
                 throw new InvalidOperationException("The scene object allocation changed during restore.");
             bool active = scriptRestore != null ? authored.InitActive == 1 : state?.IsActivated ?? info.InitActive == 1;
 #if PAL3A
-            if (TryGetProgressActivation(authored, out bool progressActive))
+            if (Patch.TryGetProgressActivation(authored, out bool progressActive))
                 active = progressActive;
 #endif
             if (active)
@@ -1301,6 +1222,9 @@ namespace Pal3.Game.Scene
             if (_actorEntities.ContainsKey(actor.Id))
                 return;
 
+#if PAL3
+            actor.ColliderOverride = Patch.ActorCollider(actor.Info);
+#endif
             IGameEntity actorGameEntity = ActorFactory.CreateActorGameEntity(_resourceProvider,
                 actor,
                 tileMap,
@@ -1319,9 +1243,8 @@ namespace Pal3.Game.Scene
             _actorEntities[actor.Id] = actorGameEntity;
             actorGameEntity.GetComponent<ActorActionController>().GetSceneActors = () => _actorEntities.Values;
 #if PAL3
-            if (ScnFile.SceneInfo.CityName.Equals("m26", StringComparison.OrdinalIgnoreCase) &&
-                int.TryParse(actor.Name, out int starName) && starName is >= 415 and <= 424)
-                actorGameEntity.AddComponent<StarForestController>().Init(this, actor, starName - 415);
+            if (Patch.StarIndex(actor.Name) is int index)
+                actorGameEntity.AddComponent<StarForestController>().Init(this, actor, index);
 #endif
         }
 
@@ -1412,18 +1335,20 @@ namespace Pal3.Game.Scene
         {
             var inventory = ServiceLocator.Instance.Get<GameSystems.Inventory.InventoryManager>();
             var items = _resourceProvider.GetGameItemInfos();
+            // Native command 114 reserves this slot for the full collection.
+            const int completeSetId = 32;
             bool all = true;
             foreach (var item in GetAllSceneObjects().Values)
             {
-                if (item.ObjectInfo.Id == 32 || (int)item.ObjectInfo.Type != 25)
+                if (item.ObjectInfo.Id == completeSetId || item.ObjectInfo.Type != SceneObjectType.General)
                     continue;
                 bool owned = inventory.GetAllItems().Any(pair => items.TryGetValue(pair.Key, out var info) &&
                     string.Equals(info.ModelName, item.ObjectInfo.Name, StringComparison.OrdinalIgnoreCase));
                 Execute(new SceneActivateObjectCommand(item.ObjectInfo.Id, owned ? 1 : 0));
                 all &= owned;
             }
-            if (GetSceneObject(32) != null)
-                Execute(new SceneActivateObjectCommand(32, all ? 1 : 0));
+            if (GetSceneObject(completeSetId) != null)
+                Execute(new SceneActivateObjectCommand(completeSetId, all ? 1 : 0));
         }
 
         private void SaveAutoTriggerUses(ScnObjectInfo info)
@@ -1483,25 +1408,8 @@ namespace Pal3.Game.Scene
 
             bool active = command.IsActive == 1;
 #if PAL3A
-            // M14/1006 stages the human behind a shell before the snake
-            // reaches it. Wide screens expose both forms during the dialogue.
-            if (ScnFile.SceneInfo.Is("m14", "4"))
-            {
-                const int snakeId = 15;
-                const int wenHui = (int)PlayerActorId.WenHui;
-                if (command.ActorId == wenHui)
-                {
-                    _pendingWenHuiReveal = active && GetActor(snakeId) is { IsActive: true, Name: "520" } &&
-                        actorGameEntity.GetComponent<ActorMovementController>().GetTilePosition() == new Vector2Int(86, 23);
-                    if (_pendingWenHuiReveal)
-                        return;
-                }
-                else if (command.ActorId == snakeId && !active && _pendingWenHuiReveal)
-                {
-                    _pendingWenHuiReveal = false;
-                    GetActorGameEntity(wenHui).GetComponent<ActorController>().IsActive = true;
-                }
-            }
+            if (Patch.DeferActorActivation(this, command.ActorId, active, ref _pendingActorReveal))
+                return;
 #endif
             actorGameEntity.GetComponent<ActorController>().IsActive = active;
             ScnNpcInfo actor = Actors[command.ActorId].Info;
@@ -1828,7 +1736,7 @@ namespace Pal3.Game.Scene
                     EngineLogger.LogWarning($"Rejected object movement {command.ObjectId}: {exception.Message}");
                     return;
                 }
-                if (MarksScriptObjectMoved())
+                if (Patch.MarksScriptObjectMoved())
                 {
                     var updatedInfo = sceneObject.ObjectInfo;
 #if PAL3A
@@ -1884,17 +1792,6 @@ namespace Pal3.Game.Scene
 #endif
             ownership?.ReplayScriptObjectRestore(this, sceneObject.ObjectInfo.Id, restore.Placement,
                 restore.PlacementPosition, restore.ClearBeforeRecordCopy);
-        }
-
-        private bool MarksScriptObjectMoved()
-        {
-#if PAL3
-            return !ScnFile.SceneInfo.Is("m08", "3") &&
-                !(ScnFile.SceneInfo.CityName.Equals("m15", StringComparison.OrdinalIgnoreCase) &&
-                    new[] { "A", "B", "C", "D", "A1", "B1", "C1", "D1" }.Contains(ScnFile.SceneInfo.SceneName, StringComparer.OrdinalIgnoreCase));
-#elif PAL3A
-            return true;
-#endif
         }
 
         private bool IsScriptMovedObjectArchiveEligible(SceneObject sceneObject)

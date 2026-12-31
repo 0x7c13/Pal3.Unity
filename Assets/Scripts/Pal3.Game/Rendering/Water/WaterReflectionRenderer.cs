@@ -17,7 +17,7 @@ namespace Pal3.Game.Rendering.Water
     using PolyModelRenderer = global::Pal3.Game.Rendering.Renderer.PolyModelRenderer;
 
     /// <summary>
-    /// Renders real-time planar water reflections every visible frame into a single
+    /// Renders real-time planar water reflections on demand into a single
     /// lightweight RenderTexture via a proxy CommandBuffer pass covering scene geometry
     /// and live visible characters.
     /// </summary>
@@ -420,6 +420,9 @@ namespace Pal3.Game.Rendering.Water
         private bool _proxySceneDirty = true;
         private bool _isRendering;
         private bool _battleMirrorValid;
+        private bool _battleAtRest;
+        private WaterReflectionCadence _battleCadence;
+        private double _lastBattleTime;
         private ProxyVariant _preparedVariants;
 
         [Flags]
@@ -648,6 +651,25 @@ namespace Pal3.Game.Rendering.Water
             return prepared;
         }
 
+        internal void InvalidateBattleMirror() => _battleMirrorValid = false;
+
+        internal bool RenderBattle(Camera camera, Transform root, WaterMaterialStyle style, float planeY,
+            double unscaledTime, int rateLimit)
+        {
+            // The offscreen battle camera may skip entire display frames. Charge only
+            // elapsed time between requests, even when the combat clock is paused.
+            float deltaTime = (float)(unscaledTime - _lastBattleTime);
+            _lastBattleTime = unscaledTime;
+            bool reusable = _battleMirrorValid && !_battleAtRest && CanReuseMirror(root, planeY);
+            // A second request in the same display frame must not reset the
+            // schedule or redraw a view that was throttled on the first request.
+            if (reusable && deltaTime == 0f)
+                return true;
+
+            return _battleCadence.TrySkip(deltaTime, rateLimit, reusable) ||
+                Render(camera, root, null, style, planeY, null, staticBattle: true);
+        }
+
         internal bool Render(
             Camera mainCamera,
             Transform sceneRoot,
@@ -664,6 +686,7 @@ namespace Pal3.Game.Rendering.Water
 
             bool reuseBattle = staticBattle && _battleMirrorValid && _mirror != null && _mirror.IsCreated();
             _battleMirrorValid = false;
+            _battleAtRest = false;
             EnsureResources(style.ProxyShader);
             if (_mirror == null || _proxyBuffer == null)
             {
@@ -697,7 +720,9 @@ namespace Pal3.Game.Rendering.Water
                 if (reuseBattle && !rebuilt && !prepareOnly && planeY == _cullHeight &&
                     eye.Equals(_cullEye) && cullViewProjection.Equals(_cullViewProjection))
                 {
+                    // A cache hit did not draw. The next camera movement can refresh immediately.
                     _battleMirrorValid = true;
+                    _battleAtRest = true;
                     return true;
                 }
 
@@ -752,8 +777,8 @@ namespace Pal3.Game.Rendering.Water
         // Offscreen cameras must not replace the field camera's globals.
         internal void BindMirror(MaterialPropertyBlock properties)
         {
-            properties.SetTexture(ReflectionTexId, _mirror);
-            properties.SetMatrix(ReflectionVpId, _viewProjection);
+            properties.SetTexture(ReflectionTexId, _mirror != null ? (Texture)_mirror : Texture2D.blackTexture);
+            properties.SetMatrix(ReflectionVpId, _mirror != null ? _viewProjection : Matrix4x4.identity);
         }
 
         internal void BindGlobals(float waveTime)
@@ -773,6 +798,9 @@ namespace Pal3.Game.Rendering.Water
 
         internal void ResetBoundGlobals()
         {
+            if (!_globalsBound)
+                return;
+
             ResetGlobals();
             _globalsBound = false;
             _boundPrimaryTex = null;
@@ -819,6 +847,10 @@ namespace Pal3.Game.Rendering.Water
             LastCharacterDrawCount = 0;
         }
 
+        internal bool CanReuseMirror(Transform sceneRoot, float planeY) =>
+            !_proxySceneDirty && _proxySceneRoot == sceneRoot && _cullHeight == planeY &&
+            _mirror != null && _mirror.IsCreated();
+
         internal bool CanResume(Transform sceneRoot) =>
             !_proxySceneDirty && _proxySceneRoot != null && _proxySceneRoot == sceneRoot;
 
@@ -832,8 +864,7 @@ namespace Pal3.Game.Rendering.Water
         {
             _cullHeight = float.NaN;
             _battleMirrorValid = false;
-            if (_globalsBound)
-                ResetBoundGlobals();
+            ResetBoundGlobals();
 
             _fadeProperties.Clear();
             if (_coloredCharacterProxyMaterial != null)
@@ -919,8 +950,8 @@ namespace Pal3.Game.Rendering.Water
 
         private void PrepareSceneProxies(float planeY, Vector3 eye, Matrix4x4 viewProjection, SceneDetailLayer details, Shader proxyShader)
         {
-            // Reuse only static bounds tests. Visibility flags, moving objects and the
-            // reflection itself must be evaluated every frame, even at a fixed camera.
+            // Reuse static bounds tests only. Recheck visibility and moving objects
+            // on every mirror draw, even at a fixed camera.
             bool recull = planeY != _cullHeight || !eye.Equals(_cullEye) || !viewProjection.Equals(_cullViewProjection);
             if (recull)
             {

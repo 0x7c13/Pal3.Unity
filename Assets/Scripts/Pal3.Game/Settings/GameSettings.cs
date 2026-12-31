@@ -30,6 +30,9 @@ namespace Pal3.Game.Settings
 
         internal bool EnhancedGraphicsActive => _startupToonRendering ?? ToonRendering;
 
+        internal int WaterReflectionRateLimit =>
+            _platform is RuntimePlatform.IPhonePlayer or RuntimePlatform.Android ? 30 : 60;
+
         // Only render depth of field when both the running and selected modes are enhanced.
         internal bool DepthOfFieldAvailable => EnhancedGraphicsActive && ToonRendering;
 
@@ -318,7 +321,16 @@ namespace Pal3.Game.Settings
             DepthOfField = SettingsStore.TryGet(nameof(DepthOfField), out DepthOfFieldQuality depthOfField) &&
                            Enum.IsDefined(typeof(DepthOfFieldQuality), depthOfField) ? depthOfField : DepthOfFieldQuality.Off;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
-            ToonWaterReflection = !SettingsStore.TryGet(nameof(ToonWaterReflection), out bool toonWaterReflection) || toonWaterReflection;
+            if (SettingsStore.TryGet(nameof(ToonWaterQuality), out WaterQuality water) &&
+                Enum.IsDefined(typeof(WaterQuality), water))
+            {
+                ToonWaterQuality = water;
+            }
+            else
+            {
+                // Existing players keep the appearance of their previous on/off setting.
+                ToonWaterReflection = !SettingsStore.TryGet(nameof(ToonWaterReflection), out bool enabled) || enabled;
+            }
             ToonSnow = !SettingsStore.TryGet(nameof(ToonSnow), out bool toonSnow) || toonSnow;
             ToonFireShadows = SettingsStore.TryGet(FireShadowsSettingsKey, out bool fireShadows)
                 ? fireShadows : true;

@@ -27,7 +27,7 @@ namespace Pal3.Game.Scene.SceneObjects
         private const float WATER_ANIMATION_DURATION = 4f;
 
         private readonly SceneManager _sceneManager;
-        private Tilemap _tilemap;
+        private (Tilemap Map, FloorType Floor)? _barrier;
 
         public WaterSurfaceRoadBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
@@ -41,10 +41,11 @@ namespace Pal3.Game.Scene.SceneObjects
                 return GetGameEntity();
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            if (SceneInfo.IsCity("m09"))
+            if (Patch.SubmergedFloor is { } floor)
             {
-                _tilemap = _sceneManager.GetCurrentScene().GetTilemap();
-                _tilemap.MarkFloorTypeAsObstacle(FloorType.Soil, true);
+                var map = _sceneManager.GetCurrentScene().GetTilemap();
+                map.MarkFloorTypeAsObstacle(floor, true);
+                _barrier = (map, floor);
             }
 
             return sceneObjectGameEntity;
@@ -89,8 +90,11 @@ namespace Pal3.Game.Scene.SceneObjects
 
         public override void Deactivate()
         {
-            _tilemap?.MarkFloorTypeAsObstacle(FloorType.Soil, false);
-            _tilemap = null;
+            if (_barrier is { } barrier)
+            {
+                barrier.Map.MarkFloorTypeAsObstacle(barrier.Floor, false);
+                _barrier = null;
+            }
             base.Deactivate();
         }
     }

@@ -207,7 +207,7 @@ namespace Pal3.Game.Camera
         private PalScriptRunner _scriptFadeOwner;
 
 #if PAL3
-        private bool _isStarForest;
+        private float? _sceneDefaultDistance;
 #endif
 
         private Quaternion? _initRotationOnSceneLoad = null;
@@ -943,7 +943,7 @@ namespace Pal3.Game.Camera
             int? initTransformOption = null, Quaternion? initRotation = null)
         {
 #if PAL3
-            _isStarForest = sceneInfo.Is("m26", "1");
+            _sceneDefaultDistance = ScenePatch.For(sceneInfo).CameraDistance;
 #endif
             switch (sceneInfo.SceneType)
             {
@@ -994,8 +994,8 @@ namespace Pal3.Game.Camera
 #if PAL3
                     // Old M26 checkpoints store the previous default explicitly.
                     // Preserve any other distance supplied by a script or archive.
-                    if (_isStarForest && (!distance.HasValue || Mathf.Approximately(distance.Value, CAMERA_DEFAULT_DISTANCE)))
-                        distance = 1144f.ToUnityDistance();
+                    if (_sceneDefaultDistance.HasValue && (!distance.HasValue || Mathf.Approximately(distance.Value, CAMERA_DEFAULT_DISTANCE)))
+                        distance = _sceneDefaultDistance;
 #endif
                     break;
                 case 1:
@@ -1786,13 +1786,11 @@ namespace Pal3.Game.Camera
             }
 
 #if PAL3A
-            // Script 1003 places the party at (173,83) under the outer shell.
-            // Face into the niche on entry, including returns with a cached rear view.
-            if (notification.PreviousSceneInfo?.Is("m07", "2") == true && notification.NewSceneInfo.Is("m07", "3") &&
-                !_initRotationOnSceneLoad.HasValue && !_initTransformOptionOnSceneLoad.HasValue)
+            if (!_initRotationOnSceneLoad.HasValue && !_initTransformOptionOnSceneLoad.HasValue &&
+                ScenePatch.For(notification.NewSceneInfo).EntryCamera(notification.PreviousSceneInfo) is { } camera)
             {
-                initRotation = Quaternion.AngleAxis(180f, Vector3.up) * DefaultCameraRotations[0];
-                initTransformOption = 0;
+                initRotation = Quaternion.AngleAxis(camera.Yaw, Vector3.up) * DefaultCameraRotations[camera.Option];
+                initTransformOption = camera.Option;
             }
 #endif
             ApplySceneSettings(notification.NewSceneInfo, initTransformOption, initRotation);
@@ -1871,7 +1869,7 @@ namespace Pal3.Game.Camera
             _initRotationOnSceneLoad = null;
             _lastOutdoorCamera = null;
 #if PAL3
-            _isStarForest = false;
+            _sceneDefaultDistance = null;
 #endif
             _cameraFollowPlayer = true;
         }

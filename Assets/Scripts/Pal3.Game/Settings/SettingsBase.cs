@@ -23,6 +23,13 @@ namespace Pal3.Game.Settings
         ReducedFlash = 5
     }
 
+    public enum WaterQuality
+    {
+        Off = 0,
+        Enhanced = 1,
+        RealtimeReflection = 2,
+    }
+
     public enum DepthOfFieldQuality
     {
         Off = 0,
@@ -266,12 +273,19 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonSnow, value);
         }
 
-        private bool _toonWaterReflection;
+        private WaterQuality _toonWaterQuality;
 
+        public WaterQuality ToonWaterQuality
+        {
+            get => _toonWaterQuality;
+            internal set => SetEnumOption(ref _toonWaterQuality, value);
+        }
+
+        // The legacy console switch still selects the two original endpoints.
         public bool ToonWaterReflection
         {
-            get => _toonWaterReflection;
-            internal set => SetBooleanOption(ref _toonWaterReflection, value);
+            get => ToonWaterQuality == WaterQuality.RealtimeReflection;
+            internal set => ToonWaterQuality = value ? WaterQuality.RealtimeReflection : WaterQuality.Off;
         }
 
         private EffectQuality _effectQuality;

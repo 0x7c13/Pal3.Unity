@@ -222,19 +222,26 @@ namespace Pal3.Game.UI.Party
             else if (_detail.Action == ItemAction.Single && !Targeting)
                 Aim(_detail.Targets[_menu.Selected].Enabled ? _menu.Selected :
                     Array.FindIndex(_detail.Targets, target => target.Enabled));
+            else if (NeedsRecipient)
+                Notify(T("请选择其他队员", "請選擇其他隊員"));
             else if (_detail.Permanent || _detail.Action == ItemAction.Party)
                 ConfirmUse();
             else
                 Consume();
         }
 
+        private bool NeedsRecipient => Targeting && !_detail.Targets[_target].Enabled;
+
         private void Consume()
         {
             var item = Item;
+            int recipient = _detail.Permanent ? -1 : _target;
             bool used = _menu.Use(item.Id, Targeting ? _target : null);
             string who = Targeting ? _menu.Members[_target].Name : T("全队", "全隊");
             ResetNavigation();
             Reload(item.Id);
+            if (used && recipient >= 0 && Item?.Id == item.Id && _detail.Usable)
+                _target = recipient;
             RefreshGrid();
             Notify(used ? who + "  ·  " + item.Name + " −1" : T("当前无法使用", "目前無法使用"));
         }

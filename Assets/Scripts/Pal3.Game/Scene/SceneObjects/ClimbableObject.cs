@@ -42,7 +42,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         // M01/2 chains are vertical strips in model space. Several lean in both
         // axes, so their top can be more than two tiles from the object's origin.
-        private bool IsDengyunChain => SceneInfo.Is("m01", "2") && GetGameEntity().Transform.Up.y > .001f;
+        private bool IsDengyunChain => Patch.FollowChainAxis && GetGameEntity().Transform.Up.y > .001f;
 
         private Vector3 ChainPosition(float height, float clearance)
         {

@@ -733,6 +733,24 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(_session.Battle.RecordedInputCount, Is.GreaterThan(before));
         }
 
+#if PAL3A
+        [Test]
+        public void RightClickClosesSpiritShortcutWithoutMovingTheMouse()
+        {
+            var hud = _canvas.Hud;
+            hud.TakeGamepadInput(_session.Battle);
+            hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.LeftTrigger));
+            hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.NextSection));
+            _canvas.Paint();
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("wheel:264"));
+
+            _canvas.SendEvent(new Event { type = EventType.MouseDown, button = 1, mousePosition = _canvas.Area.center });
+            _canvas.Paint();
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("attack"));
+            Assert.That(Field<string>("_fanSelection"), Is.Null);
+        }
+#endif
+
         [Test]
         public void RightClickBackRetiresHeldGamepadDirection()
         {

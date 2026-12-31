@@ -333,7 +333,7 @@ namespace Pal3.Game.Rendering.Water
         internal bool ApplyReflectionMaterial(WaterMaterialStyle style, float reflectionWeight, WaterWake wake = null,
             WaterSceneStyle? sceneStyle = null)
         {
-            if (!IsAlive || style == null || !style.IsSupported)
+            if (!IsAlive || style == null || !style.IsSurfaceSupported)
             {
                 return false;
             }
@@ -395,6 +395,15 @@ namespace Pal3.Game.Rendering.Water
                 ref _appliedAlpha,
                 ref _appliedReceiveShadows);
             return true;
+        }
+
+        internal void ClearReflectionWeight()
+        {
+            if (!IsUsingReflectionMaterial || _appliedWeight == 0f)
+                return;
+
+            _reflectionMaterial.SetFloat(WaterMaterialStyle.ReflectionWeightId, 0f);
+            _appliedWeight = 0f;
         }
 
         internal void RestoreOriginalMaterial(bool destroyReflectionMaterial)

@@ -88,13 +88,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 size = new Vector3(4.5f, 0.7f, 6f),
             };
 
-            // The lowered Bishan bridge stops just short of the approach.
-            // Cover the last NAV cell at the forward end only.
-            if (SceneInfo.Is("m01", "1"))
-            {
-                bounds.center += Vector3.forward * .3f;
-                bounds.size += Vector3.forward * .6f;
-            }
+            bounds = Patch.SuspensionBridgeBounds(bounds);
 
             _platformController = GetGameEntity().GetOrAddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);

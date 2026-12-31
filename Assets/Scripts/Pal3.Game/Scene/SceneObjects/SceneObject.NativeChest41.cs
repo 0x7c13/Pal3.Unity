@@ -52,10 +52,7 @@ namespace Pal3.Game.Scene.SceneObjects
             float distance = Vector3.Distance(role, center);
             var from = tiles.GetTilePosition(role, layer);
             // WNN08y has no walkable tile at the computed opening pose.
-            // Its aisle ends 3.054 units from the chest. Check this cell
-            // itself, including its current obstacle owner and floor.
-            bool atCorner = ObjectInfo.Id == 4 && SceneInfo.Is("q04", "wnn08y") &&
-                from == new Vector2Int(30, 9) && distance <= 3.4f;
+            bool atCorner = Patch.InspectChestFromCorner(ObjectInfo.Id, from, distance);
             bool inRange = spaceDistanceSquared.HasValue
                 ? PassesNativeChestSpaceRange(spaceDistanceSquared.Value)
                 : IsDirectlyInteractable(distance);

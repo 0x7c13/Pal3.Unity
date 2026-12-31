@@ -149,7 +149,7 @@ namespace Pal3.Game.Scene.SceneObjects
             // leave #3 spent mid-animation or #1 already open. On replay,
             // finish the interrupted CVD and never toggle an open door shut.
             bool exitScript = !context.StartedByPlayer && context.InitObjectId == ObjectInfo.Id &&
-                ObjectInfo.Id is 1 or 3 && SceneInfo.Is("m20", "1");
+                Patch.FinishExitDoor(ObjectInfo.Id);
             if (exitScript && (HasNativeDoorAction || (_nativeCompleted && RuntimeNonBlocking)))
                 return _nativeDoorVersion;
             bool resume = exitScript && ScriptMovementSpecialState == 1 && !_nativeCompleted;

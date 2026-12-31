@@ -95,9 +95,7 @@ namespace Pal3.Game.Effect
                 !currentScene.GetActorGameEntity(attach.ActorId).IsNullOrDisposed())
             {
                 HandleNanGongHuangTransformEffect(attach, command, currentScene);
-                // Wen Hui is a small snake directly in front of Nan Gong Huang in this shot.
-                if (command.EffectGroupId == 322 && attach.ActorId == 15 && currentScene.GetSceneInfo().Is("m14", "4"))
-                    scale = .4f;
+                scale = currentScene.Patch.ActorEffectScale(command.EffectGroupId, attach.ActorId) ?? scale;
             }
 #endif
             // Both games retain the last position when cmd_CEft_Role cannot find

@@ -284,19 +284,8 @@ namespace Pal3.Game.Scene
             try
             {
 #if PAL3
-                // Creating the master switch synchronizes the native flower flag.
-                var master = SceneStateManager.DivineTreeMaster;
-                if (scnFile.SceneInfo.Is(master.City, master.Room))
-                    _sceneStateManager.NativeDivineTreeFlowersOpen = null;
-
-                // M15/C entry 1502 repositions both bridges from the D1 switch.
-                // Match the exclusions in transitions 105, 109 and 112 so loading
-                // a checkpoint cannot add that offset to an already moved bridge.
-                if (restoreCheckpointObjects && scnFile.SceneInfo.Is("m15", "c"))
-                {
-                    _sceneObjectIdsToNotLoadFromSaveState.Add(10);
-                    _sceneObjectIdsToNotLoadFromSaveState.Add(14);
-                }
+                var patch = ScenePatch.For(scnFile.SceneInfo);
+                patch.BeforeRestore(_sceneStateManager, restoreCheckpointObjects, _sceneObjectIdsToNotLoadFromSaveState);
 #endif
                 _currentGameScene = _currentSceneRoot.AddComponent<GameScene>();
                 _currentGameScene.Init(_resourceProvider,
@@ -316,17 +305,7 @@ namespace Pal3.Game.Scene
                 _currentGameScene.Load(scnFile, _currentSceneRoot, CurrentSceneAddress);
                 _currentGameScene.SetWaterMagicActive(IsWaterMagicActive);
 #if PAL3
-                // M17/6 script 182 resets the tower puzzle. Retire the skipped
-                // overrides once, before new interactions can save another stop.
-                // The entrance from M17/8 keeps the existing puzzle state.
-                if (saveCurrentScene && scnFile.SceneInfo.Is("m17", "7"))
-                {
-                    foreach (int id in _sceneObjectIdsToNotLoadFromSaveState)
-                    {
-                        if (id is >= 3 and <= 27)
-                            _sceneStateManager.RemoveSceneObjectStateOverride(scnFile.SceneInfo, id);
-                    }
-                }
+                patch.AfterRestore(_sceneStateManager, saveCurrentScene, _sceneObjectIdsToNotLoadFromSaveState);
 #endif
             }
             catch

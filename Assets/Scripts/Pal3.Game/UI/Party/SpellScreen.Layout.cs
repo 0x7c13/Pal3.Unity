@@ -10,30 +10,38 @@ namespace Pal3.Game.UI.Party
     using UnityEngine;
     using UnityEngine.UIElements;
 
-    internal static class SpellArt
+    internal sealed class SpellArt
     {
         internal const int Orbit = 57;
 
-        // 0–32 are individual spells. Technique emblems also occupy the six cells after the orbit.
+        private const int SilverWave = 64;
+        private const int WarGod = 65;
+        private const int DragonClaw = 66;
+
+        private readonly Texture2D _spells = MenuScreen.Load<Texture2D>("UI/Party/SpellArt");
+        private readonly Texture2D _techniques = MenuScreen.Load<Texture2D>("UI/Party/TechniqueArt");
+
         internal static int Glyph(int id) => id switch
         {
             >= 301 and <= 333 => id - 301,
-            4101 => 44,
+            4101 => DragonClaw,
 #if PAL3A
             4102 or 4404 or 4505 => 62,
             4103 or 4108 or 4407 => 42,
             4104 or 4402 or 4501 => 46,
             4105 => 40,
             4106 or 4206 => 39,
-            4107 or 4306 => 60,
+            4107 => SilverWave,
             4201 or 4403 or 4507 => 47,
-            4202 or 4207 => 43,
+            4202 => 43,
             4203 or 4205 or 4503 => 41,
             4204 => 59,
+            4207 => WarGod,
             4301 => 33,
             4302 => 34,
             4304 => 35,
             4305 => 36,
+            4306 => 60,
             4307 => 37,
             4308 or 4406 or 4502 => 45,
             4405 or 4506 => 58,
@@ -43,7 +51,7 @@ namespace Pal3.Game.UI.Party
             4103 or 4302 or 4403 or 4502 => 46,
             4104 or 4301 or 4405 => 45,
             4105 or 4501 => 43,
-            4106 or 4503 => 60,
+            4106 => SilverWave,
             4201 => 33,
             4202 => 41,
             4203 => 40,
@@ -53,6 +61,7 @@ namespace Pal3.Game.UI.Party
             4401 => 35,
             4402 => 61,
             4404 => 62,
+            4503 => 60,
             4504 => 42,
             4505 => 58,
 #endif
@@ -66,8 +75,10 @@ namespace Pal3.Game.UI.Party
             return 1 + remaining * remaining * (.74f - .98f * remaining);
         }
 
-        // 8 x 8 cells. Small list icons and the animated illustration sample the same texture.
-        internal static Rect Uv(int tile) => new(tile % 8 / 8f, (7 - tile / 8) / 8f, .125f, .125f);
+        // Keep the 8 × 8 sheet shared with the sword menu intact. The new strip has three cells.
+        internal (Texture2D Texture, Rect Uv) Get(int tile) => tile >= SilverWave
+            ? (_techniques, new Rect((tile - SilverWave) / 3f, 0, 1f / 3, 1))
+            : (_spells, new Rect(tile % 8 / 8f, (7 - tile / 8) / 8f, .125f, .125f));
     }
 
     internal sealed partial class SpellScreen
@@ -77,7 +88,7 @@ namespace Pal3.Game.UI.Party
         private VisualElement _groups;
         private VisualElement _list;
         private VisualElement _details;
-        private Texture2D _atlas;
+        private SpellArt _art;
         private Rect _leftPane;
         private Rect _rightPane;
 
@@ -98,14 +109,16 @@ namespace Pal3.Game.UI.Party
 
         private Image Art(VisualElement parent, int tile, float x, float y, float size, Color color)
         {
-            var uv = SpellArt.Uv(tile);
-            return Add(parent, new Image { image = _atlas, uv = uv, tintColor = color },
+            var (texture, uv) = _art.Get(tile);
+            return Add(parent, new Image { image = texture, uv = uv, tintColor = color },
                 new Rect(x - size / 2, y - size / 2, size, size));
         }
 
+        protected override Rect NoticeBounds => FooterNoticeBounds;
+
         protected override void BuildContent(bool entering)
         {
-            _atlas = Load<Texture2D>("UI/Party/SpellArt");
+            _art ??= new SpellArt();
             float w = _bounds.width;
             float h = _bounds.height - 212 * U;
             float y = _bounds.y + 102 * U;
@@ -143,13 +156,17 @@ namespace Pal3.Game.UI.Party
                 Hint(_prompts.Confirm, "知道了", ActionId.Cast, true);
                 return;
             }
-            BackHint(BlockTabs);
-            if (Selected is { Usable: true } spell)
+            if (NeedsRecipient)
+                Hint("", T("请选择其他队员", "請選擇其他隊員"), null, false);
+            else if (Selected is { Usable: true } spell)
             {
                 string action = BlockTabs ? T("对", "對") + _menu.Members[_target].Name + "施放" :
                     spell.Single ? T("选择目标", "選擇目標") : "施放" + spell.Name;
                 Hint(_prompts.Confirm, action, ActionId.Cast, true);
             }
+            else if (Selected is { Field: true })
+                Hint("", Selected.Status, null);
+            BackHint(BlockTabs);
             if (BlockTabs)
                 return;
             if (_prompts.JoystickChords)
@@ -296,11 +313,21 @@ namespace Pal3.Game.UI.Party
                 if (spell.Rank == 0)
                     Text(hit, fixedRank ? spell.Range : "—", new Rect(.58f * w, 0, .23f * w, row), .94f * u / U, "muted", TextAnchor.MiddleCenter);
                 else
-                    for (int nRank = 1; nRank <= 4; nRank++)
+                {
+                    bool showPips = u >= .75f;
+                    float center = .695f * w;
+                    if (showPips)
                     {
-                        var color = nRank <= spell.Rank ? Tint(spell.Group) : new Color(1, 1, 1, .17f);
-                        Diamond(hit, .695f * w + (nRank - 2.5f) * 22 * u, row / 2, 10 * u, color);
+                        for (int rank = 1; rank <= 4; rank++)
+                        {
+                            var color = rank <= spell.Rank ? Tint(spell.Group) : new Color(1, 1, 1, .17f);
+                            Diamond(hit, center + (rank - 5) * 14 * u, row / 2, 8 * u, color);
+                        }
+                        center += 31 * u;
                     }
+                    Text(hit, $"Lv. {spell.Rank}", new Rect(center - 32 * u, 0, 64 * u, row),
+                        1.04f * u / U, "gold", TextAnchor.MiddleCenter);
+                }
                 var cost = Text(hit, spell.Cost, new Rect(.81f * w, 0, w * .15f, row),
                     1.09f * u / U, "muted", TextAnchor.MiddleRight);
                 cost.style.color = spell.Affordable ? Accent : Vitals[0];

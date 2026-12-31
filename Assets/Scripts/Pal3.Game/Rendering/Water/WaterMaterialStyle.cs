@@ -30,7 +30,7 @@ namespace Pal3.Game.Rendering.Water
         internal static readonly int WavesId = Shader.PropertyToID("_WaterWaves");
         private static readonly int EffectsId = Shader.PropertyToID("_WaterEffects");
         private static readonly int WavePaletteId = Shader.PropertyToID("_WavePalette");
-        private static readonly int ReflectionWeightId = Shader.PropertyToID("_ReflectionWeight");
+        internal static readonly int ReflectionWeightId = Shader.PropertyToID("_ReflectionWeight");
         private static readonly int ShadowTexId = Shader.PropertyToID("_ShadowTex");
         private static readonly int HasShadowTexId = Shader.PropertyToID("_HasShadowTex");
         private static readonly int LightmapScaleId = Shader.PropertyToID("_LightmapScale");
@@ -43,13 +43,19 @@ namespace Pal3.Game.Rendering.Water
         private readonly Dictionary<ITexture2D, Color> _paletteCache = new();
         private Shader _reflectionShader;
         private Shader _proxyShader;
-        private bool _shadersResolved;
+        private bool _surfaceResolved;
+        private bool _proxyResolved;
 
         internal Shader ReflectionShader
         {
             get
             {
-                EnsureShadersLoaded();
+                if (!_surfaceResolved)
+                {
+                    _reflectionShader = Resources.Load<Shader>(ReflectionShaderResourceName) ?? Shader.Find(ReflectionShaderName);
+                    _surfaceResolved = true;
+                }
+
                 return _reflectionShader;
             }
         }
@@ -58,32 +64,19 @@ namespace Pal3.Game.Rendering.Water
         {
             get
             {
-                EnsureShadersLoaded();
+                if (!_proxyResolved)
+                {
+                    _proxyShader = Resources.Load<Shader>(ProxyShaderResourceName) ?? Shader.Find(ProxyShaderName);
+                    _proxyResolved = true;
+                }
+
                 return _proxyShader;
             }
         }
 
-        internal bool IsSupported
-        {
-            get
-            {
-                EnsureShadersLoaded();
-                return _reflectionShader != null && _reflectionShader.isSupported &&
-                    _proxyShader != null && _proxyShader.isSupported;
-            }
-        }
+        internal bool IsSurfaceSupported => ReflectionShader != null && ReflectionShader.isSupported;
 
-        private void EnsureShadersLoaded()
-        {
-            if (_shadersResolved)
-            {
-                return;
-            }
-
-            _shadersResolved = true;
-            _reflectionShader = Resources.Load<Shader>(ReflectionShaderResourceName) ?? Shader.Find(ReflectionShaderName);
-            _proxyShader = Resources.Load<Shader>(ProxyShaderResourceName) ?? Shader.Find(ProxyShaderName);
-        }
+        internal bool IsSupported => IsSurfaceSupported && ProxyShader != null && ProxyShader.isSupported;
 
         internal Color ResolvePalette(ITexture2D sourceTexture)
         {
@@ -154,7 +147,7 @@ namespace Pal3.Game.Rendering.Water
 
         internal Material CreateReflectionMaterial(Material originalMaterial, in WaterLook look)
         {
-            if (originalMaterial == null || !IsSupported)
+            if (originalMaterial == null || !IsSurfaceSupported)
             {
                 return null;
             }

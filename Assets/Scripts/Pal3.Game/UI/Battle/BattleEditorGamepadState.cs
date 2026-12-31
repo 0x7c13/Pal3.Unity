@@ -11,7 +11,7 @@ namespace Pal3.BattleEditor
 
     public enum BattleEditorGamepadIntentKind
     {
-        Navigate, Confirm, Cancel, PreviousSection, NextSection, Primary, Repeat, Transport, Point, ResetPointing, SelectSword, SelectSwordOrConfirm
+        Navigate, Confirm, Cancel, PreviousSection, NextSection, Primary, Repeat, Transport, Point, ResetPointing, LeftTrigger, LeftTriggerOrConfirm
     }
 
     public readonly struct BattleEditorGamepadIntent
@@ -67,7 +67,7 @@ namespace Pal3.BattleEditor
     public enum BattleEditorGamepadButtons
     {
         None = 0, Confirm = 1, Cancel = 2, PreviousSection = 4, NextSection = 8,
-        Primary = 16, Repeat = 32, Transport = 64, SelectSword = 128
+        Primary = 16, Repeat = 32, Transport = 64, LeftTrigger = 128
     }
 
     public readonly struct BattleEditorGamepadSnapshot
@@ -125,7 +125,7 @@ namespace Pal3.BattleEditor
             (BattleEditorGamepadButtons.NextSection, BattleEditorGamepadIntentKind.NextSection),
             (BattleEditorGamepadButtons.Primary, BattleEditorGamepadIntentKind.Primary),
             (BattleEditorGamepadButtons.Repeat, BattleEditorGamepadIntentKind.Repeat),
-            (BattleEditorGamepadButtons.SelectSword, BattleEditorGamepadIntentKind.SelectSword),
+            (BattleEditorGamepadButtons.LeftTrigger, BattleEditorGamepadIntentKind.LeftTrigger),
             (BattleEditorGamepadButtons.Confirm, BattleEditorGamepadIntentKind.Confirm)
         };
 
@@ -184,10 +184,10 @@ namespace Pal3.BattleEditor
             }
             BattleHudDirection? sampledDirection = ReadDirection();
             BattleHudDirection pointingDirection = sampledDirection ?? BattleHudDirection.Neutral;
-            if (button == BattleEditorGamepadIntentKind.SelectSword && (rising & BattleEditorGamepadButtons.Confirm) != 0)
-                button = BattleEditorGamepadIntentKind.SelectSwordOrConfirm;
+            if (button == BattleEditorGamepadIntentKind.LeftTrigger && (rising & BattleEditorGamepadButtons.Confirm) != 0)
+                button = BattleEditorGamepadIntentKind.LeftTriggerOrConfirm;
             if (buttonPressed && button is not (BattleEditorGamepadIntentKind.Confirm or
-                BattleEditorGamepadIntentKind.SelectSword or BattleEditorGamepadIntentKind.SelectSwordOrConfirm))
+                BattleEditorGamepadIntentKind.LeftTrigger or BattleEditorGamepadIntentKind.LeftTriggerOrConfirm))
             {
                 // A button is a stream-order barrier. Earlier directions stay
                 // earlier; coincident Cancel/transport wins over navigation.
@@ -274,7 +274,7 @@ namespace Pal3.BattleEditor
                 _nextRepeat = now + (intent.IsRepeat ? RepeatInterval : RepeatDelay);
             }
             else if (intent.Kind is not (BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Point or
-                BattleEditorGamepadIntentKind.SelectSword or BattleEditorGamepadIntentKind.SelectSwordOrConfirm))
+                BattleEditorGamepadIntentKind.LeftTrigger or BattleEditorGamepadIntentKind.LeftTriggerOrConfirm))
                 ResetHeldNavigation();
         }
 

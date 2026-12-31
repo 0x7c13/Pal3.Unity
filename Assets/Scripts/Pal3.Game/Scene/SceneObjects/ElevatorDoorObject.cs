@@ -27,7 +27,7 @@ namespace Pal3.Game.Scene.SceneObjects
     public sealed class ElevatorDoorObject : SceneObject
     {
         // Leave the top of the door below the player's collision capsule.
-        private const float OpenClearance = 0.5f;
+        internal const float OpenClearance = 0.5f;
 
         private SceneObjectMeshCollider _meshCollider;
 
@@ -43,37 +43,6 @@ namespace Pal3.Game.Scene.SceneObjects
             float height = model.Meshes.Max(mesh => mesh.GameBoxBoundsMax.Y) -
                 model.Meshes.Min(mesh => mesh.GameBoxBoundsMin.Y);
             return height + OpenClearance * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
-        }
-
-        internal void RestoreLegacyDoorHeight(ScnObjectInfo authored)
-        {
-            // Earlier M21 imports left the open door one clearance too high. Closing
-            // it preserved the same error. Only recognize those two exact endpoints.
-            var info = ObjectInfo;
-            var position = info.GameBoxPosition;
-            var origin = authored.GameBoxPosition;
-            const float tolerance = .01f;
-            if (!string.Equals(SceneInfo.CityName, "m21", StringComparison.OrdinalIgnoreCase) ||
-                info.SwitchState > 1 || !info.Name.EndsWith(".pol", StringComparison.OrdinalIgnoreCase) ||
-                MathF.Abs(position.X - origin.X) > tolerance || MathF.Abs(position.Z - origin.Z) > tolerance)
-                return;
-
-            float expectedY = origin.Y;
-            if (info.SwitchState == 1)
-            {
-                var resources = ServiceLocator.Instance.Get<GameResourceProvider>();
-                var model = resources.GetGameResourceFile<PolFile>(ModelFileVirtualPath);
-                if (GetOpenTravelInGameBoxUnits(model) is not { } travel)
-                    return;
-                expectedY -= travel;
-            }
-            float legacyY = expectedY + OpenClearance * UnityPrimitivesConvertor.GameBoxUnitToUnityUnit;
-            if (MathF.Abs(position.Y - legacyY) > tolerance)
-                return;
-
-            position.Y = expectedY;
-            info.GameBoxPosition = position;
-            ObjectInfo = info;
         }
 
         public override IGameEntity Activate(GameResourceProvider resourceProvider, Color tintColor)

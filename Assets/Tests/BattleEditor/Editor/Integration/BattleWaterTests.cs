@@ -90,6 +90,24 @@ namespace Pal3.BattleEditor.Tests
                 else
                     Assert.That(surfaces[0].sharedMaterials, Is.EqualTo(original[0]));
 
+                settings.ToonWaterQuality = WaterQuality.Enhanced;
+                preview.View.ApplyRuntimeSettings(settings);
+                preview.View.Render(320, 240);
+                foreach (var surface in surfaces)
+                {
+                    surface.GetPropertyBlock(properties);
+                    if (toon)
+                    {
+                        Assert.That(surface.sharedMaterial.shader.name, Is.EqualTo("Pal3/ToonWaterReflection"));
+                        Assert.That(properties.GetFloat("_ReflectionWeight"), Is.Zero);
+                        Assert.That(properties.GetTexture("_Pal3WaterReflectionTex"), Is.Null);
+                    }
+                    else
+                    {
+                        Assert.That(surface.sharedMaterial.shader.name, Is.Not.EqualTo("Pal3/ToonWaterReflection"));
+                    }
+                }
+
                 preview.AdvanceRuntimeMedia(.051f);
                 settings.ToonWaterReflection = false;
                 preview.View.ApplyRuntimeSettings(settings);
@@ -102,6 +120,29 @@ namespace Pal3.BattleEditor.Tests
                     Assert.That(properties.HasFloat("_Pal3WaterTime"), Is.False);
                     if (next != null)
                         Assert.That(properties.GetTexture("_MainTex").name, Does.EndWith(next + ".dds").IgnoreCase);
+                }
+
+                if (toon)
+                {
+                    foreach (var quality in new[] { WaterQuality.Enhanced, WaterQuality.RealtimeReflection })
+                    {
+                        if (settings.ToonWaterQuality != WaterQuality.Off)
+                        {
+                            settings.ToonWaterQuality = WaterQuality.Off;
+                            preview.View.ApplyRuntimeSettings(settings);
+                            preview.View.Render(320, 240);
+                        }
+
+                        settings.ToonWaterQuality = quality;
+                        preview.View.ApplyRuntimeSettings(settings);
+                        preview.View.Render(320, 240);
+                        foreach (var surface in surfaces)
+                        {
+                            surface.GetPropertyBlock(properties);
+                            Assert.That(properties.GetTexture("_MainTex"), Is.Null);
+                            Assert.That(properties.GetVector("_MainTex_ST").z, Is.Zero);
+                        }
+                    }
                 }
             }
         }

@@ -56,24 +56,18 @@ namespace Pal3.Game.Scene.SceneObjects
             // Add collider to block player
             _meshCollider = sceneObjectGameEntity.AddComponent<SceneObjectMeshCollider>();
 
-#if PAL3A
-            // The four ice clusters share a broad base. Fit the lower
-            // vertices of _c.cvd, not the overhanging tips or the narrow
-            // NAV rows that would shrink the collider to a sliver.
-            if (SceneInfo.Is("m15", "2") && ObjectInfo.Name.Equals("_c.cvd", StringComparison.OrdinalIgnoreCase))
+            if (Patch.ToggleFootprint(ObjectInfo.Name) is { } footprint)
             {
-                var ice = GetMeshBounds();
-                ice.center = new Vector3(.65f, ice.center.y, -.265f);
-                ice.size = new Vector3(4.5f, ice.size.y, 4.35f);
-                _meshCollider.ClipToBounds(ice);
+                var bounds = GetMeshBounds();
+                bounds.center = new Vector3(footprint.Center.x, bounds.center.y, footprint.Center.y);
+                bounds.size = new Vector3(footprint.Size.x, bounds.size.y, footprint.Size.y);
+                _meshCollider.ClipToBounds(bounds);
                 return sceneObjectGameEntity;
             }
 
-            // The tower's broad Bagua panels are solid across the whole
-            // base. Fitting them to nearby NAV rows leaves only a thin post.
-            if (SceneInfo.Is("m11", "4") || SceneInfo.Is("m11", "5") || SceneInfo.Is("m11", "7"))
+            if (Patch.UseFullTogglePanel)
                 return sceneObjectGameEntity;
-#endif
+
             if (ModelType == SceneObjectModelType.CvdModel)
                 _meshCollider.FitSwitchBase(ObjectInfo.LayerIndex);
             return sceneObjectGameEntity;
@@ -220,9 +214,9 @@ namespace Pal3.Game.Scene.SceneObjects
             else
             {
                 ExecuteScriptIfAny();
-                if (SceneInfo.Is("m06", "2"))
+                if (Patch.ToggleDelay is float delay)
                 {
-                    yield return WaitForGameSecondsIfCurrentAsync(ctx, 1f, interactionVersion, sceneGeneration);
+                    yield return WaitForGameSecondsIfCurrentAsync(ctx, delay, interactionVersion, sceneGeneration);
                     if (!IsInteractionCurrent(ctx, interactionVersion, sceneGeneration))
                         yield break;
                 }

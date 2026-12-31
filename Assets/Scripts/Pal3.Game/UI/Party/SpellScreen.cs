@@ -127,10 +127,7 @@ namespace Pal3.Game.UI.Party
                         SwitchGroup(group);
                         break;
                     case Spell spell:
-                        if (spell != Selected)
-                            Select(_rows.IndexOf(spell));
-                        else if (spell.Single && spell.Usable)
-                            Activate();
+                        Select(_rows.IndexOf(spell));
                         break;
                     case int index:
                         if (_target == index)
@@ -202,6 +199,8 @@ namespace Pal3.Game.UI.Party
                 SwitchGroup(group);
         }
 
+        private bool NeedsRecipient => _target >= 0 && !Selected.Targets[_target].Eligible;
+
         private void Activate()
         {
             var spell = Selected;
@@ -233,11 +232,19 @@ namespace Pal3.Game.UI.Party
                 return;
             }
 
-            var result = _spells.Cast(spell, BlockTabs ? _target : null);
+            if (NeedsRecipient)
+            {
+                Notify(T("请选择其他队员", "請選擇其他隊員"));
+                return;
+            }
+
+            var result = _spells.Cast(spell, spell.Single ? _target : null);
             ResetNavigation();
-            _target = -1;
             _growth = result.Growth ? result.Notice : null;
             Read(spell.Id);
+            // Never redirect a repeated confirm to a different recipient.
+            if (!result.Success || result.Growth || Selected is not { Single: true, Usable: true } next || next.Id != spell.Id)
+                _target = -1;
             Refresh();
             if (result.Success)
                 _pulseAt = Time.unscaledTime;

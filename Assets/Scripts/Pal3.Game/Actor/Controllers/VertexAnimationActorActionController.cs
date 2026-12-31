@@ -248,14 +248,12 @@ namespace Pal3.Game.Actor.Controllers
 #if PAL3
         private void SuppressSkillCompanion(ActorActionType? actionType)
         {
-            // Native Role::ShowAct hides the independent Hua Ying while model
-            // 104's skill animation supplies its own Hua Ying mesh.
-            if (_actor.Name != "104" || actionType != ActorActionType.Skill || GetSceneActors == null)
+            if (GetSceneActors == null || Scene.ScenePatch.EmbeddedCompanion(_actor.Name, actionType) is not { } companion)
                 return;
             foreach (IGameEntity entity in GetSceneActors())
             {
                 if (entity.IsNullOrDisposed() ||
-                    entity.GetComponent<ActorController>()?.GetActor().Id != (int)PlayerActorId.HuaYing)
+                    entity.GetComponent<ActorController>()?.GetActor().Id != (int)companion)
                     continue;
                 _skillCompanion = entity.GetComponent<VertexAnimationActorActionController>();
                 if (_skillCompanion != null)

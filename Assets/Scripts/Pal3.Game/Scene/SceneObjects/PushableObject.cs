@@ -39,7 +39,6 @@ namespace Pal3.Game.Scene.SceneObjects
     public sealed class PushableObject : SceneObject
     {
         private const float PUSH_ANIMATION_DURATION = 1.7f;
-        private const float TombBoxLaneX = -47.5f;
 
         private BoundsTriggerController _triggerController;
         private StandingPlatformController _standingPlatformController;
@@ -62,7 +61,7 @@ namespace Pal3.Game.Scene.SceneObjects
         }
 
         internal static bool CanRestorePosition(ScnObjectInfo info, ScnSceneInfo scene) =>
-            info.ScriptId == ScriptConstants.InvalidScriptId && !scene.IsCity("m02") && info.Parameters[0] > 0;
+            info.ScriptId == ScriptConstants.InvalidScriptId && ScenePatch.For(scene).RestorePushablePosition && info.Parameters[0] > 0;
 
         internal static bool IsRoomBox(ScnObjectInfo info) =>
             info.Type == SceneObjectType.Pushable && info.Parameters[0] == 0 && info.ScriptId == ScriptConstants.InvalidScriptId;
@@ -210,23 +209,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
         internal void RestoreLegacyEndpoint(ScnObjectInfo authored, SceneObjectStateOverride state)
         {
-            if (!SceneInfo.IsCity("m21") || authored.Parameters[0] != 2 ||
-                state.BidirectionalPushableObjectState is not (1 or -1) || state.GameBoxPosition is not { } saved ||
-                !authored.Name.EndsWith(".pol", StringComparison.OrdinalIgnoreCase))
-                return;
-
-            // Old original-save imports kept the native Z offset but reversed the push
-            // direction. Require both the exact old endpoint and its linked door pair.
-            int direction = -state.BidirectionalPushableObjectState.Value;
-            var origin = authored.GameBoxPosition;
-            const float tolerance = .01f;
-            if (MathF.Abs(saved.X - origin.X) > tolerance || MathF.Abs(saved.Y - origin.Y) > tolerance ||
-                MathF.Abs(saved.Z - origin.Z - direction * 50f) > tolerance)
-                return;
-
-            int DoorState(int index) => _sceneStateManager.TryGetSceneObjectStateOverride(
-                SceneInfo.CityName, SceneInfo.SceneName, authored.Parameters[index], out var door) ? door.SwitchState ?? 0 : 0;
-            if (DoorState(1) != (direction == -1 ? 1 : 0) || DoorState(2) != (direction == 1 ? 1 : 0))
+            if (Patch.LegacyPushDirection(authored, state, _sceneStateManager) is not int direction)
                 return;
 
             var resources = ServiceLocator.Instance.Get<GameResourceProvider>();
@@ -271,9 +254,9 @@ namespace Pal3.Game.Scene.SceneObjects
             {
                 // Line up the authored starting position with the two-push lane.
                 Vector3 position = sceneObjectGameEntity.Transform.Position;
-                if (ObjectInfo.Id == 13 && MathF.Abs(position.x - (-49.04671f)) < .01f)
+                if (Patch.AlignedLane(ObjectInfo.Id, position.x) is float lane)
                 {
-                    position.x = TombBoxLaneX;
+                    position.x = lane;
                     sceneObjectGameEntity.Transform.Position = position;
                 }
 
@@ -286,30 +269,9 @@ namespace Pal3.Game.Scene.SceneObjects
 
         private void UpdateBoxDeck(Vector3 position)
         {
-            // M24/3 has two gaps beside the upper walkway. Only a box centred
-            // in a gap may bridge the NAV margin. Keep the push collider below
-            // and the width across the lane unchanged.
             var cell = _tilemap.GetTilePosition(position, ObjectInfo.LayerIndex);
-            bool inTomb = SceneInfo.Is("m24", "3");
-            bool single = inTomb && cell.x is >= 147 and <= 150 && cell.y is 159 or 160;
-            bool pair = inTomb && cell.y is >= 177 and <= 179 && cell.x is >= 119 and <= 125;
-            bool alongZ = single || (!pair && ObjectInfo.Id == 13);
-
-            // Fixed boxes retain their full span. Elsewhere a movable box
-            // only supports its own length, even one push short of the bank.
-            float length = inTomb && !single && !pair && ObjectInfo.Times != 0 ? 2.5f : 3.5f;
-            var bounds = new Bounds(new Vector3(0f, 2.8f, 0f),
-                alongZ ? new Vector3(1.3f, .7f, length) : new Vector3(length, .7f, 1.3f));
-
-            // The single box and the near half of the pair fall about half
-            // a unit short of the bank. Extend only the bank-facing end.
-            if (single || (pair && cell.x <= 121))
-            {
-                const float reach = .8f;
-                Vector3 towardBank = single ? Vector3.back : Vector3.right;
-                bounds.Encapsulate(bounds.center + towardBank * (length * .5f + reach));
-            }
-
+            var deck = new Bounds(new Vector3(0f, 2.8f, 0f), new Vector3(3.5f, .7f, 1.3f));
+            var bounds = Patch.BoxDeck(ObjectInfo, cell, deck);
             _standingPlatformController.Init(bounds, ObjectInfo.LayerIndex, -.4f);
         }
 
@@ -665,7 +627,7 @@ namespace Pal3.Game.Scene.SceneObjects
             int currentCorners = SupportedCorners(current);
             if (targetCorners == allCorners && currentCorners == allCorners)
                 return true;
-            if (!SceneInfo.Is("m24", "3") || !Supported(current))
+            if (!Patch.AllowPartialBoxSupport || !Supported(current))
                 return targetCorners == allCorners;
 
             // An older save can start on a ledge. The nearest fully supported

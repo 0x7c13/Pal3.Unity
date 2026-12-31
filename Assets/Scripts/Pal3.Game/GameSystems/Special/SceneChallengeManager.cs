@@ -235,9 +235,7 @@ namespace Pal3.Game.GameSystems.Special
         private void UpdateStealth(GameScene scene, IGameEntity player)
         {
             Vector2Int tile = player.GetComponent<ActorMovementController>().GetTilePosition();
-            bool succeeded = scene.GetSceneInfo().IsCity("q01")
-                ? _inventory.HaveItem(6308) || _inventory.HaveItem(6309) || _inventory.HaveItem(6310)
-                : tile.x is >= 23 and < 30 && tile.y is >= 93 and < 96;
+            bool succeeded = scene.Patch.CompletedStealth(_inventory, tile);
             if (succeeded)
             {
                 Finish(1701);

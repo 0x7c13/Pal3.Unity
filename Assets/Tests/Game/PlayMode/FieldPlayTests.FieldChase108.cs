@@ -19,11 +19,143 @@ namespace Pal3.Game.Tests
     using GamePlay;
     using NUnit.Framework;
     using Scene;
+    using State;
     using UnityEngine;
     using UnityEngine.TestTools;
 
     public sealed partial class FieldPlayTests : PlayTestBase
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TangManorBoxesProtectThePaintingOnlyOutsideTheStoryWalk()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q05", "n02");
+            var map = scene.GetTilemap();
+            var actor = scene.GetActorGameEntity(0);
+            var moves = actor.GetComponent<ActorMovementController>();
+            Vector3 Point(int x, int y) => map.GetWorldPosition(new Vector2Int(x, y), 0);
+
+            foreach (int x in new[] { 21, 22 })
+            {
+                var painting = Point(x, 1);
+                foreach (float step in new[] { .12f, .62f, 5f })
+                {
+                    actor.Transform.Position = Point(x, 8);
+                    for (int i = 0; i < 40; i++)
+                    {
+                        if (moves.MoveTowards(painting, MovementMode.Run, false, step, Mathf.PI) == MovementResult.Blocked)
+                            break;
+                    }
+                    Assert.That(moves.GetTilePosition().y, Is.GreaterThanOrEqualTo(5), $"column {x}, step {step}");
+                }
+                var restored = moves.RestoreSavedPosition(painting);
+                Assert.That(restored, Is.EqualTo(Point(x, 6)));
+                Assert.That(moves.RestoreSavedPosition(restored), Is.EqualTo(restored));
+                actor.Transform.Position = restored;
+                Assert.That(moves.MoveTowards(Point(x, 8), MovementMode.Walk, false, .12f, Mathf.PI),
+                    Is.EqualTo(MovementResult.InProgress));
+            }
+
+            var blocked = new HashSet<Vector2Int>();
+            map.CapturePointerMap(0, blocked);
+            Assert.That(blocked, Does.Contain(new Vector2Int(21, 3)));
+            Assert.That(blocked, Does.Contain(new Vector2Int(24, 3)));
+            foreach (var cell in blocked)
+            {
+                if (map.TryGetTile(cell, 0, out var floor) && floor.IsWalkable())
+                    Assert.That(moves.RestoreSavedPosition(Point(cell.x, cell.y)), Is.EqualTo(Point(cell.x, 6)), cell.ToString());
+            }
+            foreach (int id in new[] { 7, 8 })
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 0));
+            Assert.That(map.TryResolvePlayerStep(0, Point(21, 8), Point(21, 2), out _), Is.True);
+            Assert.That(moves.RestoreSavedPosition(Point(21, 2)), Is.EqualTo(Point(21, 2)));
+            foreach (int id in new[] { 7, 8 })
+                Pal3.Instance.Execute(new SceneActivateObjectCommand(id, 1));
+            Assert.That(map.TryResolvePlayerStep(0, Point(21, 8), Point(21, 2), out _), Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TangManorBoxFollowsScriptMovementAfterPointerMapIsCached()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q05", "n02");
+            var map = scene.GetTilemap();
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(8, 0));
+            var before = new HashSet<Vector2Int>();
+            map.CapturePointerMap(0, before);
+            Assert.That(before, Is.Not.Empty);
+
+            var offset = new Vector2Int(0, 10);
+            Vector3 origin = map.GetWorldPosition(new Vector2Int(21, 3), 0);
+            Vector3 target = map.GetWorldPosition(new Vector2Int(21, 3) + offset, 0);
+            var delta = (target - origin).ToGameBoxPosition();
+            var box = scene.GetSceneObject(7).GetGameEntity();
+            var position = box.Transform.Position;
+            scene.Execute(new SceneMoveObjectCommand(7, delta.X, 0, delta.Z, .04f));
+            scene.TickScriptObjectMovements(.1f);
+            Assert.That(Vector3.Distance(box.Transform.Position, position), Is.GreaterThan(5f));
+
+            var after = new HashSet<Vector2Int>();
+            map.CapturePointerMap(0, after);
+            Assert.That(after.Contains(new Vector2Int(21, 3) + offset), Is.True);
+            Assert.That(after.Overlaps(before), Is.False);
+
+            // Wall margins differ at the destination. Compare against a fresh
+            // obstacle map at the new pose, not a translation of the old cells.
+            var fresh = new Tilemap(new Core.DataReader.Nav.NavFile(new[] { map.GetLayer(0) }, null));
+            scene.Patch.ConfigureNavigation(fresh);
+            var obstacle = scene.GetSceneObject(7);
+            fresh.SetPlayerBarrier(obstacle, true);
+            var expected = new HashSet<Vector2Int>();
+            fresh.CapturePointerMap(0, expected);
+            fresh.SetPlayerBarrier(obstacle, false);
+            Assert.That(after, Is.EquivalentTo(expected));
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(7, 0));
+            var cleared = new HashSet<Vector2Int>();
+            map.CapturePointerMap(0, cleared);
+            Assert.That(cleared, Is.Empty);
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TangManorBoxesRecoverOnlyTheLeaderFromAnOldSave()
+        {
+            yield return BootAndEnter();
+            Get<Script.IUserVariableStore<ushort, int>>().Set(32768, 121200);
+            var scene = SceneStorageLoad("q05", "n02");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 22, 8));
+            yield return null;
+
+            var saves = Get<SaveManager>();
+            var snapshot = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
+            var stuck = scene.GetTilemap().GetWorldPosition(new Vector2Int(21, 1), 0);
+            snapshot.Actors[1].Active = false;
+            foreach (int id in new[] { 0, 1 })
+            {
+                var actor = snapshot.Actors[id];
+                actor.Layer = 0;
+                actor.X = stuck.x;
+                actor.Y = stuck.y;
+                actor.Z = stuck.z;
+            }
+
+            Assert.That((bool)Call(saves, "ValidateSnapshot", snapshot), Is.True);
+            Pal3.Instance.Execute(ActorEnablePlayerControlCommand.ForBindingOnly(1));
+            Assert.That(Get<PlayerActorManager>().GetPlayerActorId(), Is.EqualTo(1));
+            Call(saves, "RestoreWithRecovery", snapshot, (System.Action)(() => { }), null, null, false, null);
+            yield return Wait(() => !saves.IsRestoring, "restore old save by the painting");
+            Assert.That(Get<PlayerActorManager>().GetPlayerActorId(), Is.EqualTo(0));
+            scene = Get<SceneManager>().GetCurrentScene();
+            var leader = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            Assert.That(leader.GetTilePosition(), Is.EqualTo(new Vector2Int(21, 6)));
+            Assert.That(scene.GetActorGameEntity(1).Transform.Position, Is.EqualTo(stuck));
+            var target = new Vector2Int(22, 12);
+            Assert.That(leader.MoveToTapPoint(new()
+            {
+                [0] = (scene.GetTilemap().GetWorldPosition(target, 0), false)
+            }, false), Is.True);
+            yield return Wait(() => leader.GetTilePosition() == target, "walk out of the aisle");
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator LeizhouShakingCandleAllowsImmediateRetreatDuringAnimation()
         {
@@ -224,6 +356,20 @@ namespace Pal3.Game.Tests
                 actor.Transform.Position = Point(x, 212);
                 Assert.That(moves.MoveTowards(Point(x, 209), MovementMode.Run, false, 2f, Mathf.PI), Is.EqualTo(MovementResult.Completed));
             }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PenglaiHallXuejianApproachesTheBrazierForHerDialogue()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q04", "n01");
+            var moves = scene.GetActorGameEntity(1).GetComponent<ActorMovementController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 33, 66));
+            // Script 431 sends Xuejian into the brazier's blocked footprint.
+            Pal3.Instance.Execute(new ActorPathToCommand(1, 41, 17, 1));
+            yield return Wait(() => !moves.HasScriptedMovement, "Xuejian reaches the brazier");
+            Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(41, 19)));
         }
 
         [UnityTest, Category("LocalGameData")]

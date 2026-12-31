@@ -39,7 +39,7 @@ namespace Pal3.Game.Tests
             var sailing = Get<SailingMiniGame>();
             var scripts = Get<ScriptManager>();
             var settings = Get<GameSettings>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             MeshCollider reference = null;
             try
             {
@@ -59,20 +59,50 @@ namespace Pal3.Game.Tests
                 Physics.SyncTransforms();
                 var boat = (IGameEntity)Field(sailing, "_ship");
                 var map = new MiniGames.SailingMap(scene.GetTilemap());
-                foreach (int z in new[] { 50, 90, 110, 150, 210, 230, 250, 330 })
+                float MoveTo(float z)
                 {
                     var point = new Vector3(0, map.Height(0, z) + 2.9f, z);
                     Assert.IsTrue(reference.Raycast(new Ray(new Vector3(0, 100, z), Vector3.down), out var hit, 250f));
                     Vector3 eye = MiniGames.SailingView.Eye(point, 0, 2.26f, default);
                     camera.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(point - eye));
                     boat.Transform.Position = point;
+                    return hit.point.y;
+                }
+
+                foreach (int z in new[] { 50, 90, 110, 150, 210, 230, 250, 330 })
+                {
+                    float height = MoveTo(z);
+                    // These samples teleport both the camera and the hull in the same frame.
                     int renders = controller.RenderCount;
+                    controller.NotifyCameraCut();
                     controller.RefreshNow();
                     Assert.That(controller.RenderCount, Is.EqualTo(renders + 1));
-                    Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(hit.point.y).Within(.01f), $"Z={z}");
+                    Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(height).Within(.01f), $"Z={z}");
                     Assert.That(surface.sharedMaterial.GetFloat("_ReflectionWeight"), Is.Positive);
                     Assert.That(boat.GetComponent<Rendering.Renderer.PolyModelRenderer>().GetRendererBounds().max.y,
                         Is.GreaterThan(controller.LastRenderedPlaneY));
+                }
+
+                // One simulation step per display frame at twice the mirror rate.
+                // The sampled water level advances even on frames reusing the mirror.
+                foreach (int start in new[] { 90, 210 })
+                {
+                    float previousHeight = MoveTo(start);
+                    controller.NotifyCameraCut();
+                    controller.RefreshNow();
+                    int before = controller.RenderCount;
+                    float dt = .5f / settings.WaterReflectionRateLimit;
+                    for (int i = 1; i <= 24; i++)
+                    {
+                        float height = MoveTo(start + i * (2.26f / 20f));
+                        controller.RefreshNow(explicitDeltaTime: dt);
+                        Assert.That(controller.LastSelection.ActivePlaneY, Is.EqualTo(height).Within(.01f));
+                        Assert.That(controller.RenderCount - before, Is.EqualTo(i / 2), $"Ramp at Z={start}, frame {i}");
+                        float mirrorHeight = i % 2 == 0 ? height : previousHeight;
+                        Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(mirrorHeight).Within(.01f));
+                        previousHeight = height;
+                        Assert.That(surface.sharedMaterial.GetFloat("_ReflectionWeight"), Is.Positive);
+                    }
                 }
             }
             finally
@@ -80,7 +110,7 @@ namespace Pal3.Game.Tests
                 UnityEngine.Object.Destroy(reference);
                 Call(sailing, "Stop");
                 Call(scripts, "ClearScripts");
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -92,7 +122,7 @@ namespace Pal3.Game.Tests
             var sailing = Get<SailingMiniGame>();
             var scripts = Get<ScriptManager>();
             var settings = Get<GameSettings>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             try
             {
                 settings.ToonWaterReflection = true;
@@ -132,7 +162,7 @@ namespace Pal3.Game.Tests
             {
                 Call(sailing, "Stop");
                 Call(scripts, "ClearScripts");
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }

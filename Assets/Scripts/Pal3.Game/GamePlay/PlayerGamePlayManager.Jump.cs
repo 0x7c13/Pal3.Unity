@@ -295,12 +295,6 @@ namespace Pal3.Game.GamePlay
         }
 
 #if PAL3A
-        // The upper and lower branches share one NAV layer in both rooms.
-        private const float MAX_BRANCH_DROP = 5.5f;
-
-        private static bool IsShaoyangBranch(GameScene scene) =>
-            scene.GetSceneInfo().Is("m16", "1") || scene.GetSceneInfo().Is("m16", "3");
-
         // The high bank can extend almost to either endpoint. Travel horizontally
         // while the actor is above both banks, easing in and out at the edges.
         internal static Vector3 BranchJumpPosition(Vector3 start, Vector3 landing, float progress)
@@ -325,7 +319,7 @@ namespace Pal3.Game.GamePlay
 
         // Only assist a missed ray. Never turn a valid jump along the bank
         // into a one-way drop, or leave the activated takeoff rectangle.
-        private static Vector3 FindLowerBranch(GameScene scene, int layer, Vector3 start, Vector3 forward)
+        private static Vector3 FindLowerBranch(GameScene scene, int layer, Vector3 start, Vector3 forward, float maxDrop)
         {
             Tilemap map = scene.GetTilemap();
             Vector2Int from = map.GetTilePosition(start, layer);
@@ -349,7 +343,7 @@ namespace Pal3.Game.GamePlay
                             continue;
                         Vector3 candidate = map.GetWorldPosition(tile, layer);
                         float drop = start.y - candidate.y;
-                        if (drop <= scene.MaxWalkingStep || drop > MAX_BRANCH_DROP)
+                        if (drop <= scene.MaxWalkingStep || drop > maxDrop)
                             continue;
                         Vector3 offset = candidate - start;
                         offset.y = 0f;
@@ -422,38 +416,25 @@ namespace Pal3.Game.GamePlay
             // The two damaged NAV areas need their existing rim and takeoff-only
             // handling, including old saves on the M10 wall margin. Unaimed
             // controller jumps still choose a reachable bank along the facing.
-            if (target.HasValue && !scene.GetSceneInfo().Is("m10", "2") && !scene.GetSceneInfo().Is("m15", "b1"))
+            if (target.HasValue && !scene.Patch.UseDirectionalJump)
                 return (FindTargetedJumpLanding(scene, layer, start, target.Value), layer);
 #elif PAL3A
-            bool branches = IsShaoyangBranch(scene);
-            bool atRim = branches && map.TryGetTile(from, layer, out var origin) && origin.DistanceToNearestObstacle == 2;
-
-            bool HasRisingLip(Vector2Int destination)
-            {
-                var edge = from + new Vector2Int(Math.Sign(destination.x - from.x), Math.Sign(destination.y - from.y));
-                if (!map.TryGetTile(edge, layer, out var tile) || !tile.HasGround() || tile.DistanceToNearestObstacle != 1)
-                    return false;
-                float rise = tile.GameBoxYPosition.ToUnityYPosition() - start.y;
-                return rise > .001f && rise <= 12f.ToUnityDistance();
-            }
+            float? branchDrop = scene.Patch.BranchDropLimit;
 #endif
             bool CanLand(int index, Vector2Int tile, float height, bool sameArea)
             {
                 float drop = start.y - height;
                 bool withinHeight = MathF.Abs(drop) <= MAX_JUMP_Y_DIFFERENTIAL;
 #if PAL3A
-                // A narrow branch loses its last few takeoff cells to the
-                // wall margin. Keep the return jump within the same trigger
-                // and allow at most half a tile of additional rise.
-                if (!withinHeight && branches && sameArea)
-                    withinHeight = drop > 0f ? drop <= MAX_BRANCH_DROP :
-                        atRim && -drop <= MAX_JUMP_Y_DIFFERENTIAL + 6f.ToUnityDistance() && HasRisingLip(tile);
+                if (!withinHeight && branchDrop is float limit && sameArea)
+                    withinHeight = drop > 0f ? drop <= limit :
+                        scene.Patch.CanJumpUpBranch(map, layer, from, tile, start.y, -drop - MAX_JUMP_Y_DIFFERENTIAL);
 #endif
                 if (!withinHeight)
                     return false;
 #if PAL3
                 // M15/B1 has takeoff triggers only.
-                if (scene.GetSceneInfo().Is("m15", "b1"))
+                if (scene.Patch.TakeoffOnly)
                     return true;
 #endif
                 return (sameArea || scene.IsPositionInsideJumpableArea(index, tile)) &&
@@ -500,10 +481,7 @@ namespace Pal3.Game.GamePlay
                     Vector2Int tile = map.GetTilePosition(candidate, index);
                     bool walkable = map.TryGetTile(tile, index, out var floor) && floor.IsWalkable();
 #if PAL3
-                    // Five M10/2 rim cells report zero instead of either overlapping
-                    // surface. They cannot support a landing or connect the two banks.
-                    if (walkable && index == 1 && tile.y == 79 && tile.x is >= 14 and <= 18 &&
-                        floor.GameBoxYPosition == 0f && scene.GetSceneInfo().Is("m10", "2"))
+                    if (walkable && scene.Patch.IsFalseFloor(index, tile, floor.GameBoxYPosition))
                     {
                         crossedFalseFloor = true;
                         walkable = false;
@@ -597,8 +575,8 @@ namespace Pal3.Game.GamePlay
                 }
             }
 #if PAL3A
-            if (bestPriority == LandingPriority.None && branches && !target.HasValue)
-                best = FindLowerBranch(scene, layer, start, direction);
+            if (bestPriority == LandingPriority.None && branchDrop is float maxDrop && !target.HasValue)
+                best = FindLowerBranch(scene, layer, start, direction, maxDrop);
 #endif
             return (best, bestLayer);
         }
@@ -741,7 +719,7 @@ namespace Pal3.Game.GamePlay
                     currentPosition, jumpEntity.Transform.Forward, jumpTargetPosition);
 #endif
 #if PAL3A
-                bool branchJump = jumpTargetLayer == startLayer && landing != currentPosition && IsShaoyangBranch(currentScene);
+                bool branchJump = jumpTargetLayer == startLayer && landing != currentPosition && currentScene.Patch.BranchDropLimit.HasValue;
 #endif
                 // A tap still turns the actor when no legal landing is in range.
                 Vector3 jumpDirection = (jumpTargetPosition ?? landing) - currentPosition;

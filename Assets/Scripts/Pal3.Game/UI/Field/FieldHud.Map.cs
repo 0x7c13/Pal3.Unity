@@ -172,13 +172,6 @@ namespace Pal3.Game.UI.Field
             Line(c.painter2D, center - Vector2.up * 8, center + Vector2.up * 8, Gold, 2);
         }
 
-        private static void Wash(MeshGenerationContext c)
-        {
-            Rect r = c.visualElement.contentRect;
-            MenuArt.Gradient(c, new Rect(0, 0, 65, r.height), Color.clear, Ink);
-            MenuArt.Gradient(c, new Rect(65, 0, r.width - 65, r.height), Ink, Ink);
-        }
-
         private static void Line(Painter2D p, Vector2 start, Vector2 end, Color color, float width = 1)
         {
             p.BeginPath();

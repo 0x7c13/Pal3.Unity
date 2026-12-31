@@ -40,6 +40,40 @@ namespace Pal3.Game.Tests
     {
 #if PAL3
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator AnningOxBlocksHeadAndRumpWithoutClosingTheXuelingLane()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q07", "q07");
+            var player = scene.GetActorGameEntity(0).GetComponent<ActorActionController>().GetCollider();
+            var ox = scene.GetActorGameEntity(29);
+            var body = ox.GetComponent<ActorActionController>().GetCollider();
+            var rump = ox.Transform.Position - ox.Transform.Forward * 2.2f;
+            Assert.That(Physics.ComputePenetration(player, rump, player.transform.rotation,
+                body, body.transform.position, body.transform.rotation, out _, out _), Is.True);
+
+            var head = scene.GetTilemap().GetWorldPosition(new Vector2Int(148, 66), 0);
+            Assert.That(Physics.ComputePenetration(player, head, player.transform.rotation,
+                body, body.transform.position, body.transform.rotation, out _, out _), Is.True);
+
+            // An older save can start behind another ox of the same model.
+            scene = SceneStorageLoad("q15", "q15");
+            var otherOx = scene.GetActorGameEntity(39).GetComponent<ActorActionController>();
+            Assert.That(otherOx.GetCollider().center, Is.EqualTo(otherOx.GetMeshBounds().center));
+            Assert.That(otherOx.GetCollider().radius, Is.EqualTo(1.5f));
+
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 135, 108));
+            var movement = scene.GetActorGameEntity(0).GetComponent<ActorMovementController>();
+            var exit = new Vector2Int(123, 108);
+            var target = scene.GetTilemap().GetWorldPosition(exit, 0);
+            for (int step = 0; step < 80 && movement.GetTilePosition() != exit; step++)
+            {
+                movement.MoveTowards(target, MovementMode.Run, false, .14f, Mathf.PI);
+                yield return new WaitForFixedUpdate();
+            }
+            Assert.That(movement.GetTilePosition(), Is.EqualTo(exit));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator TangjiabaoFlightLeavesPlayerAtLandingUntilTheyApproachXuejian()
         {
             yield return BootAndEnter();

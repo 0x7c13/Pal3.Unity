@@ -14,6 +14,7 @@ namespace Pal3.ResourceBrowser
     using Game.Rendering.Renderer;
     using Game.Rendering.Toon;
     using Game.Rendering.Water;
+    using Game.Settings;
     using UnityEngine.Rendering.Universal;
     using UnityEngine;
 
@@ -170,9 +171,9 @@ namespace Pal3.ResourceBrowser
                 }
             }
 
-            internal void Prepare(Camera camera, ToonLightingProfile lighting, bool enabled)
+            internal void Prepare(Camera camera, ToonLightingProfile lighting, GameSettings settings)
             {
-                if (!enabled)
+                if (settings is not { EnhancedGraphicsActive: true, ToonWaterQuality: not WaterQuality.Off })
                 {
                     if (_enhanced.Count > 0)
                     {
@@ -182,15 +183,28 @@ namespace Pal3.ResourceBrowser
                     return;
                 }
 
+                _style ??= new WaterMaterialStyle();
+                bool reflections = settings.ToonWaterReflection && _style.IsSupported;
+                if (!reflections && _mirror != null)
+                {
+                    _mirror.Dispose();
+                    _mirror = null;
+                    foreach (var (surface, original) in _surfaces)
+                    {
+                        surface.SetPropertyBlock(original);
+                    }
+                }
+
                 if (_enhanced.Count == 0)
                 {
-                    _style ??= new WaterMaterialStyle();
-                    if (!_style.IsSupported)
+                    if (!_style.IsSurfaceSupported)
                         return;
 
                     var style = WaterSceneStyle.Resolve(default, lighting.LightColor, lighting.Night, lighting.Indoors);
-                    foreach (var (surface, _) in _surfaces)
+                    foreach (var (surface, originalProperties) in _surfaces)
                     {
+                        // Remove the frame or UV offset left by the original animation.
+                        surface.SetPropertyBlock(originalProperties);
                         Material[] original = surface.sharedMaterials;
                         Bounds bounds = surface.bounds;
                         WaterLook look = style.ForSurface(WaterMaterialStyle.DefaultPalette, bounds.size.x * bounds.size.z, _opaque);
@@ -220,7 +234,7 @@ namespace Pal3.ResourceBrowser
                         continue;
 
                     visible = true;
-                    if (bounds.size.y < .4f && eyeY > bounds.center.y &&
+                    if (reflections && bounds.size.y < .4f && eyeY > bounds.center.y &&
                         (primary == null || bounds.center.y > primary.bounds.center.y))
                         primary = surface;
                 }
@@ -237,8 +251,15 @@ namespace Pal3.ResourceBrowser
                     _cameraData.requiresColorOption = CameraOverrideOption.On;
                 }
 
-                bool reflected = primary != null && (_mirror ??= new WaterReflectionRenderer())
-                    .Render(camera, _root, null, _style, primary.bounds.center.y, null, staticBattle: true);
+                bool reflected = false;
+                if (primary != null)
+                {
+                    // Editor repaints can advance without a player frame.
+                    double now = Application.isPlaying ? Time.unscaledTimeAsDouble : Time.realtimeSinceStartupAsDouble;
+                    _mirror ??= new WaterReflectionRenderer();
+                    reflected = _mirror.RenderBattle(camera, _root, _style, primary.bounds.center.y, now, settings.WaterReflectionRateLimit);
+                }
+
                 foreach (var (surface, _) in _surfaces)
                 {
                     surface.GetPropertyBlock(_properties);
@@ -250,6 +271,8 @@ namespace Pal3.ResourceBrowser
                     surface.SetPropertyBlock(_properties);
                 }
             }
+
+            internal void ResetCameraHistory() => _mirror?.InvalidateBattleMirror();
 
             internal void RestoreCamera()
             {

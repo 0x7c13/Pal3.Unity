@@ -5,6 +5,7 @@
 
 namespace Pal3.BattleEditor
 {
+    using Battle;
     using Game.UI.Field;
     using Game.UI.Toolkit;
     using UnityEngine;
@@ -19,9 +20,11 @@ namespace Pal3.BattleEditor
         private readonly FieldHud _hud;
         private readonly Texture2D _lotus = Load<Texture2D>("UI/BattleLotus");
         private readonly Texture2D _petals = Load<Texture2D>("UI/BattlePetals");
+        private readonly Texture2D _commands = Load<Texture2D>("UI/BattleCommands");
         private readonly Texture2D _brush = Load<Texture2D>("UI/BattleBrush");
+        private readonly Texture2D _statuses = Load<Texture2D>("UI/BattleStatus");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
-        private readonly Texture2D _spells = Load<Texture2D>("UI/Party/SpellArt");
+        private readonly Game.UI.Party.SpellArt _spells = new();
         private Texture2D _formationArt;
         private Texture2D _formationWheel;
         private readonly VisualElement _root;
@@ -191,6 +194,18 @@ namespace Pal3.BattleEditor
             Art(rect, _petals, tint, new Rect(column / 5f, (3 - row) / 4f, 1f / 5f, 1f / 4f));
         }
 
+        // Columns 0 and 1 separate the fixed backing from the 85% leaf.
+        internal void RepeatPetal(Rect backing, Rect leaf, Color tint)
+        {
+            float y = FieldHud.Palette == MenuPalette.Rose ? 0 : .5f;
+            Art(backing, _commands, Color.white, new Rect(0, y, 1f / 3, .5f));
+            Art(leaf, _commands, tint, new Rect(1f / 3, y, 1f / 3, .5f));
+        }
+
+        // The sword column contains normal and focused states.
+        internal void SwordCommand(Rect rect, bool focused) =>
+            Art(rect, _commands, Color.white, new Rect(2f / 3, focused ? 0 : .5f, 1f / 3, .5f));
+
         internal SpiritFan Fan(Vector2 pivot) => Next<SpiritFan>(new Rect(pivot - SpiritFan.Origin, SpiritFan.Size));
 
         private sealed class Rule : VisualElement
@@ -211,11 +226,33 @@ namespace Pal3.BattleEditor
             rule.style.scale = new Scale(new Vector3(width / span, 1, 1));
         }
 
+        private sealed class Link : VisualElement
+        {
+        }
+
+        internal void TimelineLink(Vector2 pin, Vector2 center, Color color)
+        {
+            Vector2 delta = center - pin;
+            Vector2 size = new(delta.magnitude, 1.5f);
+            var link = Next<Link>(new Rect((pin + center - size) * .5f, size));
+            link.style.backgroundColor = color;
+            link.style.rotate = new Rotate(Angle.Radians(Mathf.Atan2(delta.y, delta.x)));
+        }
+
         private sealed class Panel : VisualElement
         {
         }
 
-        internal void Art(Rect rect, Texture texture, Color tint, Rect? uv = null)
+        private static readonly StyleList<FilterFunction> Grayscale = CreateGrayscale();
+
+        private static StyleList<FilterFunction> CreateGrayscale()
+        {
+            var filter = new FilterFunction(FilterFunctionType.Grayscale);
+            filter.AddParameter(new FilterParameter(1f));
+            return new System.Collections.Generic.List<FilterFunction> { filter };
+        }
+
+        internal void Art(Rect rect, Texture texture, Color tint, Rect? uv = null, bool grayscale = false)
         {
             Image image = Next<Image>(rect);
             image.scaleMode = ScaleMode.StretchToFill;
@@ -228,6 +265,9 @@ namespace Pal3.BattleEditor
                 image.MarkDirtyRepaint();
             }
             image.tintColor = tint;
+            // A reused image can change from a disabled spell to a normal icon.
+            if (grayscale != (image.style.filter.value != null))
+                image.style.filter = grayscale ? Grayscale : StyleKeyword.Null;
         }
 
         internal void FormationSymbol(Rect rect, int tile, Color tint) =>
@@ -263,8 +303,32 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal void Spell(Rect rect, int tile, Color tint) =>
-            Art(rect, _spells, tint, Game.UI.Party.SpellArt.Uv(tile));
+        internal static int StatusCells(BattleState state) => state == BattleState.PoisonResist ? 2 : 1;
+
+        // The first four rows follow the native HUD order, with a double cell for 避毒.
+        // The last row contains only the characters that change in traditional Chinese.
+        internal static Rect StatusUv(BattleState state, bool traditional)
+        {
+            int tile = state switch
+            {
+                BattleState.LuckIncrease when traditional => 20,
+                BattleState.LuckDecrease when traditional => 21,
+                BattleState.Chaos when traditional => 22,
+                BattleState.Reflection when traditional => 23,
+                BattleState.Invisible when traditional => 24,
+                _ => System.Array.IndexOf(BattleHudLayout.SelectedEnemyStatusOrder, state)
+            };
+            return new Rect(tile % 5 / 5f, (4 - tile / 5) / 5f, StatusCells(state) / 5f, .2f);
+        }
+
+        internal void Status(Rect rect, BattleState state, bool traditional) =>
+            Art(rect, _statuses, Color.white, StatusUv(state, traditional));
+
+        internal void Spell(Rect rect, int tile, Color tint, bool grayscale = false)
+        {
+            var (texture, uv) = _spells.Get(tile);
+            Art(rect, texture, tint, uv, grayscale);
+        }
 
         // Matching blue and rose artwork occupies the upper and lower halves.
         internal void Lotus(Rect rect, float x, float y, float width, float height, Color? tint = null)

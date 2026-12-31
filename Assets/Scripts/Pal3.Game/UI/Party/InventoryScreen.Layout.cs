@@ -70,20 +70,24 @@ namespace Pal3.Game.UI.Party
 
         protected override void DrawActions()
         {
-            BackHint(Targeting);
-            if (Item != null)
+            if (Targeting)
             {
-                if (Targeting)
-                {
+                if (NeedsRecipient)
+                    Hint("", T("请选择其他队员", "請選擇其他隊員"), null);
+                else
                     Hint(_prompts.Confirm, T("给", "給") + _menu.Members[_target].Name + "使用", ActionId.Use, true);
-                    return;
-                }
+            }
+            else if (Item != null)
+            {
                 bool active = _detail.Usable || _detail.Action == ItemAction.Inspect;
                 Hint(active ? _prompts.Confirm : "", _detail.ActionLabel, active ? ActionId.Use : null, active);
-                if (_detail.Action != ItemAction.Inspect)
-                    Hint(Pad ? _prompts.Shortcut : "F", "查看", ActionId.Inspect);
             }
-            if (_prompts.JoystickChords && _bag.Craft != null && !Targeting)
+            BackHint(Targeting);
+            if (Targeting)
+                return;
+            if (Item != null && _detail.Action != ItemAction.Inspect)
+                Hint(Pad ? _prompts.Shortcut : "F", "查看", ActionId.Inspect);
+            if (_prompts.JoystickChords && _bag.Craft != null)
                 Hint("↑ + 返回", T("合成制作", "合成製作"), ActionId.Craft);
             if (!Direct && _items.Count > 1)
                 Hint(Pad ? _prompts.Compare : "R", "排序", ActionId.Sort);

@@ -144,10 +144,8 @@ namespace Pal3.Game.Actor.Controllers
         {
             Vector3 center = _actionController.GetRendererBounds().center;
 #if PAL3
-            // Q10's spear guard includes the upright spear in his bounds.
-            // The mesh center alone is higher than the entire talk range.
-            if (_actor.Name == "285" && _actor.Info.Type == ActorType.StoryNpc)
-                center.y = Transform.Position.y + 2f;
+            if (Scene.ScenePatch.InteractionHeight(_actor.Name, _actor.Info.Type) is float height)
+                center.y = Transform.Position.y + height;
 #endif
             return center;
         }

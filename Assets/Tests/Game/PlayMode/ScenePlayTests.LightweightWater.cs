@@ -11,8 +11,10 @@ namespace Pal3.Game.Tests
     using System.Collections.Generic;
     using System.Linq;
     using Core.Command.SceCommands;
+    using Engine.Services;
     using UI;
     using NUnit.Framework;
+    using Rendering.Renderer;
     using Rendering.Water;
     using Scene;
     using Scene.SceneObjects;
@@ -32,7 +34,7 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var camera = Camera.main;
             var water = camera.GetComponent<WaterReflectionController>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             bool previousDetails = settings.ToonSceneDetails;
             try
             {
@@ -102,6 +104,73 @@ namespace Pal3.Game.Tests
                 Assert.That(water.Renderer.CachedSceneMaterialCount, Is.GreaterThanOrEqualTo(prepared));
                 Assert.That(water.Renderer.LastProxyDrawCount, Is.Positive);
 
+                var clock = GameTimeProvider.Instance;
+                var paused = clock.PauseRequested;
+                try
+                {
+                    clock.PauseRequested = () => true;
+                    settings.ToonWaterQuality = WaterQuality.Enhanced;
+                    Assert.That(water.Renderer.HasAllocatedGpuResources, Is.False);
+                    int before = water.RenderCount;
+                    settings.ToonWaterQuality = WaterQuality.RealtimeReflection;
+                    Call(water, "LateUpdate");
+                    Assert.That(water.LastSelection.ActiveWeight, Is.EqualTo(1f));
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 1));
+                    Call(water, "LateUpdate");
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 1));
+
+                    var mirror = (RenderTexture)Shader.GetGlobalTexture("_Pal3WaterReflectionTex");
+                    mirror.Release();
+                    Call(water, "LateUpdate");
+                    Assert.That(mirror.IsCreated(), Is.True);
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 2));
+
+                    water.NotifySceneGeometryChanged();
+                    Call(water, "LateUpdate");
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 3));
+                    Call(water, "LateUpdate");
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 3));
+
+                    camera.transform.rotation = Quaternion.LookRotation(Vector3.up, Vector3.forward);
+                    water.NotifyCameraCut();
+                    Call(water, "LateUpdate");
+                    Assert.That(water.IsActive, Is.True);
+                    Assert.That(water.LastSelection.HasActivePlane, Is.False);
+                    int skipped = water.SkippedRenderCount;
+                    Call(water, "LateUpdate");
+                    Assert.That(water.SkippedRenderCount, Is.EqualTo(skipped));
+
+                    // Resizing a paused window does not send a camera cut. A cached
+                    // empty view must be checked again, then freeze at the new size.
+                    try
+                    {
+                        camera.aspect *= 1.25f;
+                        Call(water, "LateUpdate");
+                        Assert.That(water.SkippedRenderCount, Is.EqualTo(skipped + 1));
+                        Call(water, "LateUpdate");
+                        Assert.That(water.SkippedRenderCount, Is.EqualTo(skipped + 1));
+
+                        camera.transform.rotation = look;
+                        water.NotifyCameraCut();
+                        Call(water, "LateUpdate");
+                        Assert.That(water.RenderCount, Is.EqualTo(before + 4));
+                        Assert.That(water.LastSelection.ActiveWeight, Is.EqualTo(1f));
+                    }
+                    finally
+                    {
+                        camera.ResetAspect();
+                    }
+
+                    Call(water, "LateUpdate");
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 5));
+                    Call(water, "LateUpdate");
+                    Assert.That(water.RenderCount, Is.EqualTo(before + 5));
+                }
+                finally
+                {
+                    clock.PauseRequested = paused;
+                }
+
                 settings.ToonWaterReflection = false;
                 Assert.That(water.Renderer.CachedSceneMaterialCount, Is.Zero);
                 Assert.That(water.Renderer.HasAllocatedGpuResources, Is.False);
@@ -109,7 +178,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 settings.ToonSceneDetails = previousDetails;
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -120,7 +189,7 @@ namespace Pal3.Game.Tests
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             try
             {
                 settings.ToonWaterReflection = true;
@@ -159,11 +228,63 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
 #endif
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator LightweightWaterSkipsHiddenAnimationAndResumesOriginalFrames()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var scenes = Get<SceneManager>();
+            var controller = Camera.main.GetComponent<WaterReflectionController>();
+            var previous = settings.ToonWaterQuality;
+            try
+            {
+                settings.ToonWaterQuality = WaterQuality.Enhanced;
+                var scene = scenes.LoadScene("m03", "1", saveCurrentScene: false);
+                Call(Get<ScriptManager>(), "ClearScripts");
+                controller.RefreshNow();
+                var pool = WaterSurfaceRegistry.Shared.Candidates.First(c =>
+                    c.IsUsingReflectionMaterial && c.Transform.IsChildOf(scene.transform));
+                var model = pool.Renderer.GetComponentInParent<PolyModelRenderer>();
+                var animation = (IEnumerator)Call(model, "AnimateWaterTextures");
+                var first = pool.OriginalMaterial.mainTexture;
+
+                // Step deterministically without letting the live coroutine run in between.
+                scenes.SuspendOverworldForBattle(scene);
+                try
+                {
+                    Assert.That(pool.Renderer.enabled, Is.False);
+                    Assert.That(pool.IsUsingReflectionMaterial, Is.False);
+                    for (int i = 0; i < 30; i++)
+                    {
+                        Assert.That(animation.MoveNext(), Is.True);
+                        Assert.That(pool.OriginalMaterial.mainTexture, Is.SameAs(first));
+                    }
+                }
+                finally
+                {
+                    scenes.ResumeOverworldAfterBattle(scene, restoreScene: true);
+                }
+
+                controller.RefreshNow();
+                Assert.That(pool.IsUsingReflectionMaterial, Is.True);
+                settings.ToonWaterQuality = WaterQuality.Off;
+                Assert.That(animation.MoveNext(), Is.True);
+                Assert.That(pool.Renderer.sharedMaterial.mainTexture, Is.SameAs(first));
+                Assert.That(animation.MoveNext(), Is.True);
+                Assert.That(pool.Renderer.sharedMaterial.mainTexture, Is.Not.SameAs(first));
+            }
+            finally
+            {
+                settings.ToonWaterQuality = previous;
+                settings.SaveSettings();
+            }
+        }
 
         [UnityTest, Category("LocalGameData"), Timeout(120000)]
         public IEnumerator LightweightWaterReplacesAndRestoresOpaqueSurfaces()
@@ -173,7 +294,7 @@ namespace Pal3.Game.Tests
             var camera = Camera.main;
             var cameraData = camera.GetUniversalAdditionalCameraData();
             var controller = camera.GetComponent<WaterReflectionController>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             try
             {
 #if PAL3
@@ -207,6 +328,16 @@ namespace Pal3.Game.Tests
                     Assert.That(controller.ActiveCandidateCount, Is.EqualTo(1));
                     Assert.That(cameraData.requiresDepthOption, Is.EqualTo(depth));
                     Assert.That(cameraData.requiresColorOption, Is.EqualTo(color));
+
+                    int draws = controller.RenderCount;
+                    settings.ToonWaterQuality = WaterQuality.Enhanced;
+                    controller.RefreshNow(forceImmediateSelection: true);
+                    Assert.That(controller.RenderCount, Is.EqualTo(draws));
+                    Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+                    Assert.That(renderer.sharedMaterial.shader.name, Is.EqualTo(WaterMaterialStyle.ReflectionShaderName));
+                    Assert.That(renderer.sharedMaterial.GetFloat("_ReflectionWeight"), Is.Zero);
+                    Assert.That(cameraData.requiresDepthOption, Is.EqualTo(depth));
+                    Assert.That(cameraData.requiresColorOption, Is.EqualTo(color));
                     settings.ToonWaterReflection = false;
                     Assert.That(renderer.sharedMaterial, Is.SameAs(original));
                     Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
@@ -214,7 +345,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -227,7 +358,7 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var cameraData = Camera.main.GetUniversalAdditionalCameraData();
             var controller = Camera.main.GetComponent<WaterReflectionController>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             try
             {
                 var courses = new[] { ("m04", "1"), ("m04", "2"), ("m05", "1"), ("m05", "2"), ("m05", "3") };
@@ -264,7 +395,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -277,7 +408,7 @@ namespace Pal3.Game.Tests
             var camera = Camera.main;
             var controller = camera.GetComponent<WaterReflectionController>();
             var cameraData = camera.GetUniversalAdditionalCameraData();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             try
             {
                 settings.ToonWaterReflection = false;
@@ -313,7 +444,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -325,7 +456,7 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var camera = Camera.main;
             var controller = camera.GetComponent<WaterReflectionController>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             float previousFov = camera.fieldOfView;
             try
             {
@@ -400,12 +531,11 @@ namespace Pal3.Game.Tests
                     // yield return null resumes in the Update coroutine phase after MoveAsync updates #22
                     // and before WaterReflectionController.LateUpdate() runs; evaluate the same-frame
                     // runtime update before checking material weights against the active/rendered plane.
-                    int countBeforeDrainFrame = controller.RenderCount;
                     controller.RefreshNow();
-                    if (controller.LastSelection.HasActivePlane)
+                    if (controller.LastSelection.HasActivePlane && controller.LastSelection.ActiveWeight > 0f)
                     {
-                        Assert.That(controller.RenderCount, Is.EqualTo(countBeforeDrainFrame + 1),
-                            "Every visible frame during water draining must render a fresh reflection.");
+                        Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(controller.LastSelection.ActivePlaneY).Within(.01f),
+                            "Reflections must track the draining surface within the allowed height drift.");
                     }
 
                     float liveActiveY = controller.LastSelection.ActivePlaneY;
@@ -446,7 +576,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 camera.fieldOfView = previousFov;
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }
@@ -460,7 +590,7 @@ namespace Pal3.Game.Tests
             var settings = Get<GameSettings>();
             var camera = Camera.main;
             var controller = camera.GetComponent<WaterReflectionController>();
-            bool previousWater = settings.ToonWaterReflection;
+            var previousWater = settings.ToonWaterQuality;
             float previousFov = camera.fieldOfView;
             try
             {
@@ -522,7 +652,7 @@ namespace Pal3.Game.Tests
             finally
             {
                 camera.fieldOfView = previousFov;
-                settings.ToonWaterReflection = previousWater;
+                settings.ToonWaterQuality = previousWater;
                 settings.SaveSettings();
             }
         }

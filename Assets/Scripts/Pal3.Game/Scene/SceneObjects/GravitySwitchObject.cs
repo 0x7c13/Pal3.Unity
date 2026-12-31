@@ -168,11 +168,10 @@ namespace Pal3.Game.Scene.SceneObjects
             if (_pendingStep)
             {
                 _pendingStep = false;
-                // M24/3 marks a single-use gravity switch as unlimited.
-                if (ObjectInfo.Times == INFINITE_TIMES_COUNT)
+                if (Patch.GravitySwitchUses(ObjectInfo) is byte uses)
                 {
                     var updatedInfo = ObjectInfo;
-                    updatedInfo.Times = 1;
+                    updatedInfo.Times = uses;
                     ObjectInfo = updatedInfo;
                 }
                 if (!IsInteractableBasedOnTimesCount())

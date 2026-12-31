@@ -120,9 +120,6 @@ namespace Pal3.Game.UI
         }
 #endif
 
-        internal void SetVitals(int health, int maximumHealth, int magic, int maximumMagic) =>
-            Hud.SetVitals(health, maximumHealth, magic, maximumMagic);
-
         internal void SetActor(int actor)
         {
             if (_actor == actor)

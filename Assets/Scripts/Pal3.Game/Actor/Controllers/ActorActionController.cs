@@ -367,14 +367,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             string actionName = ActorConstants.ActionToNameMap[actorActionType];
 #if PAL3
-            // A save can restore red Long Kui after leader binding. Model 106 lacks
-            // c04 and c07. Use the normal player form only when that action is needed.
-            if (actorActionType is ActorActionType.Jump or ActorActionType.Skill &&
-                _actor.Id == (int)PlayerActorId.LongKui && _actor.Name == ActorConstants.LongKuiRedModeActorName &&
-                !_actor.HasAction(actionName) && ServiceLocator.Instance.Get<PlayerActorManager>().GetPlayerActorId() == _actor.Id)
-            {
-                Pal3.Instance.Execute(new LongKuiSwitchModeCommand(0));
-            }
+            Scene.ScenePatch.PrepareActorAction(_actor, actorActionType, actionName);
 #endif
             PerformAction(actionName, overwrite, loopCount, waiter);
         }
@@ -621,7 +614,7 @@ namespace Pal3.Game.Actor.Controllers
             if (!colliderWasEnabled)
                 RefreshActorCollisions();
             Bounds bounds = GetMeshBounds();
-            _collider.center = ResolveColliderCenter(bounds, _actor);
+            var center = ResolveColliderCenter(bounds, _actor);
 
             // Add a little bit of height to make sure the bottom point of the
             // collider is below the ground. This is to make sure actor can
@@ -635,6 +628,13 @@ namespace Pal3.Game.Actor.Controllers
                 // expected behavior when interacting with standing platform.
                 _collider.radius = ACTOR_COLLIDER_RADIUS_MIN;
             }
+#if PAL3
+            else if (_actor is GameActor { ColliderOverride: { } shape })
+            {
+                center.z = shape.CenterZ;
+                _collider.radius = shape.Radius;
+            }
+#endif
             else
             {
                 _collider.radius = MathF.Min(MathF.Max(
@@ -642,6 +642,7 @@ namespace Pal3.Game.Actor.Controllers
                         ACTOR_COLLIDER_RADIUS_MIN),
                     ACTOR_COLLIDER_RADIUS_MAX);
             }
+            _collider.center = center;
         }
 
         private void SetupRigidBody()

@@ -707,19 +707,20 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(editor.Data.CreateParticipant(101, BattleSide.Ally, BattleSlot.Water));
             int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
             scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
-            scenario.Items = editor.Data.Database.GameItemInfos.Values.Where(item => item.Type == Core.Contract.Enums.ItemType.Healing && item.Id != 6201)
+            scenario.Items = editor.Data.Database.GameItemInfos.Values.Where(item => item.Type == Core.Contract.Enums.ItemType.Healing)
                 .Select(BattleDefinitionCompiler.Item)
                 .Where(IsRecoveryItem)
-                .Take(hiddenIndex).Select(item => new BattleItem { Id = item.Id }).ToList();
-            Assert.That(scenario.Items.Count, Is.EqualTo(hiddenIndex));
-            scenario.Items.Add(new BattleItem { Id = 6201 });
+                .OrderBy(item => item.Id).Take(hiddenIndex + 1).Reverse()
+                .Select(item => new BattleItem { Id = item.Id }).ToList();
+            Assert.That(scenario.Items.Count, Is.EqualTo(hiddenIndex + 1));
+            int hiddenId = scenario.Items[0].Id;
             editor.StartBattle(scenario);
             editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
             using var canvas = new Canvas(editor);
             canvas.Area = new Rect(40, 70, 800, 600);
             canvas.View.Presenter.Synchronize(editor.Battle);
             canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
-            Assert.That(canvas.View.Presenter.Abilities()[hiddenIndex].Definition.Id, Is.EqualTo(6201));
+            Assert.That(canvas.View.Presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(scenario.Items.Select(item => item.Id).Reverse()));
             Assert.That(canvas.View.Presenter.Abilities()[hiddenIndex].Denied, Is.Null);
             Assert.That(canvas.View.Presenter.SetFocus("category:0"), Is.True);
             canvas.Paint();
@@ -735,7 +736,7 @@ namespace Pal3.BattleEditor.Tests
             typeof(BattleHudView).GetField("_listScroll", flags).SetValue(canvas.View, new Vector2(0, hiddenIndex * 19));
             canvas.Paint();
             var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", flags).GetValue(canvas.View);
-            Rect visible = controls.Single(control => control.Id == "ability:6201").Rect;
+            Rect visible = controls.Single(control => control.Id == "ability:" + hiddenId).Rect;
             point = viewport.ToViewport(visible.center);
             canvas.SendEvent(new Event { type = EventType.MouseDown, button = 0, mousePosition = point });
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Items), "Pointer-down only captures; release confirms the same native control.");

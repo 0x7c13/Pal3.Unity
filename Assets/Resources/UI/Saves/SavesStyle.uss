@@ -16,7 +16,6 @@
 #saves .button.danger { background-color: #49282e; border-color: #d99481; }
 #saves .button.danger:hover { background-color: #633238; }
 #saves .danger .caption { color: #ffdac0; }
-#saves .progress { background-color: #b44936; }
 #saves .inset { border-color: rgba(255,227,183,.26); border-width: 1px; }
 #saves .focus-mark { display: none; rotate: 45deg; background-color: #ffdf95; border-color: #79532a; border-width: 1px; }
 #saves .button.focused .focus-mark { display: flex; }

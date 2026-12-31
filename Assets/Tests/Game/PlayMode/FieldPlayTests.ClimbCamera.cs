@@ -393,11 +393,10 @@ namespace Pal3.Game.Tests
                         InputSystem.QueueStateEvent(devices.Keyboard,
                             new KeyboardState(Key.UpArrow, Key.Space, Key.Escape, Key.U, Key.M, Key.Tab));
                         InputSystem.QueueStateEvent(devices.Gamepad,
-                            new GamepadState { leftStick = Vector2.up }
+                            new GamepadState { leftStick = Vector2.up, rightTrigger = 1f }
                                 .WithButton(GamepadButton.South, true)
                                 .WithButton(GamepadButton.Start, true)
-                                .WithButton(GamepadButton.Select, true)
-                                .WithButton(GamepadButton.RightShoulder, true));
+                                .WithButton(GamepadButton.Select, true));
                         InputSystem.QueueStateEvent(devices.Mouse,
                             new MouseState { position = new Vector2(Screen.width * .5f, Screen.height * .5f) }
                                 .WithButton(MouseButton.Left, true)

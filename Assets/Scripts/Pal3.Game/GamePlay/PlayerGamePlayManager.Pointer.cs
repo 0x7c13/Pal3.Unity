@@ -30,7 +30,11 @@ namespace Pal3.Game.GamePlay
 
             var target = SelectPointerTarget(point, hover: true);
             if (target.Actor is { } npc)
+            {
+                if (InspectionTarget(npc.Id).HasValue)
+                    return FieldCursor.Check;
                 return CanTalkToPointerTarget(npc.Entity) ? FieldCursor.Talk : FieldCursor.Normal;
+            }
 #if PAL3A
             if (target.Object is ThreePhaseSwitchObject { IsNativeThreePhase: true } mechanism &&
                 !mechanism.TryFindNativeApproach(_sceneManager.GetCurrentScene(), _playerActorGameEntity, out _))
@@ -48,6 +52,9 @@ namespace Pal3.Game.GamePlay
             var target = SelectPointerTarget(_lastInputTapPosition.Value, hover: false);
             if (target.Actor is { } npc)
             {
+                if (TryInspectActor(npc.Id))
+                    return true;
+
                 // TalkTo consumes a hit even if the selected actor has no dialogue.
                 if (CanTalkToPointerTarget(npc.Entity))
                     StartInteraction(ApproachActorFromPointerAsync(npc));

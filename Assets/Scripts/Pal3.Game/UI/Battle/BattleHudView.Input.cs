@@ -195,6 +195,7 @@ namespace Pal3.BattleEditor
                     _fanSelection = _renderFocusedId;
                 PointerTookControl?.Invoke();
             }
+            _spiritShortcut = false;
             _navigationInput = false;
             _gamepadPointingDirection = null;
             _commandSelectedByButton = false;
@@ -428,7 +429,7 @@ namespace Pal3.BattleEditor
                 if (_touchWorldPointer == pointerId && phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
                     bool valid = phase == BattleHudIntentKind.PointerUp && !_touchWorldDragged && id == _touchWorldPreview;
-                    bool previewOnly = SelectingSingleEnemySpell && BattleGui.TimeSeconds - _touchWorldPressedAt >= .4;
+                    bool previewOnly = CanPreviewEnemyOnTouch && BattleGui.TimeSeconds - _touchWorldPressedAt >= .4;
                     bool confirm = valid && _touchTargetConfirm && !previewOnly;
                     _touchWorldPointer = null;
                     _touchWorldPreview = null;
@@ -438,7 +439,7 @@ namespace Pal3.BattleEditor
                         _presenter.Handle(new BattleHudIntent(BattleHudIntentKind.PointerCancel, pointerId: pointerId));
                         _touchTargetArmed = valid ? id : null;
                         // Over valid empty ground the picker returns the last highlighted enemy.
-                        bool selectEnemy = phase == BattleHudIntentKind.PointerUp && SelectingSingleEnemySpell && worldControl;
+                        bool selectEnemy = phase == BattleHudIntentKind.PointerUp && CanPreviewEnemyOnTouch && worldControl;
                         _presenter.SetFocus(valid || selectEnemy ? id : _focusBeforeTouch);
                         if (!valid)
                             _pointerTarget = null;
@@ -524,6 +525,7 @@ namespace Pal3.BattleEditor
         private bool _navigationInput;
         private Gamepad _hintGamepad;
         private bool _commandSelectedByButton;
+        private bool _spiritShortcut;
         private bool _touchPointer;
         private BattleHudDirection? _gamepadPointingDirection;
         private Vector2? _lastPointer;
@@ -544,6 +546,7 @@ namespace Pal3.BattleEditor
         {
             _hintGamepad = null;
             _commandSelectedByButton = false;
+            _spiritShortcut = false;
             KeyboardTookControl?.Invoke();
             TakeNavigationInputCore(combat);
         }
@@ -605,13 +608,13 @@ namespace Pal3.BattleEditor
 
         internal string AttackButtonLabel => ShowGamepadHints ? MenuPrompts.Button(HintPad?.buttonWest.shortDisplayName, "X") : null;
 
-        internal string SwordTriggerLabel => ShowGamepadHints ? HintPad?.leftTrigger.shortDisplayName ?? "LT" : null;
+        internal string LeftTriggerLabel => ShowGamepadHints ? HintPad?.leftTrigger.shortDisplayName ?? "LT" : null;
 
         internal string RepeatButtonLabel => ShowGamepadHints ? MenuPrompts.Button(HintPad?.buttonNorth.shortDisplayName, "Y") :
             PromptStyle == InputPromptStyle.Keyboard || PromptStyle == InputPromptStyle.Automatic && !_interaction.Touch ? "R" : null;
 
-        internal bool CanSelectSword() => _presenter.Page == BattleHudPage.Commands &&
-            _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled);
+        internal bool CanUseLeftTrigger() => _presenter.Page == BattleHudPage.Commands &&
+            (ElementWheelVisible(_battle, _presenter) || _presenter.FocusItems().Any(item => item.Id == "sword" && item.Enabled));
 
         internal bool DispatchGamepadNavigation(Battle.BattleSession battle, BattleEditorGamepadIntent intent, BattleEditorGamepadInput input)
         {
@@ -671,9 +674,13 @@ namespace Pal3.BattleEditor
                 BattleEditorGamepadIntentKind.Navigate => new BattleHudIntent(BattleHudIntentKind.Navigate, direction: input.Direction),
                 BattleEditorGamepadIntentKind.Confirm => new BattleHudIntent(BattleHudIntentKind.Confirm),
                 BattleEditorGamepadIntentKind.Cancel => new BattleHudIntent(BattleHudIntentKind.Back),
+                BattleEditorGamepadIntentKind.PreviousSection when _spiritShortcut => StepSpirit(-1),
+                BattleEditorGamepadIntentKind.NextSection when _spiritShortcut => StepSpirit(1),
                 BattleEditorGamepadIntentKind.PreviousSection => new BattleHudIntent(BattleHudIntentKind.CyclePrevious),
                 BattleEditorGamepadIntentKind.NextSection => new BattleHudIntent(BattleHudIntentKind.CycleNext),
-                BattleEditorGamepadIntentKind.SelectSword => new BattleHudIntent(BattleHudIntentKind.SelectSword),
+                BattleEditorGamepadIntentKind.LeftTrigger when ElementWheelVisible(_battle, _presenter) =>
+                    new BattleHudIntent(BattleHudIntentKind.SelectSpirit, "transform"),
+                BattleEditorGamepadIntentKind.LeftTrigger => new BattleHudIntent(BattleHudIntentKind.SelectSword),
                 BattleEditorGamepadIntentKind.Primary => new BattleHudIntent(BattleHudIntentKind.Primary),
                 BattleEditorGamepadIntentKind.Repeat => new BattleHudIntent(BattleHudIntentKind.Repeat),
                 _ => null
@@ -684,8 +691,10 @@ namespace Pal3.BattleEditor
             // Turning a stick after a button press sends Point until it recenters.
             bool freshInput = !input.IsRepeat && !input.IsPartialDpadRelease;
             bool accepted = intent.HasValue && Dispatch(intent.Value, freshInput);
+            if (accepted)
+                _spiritShortcut = intent?.Kind == BattleHudIntentKind.SelectSpirit;
             _commandSelectedByButton = accepted && before == BattleHudPage.Commands && _gamepadPointingDirection.HasValue &&
-                intent?.Kind is BattleHudIntentKind.SelectSword or BattleHudIntentKind.CyclePrevious or
+                intent?.Kind is BattleHudIntentKind.SelectSword or BattleHudIntentKind.SelectSpirit or BattleHudIntentKind.CyclePrevious or
                 BattleHudIntentKind.CycleNext or BattleHudIntentKind.Primary;
             if (before != BattleHudPage.Commands && _presenter.Page == BattleHudPage.Commands)
                 ApplyGamepadPointing();
@@ -790,7 +799,7 @@ namespace Pal3.BattleEditor
             bool accepted = _presenter.Handle(intent);
             // Direction and Confirm may arrive before the next render clears the pointer preview.
             if (accepted && page == BattleHudPage.Commands && intent.Kind is BattleHudIntentKind.Navigate or
-                BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious or BattleHudIntentKind.Primary or BattleHudIntentKind.SelectSword)
+                BattleHudIntentKind.CycleNext or BattleHudIntentKind.CyclePrevious or BattleHudIntentKind.Primary or BattleHudIntentKind.SelectSword or BattleHudIntentKind.SelectSpirit)
             {
                 _fanSelection = null;
                 _hoveringDisabledPetal = false;
@@ -811,7 +820,7 @@ namespace Pal3.BattleEditor
             // Hover and held-stick navigation must not clear it.
             if (accepted && freshInput && page == BattleHudPage.Commands &&
                 (intent.Kind is BattleHudIntentKind.Confirm or BattleHudIntentKind.PointerDown or BattleHudIntentKind.Primary or
-                    BattleHudIntentKind.SelectSword or BattleHudIntentKind.Back or BattleHudIntentKind.CyclePrevious or
+                    BattleHudIntentKind.SelectSword or BattleHudIntentKind.SelectSpirit or BattleHudIntentKind.Back or BattleHudIntentKind.CyclePrevious or
                     BattleHudIntentKind.CycleNext || intent.Kind == BattleHudIntentKind.Navigate && intent.Direction != BattleHudDirection.Neutral))
             {
                 ManualCommandSelected?.Invoke();
@@ -860,6 +869,7 @@ namespace Pal3.BattleEditor
         public void CancelInput()
         {
             _glide = null;
+            _spiritShortcut = false;
             _hoveringDisabledPetal = false;
             _fanSelection = null;
             CancelGestures(keepPressedPreview: false);

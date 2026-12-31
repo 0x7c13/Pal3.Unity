@@ -18,11 +18,6 @@ namespace Pal3.Game.UI.Saves
             button.AddToClassList("button");
             button.AddToClassList(style);
             float u = _unit;
-            if (action == SaveAction.Replace)
-            {
-                _fill = Box(button, new Rect(0, 0, rect.width - 2, rect.height - 3), "progress");
-                SetFill(_fill, 0);
-            }
             float gap = Mathf.Max(3, u * .23f);
             Box(button, new Rect(gap, gap, rect.width - 2 * gap - 2, rect.height - 2 * gap - 2), "inset");
             if (choice)
@@ -60,7 +55,7 @@ namespace Pal3.Game.UI.Saves
             }
             else
             {
-                warningArea.width *= .51f;
+                warningArea.xMax = _footer.xMax - 31 * _unit;
                 first.width = second.width = _body.width * .46f;
                 second.x = _body.xMax - second.width;
                 Text(_page, "→", _body, 2.25f, "gold", TextAnchor.MiddleCenter);
@@ -74,7 +69,7 @@ namespace Pal3.Game.UI.Saves
             string warning = diff > 0 ? T("旧档的游玩时长多出 ", "舊檔的遊玩時長多出 ") + delta :
                 T($"原来的 {old.Slot:00} 号进度将被替换", $"原來的 {old.Slot:00} 號進度將被替換");
             Text(_page, "△  " + warning, warningArea, .98f, "warning");
-            ConfirmButtons(SaveAction.Replace, T("长按覆盖 ", "長按覆蓋 ") + old.Slot.ToString("00"));
+            ConfirmButtons(SaveAction.Replace, T("确认覆盖 ", "確認覆蓋 ") + old.Slot.ToString("00"));
         }
 
         private void ConfirmRead()
@@ -150,14 +145,7 @@ namespace Pal3.Game.UI.Saves
         {
             var cancel = LibraryButton();
             var commit = _footer;
-            if (action == SaveAction.Replace)
-            {
-                float width = _portrait ? _footer.width : Mathf.Min(_footer.width * .48f, 30 * _unit);
-                cancel.x = _footer.xMax - width;
-                cancel.width = width * .34f;
-                commit.xMin = cancel.xMax + _unit;
-            }
-            else if (_portrait)
+            if (_portrait && action != SaveAction.Replace)
             {
                 if (action == SaveAction.ConfirmLeave)
                     commit.y += commit.height + _unit;
@@ -173,7 +161,7 @@ namespace Pal3.Game.UI.Saves
             }
             else
             {
-                // A second tap anywhere in the original load button must land on Cancel.
+                // A second tap on the original load or review button must land on Cancel.
                 commit.width = cancel.width - _unit;
                 commit.x = cancel.x - _unit - commit.width;
             }

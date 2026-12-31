@@ -18,6 +18,7 @@ namespace Pal3.Game.UI.Saves
         private Rect _footer;
         private VisualElement _hint;
         private Label _manage;
+        private Label _sort;
         private Label _confirmKey;
 
         private string T(string simple, string traditional) => _model.Traditional ? traditional : simple;
@@ -42,9 +43,8 @@ namespace Pal3.Game.UI.Saves
             _choices.Clear();
             if (!resizing)
                 ClearPictures();
-            _fill = null;
             _hint = null;
-            _manage = _left = _right = _confirmKey = null;
+            _sort = _manage = _left = _right = _confirmKey = null;
             _list = null;
             _scroll = null;
             _currentImage = null;
@@ -94,12 +94,6 @@ namespace Pal3.Game.UI.Saves
                 case SavePage.Load:
                     Header(header, T("读取进度", "讀取進度"), T("只读  ·  不会覆盖存档", "唯讀  ·  不會覆蓋存檔"), HasShortcut);
                     Library(false);
-                    break;
-                case SavePage.Save:
-                    string note = _model.Empty == 0 ? "" :
-                        _portrait ? T("默认新建", "預設新建") : T("默认新建  ·  保留旧档", "預設新建  ·  保留舊檔");
-                    Header(header, T("保存进度", "保存進度"), note);
-                    SaveOptions();
                     break;
                 case SavePage.Pick:
                     Header(header, T("覆盖旧档", "覆蓋舊檔"), T("选择后先核对  ·  尚未写入", "選擇後先核對  ·  尚未寫入"));
@@ -177,7 +171,7 @@ namespace Pal3.Game.UI.Saves
                 float reserve = manage ? (_portrait ? 6 : 10) * u : 0;
                 float left = start + titleWidth;
                 Text(_page, note, new Rect(left, cy - size / 2, r.xMax - left - reserve, size),
-                    _portrait ? .85f : 1, risk ? "warning" : _model.Page == SavePage.Save ? "gold" : "muted", TextAnchor.MiddleRight);
+                    _portrait ? .85f : 1, risk ? "warning" : "muted", TextAnchor.MiddleRight);
                 if (manage)
                 {
                     var button = ActionBox(_page, new Rect(r.xMax - reserve, cy - size / 2, reserve, size), SaveAction.Manage);
@@ -192,7 +186,7 @@ namespace Pal3.Game.UI.Saves
             var b = _body;
             if (_portrait)
             {
-                bool actionsFirst = _model.Page is SavePage.System or SavePage.Save or SavePage.Manage;
+                bool actionsFirst = _model.Page is SavePage.System or SavePage.Manage;
                 return (new Rect(b.x, actionsFirst ? b.y + b.height * .54f : b.y, b.width, b.height * .46f),
                     new Rect(b.x, actionsFirst ? b.y : b.y + b.height * .49f, b.width, b.height * .51f));
             }
@@ -210,10 +204,10 @@ namespace Pal3.Game.UI.Saves
                 area.width = Mathf.Min(_body.width, 26 * _unit);
                 area.center = _body.center;
             }
-            else
+            else if (_model.Page != SavePage.System || !_model.CanSave || _model.Recent.Count == 0)
                 Hero(_page, preview, _model.Current);
             bool manage = _model.Page == SavePage.Manage;
-            int count = manage ? (_model.Expansion && _model.Title ? 3 : 2) : _model.CanQuit ? 5 : 4;
+            int count = manage ? (_model.Expansion && _model.Title ? 3 : 2) : _model.CanQuit ? 6 : 5;
             float step = Mathf.Min(_unit * (manage ? 7 : 6), area.height / count);
             var row = new Rect(area.x, area.center.y - count * step / 2, area.width, manage ? step * .93f : step);
             if (manage)
@@ -230,8 +224,15 @@ namespace Pal3.Game.UI.Saves
             }
             else
             {
-                Option(row, SaveAction.Save, "＋", T("保存进度", "保存進度"),
-                    _model.CanSave ? T("新建存档或覆盖旧档", "新建存檔或覆蓋舊檔") : T("当前无法保存", "目前無法保存"), _model.CanSave);
+                string detail = !_model.CanSave ? T("当前无法保存", "目前無法保存") :
+                    !_model.Ready ? T("正在查找空位…", "正在查找空位…") :
+                    _model.Failed ? T("无法核对存档", "無法核對存檔") :
+                    _model.Empty == 0 ? T("没有可用空位", "沒有可用空位") :
+                    T($"使用空位 {_model.Empty:00}，保留旧档", $"使用空位 {_model.Empty:00}，保留舊檔");
+                Option(row, SaveAction.Create, "＋", T("新建存档", "新建存檔"), detail, _model.CanSave && _model.Empty > 0);
+                row.y += step;
+                Option(row, SaveAction.Pick, "⇄", T("全部手动存档", "全部手動存檔"),
+                    T("选择旧档覆盖", "選擇舊檔覆蓋"), _model.CanSave && _model.Recent.Count > 0);
                 row.y += step;
                 Option(row, SaveAction.Load, "→", T("读取进度", "讀取進度"), T("从手动或自动存档继续", "從手動或自動存檔繼續"));
                 row.y += step;
@@ -244,37 +245,69 @@ namespace Pal3.Game.UI.Saves
                     Option(row, SaveAction.Quit, "×", T("退出游戏", "退出遊戲"), "");
                 }
             }
+            if (HasRecent)
+                RecentSaves(preview);
             Hints();
         }
 
-        private void SaveOptions()
+        private void RecentSaves(Rect area)
         {
-            var (preview, area) = Columns();
-            Hero(_page, preview, _model.Current);
-            float step = Mathf.Min(area.height * .46f, 8.3f * _unit);
-            var r = new Rect(area.x, area.center.y - step, area.width, .84f * step);
-            string detail = !_model.Ready ? T("正在查找空位…", "正在查找空位…") :
-                _model.Failed ? T("无法核对存档", "無法核對存檔") :
-                _model.Empty == 0 ? T("没有可用空位", "沒有可用空位") :
-                T($"使用空位 {_model.Empty:00}，保留所有旧档", $"使用空位 {_model.Empty:00}，保留所有舊檔");
-            Option(r, SaveAction.Create, "＋", T("新建存档", "新建存檔"), detail, _model.Empty > 0);
-            r.y += step;
-            Option(r, SaveAction.Pick, "⇄", T("选择旧档覆盖", "選擇舊檔覆蓋"),
-                T("仅可替换手动存档", "僅可替換手動存檔"), _model.CanReplace);
-            Hints();
-            Text(_page, T("自动存档不参与覆盖", "自動存檔不參與覆蓋"), _footer, .93f, "muted", TextAnchor.MiddleRight);
+            float u = _unit;
+            float step = Mathf.Min(4.8f * u, area.height * .17f);
+            float title = Mathf.Min(2.3f * u, area.height * .1f);
+            float y = area.yMax - _model.Recent.Count * step;
+            var preview = new Rect(area.x, area.y, area.width, y - title - area.y - .4f * u);
+            var current = _model.Current;
+            if (preview.height >= 15 * u)
+                Hero(_page, preview, current);
+            else
+            {
+                // Keep the screenshot and the current party summary visible above three recent slots.
+                float width = preview.width * .52f;
+                Frame(_page, new Rect(preview.x, preview.y, width, preview.height), current);
+                float h = Mathf.Min(2.1f * u, preview.height / 3);
+                var line = new Rect(preview.x + width + u, preview.center.y - 1.5f * h, preview.width - width - u, h);
+                Text(_page, current.Location, line, 1.08f, "caption");
+                line.y += h;
+                string rank = current.Level.HasValue ? $"  Lv. {current.Level}" : "";
+                Text(_page, current.Leader + rank, line, .95f, "muted");
+                line.y += h;
+                Text(_page, $"{current.Time}  ·  {current.Money:N0} 文", line, .9f, "muted");
+            }
+            Text(_page, T("最近手动档", "最近手動檔"), new Rect(area.x, y - title, area.width, title), 1, "gold");
+            foreach (var entry in _model.Recent)
+            {
+                var row = ActionBox(_page, new Rect(area.x, y, area.width, step), entry, true);
+                AddWash(row, area.width, step);
+                Box(row, new Rect(0, 0, area.width, 1), "line");
+                float thumb = step * 1.25f;
+                var rect = new Rect(.4f * u, step * .1f, thumb, step * .8f);
+                if (Picture(entry) is { } picture)
+                    Add(row, new Image { image = picture, scaleMode = ScaleMode.ScaleAndCrop }, rect);
+                else
+                    Landscape(row, rect);
+                float x = thumb + 1.15f * u;
+                float width = area.width - x - 4 * u;
+                Text(row, $"{entry.Slot:00}  {entry.Location}", new Rect(x, 0, width, step * .55f), 1.08f, "caption");
+                string tag = entry.Backup ? T("备份 · ", "備份 · ") : "";
+                string level = entry.Level.HasValue ? $"Lv. {entry.Level} · " : "";
+                Text(row, $"{tag}{level}{entry.Date:MM/dd HH:mm} · {entry.Time}", new Rect(x, step * .51f, width, step * .45f), .85f, "muted");
+                Text(row, T("覆盖 〉", "覆蓋 〉"), new Rect(x + width, 0, 4 * u, step), 1, "gold", TextAnchor.MiddleCenter);
+                y += step;
+            }
         }
 
         private void Option(Rect r, SaveAction action, string icon, string caption, string detail, bool enabled = true)
         {
-            var box = ActionBox(_page, r, action, enabled);
+            bool pending = action == SaveAction.Create && _model.CanSave && !_model.Ready;
+            var box = ActionBox(_page, r, action, enabled || pending);
             box.SetEnabled(enabled);
             AddWash(box, r.width, r.height);
             float u = _unit;
             float size = Mathf.Min(3.5f * u, r.height * .8f);
             float x = size + 1.3f * u;
             float width = r.width - x - 1.5f * u;
-            if (_model.Page != SavePage.System || action == SaveAction.Save)
+            if (_model.Page != SavePage.System || action == SaveAction.Create)
                 Box(box, new Rect(0, 0, r.width, 1), "line");
             Box(box, new Rect(0, r.height - 1, r.width, 1), "line");
             var dial = new Rect(.48f * u, (r.height - size) / 2, size, size);
@@ -342,6 +375,11 @@ namespace Pal3.Game.UI.Saves
                 key.text = _prompts.Confirm;
                 button.Q<Label>(className: "caption").style.paddingRight =
                     visible && _model.Page is not (SavePage.ReturnTitle or SavePage.Quit) ? _unit * 3.7f : 0;
+            }
+            if (_sort != null)
+            {
+                string order = _model.NewestFirst ? T("按时间 ↓", "按時間 ↓") : T("按编号 ↑", "按編號 ↑");
+                _sort.text = keys ? _prompts.Compare + "  " + order : order;
             }
             if (_manage != null)
                 _manage.text = (_portrait ? "" : _prompts.Shortcut + "  ") + T("存档管理", "存檔管理");

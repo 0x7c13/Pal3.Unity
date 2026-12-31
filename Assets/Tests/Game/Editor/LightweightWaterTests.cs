@@ -18,6 +18,174 @@ namespace Pal3.Game.Tests
 
     public sealed class LightweightWaterTests
     {
+        [TestCase(RuntimePlatform.IPhonePlayer, 30)]
+        [TestCase(RuntimePlatform.Android, 30)]
+        [TestCase(RuntimePlatform.OSXPlayer, 60)]
+        [TestCase(RuntimePlatform.OSXEditor, 60)]
+        [TestCase(RuntimePlatform.WindowsPlayer, 60)]
+        [TestCase(RuntimePlatform.LinuxPlayer, 60)]
+        public void MirrorRefreshFollowsPlatformLimitAndSlowerFrames(RuntimePlatform platform, int limit)
+        {
+            using var settings = new GameSettings(new InMemoryKeyValueStore(), "", "", platform);
+            Assert.That(settings.WaterReflectionRateLimit, Is.EqualTo(limit));
+            foreach (int fps in new[] { 20, 24, 30, 45, 59, 60, 80, 90, 120, 144 })
+            {
+                var cadence = new WaterReflectionCadence();
+                int draws = 0;
+                for (int frame = 0; frame < fps; frame++)
+                {
+                    if (!cadence.TrySkip(1f / fps, limit, true))
+                        draws++;
+                }
+                Assert.That(draws, Is.EqualTo(Math.Min(fps, limit)), $"Game at {fps} FPS");
+            }
+        }
+
+        [TestCase(120, 30, .0001f)]
+        [TestCase(120, 60, .0005f)]
+        [TestCase(60, 30, .001f)]
+        [TestCase(30, 30, .0008f)]
+        [TestCase(60, 60, .0005f)]
+        [TestCase(30, 30, .0024f)]
+        public void MirrorRefreshKeepsEvenIntervalsAcrossSmallTimingVariations(int fps, int limit, float jitter)
+        {
+            var cadence = new WaterReflectionCadence();
+            int period = fps / limit;
+            for (int frame = 0; frame < 10 * fps; frame++)
+            {
+                float dt = 1f / fps + (frame / period % 2 == 0 ? -jitter : jitter);
+                Assert.That(cadence.TrySkip(dt, limit, true), Is.EqualTo((frame + 1) % period != 0), $"Frame {frame}");
+            }
+        }
+
+        [TestCase(1f / 60f, 1f / 30f, 90)]
+        [TestCase(1f / 60f, 1f / 20f, 120)]
+        [TestCase(.03f, .036666667f, 120)]
+        public void MirrorRefreshRetainsProgressWhenFrameTimesStraddleTheLimit(float fast, float slow, int expected)
+        {
+            var cadence = new WaterReflectionCadence();
+            int draws = 0;
+            for (int frame = 0; frame < 120; frame++)
+            {
+                if (!cadence.TrySkip(frame % 2 == 0 ? fast : slow, 30, true))
+                    draws++;
+            }
+
+            // At most the first fast frame can fall before the initial deadline.
+            Assert.That(draws, Is.InRange(expected - 1, expected));
+        }
+
+        [TestCase(30, 1f / 60f, 4f / 60f)]
+        [TestCase(30, 1f / 60f, 5f / 60f)]
+        [TestCase(60, 1f / 120f, 4f / 120f)]
+        public void MirrorRefreshFollowsRepeatedSlowFrames(int limit, float fast, float slow)
+        {
+            var cadence = new WaterReflectionCadence();
+            Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.True);
+            for (int i = 0; i < 30; i++)
+            {
+                Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+                Assert.That(cadence.TrySkip(fast, limit, true), Is.False);
+            }
+
+            cadence.TrySkip(fast, limit, false);
+            Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.True);
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        public void MirrorRefreshFollowsStallsSeparatedByOneMirrorPeriod(int limit)
+        {
+            var cadence = new WaterReflectionCadence();
+            float fast = .5f / limit;
+            float slow = 2f / limit;
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+                Assert.That(cadence.TrySkip(fast, limit, true), Is.EqualTo(i == 0));
+                Assert.That(cadence.TrySkip(fast, limit, true), Is.False);
+            }
+
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.True);
+            Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.True);
+        }
+
+        [TestCase(30, 3)]
+        [TestCase(30, 4)]
+        [TestCase(60, 3)]
+        [TestCase(60, 4)]
+        public void MirrorRefreshTracksRepeatedStallsAtAverageLimit(int limit, int shortFrames)
+        {
+            var cadence = new WaterReflectionCadence();
+            float fast = .5f / limit;
+            float slow = (shortFrames + 2) * fast;
+            // Each cycle averages exactly one mirror period per displayed frame.
+            for (int cycle = 0; cycle < 10; cycle++)
+            {
+                Assert.That(cadence.TrySkip(slow, limit, true), Is.False);
+                for (int i = 0; i < shortFrames; i++)
+                {
+                    bool skip = cadence.TrySkip(fast, limit, true);
+                    if (cycle > 0)
+                        Assert.That(skip, Is.False, $"Cycle {cycle}, short frame {i}");
+                }
+            }
+
+            // Once the hitch pattern ends, resume normal spacing immediately.
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.True);
+            Assert.That(cadence.TrySkip(fast, limit, true), Is.False);
+        }
+
+        [TestCase(30)]
+        [TestCase(60)]
+        public void MirrorRefreshLimitsCatchUpAfterLongFrames(int limit)
+        {
+            var cadence = new WaterReflectionCadence();
+            Assert.That(cadence.TrySkip(.3f, limit, true), Is.False);
+            Assert.That(cadence.TrySkip(.3f, limit, true), Is.False);
+
+            int draws = 0;
+            for (int i = 0; i < 12; i++)
+            {
+                if (!cadence.TrySkip(.25f / limit, limit, true))
+                    draws++;
+            }
+
+            // Three normal updates plus at most two recovered periods.
+            Assert.That(draws, Is.InRange(3, 5));
+        }
+
+        [Test]
+        public void MirrorRefreshDiscardsProgressAfterAStall()
+        {
+            var cadence = new WaterReflectionCadence();
+            for (int i = 0; i < 3; i++)
+                Assert.That(cadence.TrySkip(1f / 120f, 30, true), Is.True);
+
+            Assert.That(cadence.TrySkip(.1f, 30, true), Is.False);
+            Assert.That(cadence.TrySkip(1f / 120f, 30, true), Is.True);
+        }
+
+        [Test]
+        public void MirrorRefreshKeepsFractionalTimeAndDiscardsOldPlaneProgress()
+        {
+            var cadence = new WaterReflectionCadence();
+            int draws = 0;
+            for (int frame = 0; frame < 100; frame++)
+            {
+                if (!cadence.TrySkip(frame % 2 == 0 ? .008f : .012f, 30, true))
+                    draws++;
+            }
+            Assert.That(draws, Is.EqualTo(30));
+            Assert.That(cadence.TrySkip(1f / 60f, 30, true), Is.True);
+            Assert.That(cadence.TrySkip(1f / 60f, 30, false), Is.False);
+            Assert.That(cadence.TrySkip(1f / 60f, 30, true), Is.True);
+            Assert.That(cadence.TrySkip(1f / 20f, 30, true), Is.False);
+        }
+
         private sealed class FakeTexture2D : ITexture2D
         {
             private readonly Func<int, int, (float r, float g, float b, float a)> _sampler;
@@ -163,11 +331,52 @@ namespace Pal3.Game.Tests
         }
 
 #endif
+        [TestCase(true, WaterQuality.RealtimeReflection)]
+        [TestCase(false, WaterQuality.Off)]
+        public void WaterQualityMigratesLegacyPreferenceAndRemembersSurfaceOnly(bool legacy, WaterQuality expected)
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set("ToonWaterReflection", legacy);
+            using (var settings = new GameSettings(store, "", "", RuntimePlatform.OSXEditor))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.ToonWaterQuality, Is.EqualTo(expected));
+                settings.ToonWaterQuality = WaterQuality.Enhanced;
+                settings.SaveSettings();
+            }
+
+            using var reloaded = new GameSettings(store, "", "", RuntimePlatform.OSXEditor);
+            reloaded.InitOrLoadSettings();
+            Assert.That(reloaded.ToonWaterQuality, Is.EqualTo(WaterQuality.Enhanced));
+            Assert.That(reloaded.ToonWaterReflection, Is.False);
+            reloaded.ResetSettings();
+            Assert.That(reloaded.ToonWaterQuality, Is.EqualTo(WaterQuality.RealtimeReflection));
+        }
+
+        [Test]
+        public void ExplicitWaterOffOverridesLegacyOnAfterReload()
+        {
+            var store = new InMemoryKeyValueStore();
+            store.Set("ToonWaterReflection", true);
+            store.Set("ToonWaterQuality", (WaterQuality)99);
+            using (var settings = new GameSettings(store, "", "", RuntimePlatform.OSXEditor))
+            {
+                settings.InitOrLoadSettings();
+                Assert.That(settings.ToonWaterQuality, Is.EqualTo(WaterQuality.RealtimeReflection));
+                settings.ToonWaterQuality = WaterQuality.Off;
+                settings.SaveSettings();
+            }
+
+            using var reloaded = new GameSettings(store, "", "", RuntimePlatform.OSXEditor);
+            reloaded.InitOrLoadSettings();
+            Assert.That(reloaded.ToonWaterQuality, Is.EqualTo(WaterQuality.Off));
+        }
+
         [Test]
         public void ToonWaterReflectionDefaultsOnAndKeepsOptOutUntilReset()
         {
             var store = new InMemoryKeyValueStore();
-            using (var settings = new GameSettings(store))
+            using (var settings = new GameSettings(store, "", "", RuntimePlatform.OSXEditor))
             {
                 settings.InitOrLoadSettings();
                 Assert.That(settings.ToonWaterReflection, Is.True);
@@ -175,7 +384,7 @@ namespace Pal3.Game.Tests
                 settings.SaveSettings();
             }
 
-            using var reloaded = new GameSettings(store);
+            using var reloaded = new GameSettings(store, "", "", RuntimePlatform.OSXEditor);
             reloaded.InitOrLoadSettings();
             Assert.That(reloaded.ToonWaterReflection, Is.False);
             reloaded.ResetSettings();
@@ -701,6 +910,62 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [TestCase(30)]
+        [TestCase(60)]
+        public void BattleMirrorLimitsMovingViewsAndRefreshesAfterCuts(int limit)
+        {
+            using var mirror = new WaterReflectionRenderer();
+            using var style = new WaterMaterialStyle();
+            var root = new GameObject("Battle arena");
+            var camera = root.AddComponent<Camera>();
+            try
+            {
+                int frame = 0;
+                void Draw(int expected, float level = 0)
+                {
+                    Assert.IsTrue(mirror.RenderBattle(camera, root.transform, style, level, frame++ / 120d, limit));
+                    Assert.AreEqual(expected, mirror.RenderCount);
+                }
+
+                camera.transform.position = new Vector3(0, 4, -10);
+                Draw(1);
+                for (int i = 1; i <= 12; i++)
+                {
+                    camera.transform.position += Vector3.right * .1f;
+                    int expected = 1 + i * limit / 120;
+                    Draw(expected);
+                    Assert.IsTrue(mirror.RenderBattle(camera, root.transform, style, 0f, (frame - 1) / 120d, limit));
+                    Assert.AreEqual(expected, mirror.RenderCount);
+                }
+
+                int count = mirror.RenderCount;
+                for (int i = 0; i < 8; i++)
+                    Draw(count);
+
+                camera.transform.position += Vector3.right;
+                Draw(++count);
+                camera.transform.position += Vector3.right;
+                Draw(count);
+                mirror.InvalidateBattleMirror();
+                frame--;
+                Draw(++count);
+                Draw(++count, 1f);
+                mirror.MarkProxySceneDirty();
+                Draw(++count, 1f);
+                var properties = new MaterialPropertyBlock();
+                mirror.BindMirror(properties);
+                ((RenderTexture)properties.GetTexture("_Pal3WaterReflectionTex")).Release();
+                Draw(++count, 1f);
+                frame += 12;
+                camera.transform.position += Vector3.right;
+                Draw(++count, 1f);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void StaticBattleMirrorReusesOnlyValidImagesForTheSameView()
         {
@@ -927,10 +1192,10 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
-        public void ControllerRendersEveryVisibleFrameWhenStillMovingOrChangingWaterHeightAndSkipsOffscreen()
+        public void ControllerReusesMirrorsAndRefreshesWhenWaterHeightChanges()
         {
             var store = new InMemoryKeyValueStore();
-            using var settings = new GameSettings(store);
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.IPhonePlayer);
             settings.InitOrLoadSettings();
             settings.ToonRendering = true;
             settings.ToonWaterReflection = true;
@@ -972,18 +1237,19 @@ namespace Pal3.Game.Tests
                 Assert.That(controller.Renderer.HasReflectionTexture, Is.True);
                 Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(5f).Within(1e-3f));
 
-                // 5 stationary frames: every single frame must render fresh without cache reuse.
+                // Five stationary frames after the initial draw, with waves advancing on reused frames.
                 for (int i = 1; i <= 5; i++)
                 {
                     t += 1f / 60f;
                     controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
                 }
 
-                Assert.That(controller.RenderCount, Is.EqualTo(6), "Stationary frames must render every frame without reuse.");
+                Assert.That(controller.RenderCount, Is.EqualTo(3));
+                Assert.That(Shader.GetGlobalFloat("_Pal3WaterTime"), Is.EqualTo(t));
 
-                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(1), "Only the static bounds tests may be reused.");
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(1));
 
-                // 5 slow camera movement frames: every frame renders (no 15Hz throttling).
+                // Slow motion continues at 30 Hz.
                 for (int i = 1; i <= 5; i++)
                 {
                     t += 1f / 60f;
@@ -992,9 +1258,9 @@ namespace Pal3.Game.Tests
                     controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
                 }
 
-                Assert.That(controller.RenderCount, Is.EqualTo(11), "Slow camera motion must render every frame.");
+                Assert.That(controller.RenderCount, Is.EqualTo(6));
 
-                // 5 fast camera movement frames: every frame renders.
+                // Camera motion must not bypass the mobile rate limit.
                 for (int i = 1; i <= 5; i++)
                 {
                     t += 1f / 60f;
@@ -1004,7 +1270,7 @@ namespace Pal3.Game.Tests
                     controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
                 }
 
-                Assert.That(controller.RenderCount, Is.EqualTo(16), "Fast camera motion must render every frame.");
+                Assert.That(controller.RenderCount, Is.EqualTo(8));
 
                 // 5 water elevation change frames while camera is still: every frame renders at the new height.
                 cam.transform.SetPositionAndRotation(pos, rot);
@@ -1017,12 +1283,43 @@ namespace Pal3.Game.Tests
                     Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(y).Within(1e-3f));
                 }
 
-                Assert.That(controller.RenderCount, Is.EqualTo(21), "Water height changes must render every frame.");
+                Assert.That(controller.RenderCount, Is.EqualTo(13), "Water height changes must render every frame.");
 
-                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(16), "Camera motion and water height must invalidate visibility.");
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(11), "Camera motion and water height must invalidate visibility.");
                 controller.NotifySceneGeometryChanged();
                 controller.RefreshNow(explicitTime: t, explicitDeltaTime: 1f / 60f);
-                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(17), "Rebuilt proxies must be culled again.");
+                Assert.That(controller.Renderer.StaticCullCount, Is.EqualTo(12), "Rebuilt proxies must be culled again.");
+
+                // Small height changes on a ramp must not force a redraw on every frame.
+                int beforeRamp = controller.RenderCount;
+                for (int i = 1; i <= 12; i++)
+                {
+                    float y = 5.6f + i * .001f;
+                    waterObj.transform.position = new Vector3(0f, y, 0f);
+                    controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                    Assert.That(controller.RenderCount, Is.EqualTo(beforeRamp + i / 4));
+                    Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(y).Within(.004f));
+                }
+
+                int beforeSurface = controller.RenderCount;
+                var surface = renderer.sharedMaterial;
+                settings.ToonWaterQuality = WaterQuality.Enhanced;
+                Assert.That(renderer.sharedMaterial, Is.SameAs(surface));
+                Assert.That(surface.GetFloat("_ReflectionWeight"), Is.Zero);
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+                Assert.That(controller.LastSelection.NeedsRefraction, Is.True);
+                Assert.That(controller.LastSelection.HasActivePlane, Is.False);
+                controller.RefreshNow(explicitTime: 8f, explicitDeltaTime: 1f / 120f, forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeSurface));
+                Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
+                Assert.That(controller.LastSelection.HasActivePlane, Is.False);
+                Assert.That(controller.LastSelection.NeedsRefraction, Is.True);
+                Assert.That(renderer.sharedMaterial.shader.name, Is.EqualTo(WaterMaterialStyle.ReflectionShaderName));
+                Assert.That(renderer.sharedMaterial.GetFloat("_ReflectionWeight"), Is.Zero);
+                Assert.That(Shader.GetGlobalFloat("_Pal3WaterTime"), Is.EqualTo(8f));
+                settings.ToonWaterQuality = WaterQuality.RealtimeReflection;
+                controller.RefreshNow(forceImmediateSelection: true);
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeSurface + 1));
 
                 // Look away from water: must NOT render while no primary water plane is visible.
                 int countBeforeOffscreen = controller.RenderCount;
@@ -1040,7 +1337,14 @@ namespace Pal3.Game.Tests
                 controller.HandleLowMemory();
                 Assert.That(controller.Renderer.HasAllocatedGpuResources, Is.False);
 
+                // A cut from dry land to water must not be mistaken for scene entry.
                 cam.transform.SetPositionAndRotation(pos, rot);
+                controller.NotifyCameraCut();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen + 1));
+                Assert.That(candidate.AppliedWeight, Is.EqualTo(1f));
+                int beforeHide = controller.RenderCount;
+
                 renderer.forceRenderingOff = true;
                 controller.RefreshNow(forceImmediateSelection: true);
                 Assert.That(controller.ActiveCandidateCount, Is.Zero);
@@ -1050,14 +1354,15 @@ namespace Pal3.Game.Tests
                 renderer.forceRenderingOff = false;
                 cam.cullingMask = 0;
                 controller.RefreshNow(forceImmediateSelection: true);
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen));
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeHide));
                 cam.cullingMask = ~0;
                 controller.RefreshNow(forceImmediateSelection: true);
-                Assert.That(controller.RenderCount, Is.EqualTo(countBeforeOffscreen + 1));
+                Assert.That(controller.RenderCount, Is.EqualTo(beforeHide + 1));
 
                 // Re-enter without forcing an immediate reflection. Prepare the new view at
                 // zero weight and use the same cull for the first visible reflection.
                 controller.NotifySceneChanged();
+                controller.NotifyCameraCut();
                 int beforeFade = controller.RenderCount;
                 int beforeCull = controller.Renderer.StaticCullCount;
                 controller.RefreshNow(explicitDeltaTime: 1f / 60f);
@@ -1209,7 +1514,7 @@ namespace Pal3.Game.Tests
         public void ControllerRendersImmediatelyAtNewHeightWhenStationaryPlaneSwitches()
         {
             var store = new InMemoryKeyValueStore();
-            using var settings = new GameSettings(store);
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXEditor);
             settings.InitOrLoadSettings();
             settings.ToonRendering = true;
             settings.ToonWaterReflection = true;
@@ -1266,6 +1571,55 @@ namespace Pal3.Game.Tests
                 Assert.That(controller.LastSelection.PlaneSwitched, Is.True);
                 Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(3.0f).Within(0.05f));
 
+                // A hard cut must select the upper pool immediately even though the
+                // lower pool remains visible and would normally resist a switch.
+                upperObj.SetActive(true);
+                controller.NotifyCameraCut();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.RenderCount, Is.EqualTo(3));
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(6.3f).Within(0.05f));
+                Assert.That(upper.AppliedWeight, Is.EqualTo(1f));
+                Assert.That(lower.AppliedWeight, Is.Zero);
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.RenderCount, Is.EqualTo(3));
+
+                // A cut before the initial fade finishes must discard the old pool
+                // even when its mirror has only been prepared, never drawn.
+                upperObj.SetActive(false);
+                controller.NotifySceneChanged();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.LastSelection.ActivePlaneY, Is.EqualTo(3f).Within(.01f));
+                Assert.That(controller.LastSelection.ActiveWeight, Is.Zero);
+                Assert.That(controller.RenderCount, Is.EqualTo(3));
+                upperObj.SetActive(true);
+                controller.NotifyCameraCut();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.RenderCount, Is.EqualTo(4));
+                Assert.That(controller.LastRenderedPlaneY, Is.EqualTo(6.3f).Within(.01f));
+                Assert.That(upper.AppliedWeight, Is.EqualTo(1f));
+                Assert.That(lower.AppliedWeight, Is.Zero);
+
+                upperObj.SetActive(false);
+                lowerObj.SetActive(false);
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.IsActive, Is.False);
+                lowerObj.SetActive(true);
+                controller.NotifyCameraCut();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.RenderCount, Is.EqualTo(5));
+                Assert.That(lower.AppliedWeight, Is.EqualTo(1f));
+
+                // When the cut itself still sees no water, a later reveal should fade in.
+                lowerObj.SetActive(false);
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                controller.NotifyCameraCut();
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                lowerObj.SetActive(true);
+                controller.RefreshNow(explicitDeltaTime: 1f / 120f);
+                Assert.That(controller.LastSelection.HasActivePlane, Is.True);
+                Assert.That(controller.LastSelection.ActiveWeight, Is.Zero);
+                Assert.That(controller.RenderCount, Is.EqualTo(5));
+
                 controller.Detach();
             }
             finally
@@ -1306,7 +1660,7 @@ namespace Pal3.Game.Tests
         public void ControllerStaysDisabledWhenSettingOffAndPrunesDestroyedCandidatesCleanly()
         {
             var store = new InMemoryKeyValueStore();
-            using var settings = new GameSettings(store);
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXEditor);
             settings.InitOrLoadSettings();
             settings.ToonRendering = true;
             settings.ToonWaterReflection = false;

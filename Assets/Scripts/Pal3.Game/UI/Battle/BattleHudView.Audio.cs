@@ -42,7 +42,7 @@ namespace Pal3.BattleEditor
         {
             string control = intent.ControlId ?? previousFocus;
             if (!accepted && (_presenter.ActivatedControl != null && _presenter.Message != null ||
-                intent.Kind == BattleHudIntentKind.Confirm && IsDeniedAbility(control)))
+                intent.Kind == BattleHudIntentKind.Confirm && (_spiritShortcut || IsDeniedAbility(control))))
             {
                 PlayMenuSound("wa004");
                 return;
@@ -65,7 +65,7 @@ namespace Pal3.BattleEditor
             else if (accepted && categoryChanged)
                 PlayMenuSound("wa001", UiCue.Tab);
             else if (accepted && intent.Kind is BattleHudIntentKind.Normal or BattleHudIntentKind.Repeat or
-                BattleHudIntentKind.Primary or BattleHudIntentKind.SelectSword)
+                BattleHudIntentKind.Primary or BattleHudIntentKind.SelectSword or BattleHudIntentKind.SelectSpirit)
                 PlayMenuSound(null, UiCue.Wheel);
             // World target selection has no window-pop sound. Returning to a
             // list or the command wheel opens that native panel once again.

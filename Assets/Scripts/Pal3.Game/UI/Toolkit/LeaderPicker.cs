@@ -33,12 +33,16 @@ namespace Pal3.Game.UI.Toolkit
         private int _focus;
         private Rect _safe;
         private bool _rose;
+        private PointerFrame _openingHold;
 
         internal static LeaderPicker Create(Transform parent, InputManager input, InputPromptStyle prompts,
-            Func<bool> enabled, bool rose, Choice[] choices, Action cancel) =>
+            Func<bool> enabled, bool rose, Choice[] choices, Action cancel, PointerFrame hold) =>
             Open<LeaderPicker>(parent, "Library", input, prompts, enabled, s =>
             {
                 s._choices = choices;
+                if (hold.Serial != 0 && !hold.Released && !hold.Canceled)
+                    s._openingHold = hold;
+                s.IgnoreHeldNavigation();
                 s._cancel = cancel;
                 s._rose = rose;
                 s._focus = Array.FindIndex(choices, c => c.Select != null);
@@ -110,6 +114,9 @@ namespace Pal3.Game.UI.Toolkit
                     _focus = i;
                 else
                 {
+                    // A fresh direction takes ownership even if the opening
+                    // pointer is released in this same input update.
+                    _openingHold = default;
                     int step = command is MenuCommand.Previous or MenuCommand.Left ? -1 : 1;
                     do
                     {
@@ -121,10 +128,73 @@ namespace Pal3.Game.UI.Toolkit
             }
         }
 
+        private void EndOpeningHold()
+        {
+            if (_openingHold.Serial == 0)
+                return;
+
+            _openingHold = default;
+            ResetNavigation();
+        }
+
+        protected override void OnPress(VisualElement target) => EndOpeningHold();
+
+        protected override void OnInputReset() => _openingHold = default;
+
         protected override void OnFrame()
         {
             if (_safe != SafeArea(GameViewport.Bounds, Screen.width, Screen.height))
+            {
+                EndOpeningHold();
                 Layout();
+            }
+
+            // The field portrait released capture when the HUD was hidden. Follow only
+            // that physical press across panels, never a new click or a reused finger.
+            if (_openingHold.Serial == 0)
+                return;
+
+            var frame = FieldTouchInteractionArea.Gesture(_openingHold.Key);
+            if (frame.Canceled || frame.Serial != _openingHold.Serial || !Interactive || PointerPressed)
+            {
+                EndOpeningHold();
+                return;
+            }
+
+            if (frame.Released)
+                EndOpeningHold();
+            if (!PointerReady)
+                return;
+
+            var changes = frame.Changes;
+            for (int i = frame.Released ? frame.Up : changes.Count - 1; i >= 0; i--)
+            {
+                var change = changes[i];
+                if (change.Key != frame.Key || change.Serial != frame.Serial)
+                    continue;
+
+                UpdateHeldSelection(PanelPoint(change.Position), frame.Released);
+                return;
+            }
+        }
+
+        private void UpdateHeldSelection(Vector2 point, bool released)
+        {
+            for (int i = 0; i < _cards.Length; i++)
+            {
+                var card = _cards[i];
+                if (!card.worldBound.Contains(point) || !AcceptsPointer(card))
+                    continue;
+
+                if (released)
+                    OnCommand(MenuCommand.Confirm, card);
+                else if (_focus != i)
+                {
+                    _focus = i;
+                    Highlight();
+                }
+                return;
+            }
         }
 
         protected override void OnPrompts(MenuPrompts prompts)

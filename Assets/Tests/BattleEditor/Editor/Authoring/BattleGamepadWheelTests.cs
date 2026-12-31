@@ -414,7 +414,7 @@ namespace Pal3.BattleEditor.Tests
             route.Sample(new BattleEditorGamepadSnapshot(-1, -1));
             route.Flush();
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("formation"));
-            var button = useShoulder ? BattleEditorGamepadButtons.PreviousSection : BattleEditorGamepadButtons.SelectSword;
+            var button = useShoulder ? BattleEditorGamepadButtons.PreviousSection : BattleEditorGamepadButtons.LeftTrigger;
             for (int i = 0; i < (useShoulder ? 12 : 1) && route.Hud.Presenter.FocusedId != "sword"; i++)
             {
                 route.Sample(new BattleEditorGamepadSnapshot(-1, -1, buttons: button));
@@ -436,7 +436,7 @@ namespace Pal3.BattleEditor.Tests
         public void ARealTurnFromDiagonalToLeftOverridesTheSword(bool useDpad)
         {
             var route = new InputRoute(battle: ChargedSwordBattle());
-            route.Sample(new BattleEditorGamepadSnapshot(-.7f, -.7f, buttons: BattleEditorGamepadButtons.SelectSword));
+            route.Sample(new BattleEditorGamepadSnapshot(-.7f, -.7f, buttons: BattleEditorGamepadButtons.LeftTrigger));
             route.Flush();
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("sword"));
             route.Sample(useDpad ? new BattleEditorGamepadSnapshot(-.7f, -.7f, dpadX: -1) : new BattleEditorGamepadSnapshot(-1, 0));
@@ -448,7 +448,7 @@ namespace Pal3.BattleEditor.Tests
         public void FreshDirectionAndConfirmOverrideSwordInOneEvent()
         {
             var route = new InputRoute(battle: ChargedSwordBattle());
-            route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.SelectSword));
+            route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.LeftTrigger));
             route.Flush();
             Assert.That(route.Hud.Presenter.FocusedId, Is.EqualTo("sword"));
             route.Sample(new BattleEditorGamepadSnapshot(dpadX: 1, buttons: BattleEditorGamepadButtons.Confirm));
@@ -459,14 +459,15 @@ namespace Pal3.BattleEditor.Tests
         [Test]
         public void UnavailableSwordAndSubmenusIgnoreTrigger()
         {
-            foreach (BattleSession battle in new[] { ChargedSwordBattle(199.9f), BattleHudTests.Session("PAL3A"), ChargedSwordBattle() })
+            foreach (BattleSession battle in new[] { ChargedSwordBattle(199.9f),
+                BattleHudTests.Session("PAL3A", configure: scenario => scenario.Pal3A.NangongAbilitiesEnabled = false), ChargedSwordBattle() })
             {
                 var route = new InputRoute(battle: battle);
-                if (route.Hud.CanSelectSword())
+                if (route.Hud.CanUseLeftTrigger())
                     route.Hud.Presenter.Open(BattleHudPage.Items);
-                Assert.That(route.Hud.CanSelectSword(), Is.False);
+                Assert.That(route.Hud.CanUseLeftTrigger(), Is.False);
                 var before = (route.Hud.Presenter.Page, route.Hud.Presenter.FocusedId, battle.Inputs.Count);
-                route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.SelectSword));
+                route.Sample(new BattleEditorGamepadSnapshot(buttons: BattleEditorGamepadButtons.LeftTrigger));
                 route.Flush();
                 Assert.That((route.Hud.Presenter.Page, route.Hud.Presenter.FocusedId, battle.Inputs.Count), Is.EqualTo(before));
             }

@@ -55,13 +55,7 @@ namespace Pal3.Game.Scene.SceneObjects
 
             Color subObjectTintColor = tintColor;
 
-            #if PAL3
-            // Fix the color(texture) issue of impulsive mechanism in M11-2 which uses _r.pol as the main model
-            if (string.Equals(ModelFileVirtualPath, @"M11.cpk\2\_r.pol", StringComparison.OrdinalIgnoreCase))
-            {
-                tintColor = new Color(0.9f, 0.45f, 0f, 0.1f);
-            }
-            #endif
+            tintColor = Patch.MechanismTint(ModelFileVirtualPath) ?? tintColor;
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 

@@ -12,6 +12,7 @@ namespace Pal3.Game.UI
     using Core.Contract.Constants;
     using Core.Contract.Enums;
     using GamePlay;
+    using Input;
     using State;
     using UI.Toolkit;
     using UnityEngine;
@@ -20,7 +21,7 @@ namespace Pal3.Game.UI
     {
         private LeaderPicker _leaderPicker;
 
-        internal void OpenLeaderPicker(PlayerActorManager player)
+        internal void OpenLeaderPicker(PlayerActorManager player, PointerFrame hold)
         {
             if (IsOpen || IsServiceMenuOpen || _isInInitView || _gameStateManager.IsDebugging ||
                 _gameStateManager.GetCurrentState() != GameState.Gameplay || !CanSwitchFormationLeader())
@@ -37,7 +38,7 @@ namespace Pal3.Game.UI
                 _gameSettings.InputPrompts, CanUseMenu, Expansion, team.Select(actor =>
                     new LeaderPicker.Choice(_progress.GetName((int)actor),
                         MenuAssets.Get($@"ui\GameMainUI\Communal\AttFrameHead{PortraitIndex(actor)}.tga"),
-                        actor == current ? null : () => SelectLeader(player, actor))).ToArray(), ReturnToGameplay);
+                        actor == current ? null : () => SelectLeader(player, actor))).ToArray(), ReturnToGameplay, hold);
             PlayUiFeedbackSfx(SfxPopup);
         }
 

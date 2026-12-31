@@ -211,10 +211,11 @@ namespace Pal3.Game.Rendering.Water
             IReadOnlyList<WaterCandidateSnapshot> candidates,
             in WaterCameraSnapshot camera,
             float deltaTime,
-            bool forceImmediate = false)
+            bool forceImmediate = false,
+            bool reflections = true)
         {
             float dt = Mathf.Max(0f, deltaTime);
-            BuildHeightGroups(candidates, camera, out bool needsRefraction);
+            BuildHeightGroups(candidates, camera, reflections, out bool needsRefraction);
 
             if (_groups.Count == 0)
             {
@@ -451,7 +452,7 @@ namespace Pal3.Game.Rendering.Water
             _challengerHold = 0f;
         }
 
-        private void BuildHeightGroups(IReadOnlyList<WaterCandidateSnapshot> candidates, in WaterCameraSnapshot camera, out bool needsRefraction)
+        private void BuildHeightGroups(IReadOnlyList<WaterCandidateSnapshot> candidates, in WaterCameraSnapshot camera, bool reflections, out bool needsRefraction)
         {
             needsRefraction = false;
             _visible.Clear();
@@ -465,6 +466,9 @@ namespace Pal3.Game.Rendering.Water
             for (int i = 0; i < candidates.Count; i++)
             {
                 WaterCandidateSnapshot candidate = candidates[i];
+                if (!reflections && candidate.IsOpaque)
+                    continue;
+
                 if (camera.FrustumPlanes != null && camera.FrustumPlanes.Length == 6 &&
                     !GeometryUtility.TestPlanesAABB(camera.FrustumPlanes, candidate.WorldBounds))
                 {
@@ -482,6 +486,13 @@ namespace Pal3.Game.Rendering.Water
                 // Even a small visible sliver can sample scene color and depth, independently
                 // of the minimum area and camera clearance used for mirror selection.
                 needsRefraction |= !candidate.IsOpaque && score > 0f;
+                if (!reflections)
+                {
+                    // Surface-only water still refracts the scene. No mirror groups are needed.
+                    if (needsRefraction)
+                        return;
+                    continue;
+                }
                 if (score <= MinVisibleScore || camera.Position.y <= candidate.PlaneY + MinCameraClearance)
                 {
                     continue;

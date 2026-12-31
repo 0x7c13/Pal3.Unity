@@ -22,8 +22,20 @@ namespace Pal3.Game.UI.Saves
         private Rect LoadTabs(Rect area)
         {
             area.height = Mathf.Max(40, 3 * _unit);
-            Tabs(area, _model.Filter, 1.1f, "全部", T("手动", "手動"), T("自动", "自動"));
+            var filters = area;
+            if (_model.Selected != null)
+                filters.xMax = SortButton(area);
+            Tabs(filters, _model.Filter, 1.1f, "全部", T("手动", "手動"), T("自动", "自動"));
             return area;
+        }
+
+        private float SortButton(Rect strip)
+        {
+            float width = Mathf.Min(strip.width * .35f, _unit * 8);
+            var button = ActionBox(_page, new Rect(strip.xMax - width, strip.y, width, strip.height), SaveAction.Sort);
+            Box(button, new Rect(0, strip.height * .18f, 1, strip.height * .64f), "line");
+            _sort = Text(button, "", new Rect(0, 0, width, strip.height), .94f, "gold", TextAnchor.MiddleCenter);
+            return strip.xMax - width;
         }
 
         private Rect LibraryButton()
@@ -31,6 +43,8 @@ namespace Pal3.Game.UI.Saves
             var rect = _footer;
             if (!_portrait)
                 rect.xMin = rect.xMax - 15 * _unit;
+            else if (_model.Page is SavePage.Pick or SavePage.Compare)
+                rect.xMin = rect.center.x;
             return rect;
         }
 
@@ -57,7 +71,8 @@ namespace Pal3.Game.UI.Saves
             if (pick)
             {
                 strip = new Rect(area.x, area.y, area.width, Mathf.Max(40, 3 * u));
-                Tabs(strip, _model.Filter, 1.05f, T("按编号", "按編號"), "最近保存");
+                float right = SortButton(strip);
+                Text(_page, T("手动存档", "手動存檔"), new Rect(strip.x, strip.y, right - strip.x, strip.height), 1.05f, "caption");
                 Hero(_preview, _previewRect, _model.Current);
             }
             else
@@ -103,7 +118,7 @@ namespace Pal3.Game.UI.Saves
             var row = new SaveRow();
             row.AddToClassList("action");
             AddWash(row, w, h);
-            // Scrolling never submits a slot. A click only updates the preview.
+            // Only a click opens the comparison. Scrolling and load previews never submit a slot.
             row.RegisterCallback<ClickEvent>(e =>
             {
                 if (row.Entry == null || !TryAcceptClick(e))
@@ -111,7 +126,11 @@ namespace Pal3.Game.UI.Saves
                 var entry = row.Entry;
                 Select(row.Index);
                 UiSound.Play();
-                if (row.Entry == entry && _model.Selected == entry)
+                if (row.Entry != entry || _model.Selected != entry)
+                    return;
+                if (_model.Page == SavePage.Pick)
+                    Go(SavePage.Compare);
+                else
                     Feedback.Play(row, e.localPosition);
             });
             float u = _unit;
@@ -144,7 +163,7 @@ namespace Pal3.Game.UI.Saves
             row.Location.text = entry.Location;
             string tag = entry.Backup ? T("备份 · ", "備份 · ") : entry.Automatic > 0 ? T("自动 · ", "自動 · ") : "";
             row.Date.text = $"{tag}{entry.Date:MM / dd  HH:mm}";
-            row.Thumb.image = Picture(entry);
+            row.Thumb.image = Picture(entry, row);
             row.Placeholder.style.display = row.Thumb.image == null ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
@@ -163,15 +182,16 @@ namespace Pal3.Game.UI.Saves
                 Feedback.Stop();
             row.RemoveFromClassList("chosen");
             row.Thumb.image = null;
-            if (row.Entry != _model.Selected)
-                ReleasePicture(row.Entry);
+            // ListView can bind the replacement row before unbinding the old one.
+            if (row.Entry is { } entry && entry != _model.Selected && _pictures.TryGetValue(entry, out var picture) && picture.Owner == row)
+                ReleasePicture(entry);
             row.Entry = null;
         }
 
         private void ReleasePicture(SaveEntry entry)
         {
-            if (entry != null && _pictures.Remove(entry, out var texture) && texture != null)
-                Destroy(texture);
+            if (_pictures.Remove(entry, out var picture) && picture.Texture != null)
+                Destroy(picture.Texture);
         }
 
         private bool SelectionVisible()

@@ -86,7 +86,7 @@ namespace Pal3.Game.Scene.SceneObjects.Common
             _pose = body.Transform;
             if (owner.ObjectInfo.Type is SceneObjectType.Arrow or SceneObjectType.FallableWeapon)
                 _projectileRenderers = body.GetComponentsInChildren<Renderer>();
-            _snowball = owner.ObjectInfo.Type == SceneObjectType.FallableWeapon && owner.SceneInfo.IsCity("m22");
+            _snowball = owner.ObjectInfo.Type == SceneObjectType.FallableWeapon && owner.Patch.UseSnowballs;
             _scenes = ServiceLocator.Instance.Get<SceneManager>();
             _players = ServiceLocator.Instance.Get<PlayerActorManager>();
             _states = ServiceLocator.Instance.Get<GameStateManager>();

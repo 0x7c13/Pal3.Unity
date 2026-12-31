@@ -25,6 +25,9 @@ namespace Pal3.Game.UI.Field
         internal const MenuPalette Palette = MenuPalette.Rose;
 #endif
         internal static readonly Color Gold = new Color32(255, 221, 153, 255);
+        internal static readonly Color HealthColor = new Color32(255, 134, 115, 255);
+        internal static readonly Color SpiritColor = new Color32(75, 215, 249, 255);
+        internal static readonly Color ManaColor = new Color32(214, 153, 255, 255);
         private readonly (int Frame, int Next)[] _releases = new (int, int)[PointerId.touchPointerCount];
         private readonly PanelSettings _panel;
         private readonly GameObject _owner;
@@ -33,9 +36,11 @@ namespace Pal3.Game.UI.Field
         private readonly Image _face;
         private readonly VisualElement _seal;
         private readonly VisualElement _readout;
-        private readonly Label _health;
-        private readonly Label _magic;
-        private (int Hp, int MaxHp, int Magic, int MaxMagic) _vitals;
+        private readonly VitalRow _health;
+        private readonly VitalRow _spirit;
+        private readonly VitalRow _magic;
+        private (int Hp, int MaxHp, int Sp, int MaxSp, int Magic, int MaxMagic) _vitals;
+        private Vector3 _fill;
         private bool _reading;
         private readonly Label[] _effects;
         private readonly VisualElement _stick;
@@ -119,22 +124,22 @@ namespace Pal3.Game.UI.Field
             BuildMap();
             Messages = new Notices(_root);
             _role = Box(_root, new Rect(0, 0, 110, 110));
-            _readout = Box(_role, new Rect(-211, 23, 245, 64));
-            _readout.generateVisualContent += Wash;
+            _readout = Box(_role, new Rect(-129, 13, 184, 84));
+            _readout.generateVisualContent += DrawPlaque;
             _readout.style.display = DisplayStyle.None;
-            _health = Caption(_readout, "", new Rect(10, 4, 188, 28), 20, TextAnchor.MiddleRight);
-            _magic = Caption(_readout, "", new Rect(10, 32, 188, 28), 20, TextAnchor.MiddleRight);
-            _health.style.color = (Color)new Color32(255, 167, 142, 255);
-            _magic.style.color = (Color)new Color32(219, 183, 255, 255);
+            _health = new VitalRow(_readout, 6, HealthInk);
+            _spirit = new VitalRow(_readout, 30, SpiritColor);
+            _magic = new VitalRow(_readout, 54, ManaColor);
 
             _seal = Box(_role, new Rect(0, 0, 110, 110));
-            Portrait = new FieldHudButton(this, _seal);
             _seal.generateVisualContent += DrawSeal;
             var mask = Box(_seal, new Rect(15, 15, 80, 80));
             mask.style.overflow = Overflow.Hidden;
             mask.style.borderTopLeftRadius = mask.style.borderTopRightRadius =
                 mask.style.borderBottomLeftRadius = mask.style.borderBottomRightRadius = 40;
             _face = Add(mask, new Image { scaleMode = ScaleMode.StretchToFill }, new Rect(0, 0, 80, 80));
+            // Dim only the face so the plaque behind the seal stays hidden when pressed.
+            Portrait = new FieldHudButton(this, _seal, _face);
             _effects = new Label[FieldControlView.FieldEffectDescriptors.Length];
             for (int i = 0; i < _effects.Length; i++)
             {
@@ -166,53 +171,133 @@ namespace Pal3.Game.UI.Field
             return label;
         }
 
+        private static readonly Color Rim = new Color32(183, 146, 92, 255);
+        private static readonly Color Enamel = Palette == MenuPalette.Rose
+            ? new Color32(57, 24, 38, 255) : new Color32(10, 37, 57, 255);
+
+        private static readonly Color Inlay = Palette == MenuPalette.Rose
+            ? new Color32(230, 174, 191, 255) : new Color32(158, 202, 229, 255);
+
+        private static readonly Color Backing = Palette == MenuPalette.Rose
+            ? new Color32(34, 21, 34, 255) : new Color32(11, 25, 35, 255);
+
+        private readonly struct VitalRow
+        {
+            private readonly Label _name;
+            private readonly Label _value;
+            private readonly Label _maximum;
+
+            internal VitalRow(VisualElement parent, float y, Color color)
+            {
+                _name = Caption(parent, "", new Rect(17, y, 24, 24), 16);
+                _name.style.color = color;
+                _value = Caption(parent, "", new Rect(37, y, 46, 24), 18);
+                Caption(parent, "/", new Rect(80, y, 12, 24), 14).style.color = Inlay;
+                _maximum = Caption(parent, "", new Rect(90, y, 38, 24), 15);
+                _maximum.style.color = (Color)new Color32(217, 223, 220, 255);
+            }
+
+            internal void SetColor(Color color) => _name.style.color = color;
+
+            internal void Show(string name, int value, int maximum)
+            {
+                _name.text = name;
+                _value.text = value.ToString();
+                _maximum.text = maximum.ToString();
+            }
+        }
+
+        private static void DrawPlaque(MeshGenerationContext c)
+        {
+            var p = c.painter2D;
+            Rect r = c.visualElement.contentRect;
+            Frame(0, Backing, Gold, 1.2f);
+            Frame(3, Enamel, Rim, .8f);
+            Diamond(p, new Vector2(5, r.center.y), Vector2.up * 6, Vector2.right * 4, Gold, Rim);
+
+            void Frame(float inset, Color fill, Color line, float width)
+            {
+                float x = 5 + inset;
+                float y = 1 + inset;
+                float bottom = r.height - y;
+                float corner = 10 - inset;
+                p.BeginPath();
+                p.MoveTo(new Vector2(r.width, y));
+                p.LineTo(new Vector2(x + corner, y));
+                p.QuadraticCurveTo(new Vector2(x + corner, y + corner), new Vector2(x, y + corner));
+                p.LineTo(new Vector2(x, bottom - corner));
+                p.QuadraticCurveTo(new Vector2(x + corner, bottom - corner), new Vector2(x + corner, bottom));
+                p.LineTo(new Vector2(r.width, bottom));
+                p.ClosePath();
+                p.fillColor = fill;
+                p.Fill();
+                p.strokeColor = line;
+                p.lineWidth = width;
+                p.Stroke();
+            }
+        }
+
+        private static void Diamond(Painter2D p, Vector2 center, Vector2 axis, Vector2 side, Color fill, Color edge)
+        {
+            p.BeginPath();
+            p.MoveTo(center - axis);
+            p.LineTo(center - side);
+            p.LineTo(center + axis);
+            p.LineTo(center + side);
+            p.ClosePath();
+            p.fillColor = fill;
+            p.Fill();
+            p.strokeColor = edge;
+            p.lineWidth = 1;
+            p.Stroke();
+        }
+
         private void DrawSeal(MeshGenerationContext c)
         {
             var p = c.painter2D;
             Vector2 center = c.visualElement.contentRect.center;
-            Color accent = MenuArt.Accent(Palette);
-            Circle(p, center, 51, Ink, Ink, 5);
-            Circle(p, center, 51, Gold, Color.clear, 1.4f);
-            Circle(p, center, 41, accent, new Color(1, 1, 1, .12f), 1.5f);
+            Circle(p, center, 52, Gold, Backing, 1.7f);
+            Circle(p, center, 50, Rim, Color.clear);
+            Circle(p, center, 40.2f, Gold, new Color(1, 1, 1, .12f), 1.8f);
 
-            // The original field portrait fills both crescents outwards from the left jewel.
-            float hp = Fraction(_vitals.Hp, _vitals.MaxHp);
-            float magic = Fraction(_vitals.Magic, _vitals.MaxMagic);
-            Gauge(190, 94, hp, new Color32(255, 115, 75, 255) * HealthTint(hp));
-            Gauge(170, -82, magic, new Color32(190, 124, 255, 255));
+            // Each jewel straddles the gap between two gauges.
+            Gauge(60, 150, _fill.x, HealthInk);
+            Gauge(210, 105, _fill.z, ManaColor);
+            Gauge(-45, 105, _fill.y, SpiritColor);
+            Jewel(60);
+            Jewel(210);
+            Jewel(-45);
 
-            Vector2 jewel = center + Vector2.left * 46;
-            Circle(p, jewel, 7, Gold, Ink, 1.4f);
-            Circle(p, jewel, 4, accent, accent);
-            Circle(p, jewel + new Vector2(-1, -1), 1.5f, Color.white, Color.white, .5f);
-            for (int sign = -1; sign <= 1; sign += 2)
+            void Jewel(float degrees)
             {
-                Vector2 V(float x, float y) => center + new Vector2(x, sign * y);
-                p.BeginPath();
-                p.MoveTo(V(12, 49));
-                p.BezierCurveTo(V(36, 49), V(47, 35), V(49, 12));
-                p.BezierCurveTo(V(41, 28), V(28, 41), V(12, 49));
-                p.ClosePath();
-                p.fillColor = accent;
-                p.Fill();
-                p.strokeColor = Gold;
-                p.lineWidth = 1;
-                p.Stroke();
+                float angle = degrees * Mathf.Deg2Rad;
+                Vector2 axis = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                Vector2 side = new(-axis.y, axis.x);
+                Vector2 jewel = center + axis * 45;
+                Diamond(p, jewel, axis * 7.5f, side * 5, Gold, Backing);
+                Diamond(p, jewel, axis * 4.5f, side * 2.8f, Inlay, Enamel);
+                Line(p, jewel - axis * 3, jewel + axis * 3, Color.white, 1.2f);
             }
 
             void Gauge(float start, float sweep, float ratio, Color color)
             {
-                Arc(46, sweep, 7, new Color(1, 1, 1, .16f));
+                start += 5;
+                sweep -= 10;
+                Arc(45, sweep, 7, new Color(1, 1, 1, .15f));
                 if (ratio <= 0)
                     return;
                 float span = sweep * ratio;
-                Arc(46, span, 7, color);
-                Arc(48, span, 1.6f, new Color(1, 1, 1, .5f));
+                Arc(45, span, 7, color);
+                Arc(47, span, 1.7f, Color.Lerp(color, Color.white, .4f));
+                Arc(42.6f, span, 1.6f, new Color32(33, 13, 23, 74));
+                float angle = (start + span) * Mathf.Deg2Rad;
+                Vector2 tip = new(Mathf.Cos(angle), Mathf.Sin(angle));
+                Line(p, center + tip * 42, center + tip * 48, Color.white, .8f);
 
                 void Arc(float radius, float angle, float width, Color tint)
                 {
                     p.BeginPath();
-                    p.Arc(center, radius, start + Mathf.Min(0, angle), start + Mathf.Max(0, angle));
+                    p.Arc(center, radius, start, start + angle);
                     p.lineWidth = width;
                     p.strokeColor = tint;
                     p.Stroke();
@@ -222,23 +307,34 @@ namespace Pal3.Game.UI.Field
 
         private static float Fraction(int value, int max) => max > 0 ? Mathf.Clamp01((float)value / max) : 0;
 
+        private Color HealthInk => HealthColor * HealthTint(_fill.x);
+
         internal static Color HealthTint(float fraction) =>
             Color.Lerp(Color.white, new Color(1, .16f, .26f), Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.45f, .1f, fraction)));
 
-        internal void SetVitals(int hp, int maxHp, int magic, int maxMagic)
+        internal void SetVitals((int Hp, int MaxHp, int Sp, int MaxSp, int Magic, int MaxMagic) vitals)
         {
-            if (_vitals == (hp, maxHp, magic, maxMagic))
+            if (_vitals != vitals)
+            {
+                _vitals = vitals;
+                if (_reading)
+                    UpdateReadout();
+            }
+            var target = new Vector3(Fraction(vitals.Hp, vitals.MaxHp), Fraction(vitals.Sp, vitals.MaxSp), Fraction(vitals.Magic, vitals.MaxMagic));
+            if (_fill == target)
                 return;
-            _vitals = (hp, maxHp, magic, maxMagic);
+            // Losses are immediate. Restored points sweep along the corresponding arc.
+            _fill = _showRole ? Vector3.MoveTowards(Vector3.Min(_fill, target), target, 5 * Time.unscaledDeltaTime) : target;
+            _health.SetColor(HealthInk);
             _seal.MarkDirtyRepaint();
-            if (_reading)
-                UpdateReadout();
         }
 
         private void UpdateReadout()
         {
-            _health.text = $"精   {_vitals.Hp} / {_vitals.MaxHp}";
-            _magic.text = $"神   {_vitals.Magic} / {_vitals.MaxMagic}";
+            bool traditional = Engine.Services.ServiceLocator.GetExisting<Settings.GameSettings>()?.Language == Constants.Language.TraditionalChinese;
+            _health.Show("精", _vitals.Hp, _vitals.MaxHp);
+            _spirit.Show(traditional ? "氣" : "气", _vitals.Sp, _vitals.MaxSp);
+            _magic.Show("神", _vitals.Magic, _vitals.MaxMagic);
         }
 
         internal void SetEffects(FieldEffects active, float remaining, float duration)

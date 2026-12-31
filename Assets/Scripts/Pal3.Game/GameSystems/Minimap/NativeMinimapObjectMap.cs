@@ -35,6 +35,7 @@ namespace Pal3.Game.GameSystems.Minimap
         private const float TileSize = 12f;
         private const int EmptyOwner = -1;
         private readonly ScnSceneInfo _scene;
+        private readonly ScenePatch _patch;
         private readonly NavLayer[] _layers;
         private readonly ScnObjectInfo[] _authored;
         private readonly Func<int, ObjectSnapshot> _capture;
@@ -80,6 +81,7 @@ namespace Pal3.Game.GameSystems.Minimap
         {
             _createFromAuthored = true;
             _scene = scene.GetSceneInfo();
+            _patch = ScenePatch.For(_scene);
             _authored = scene.GetAuthoredNativeObjects();
             _authoredRestore = index => scene.GetNativeAllocation(index).UsesNativeScriptMovementRestore;
             _completeMapCreation = index => scene.GetNativeAllocation(index).CompleteNativeChestMapCreation();
@@ -124,6 +126,7 @@ namespace Pal3.Game.GameSystems.Minimap
             _authoredRestore = _ => true;
             _completeMapCreation = completeMapCreation;
             _scene = scene;
+            _patch = ScenePatch.For(_scene);
             _layers = layers;
             _tile = (layer, x, y) => Inside(layer, x, y) ? _layers[layer].Tiles[x + y * _layers[layer].Width] : null;
             _authored = authored;
@@ -461,10 +464,9 @@ namespace Pal3.Game.GameSystems.Minimap
                 case 59:
                     return true;
                 case 22:
-                    return !_scene.Is("m05", "4") || distance is 1 or 2 && !state.NonBlocking;
+                    return _patch.ShowLiftSurface(distance, state.NonBlocking);
                 case 49:
-                    return !_scene.Is("m18", "2") &&
-                           (!_scene.Is("m06", "2") || state.InteractionCount > 0);
+                    return _patch.ShowRoadSurface(state.InteractionCount);
                 default:
                     return false;
             }
@@ -1418,7 +1420,7 @@ namespace Pal3.Game.GameSystems.Minimap
                     projection), radius, _layers[result.Layer]);
             }
             else if (type is 2 or 4 or 11 or 22 or 42 or 54 or 55 or 59 ||
-                     type == 49 && !_scene.Is("m17", "2") || type == 23 && _scene.Is("m15", "2"))
+                     _patch.UseAxisAlignedFootprint(info.Type))
             {
                 GameBoxRect rect = ProjectAabb(box, projection);
                 AddRect(result.Tiles, rect, _layers[result.Layer]);
@@ -1466,10 +1468,10 @@ namespace Pal3.Game.GameSystems.Minimap
                 case 26:
                     return size;
                 case 14:
-                    if (_scene.Is("m10", "1"))
+                    if (_patch.DoorExpansion is float extra)
                     {
-                        size.x += 3f * TileSize;
-                        size.z += 3f * TileSize;
+                        size.x += extra * TileSize;
+                        size.z += extra * TileSize;
                     }
                     size.x = Math.Max(0.1f, size.x);
                     size.z = Math.Max(0.1f, size.z);
@@ -1479,13 +1481,13 @@ namespace Pal3.Game.GameSystems.Minimap
                     size.z += 1.5f * TileSize;
                     return size;
                 case 22:
-                    size.x += (_scene.Is("m09", "2") ? -1.6f : 1f) * TileSize;
+                    size.x += (_patch.LiftWidthAdjustment ?? 1f) * TileSize;
                     size.z += TileSize;
                     return size;
                 case 29:
                 case 33:
                 case 49:
-                    if ((int)info.Type == 49 && (_scene.Is("m05", "3") || _scene.Is("m17", "2")))
+                    if ((int)info.Type == 49 && _patch.KeepRoadFootprint)
                         return size;
                     amount = -1.5f;
                     break;

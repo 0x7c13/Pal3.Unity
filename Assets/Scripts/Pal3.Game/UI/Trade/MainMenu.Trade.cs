@@ -43,12 +43,12 @@ namespace Pal3.Game.UI
             Trade(model.Page, screen => screen.Browse(model));
         }
 
-#if PAL3
-        internal void ShowTradeBargain(TradeBargainModel model)
+        internal void ShowTradeOrder(TradeOrderModel model)
         {
             Trade(MenuSection.Trade, screen => screen.Checkout(model));
         }
 
+#if PAL3
         internal void ShowTradeResult(string shopName, string heading, string response, Action leave, Action reviewRemaining = null)
         {
             Trade(MenuSection.Trade, screen => screen.Result(shopName, heading, ItemDetails.CleanServiceText(response),

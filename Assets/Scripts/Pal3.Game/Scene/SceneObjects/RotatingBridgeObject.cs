@@ -22,7 +22,6 @@ namespace Pal3.Game.Scene.SceneObjects
     using Engine.Extensions;
     using Engine.Services;
 
-    using Bounds = UnityEngine.Bounds;
     using Color = Core.Primitives.Color;
     using Vector3 = UnityEngine.Vector3;
 
@@ -45,32 +44,12 @@ namespace Pal3.Game.Scene.SceneObjects
 
             IGameEntity sceneObjectGameEntity = base.Activate(resourceProvider, tintColor);
 
-            Bounds bounds = GetMeshBounds();
-
-            bool towerStones = SceneInfo.Is("m17", "3") &&
-                ObjectInfo.Name.Equals("_d.pol", StringComparison.OrdinalIgnoreCase);
-            if (towerStones)
-            {
-                bounds = new Bounds
-                {
-                    center = new Vector3(0f, -0.5f, 0f),
-                    size = new Vector3(3.5f, 1.2f, 19.6f),
-                };
-            }
-            else if (SceneInfo.IsCity("m19") &&
-                     ObjectInfo.Name.Equals("_a.pol", StringComparison.OrdinalIgnoreCase))
-            {
-                bounds = new Bounds
-                {
-                    center = new Vector3(0f, -0.4f, 0f),
-                    size = new Vector3(3.5f, 1f, 23f),
-                };
-            }
+            var (bounds, stones) = Patch.RotatingBridgeBounds(ObjectInfo.Name, GetMeshBounds());
 
             _platformController = sceneObjectGameEntity.AddComponent<StandingPlatformController>();
             _platformController.Init(bounds, ObjectInfo.LayerIndex);
-            if (towerStones)
-                _platformController.UseTowerStones();
+            if (stones != null)
+                _platformController.UseSteppingStones(stones);
 
             return sceneObjectGameEntity;
         }
@@ -80,13 +59,13 @@ namespace Pal3.Game.Scene.SceneObjects
         internal static void AppendBankCrossing(int layer, Vector3 from, Vector3 to, List<Vector3> path)
         {
             var scene = ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene();
-            if (scene == null || !scene.GetSceneInfo().Is("m17", "3"))
+            if (scene == null || !scene.Patch.AllowBankCrossing)
                 return;
 
             foreach (var obj in scene.GetAllSceneObjects().Values)
             {
                 if (obj is RotatingBridgeObject { IsActivated: true } bridge &&
-                    bridge._platformController is { AppendTapWayPoints: not null } deck &&
+                    bridge._platformController is { } deck &&
                     deck.TryAppendStoneBankCrossing(scene.GetTilemap(), layer, from, to, path))
                     return;
             }

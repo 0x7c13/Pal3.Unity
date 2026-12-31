@@ -492,7 +492,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             _scenes.SceneLoadFinished -= OnSeaDockLoaded;
             // M05 loads Penglai without fading out. M06 script 1601 positions
             // the dock camera only after moving the boat, then fades in.
-            if (loaded && _scenes.GetCurrentScene()?.GetSceneInfo().Is("m06", "1") == true)
+            if (loaded && _scenes.GetCurrentScene()?.Patch.WaitForDockFade == true)
                 ServiceLocator.Instance.Get<CameraManager>().CoverUntilScriptFade();
         }
 

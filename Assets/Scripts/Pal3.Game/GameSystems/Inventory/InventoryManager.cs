@@ -213,7 +213,19 @@ namespace Pal3.Game.GameSystems.Inventory
 
             long value = (long)quantity * unitPrice;
             var changes = new Dictionary<int, long> { [itemId] = purchase ? quantity : -quantity };
-            bool committed = TryApplyInventoryChanges(changes, purchase ? -value : value);
+            return CommitTrade(changes, purchase ? -value : value);
+        }
+
+        internal bool TrySellOrder(IReadOnlyDictionary<int, int> order, long income)
+        {
+            if (order.Count == 0 || income < 0 || order.Values.Any(count => count <= 0))
+                return false;
+            return CommitTrade(order.ToDictionary(line => line.Key, line => -(long)line.Value), income);
+        }
+
+        private bool CommitTrade(IReadOnlyDictionary<int, long> changes, long value)
+        {
+            bool committed = TryApplyInventoryChanges(changes, value);
 #if PAL3A
             if (committed)
                 TradeCompleted?.Invoke();

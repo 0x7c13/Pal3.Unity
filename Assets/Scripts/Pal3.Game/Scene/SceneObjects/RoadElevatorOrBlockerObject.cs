@@ -37,8 +37,7 @@ namespace Pal3.Game.Scene.SceneObjects
         public RoadElevatorOrBlockerObject(ScnObjectInfo objectInfo, ScnSceneInfo sceneInfo)
             : base(objectInfo, sceneInfo)
         {
-            IsPanguDrop = sceneInfo.IsCity("m18") &&
-                string.Equals(objectInfo.Name, "_c.cvd", System.StringComparison.OrdinalIgnoreCase);
+            IsPanguDrop = Patch.IsDropGate(objectInfo.Name);
             var updatedInfo = ObjectInfo;
             updatedInfo.IsNonBlocking = objectInfo.GetParameterValue(5) > 0f ? (byte)1 : (byte)0;
             ObjectInfo = updatedInfo;
