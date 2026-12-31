@@ -2358,7 +2358,8 @@ namespace Pal3.Game.Actor.Controllers
             bool isTeamMovement = false,
             HashSet<Vector2Int> obstacles = null,
             Action onUnreachable = null,
-            bool[] walkability = null)
+            bool[] walkability = null,
+            bool allowNearbyDestination = false)
         {
             int layer = _currentLayerIndex;
             Vector2Int fromTilePosition = _tilemap.GetTilePosition(Transform.Position, layer);
@@ -2383,7 +2384,8 @@ namespace Pal3.Game.Actor.Controllers
                     layer,
                     obstacles,
                     requireReachable: isTeamMovement,
-                    walkability: walkability);
+                    walkability: walkability,
+                    allowNearbyDestination: allowNearbyDestination);
             })
             {
                 IsBackground = true,
@@ -2624,7 +2626,8 @@ namespace Pal3.Game.Actor.Controllers
             }
 #endif
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                (MovementMode)command.Mode, EndOfPathActionType.Idle, MovementToken, walkability: walkability));
+                (MovementMode)command.Mode, EndOfPathActionType.Idle, MovementToken,
+                walkability: walkability, allowNearbyDestination: true));
         }
 
 #if PAL3A
@@ -2634,7 +2637,8 @@ namespace Pal3.Game.Actor.Controllers
                 return;
             BeginScriptedMovement();
             StartCoroutine(FindPathAndMoveToTilePositionAsync(new Vector2Int(command.TileXPosition, command.TileYPosition),
-                movementMode: 0, EndOfPathActionType.Idle, MovementToken, specialAction: command.Action));
+                movementMode: 0, EndOfPathActionType.Idle, MovementToken,
+                specialAction: command.Action, allowNearbyDestination: true));
         }
 #endif
 

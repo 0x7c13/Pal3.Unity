@@ -85,6 +85,27 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void ScriptApproachesBlockedSceneryOnlyOnReachableUnoccupiedFloor()
+        {
+            var layer = new NavLayer { Width = 11, Height = 9, Tiles = new NavTile[99] };
+            for (int x = 0; x <= 4; x++)
+                layer.Tiles[4 * layer.Width + x].DistanceToNearestObstacle = 3;
+            // This closer floor is on the far side of the prop.
+            layer.Tiles[4 * layer.Width + 9].DistanceToNearestObstacle = 3;
+            var map = new Tilemap(new NavFile(new[] { layer }, null));
+            var start = new Vector2Int(0, 4);
+            var goal = new Vector2Int(7, 4);
+            var approach = new Vector2Int(4, 4);
+            var actors = new HashSet<Vector2Int>();
+
+            Assert.That(map.FindPathToTilePositionThreadSafe(start, goal, 0, actors), Is.Empty);
+            var path = map.FindPathToTilePositionThreadSafe(start, goal, 0, actors, allowNearbyDestination: true);
+            Assert.That(path[^1], Is.EqualTo(approach));
+            actors.Add(approach);
+            Assert.That(map.FindPathToTilePositionThreadSafe(start, goal, 0, actors, allowNearbyDestination: true), Is.Empty);
+        }
+
+        [Test]
         public void RotatedSolidOnlyOccupiesTheFloorAtPlayerHeight()
         {
             var layer = new NavLayer { Width = 9, Height = 9, Tiles = new NavTile[81] };

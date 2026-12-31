@@ -1402,7 +1402,8 @@ namespace Pal3.Game.Scene
             int layerIndex,
             HashSet<Vector2Int> obstacles,
             bool requireReachable = false,
-            bool[] walkability = null)
+            bool[] walkability = null,
+            bool allowNearbyDestination = false)
         {
             NavLayer currentLayer = _layers[layerIndex];
             if (walkability != null && walkability.Length != currentLayer.Tiles.Length)
@@ -1437,6 +1438,9 @@ namespace Pal3.Game.Scene
                 }
                 else
                 {
+                    if (allowNearbyDestination)
+                        return FindNearbyScriptPath(from, to, layerIndex, obstacles, walkability);
+
                     EngineLogger.LogWarning("[To] position is not walkable");
                     return Array.Empty<Vector2Int>();
                 }
@@ -1489,6 +1493,38 @@ namespace Pal3.Game.Scene
             }
 
             return path.ToArray();
+        }
+
+        // A script can aim inside scenery. Keep the existing adjacent-tile preference,
+        // then approach the prop on connected floor without crossing a wall or another actor.
+        private Vector2Int[] FindNearbyScriptPath(Vector2Int from, Vector2Int target, int layer,
+            HashSet<Vector2Int> obstacles, bool[] walkability)
+        {
+            const int radius = 3;
+            var candidates = new List<Vector2Int>();
+            for (int y = -radius; y <= radius; y++)
+            {
+                for (int x = -radius; x <= radius; x++)
+                {
+                    var cell = target + new Vector2Int(x, y);
+                    if (obstacles.Contains(cell) || !TryGetTile(cell, layer, out var tile))
+                        continue;
+                    if (walkability == null ? tile.IsWalkable() : walkability[cell.x + cell.y * _layers[layer].Width])
+                        candidates.Add(cell);
+                }
+            }
+
+            foreach (var cell in candidates.OrderBy(p => (p - target).sqrMagnitude).ThenBy(p => (p - from).sqrMagnitude))
+            {
+                if (cell == from)
+                    return new[] { from };
+
+                var path = FindPathToTilePositionThreadSafe(from, cell, layer, obstacles,
+                    requireReachable: true, walkability: walkability);
+                if (path.Length > 0)
+                    return path;
+            }
+            return Array.Empty<Vector2Int>();
         }
 
         internal HashSet<Vector2Int> GetReachableFormationTiles(Vector2Int origin, Vector2Int center,

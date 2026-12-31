@@ -359,6 +359,20 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator PenglaiHallXuejianApproachesTheBrazierForHerDialogue()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q04", "n01");
+            var moves = scene.GetActorGameEntity(1).GetComponent<ActorMovementController>();
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 33, 66));
+            // Script 431 sends Xuejian into the brazier's blocked footprint.
+            Pal3.Instance.Execute(new ActorPathToCommand(1, 41, 17, 1));
+            yield return Wait(() => !moves.HasScriptedMovement, "Xuejian reaches the brazier");
+            Assert.That(moves.GetTilePosition(), Is.EqualTo(new Vector2Int(41, 19)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator PenglaiHallBackWallKeepsPlayerClearAndAllowsManualRecovery()
         {
             yield return BootAndEnter();
