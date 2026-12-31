@@ -381,11 +381,12 @@ namespace Pal3.Game.GameSystems.Team
             }
         }
 
-        internal (int Hp, int MaxHp, int Magic, int MaxMagic) GetFieldVitals(int actorId)
+        internal (int Hp, int MaxHp, int Sp, int MaxSp, int Magic, int MaxMagic) GetFieldVitals(int actorId)
         {
             ActorProgress progress = Get(actorId);
             int[] maximum = MaximumAttributes(actorId, progress);
             return (progress.AttributeOverrides[0] ?? maximum[0], maximum[0],
+                progress.AttributeOverrides[1] ?? maximum[1], maximum[1],
                 progress.AttributeOverrides[2] ?? maximum[2], maximum[2]);
         }
 

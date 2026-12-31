@@ -34,8 +34,10 @@ namespace Pal3.Game.UI.Field
         private readonly VisualElement _seal;
         private readonly VisualElement _readout;
         private readonly Label _health;
+        private readonly Label _spirit;
         private readonly Label _magic;
-        private (int Hp, int MaxHp, int Magic, int MaxMagic) _vitals;
+        private (int Hp, int MaxHp, int Sp, int MaxSp, int Magic, int MaxMagic) _vitals;
+        private Vector3 _fill;
         private bool _reading;
         private readonly Label[] _effects;
         private readonly VisualElement _stick;
@@ -119,12 +121,14 @@ namespace Pal3.Game.UI.Field
             BuildMap();
             Messages = new Notices(_root);
             _role = Box(_root, new Rect(0, 0, 110, 110));
-            _readout = Box(_role, new Rect(-211, 23, 245, 64));
+            _readout = Box(_role, new Rect(-211, 9, 245, 92));
             _readout.generateVisualContent += Wash;
             _readout.style.display = DisplayStyle.None;
             _health = Caption(_readout, "", new Rect(10, 4, 188, 28), 20, TextAnchor.MiddleRight);
-            _magic = Caption(_readout, "", new Rect(10, 32, 188, 28), 20, TextAnchor.MiddleRight);
+            _spirit = Caption(_readout, "", new Rect(10, 32, 188, 28), 20, TextAnchor.MiddleRight);
+            _magic = Caption(_readout, "", new Rect(10, 60, 188, 28), 20, TextAnchor.MiddleRight);
             _health.style.color = (Color)new Color32(255, 167, 142, 255);
+            _spirit.style.color = (Color)new Color32(143, 211, 255, 255);
             _magic.style.color = (Color)new Color32(219, 183, 255, 255);
 
             _seal = Box(_role, new Rect(0, 0, 110, 110));
@@ -175,29 +179,22 @@ namespace Pal3.Game.UI.Field
             Circle(p, center, 51, Gold, Color.clear, 1.4f);
             Circle(p, center, 41, accent, new Color(1, 1, 1, .12f), 1.5f);
 
-            // The original field portrait fills both crescents outwards from the left jewel.
-            float hp = Fraction(_vitals.Hp, _vitals.MaxHp);
-            float magic = Fraction(_vitals.Magic, _vitals.MaxMagic);
-            Gauge(190, 94, hp, new Color32(255, 115, 75, 255) * HealthTint(hp));
-            Gauge(170, -82, magic, new Color32(190, 124, 255, 255));
+            // Clockwise from the lower jewel. Health occupies the longer arc.
+            Gauge(60, 150, _fill.x, new Color32(255, 115, 106, 255) * HealthTint(_fill.x));
+            Gauge(210, 105, _fill.z, new Color32(198, 118, 234, 255));
+            Gauge(-45, 105, _fill.y, new Color32(104, 191, 248, 255));
 
-            Vector2 jewel = center + Vector2.left * 46;
-            Circle(p, jewel, 7, Gold, Ink, 1.4f);
-            Circle(p, jewel, 4, accent, accent);
-            Circle(p, jewel + new Vector2(-1, -1), 1.5f, Color.white, Color.white, .5f);
-            for (int sign = -1; sign <= 1; sign += 2)
+            Jewel(60);
+            Jewel(210);
+            Jewel(-45);
+
+            void Jewel(float degrees)
             {
-                Vector2 V(float x, float y) => center + new Vector2(x, sign * y);
-                p.BeginPath();
-                p.MoveTo(V(12, 49));
-                p.BezierCurveTo(V(36, 49), V(47, 35), V(49, 12));
-                p.BezierCurveTo(V(41, 28), V(28, 41), V(12, 49));
-                p.ClosePath();
-                p.fillColor = accent;
-                p.Fill();
-                p.strokeColor = Gold;
-                p.lineWidth = 1;
-                p.Stroke();
+                float angle = degrees * Mathf.Deg2Rad;
+                Vector2 jewel = center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 46;
+                Circle(p, jewel, 5, Gold, Ink, 1.2f);
+                Circle(p, jewel, 3, accent, accent);
+                Circle(p, jewel + new Vector2(-1, -1), 1, Color.white, Color.white, .5f);
             }
 
             void Gauge(float start, float sweep, float ratio, Color color)
@@ -212,7 +209,7 @@ namespace Pal3.Game.UI.Field
                 void Arc(float radius, float angle, float width, Color tint)
                 {
                     p.BeginPath();
-                    p.Arc(center, radius, start + Mathf.Min(0, angle), start + Mathf.Max(0, angle));
+                    p.Arc(center, radius, start, start + angle);
                     p.lineWidth = width;
                     p.strokeColor = tint;
                     p.Stroke();
@@ -225,19 +222,27 @@ namespace Pal3.Game.UI.Field
         internal static Color HealthTint(float fraction) =>
             Color.Lerp(Color.white, new Color(1, .16f, .26f), Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.45f, .1f, fraction)));
 
-        internal void SetVitals(int hp, int maxHp, int magic, int maxMagic)
+        internal void SetVitals((int Hp, int MaxHp, int Sp, int MaxSp, int Magic, int MaxMagic) vitals)
         {
-            if (_vitals == (hp, maxHp, magic, maxMagic))
+            if (_vitals != vitals)
+            {
+                _vitals = vitals;
+                if (_reading)
+                    UpdateReadout();
+            }
+            var target = new Vector3(Fraction(vitals.Hp, vitals.MaxHp), Fraction(vitals.Sp, vitals.MaxSp), Fraction(vitals.Magic, vitals.MaxMagic));
+            if (_fill == target)
                 return;
-            _vitals = (hp, maxHp, magic, maxMagic);
+            // Losses are immediate. Restored points sweep along the corresponding arc.
+            _fill = _showRole ? Vector3.MoveTowards(Vector3.Min(_fill, target), target, 5 * Time.unscaledDeltaTime) : target;
             _seal.MarkDirtyRepaint();
-            if (_reading)
-                UpdateReadout();
         }
 
         private void UpdateReadout()
         {
             _health.text = $"精   {_vitals.Hp} / {_vitals.MaxHp}";
+            bool traditional = Engine.Services.ServiceLocator.GetExisting<Settings.GameSettings>()?.Language == Constants.Language.TraditionalChinese;
+            _spirit.text = $"{(traditional ? "氣" : "气")}   {_vitals.Sp} / {_vitals.MaxSp}";
             _magic.text = $"神   {_vitals.Magic} / {_vitals.MaxMagic}";
         }
 
