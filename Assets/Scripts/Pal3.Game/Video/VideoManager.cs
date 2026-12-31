@@ -133,6 +133,10 @@ namespace Pal3.Game.Video
                 Pal3.Instance.Execute(new UIDisplayNoteCommand("\u8fc7\u573a\u52a8\u753b\u65e0\u6cd5\u64ad\u653e\uff0c\u5df2\u8df3\u8fc7"));
         }
 
+        internal static VideoRenderMode GetRenderMode(RuntimePlatform platform, string extension) =>
+            platform == RuntimePlatform.Android && extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)
+                ? VideoRenderMode.RenderTexture : VideoRenderMode.APIOnly;
+
         private IEnumerator PlayAsync(Playback playback, string[] paths)
         {
             try
@@ -144,6 +148,7 @@ namespace Pal3.Game.Video
 
                     // A decoder may reject a container or codec on this platform.
                     // Try the next file without releasing the script or publishing another unlock.
+                    string extension = Path.GetExtension(path);
                     string failure = null;
                     VideoPlayer player = null;
                     try
@@ -153,7 +158,7 @@ namespace Pal3.Game.Video
                         player.gameObject.name = "Owned video playback";
                         player.playOnAwake = false;
                         player.targetTexture = null;
-                        player.renderMode = VideoRenderMode.APIOnly;
+                        player.renderMode = GetRenderMode(Application.platform, extension);
                         player.waitForFirstFrame = true;
                         player.source = VideoSource.Url;
                         player.url = new Uri(path).AbsoluteUri;
@@ -199,6 +204,19 @@ namespace Pal3.Game.Video
                     {
                         try
                         {
+                            if (player.renderMode == VideoRenderMode.RenderTexture)
+                            {
+                                // Let Unity copy Android WebM into a regular texture before the margin shaders sample it.
+                                // Match the encoded frame so only VideoFrameLayout applies the display aspect ratio.
+                                player.aspectRatio = VideoAspectRatio.Stretch;
+                                player.targetTexture = new RenderTexture((int)player.width, (int)player.height, 0, RenderTextureFormat.ARGB32)
+                                {
+                                    name = "Owned WebM video",
+                                    hideFlags = HideFlags.DontSave
+                                };
+                                if (!player.targetTexture.Create())
+                                    throw new InvalidOperationException("Cannot create the WebM video target.");
+                            }
                             SetDirectVolume(player);
                             player.Play();
                         }
@@ -207,15 +225,15 @@ namespace Pal3.Game.Video
                             failure = exception.Message;
                         }
 
-                        while (Owns(playback) && player != null && failure == null && (player.texture == null || player.frame < 0) &&
+                        while (Owns(playback) && player != null && failure == null &&
+                            (player.frame < 0 || VideoFrameLayout.FrameTexture(player) == null) &&
                             Time.realtimeSinceStartupAsDouble < deadline)
                             yield return null;
                         if (!Owns(playback))
                             yield break;
-                        if (failure == null && player != null && player.texture != null && player.frame >= 0)
+                        if (failure == null && player != null && player.frame >= 0 && VideoFrameLayout.FrameTexture(player) is { } frame)
                         {
-                            BindVideoTexture(playback, player.texture);
-                            string extension = Path.GetExtension(path);
+                            BindVideoTexture(playback, frame);
                             if (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
                                 extension.Equals(".webm", StringComparison.OrdinalIgnoreCase))
                                 playback.Layout = VideoFrameLayout.Create(player, playback.Image);
@@ -363,6 +381,7 @@ namespace Pal3.Game.Video
             playback.Player = null;
             if (player != null)
             {
+                RenderTexture target = player.targetTexture;
                 player.loopPointReached -= playback.Completed;
                 player.errorReceived -= playback.Failed;
                 try
@@ -375,6 +394,12 @@ namespace Pal3.Game.Video
                 }
                 finally
                 {
+                    if (target != null)
+                    {
+                        player.targetTexture = null;
+                        target.Release();
+                        UnityEngine.Object.Destroy(target);
+                    }
                     UnityEngine.Object.Destroy(player.gameObject);
                 }
             }
