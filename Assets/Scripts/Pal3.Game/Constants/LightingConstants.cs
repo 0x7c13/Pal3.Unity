@@ -53,7 +53,6 @@ namespace Pal3.Game.Constants
         #if PAL3
         public static readonly Dictionary<(string cityName, string sceneName), Quaternion> MainLightRotationInfo = new()
         {
-            { ("q01", "yn01a"), Quaternion.Euler(130f, 40f, 0f) },     // 重楼当剑
             { ("q07", "q07a"),  Quaternion.Euler(145f, 50f, 0f) },     // 安宁村黄昏
             { ("m06", "1"),     Quaternion.Euler(30f, -50f, 0f) },     // 蓬莱码头
         };
