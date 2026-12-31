@@ -287,8 +287,8 @@ namespace Pal3.Game.Tests
                 Assert.That(updatedNormal.States.Any(status => status.State == Model.BattleState.Barrier), Is.False);
 
                 Call(overlay, "LateUpdate");
-                var barrier = (Texture)Call(hud, "SpriteTexture", BattleHudView.StateSpritePath(Model.BattleState.Barrier));
-                Assert.That(HudSectionAfterParty(hud, 3).Query<Image>().ToList().Any(image => image.image == barrier), Is.False);
+                Assert.That(HudSectionAfterParty(hud, 3).Query<Image>().ToList()
+                    .Any(image => ShowsStatus(image, Model.BattleState.Barrier)), Is.False);
                 AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
                     new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease });
 
@@ -404,13 +404,15 @@ namespace Pal3.Game.Tests
             foreach (var state in requiredStates)
             {
                 var icon = icons.Single(entry => entry.State == state);
-                var texture = (Texture)Call(hud, "SpriteTexture", BattleHudView.StateSpritePath(state));
-                Assert.That(texture, Is.Not.Null);
-                Assert.That(images.Any(image => image.image == texture && image.tintColor.a > 0 &&
+                Assert.That(images.Any(image => ShowsStatus(image, state) &&
                     Vector2.Distance(HudElementRect(image).center, icon.Rect.center) < 1 &&
                     HudElementRect(image).size == icon.Rect.size), Is.True, $"{actorId} · {state}");
             }
         }
+
+        private static bool ShowsStatus(Image image, Model.BattleState state) =>
+            image.image != null && image.image.name == "BattleStatus" && image.tintColor.a > 0 &&
+            (image.uv == BattleSheet.StatusUv(state, false) || image.uv == BattleSheet.StatusUv(state, true));
 #endif
     }
 }

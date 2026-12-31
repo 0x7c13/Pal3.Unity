@@ -43,7 +43,7 @@ namespace Pal3.BattleEditor
         {
             var canvas = _viewport.CanvasSize;
             var area = _viewport.BottomControls;
-            _sheet.Gradient(new Rect(0, canvas.y - 152, canvas.x, 152), Color.clear, Ink, true);
+            _sheet.Gradient(new Rect(0, canvas.y - 160, canvas.x, 160), Color.clear, Ink, true);
             int count = _battle.HudAllyCount;
             int index = 0;
             BattleActorSnapshot swordsman = null;
@@ -51,6 +51,7 @@ namespace Pal3.BattleEditor
             float stride = Mathf.Min(246, (area.width - 16 - reserve) / Mathf.Max(count, 1));
             float x = area.center.x - (stride * count + reserve) * .5f;
             float scale = Mathf.Min(1, stride / 240);
+            float bottom = canvas.y - 16;
             for (int i = 0; i < actors.Count; i++)
             {
                 var actor = actors[i];
@@ -67,11 +68,10 @@ namespace Pal3.BattleEditor
                     SwordBar = new Rect(x + 4, canvas.y - 117, 34, 110);
                     x += reserve;
                 }
-                float bottom = canvas.y - 8;
                 float height = 104 * scale;
                 Rect portrait = new(x + 20 * scale, bottom - height, 88 * scale, height);
-                // Only the portrait floats. Keep the hit area and halo still.
-                _partyTargets[index] = Rect.MinMaxRect(x, portrait.y - (active ? 4 : 0), x + stride - 3, bottom);
+                // Keep the whole card clickable as the portrait floats and attribute arrows come and go.
+                _partyTargets[index] = Rect.MinMaxRect(x, portrait.y - (active ? 4 : 0), x + stride - 3, canvas.y - 4);
                 float pulse = .86f + .14f * Mathf.Sin(Time.unscaledTime * 3);
                 Color light = _layout.IsPal3A ? new Color(.98f, .2f, .45f) : new Color(.12f, .55f, 1);
                 _sheet.Lotus(Circle(portrait.center, height * .62f), 1848, 222, 192, 192,
@@ -89,10 +89,11 @@ namespace Pal3.BattleEditor
                     _verticalNames.Add(actor.ActorId, name);
                 }
                 _sheet.Text(plate, name, (name.Length > 3 ? 16 : 19) * scale, target ? Gold : Color.white);
-                _sheet.Lotus(new Rect(x, bottom - 19 * scale, 170 * scale, 28 * scale), 1040, active || target ? 330 : 222, 570, 96);
+                _sheet.Lotus(new Rect(x, bottom - 19 * scale, 108 * scale, 28 * scale), 1040, active || target ? 330 : 222, 570, 96);
                 float left = portrait.xMax - 10 * scale;
                 float digitsStart = left + 26 * scale;
-                float right = Mathf.Lerp(digitsStart, x + stride - 10, .8f);
+                float cardRight = x + stride - 10;
+                float right = Mathf.Lerp(digitsStart, cardRight, .8f);
                 Gauge(0, "精", actor.Hp, actor.MaxHp, HealthColor);
                 Gauge(1, T("气", "氣"), actor.Sp, actor.MaxSp, SpiritColor);
                 Gauge(2, "神", actor.Mp, actor.MaxMp, ManaColor);
@@ -113,25 +114,74 @@ namespace Pal3.BattleEditor
                     float digitHeight = (slot == 0 ? 18 : 16.5f) * scale;
                     _sheet.Vital(new Rect(digitsStart, y + 2 * scale - digitHeight, right - digitsStart, digitHeight), value, tint);
                 }
-                int badges = 0;
-                for (int j = 0; j < actor.States.Count; j++)
-                {
-                    var status = actor.States[j];
-                    if (!BattleHudLayout.IsVisibleStatus(status) || StateSpritePath(status.State) is not { } path ||
-                        BattleHudLayout.StatusRect(status.State) is not { } icon)
-                        continue;
-                    int columns = Mathf.Max(1, Mathf.FloorToInt((right - left) / 19));
-                    Rect badge = new(right - 18 - badges % columns * 19, bottom - 89 * scale - (1 + badges / columns) * 19, 18, 18);
-                    _partyTargets[index].yMin = Mathf.Min(_partyTargets[index].yMin, badge.y);
-                    Icon(path, badge, Color.white, icon.size);
-                    badges++;
-                }
+
+                ShowPartyStatuses(actor, index, left, right, cardRight, bottom, scale);
                 x += stride;
                 index++;
             }
             // Keep optional sword effects after all retained resource bars.
             if (swordsman != null && SwordBar is { } bar)
                 ShowSword(swordsman, bar);
+        }
+
+        private readonly List<BattleState> _partyLabels = new();
+        private readonly List<BattleState> _partyArrows = new();
+
+        private void ShowPartyStatuses(BattleActorSnapshot actor, int index, float left, float gaugeRight,
+            float cardRight, float bottom, float scale)
+        {
+            _partyLabels.Clear();
+            _partyArrows.Clear();
+            int cells = 0;
+            for (int i = 0; i < actor.States.Count; i++)
+            {
+                var status = actor.States[i];
+                if (!BattleHudLayout.IsVisibleStatus(status) || BattleHudLayout.StatusRect(status.State) == null)
+                    continue;
+                if (status.State >= BattleState.AttackIncrease && status.State <= BattleState.SpeedDecrease)
+                    _partyArrows.Add(status.State);
+                else
+                {
+                    _partyLabels.Add(status.State);
+                    cells += BattleSheet.StatusCells(status.State);
+                }
+            }
+
+            if (_partyLabels.Count == 0 && _partyArrows.Count == 0)
+                return;
+
+            // Reserve room for all four attributes below 神 so adding a buff never shrinks the others.
+            const float labelSize = 20;
+            const float labelGap = 3;
+            const float arrowGap = 2;
+            float arrowLeft = left + 12 * scale;
+            float arrowSize = Mathf.Min(12 + 12 * scale, (cardRight - arrowLeft - 3 * arrowGap) / 4);
+            float labelWidth = cells * labelSize + (_partyLabels.Count - 1) * labelGap;
+            float arrowWidth = _partyArrows.Count * (arrowSize + arrowGap) - arrowGap;
+            float right = Mathf.Clamp(left + Mathf.Max(labelWidth, arrowWidth), gaugeRight, cardRight);
+            float center = (left + right) * .5f;
+            if (_partyLabels.Count > 0)
+            {
+                float top = bottom - 93 * scale - labelSize;
+                DrawRow(_partyLabels, center + labelWidth * .5f, top, labelSize, labelGap);
+                _partyTargets[index].yMin = Mathf.Min(_partyTargets[index].yMin, top);
+            }
+            if (_partyArrows.Count > 0)
+            {
+                float end = Mathf.Max(center + arrowWidth * .5f, arrowLeft + arrowWidth);
+                DrawRow(_partyArrows, end, _partyTargets[index].yMax - arrowSize, arrowSize, arrowGap);
+            }
+
+            void DrawRow(List<BattleState> states, float x, float y, float size, float gap)
+            {
+                foreach (BattleState state in states)
+                {
+                    float width = size * BattleSheet.StatusCells(state);
+                    x -= width;
+                    _sheet.Status(new Rect(x, y, width, size), state, Traditional);
+                    x -= gap;
+                }
+            }
         }
 
 #if PAL3
@@ -383,8 +433,7 @@ namespace Pal3.BattleEditor
                 _sheet.Fill(layout.HealthBounds, Ink, Line, 4);
                 _sheet.Text(layout.HealthBounds, text, 16, actor.Side == BattleSide.Enemy ? Danger : Paper);
                 foreach (var icon in _selectedEnemyStatusIcons)
-                    if (StateSpritePath(icon.State) is { } path)
-                        Icon(path, icon.Rect, Color.white);
+                    _sheet.Status(icon.Rect, icon.State, Traditional);
             }
         }
     }

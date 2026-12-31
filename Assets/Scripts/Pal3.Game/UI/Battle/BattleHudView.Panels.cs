@@ -313,6 +313,7 @@ namespace Pal3.BattleEditor
             int visible = magic ? 5 : Mathf.Clamp(rows.Count, 1, 5);
             float height = 133 + _rowHeight * visible;
             Rect panel = PanelBounds(AbilityPanelWidth, height);
+            panel.y -= 10;
             _menuBounds = panel;
             AbilityHeader(panel, rows.Count, items, magic);
             Rect list = new(panel.x + 10, panel.y + 59, panel.width - 20, visible * _rowHeight);

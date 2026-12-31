@@ -5,6 +5,7 @@
 
 namespace Pal3.BattleEditor
 {
+    using Battle;
     using Game.UI.Field;
     using Game.UI.Toolkit;
     using UnityEngine;
@@ -20,6 +21,7 @@ namespace Pal3.BattleEditor
         private readonly Texture2D _lotus = Load<Texture2D>("UI/BattleLotus");
         private readonly Texture2D _petals = Load<Texture2D>("UI/BattlePetals");
         private readonly Texture2D _brush = Load<Texture2D>("UI/BattleBrush");
+        private readonly Texture2D _statuses = Load<Texture2D>("UI/BattleStatus");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
         private readonly Game.UI.Party.SpellArt _spells = new();
         private Texture2D _formationArt;
@@ -262,6 +264,27 @@ namespace Pal3.BattleEditor
                 route.MarkDirtyRepaint();
             }
         }
+
+        internal static int StatusCells(BattleState state) => state == BattleState.PoisonResist ? 2 : 1;
+
+        // The first four rows follow the native HUD order, with a double cell for 避毒.
+        // The last row contains only the characters that change in traditional Chinese.
+        internal static Rect StatusUv(BattleState state, bool traditional)
+        {
+            int tile = state switch
+            {
+                BattleState.LuckIncrease when traditional => 20,
+                BattleState.LuckDecrease when traditional => 21,
+                BattleState.Chaos when traditional => 22,
+                BattleState.Reflection when traditional => 23,
+                BattleState.Invisible when traditional => 24,
+                _ => System.Array.IndexOf(BattleHudLayout.SelectedEnemyStatusOrder, state)
+            };
+            return new Rect(tile % 5 / 5f, (4 - tile / 5) / 5f, StatusCells(state) / 5f, .2f);
+        }
+
+        internal void Status(Rect rect, BattleState state, bool traditional) =>
+            Art(rect, _statuses, Color.white, StatusUv(state, traditional));
 
         internal void Spell(Rect rect, int tile, Color tint)
         {

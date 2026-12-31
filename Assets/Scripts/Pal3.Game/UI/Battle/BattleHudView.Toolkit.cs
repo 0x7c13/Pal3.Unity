@@ -184,12 +184,12 @@ namespace Pal3.BattleEditor
         private static Rect Circle(Vector2 center, float radius) =>
             new(center.x - radius, center.y - radius, radius * 2, radius * 2);
 
-        private void Icon(string sprite, Rect rect, Color tint, Vector2 size = default)
+        private void Icon(string sprite, Rect rect, Color tint)
         {
             Texture2D texture = SpriteTexture(sprite);
             if (texture == null)
                 return;
-            _sheet.Art(rect, texture, tint, BattleHudCanvas.SpriteUv(texture, size == default ? rect.size : size));
+            _sheet.Art(rect, texture, tint, BattleHudCanvas.SpriteUv(texture, rect.size));
         }
 
         private float Entrance => MenuMotion.EaseOut((float)(BattleGui.TimeSeconds - _pageStart) / .18f);
