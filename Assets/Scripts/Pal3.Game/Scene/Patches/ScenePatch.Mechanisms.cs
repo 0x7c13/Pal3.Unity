@@ -45,7 +45,8 @@ namespace Pal3.Game.Scene
         // so that the exit at x=212 remains open.
         internal bool UseFullPanel(in ScnObjectInfo info) =>
             (_scene.Is("m17", "4") && info.Id == 1 || _scene.Is("m17", "6") && info.Id is 5 or 6) &&
-            info.Name.Equals("_f1.cvd", StringComparison.OrdinalIgnoreCase);
+            info.Name.Equals("_f1.cvd", StringComparison.OrdinalIgnoreCase) ||
+            _scene.Is("m09", "2") && info.Id == 15 && info.Name.Equals("_b.cvd", StringComparison.OrdinalIgnoreCase);
 
         internal bool OpensOwnDoor(in ScnObjectInfo info) =>
             _scene.Is("m17", "3") && (info.Id, info.ScriptId) is (3, 500) or (4, 501);
