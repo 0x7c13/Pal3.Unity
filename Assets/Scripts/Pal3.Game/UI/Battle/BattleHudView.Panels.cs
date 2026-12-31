@@ -104,11 +104,11 @@ namespace Pal3.BattleEditor
         private string _highlightedAbility;
         private double _highlightStart;
 
-        private void AbilityIcon(Rect rect, BattleAbilityDefinition ability, Color tint)
+        private void AbilityIcon(Rect rect, BattleAbilityDefinition ability, Color tint, bool grayscale = false)
         {
             if (!ability.IsItem)
             {
-                _sheet.Spell(rect, SpellArt.Glyph(ability.Id), tint);
+                _sheet.Spell(rect, SpellArt.Glyph(ability.Id), tint, grayscale);
                 return;
             }
 
@@ -199,7 +199,10 @@ namespace Pal3.BattleEditor
             var ability = row.Definition;
             bool denied = row.Denied != null;
             int value = ability.IsItem ? row.Count : magic ? SumCost(ability.Costs, 2) : 0;
+            bool lowMana = magic && denied && _battle.TryGetHudVitals(_presenter.Controller, out var vitals) && value > vitals.Mp;
             Color color = lit ? (denied ? Danger : Gold) : denied ? new Color(.75f, .76f, .82f, .72f) : Paper;
+            if (lowMana)
+                color = new Color(.68f, .68f, .68f);
             float y = hit.center.y;
             float right = hit.xMax - 6;
             float age = lit ? (float)(BattleGui.TimeSeconds - _highlightStart) : 0;
@@ -221,12 +224,12 @@ namespace Pal3.BattleEditor
             }
             else
                 size *= lit ? .92f + .08f * reveal : .92f;
-            AbilityIcon(Circle(center, size), ability, denied ? new Color(1, 1, 1, lit ? .85f : .55f) : Color.white);
+            AbilityIcon(Circle(center, size), ability, denied ? new Color(1, 1, 1, lit ? .85f : .55f) : Color.white, lowMana);
             float left = hit.x + 62;
             _sheet.Text(new Rect(left, hit.y, right - left - (magic || ability.IsItem ? 74 : 150), hit.height),
                 ability.Name, 17, color, TextAnchor.MiddleLeft);
             Color cost = ability.IsItem ? Accent : Color.Lerp(magic ? ManaColor : SpiritColor, Paper, .5f);
-            if (lit)
+            if (lit || lowMana)
                 cost = highlight;
             else if (denied)
                 cost = Dim;

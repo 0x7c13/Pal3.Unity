@@ -230,7 +230,16 @@ namespace Pal3.BattleEditor
         {
         }
 
-        internal void Art(Rect rect, Texture texture, Color tint, Rect? uv = null)
+        private static readonly StyleList<FilterFunction> Grayscale = CreateGrayscale();
+
+        private static StyleList<FilterFunction> CreateGrayscale()
+        {
+            var filter = new FilterFunction(FilterFunctionType.Grayscale);
+            filter.AddParameter(new FilterParameter(1f));
+            return new System.Collections.Generic.List<FilterFunction> { filter };
+        }
+
+        internal void Art(Rect rect, Texture texture, Color tint, Rect? uv = null, bool grayscale = false)
         {
             Image image = Next<Image>(rect);
             image.scaleMode = ScaleMode.StretchToFill;
@@ -243,6 +252,9 @@ namespace Pal3.BattleEditor
                 image.MarkDirtyRepaint();
             }
             image.tintColor = tint;
+            // A reused image can change from a disabled spell to a normal icon.
+            if (grayscale != (image.style.filter.value != null))
+                image.style.filter = grayscale ? Grayscale : StyleKeyword.Null;
         }
 
         internal void FormationSymbol(Rect rect, int tile, Color tint) =>
@@ -299,10 +311,10 @@ namespace Pal3.BattleEditor
         internal void Status(Rect rect, BattleState state, bool traditional) =>
             Art(rect, _statuses, Color.white, StatusUv(state, traditional));
 
-        internal void Spell(Rect rect, int tile, Color tint)
+        internal void Spell(Rect rect, int tile, Color tint, bool grayscale = false)
         {
             var (texture, uv) = _spells.Get(tile);
-            Art(rect, texture, tint, uv);
+            Art(rect, texture, tint, uv, grayscale);
         }
 
         // Matching blue and rose artwork occupies the upper and lower halves.
