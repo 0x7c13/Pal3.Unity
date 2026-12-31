@@ -199,7 +199,7 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.KeyboardTookControl += OnKeyboardControl;
             _hud.ManualCommandSelected += manager.CancelQueuedRepeat;
             _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad,
-                canSelectSword: _hud.CanSelectSword);
+                canUseLeftTrigger: _hud.CanUseLeftTrigger);
         }
 
         private BattleManager.RepeatHandling RouteRepeat()

@@ -188,7 +188,7 @@ namespace Pal3.BattleEditor
                 float radius = _presenter.PressedControlId == "sword" ? 25 : focus ? 30 : 28;
                 _sheet.SwordCommand(Circle(sword, radius), focus);
                 _sheet.Text(button, "魔", 21, focus ? Gold : Paper);
-                if (SwordTriggerLabel is { } trigger)
+                if (LeftTriggerLabel is { } trigger)
                     CommandKey(new Rect(sword.x + 9, sword.y + 8, 24, 20), trigger);
             }
             if (hint == null && _renderFocusedId != "attack" && AttackButtonLabel is { } key && IsRenderFocusEnabled("attack"))
@@ -264,6 +264,16 @@ namespace Pal3.BattleEditor
 
         private bool FanExpanded => _fanSelection != null || _navigationInput &&
             (_renderFocusedId == "transform" || System.Array.IndexOf(SpiritControls, _renderFocusedId) >= 0);
+
+        // In shortcut mode L/R follow the visible blades, wrapping through the center seal.
+        private BattleHudIntent StepSpirit(int step)
+        {
+            int index = System.Array.IndexOf(SpiritControls, _presenter.FocusedId);
+            int count = SpiritControls.Length + 1;
+            int next = (index + step + count) % count;
+            return new BattleHudIntent(BattleHudIntentKind.SelectSpirit,
+                next == SpiritControls.Length ? "transform" : SpiritControls[next]);
+        }
 
         private SpiritFan _fan;
 
@@ -354,6 +364,16 @@ namespace Pal3.BattleEditor
                     {
                         Rect caption = new(pivot.x - 25, pivot.y + 39, 166, 32);
                         FanHint(caption, hint);
+                    }
+                    if (LeftTriggerLabel is { } trigger)
+                    {
+                        if (_spiritShortcut)
+                        {
+                            CommandKey(new Rect(pivot.x - 16, pivot.y + 45, 27, 20), HintPad?.leftShoulder.shortDisplayName ?? "LB");
+                            CommandKey(new Rect(pivot.x + 105, pivot.y + 45, 27, 20), HintPad?.rightShoulder.shortDisplayName ?? "RB");
+                        }
+                        else
+                            CommandKey(new Rect(pivot.x - 28, pivot.y + 13, 26, 20), trigger);
                     }
                 }
             }

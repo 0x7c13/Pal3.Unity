@@ -11,7 +11,7 @@ namespace Pal3.Battle.Presentation
 
     public enum BattleHudIntentKind
     {
-        Navigate, Confirm, Back, Normal, Repeat, PointerDown, PointerMove, PointerUp, PointerCancel, CyclePrevious, CycleNext, Primary, SelectSword
+        Navigate, Confirm, Back, Normal, Repeat, PointerDown, PointerMove, PointerUp, PointerCancel, CyclePrevious, CycleNext, Primary, SelectSword, SelectSpirit
     }
 
     public enum BattleHudDirection
@@ -542,6 +542,11 @@ namespace Pal3.Battle.Presentation
                     return CycleSection(-1, input.ControlId);
                 case BattleHudIntentKind.CycleNext:
                     return CycleSection(1, input.ControlId);
+                case BattleHudIntentKind.SelectSpirit:
+                    // Inspect uncharged elements too. ExecuteFocus still requires an enabled choice.
+                    return Page == BattleHudPage.Commands && _session.HasSpiritWheel &&
+                        (input.ControlId == "transform" || Array.IndexOf(WheelControlIds, input.ControlId) >= 0) &&
+                        FocusNavigation(input.ControlId);
                 case BattleHudIntentKind.SelectSword:
                     return Page == BattleHudPage.Commands && SetFocus("sword");
                 case BattleHudIntentKind.Primary:

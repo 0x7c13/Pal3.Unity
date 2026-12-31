@@ -231,8 +231,9 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
             editor.StartBattle(scenario);
             editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
-            var presenter = new Battle.Presentation.BattleHudPresenter();
-            presenter.Synchronize(editor.Battle);
+            var hud = new BattleHudView();
+            hud.TakeGamepadInput(editor.Battle);
+            var presenter = hud.Presenter;
             string controller = presenter.Controller;
             BattleActorSnapshot before = editor.Battle.Actors.First(actor => actor.Id == controller);
             int inputs = editor.Battle.Inputs.Count;
@@ -263,7 +264,15 @@ namespace Pal3.BattleEditor.Tests
             }
             Assert.That(Enumerable.Range(264, 5).All(id => reached.Contains("wheel:" + id)), Is.True, "All native wheel controls must be reachable through command navigation and shoulder buttons.");
             Assert.That(editor.Battle.Inputs.Count, Is.EqualTo(inputs), "Browsing the ring and wheel must not submit a battle input.");
-            Assert.That(presenter.Handle(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Confirm, "wheel:267")), Is.True);
+            Assert.That(hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.LeftTrigger)), Is.True);
+            Assert.That(presenter.FocusedId, Is.EqualTo("transform"));
+            foreach (int id in new[] { 264, 265, 266, 267 })
+            {
+                Assert.That(hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.NextSection)), Is.True);
+                Assert.That(presenter.FocusedId, Is.EqualTo("wheel:" + id));
+            }
+            Assert.That(editor.Battle.Inputs.Count, Is.EqualTo(inputs));
+            Assert.That(hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm)), Is.True);
             Assert.That(presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Commands));
             Assert.That(editor.Battle.Inputs.Last().Kind, Is.EqualTo(BattleInputKind.ElementWheel));
             Assert.That(editor.Battle.Inputs.Last().AbilityId, Is.EqualTo(267));

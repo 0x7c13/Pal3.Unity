@@ -18,7 +18,7 @@ namespace Pal3.BattleEditor
     public sealed class BattleEditorGamepadInput : IDisposable
     {
         private readonly Func<bool> _canReceive;
-        private readonly Func<bool> _canSelectSword;
+        private readonly Func<bool> _canUseLeftTrigger;
         private readonly Action<BattleEditorGamepadIntent> _dispatch;
         private readonly Func<double> _clock;
         private readonly Action<BattleEditorGamepadIntent> _collect;
@@ -151,7 +151,7 @@ namespace Pal3.BattleEditor
                     _left = pad.dpad.left.isPressed;
                     _right = pad.dpad.right.isPressed;
                     if (pad.leftTrigger.ReadValue() >= TriggerPress)
-                        _buttons = BattleEditorGamepadButtons.SelectSword;
+                        _buttons = BattleEditorGamepadButtons.LeftTrigger;
                 }
                 foreach ((ButtonControl control, BattleEditorGamepadButtons button) in _controls)
                     if (control.isPressed)
@@ -174,9 +174,9 @@ namespace Pal3.BattleEditor
                     if (pad.leftTrigger.ReadValueFromEvent(input, out float trigger))
                     {
                         if (trigger >= TriggerPress)
-                            _buttons |= BattleEditorGamepadButtons.SelectSword;
+                            _buttons |= BattleEditorGamepadButtons.LeftTrigger;
                         else if (trigger <= TriggerRelease)
-                            _buttons &= ~BattleEditorGamepadButtons.SelectSword;
+                            _buttons &= ~BattleEditorGamepadButtons.LeftTrigger;
                     }
                     ReadButton(pad.dpad.up, input, ref _up);
                     ReadButton(pad.dpad.down, input, ref _down);
@@ -195,11 +195,11 @@ namespace Pal3.BattleEditor
             }
         }
 
-        public BattleEditorGamepadInput(Func<bool> canReceive, Action<BattleEditorGamepadIntent> dispatch, Func<double> clock = null, Func<bool> canSelectSword = null)
+        public BattleEditorGamepadInput(Func<bool> canReceive, Action<BattleEditorGamepadIntent> dispatch, Func<double> clock = null, Func<bool> canUseLeftTrigger = null)
         {
             _canReceive = canReceive ?? throw new ArgumentNullException(nameof(canReceive));
             _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
-            _canSelectSword = canSelectSword;
+            _canUseLeftTrigger = canUseLeftTrigger;
             _clock = clock ?? (() => BattleGui.TimeSeconds);
             _collect = Collect;
             foreach (Gamepad gamepad in Gamepad.all)
@@ -286,16 +286,16 @@ namespace Pal3.BattleEditor
                 // A preceding Confirm may have opened another page and reset
                 // navigation. This later fresh gesture is still a new gesture.
                 BattleEditorGamepadIntent intent = pending.Intent;
-                if (intent.Kind is BattleEditorGamepadIntentKind.SelectSword or BattleEditorGamepadIntentKind.SelectSwordOrConfirm)
+                if (intent.Kind is BattleEditorGamepadIntentKind.LeftTrigger or BattleEditorGamepadIntentKind.LeftTriggerOrConfirm)
                 {
                     // Resolve after earlier events (including Back) in this update.
                     // An unavailable trigger must leave a simultaneous Confirm intact.
-                    bool available = _canSelectSword == null || _canSelectSword();
-                    if (!available && intent.Kind == BattleEditorGamepadIntentKind.SelectSword)
+                    bool available = _canUseLeftTrigger == null || _canUseLeftTrigger();
+                    if (!available && intent.Kind == BattleEditorGamepadIntentKind.LeftTrigger)
                         continue;
                     if (available)
                         state.Policy.ResetNavigation();
-                    intent = new BattleEditorGamepadIntent(available ? BattleEditorGamepadIntentKind.SelectSword : BattleEditorGamepadIntentKind.Confirm,
+                    intent = new BattleEditorGamepadIntent(available ? BattleEditorGamepadIntentKind.LeftTrigger : BattleEditorGamepadIntentKind.Confirm,
                         intent.Direction, false, intent.Sequence, intent.PointingDirection);
                 }
                 state.Policy.NotifyDispatched(intent, now);

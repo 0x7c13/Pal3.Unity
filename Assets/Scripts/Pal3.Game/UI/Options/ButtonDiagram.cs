@@ -108,7 +108,8 @@ namespace Pal3.Game.UI.Options
             bool ns = _layout == ButtonLayout.Switch;
             string left = ps ? "L1" : ns ? "L" : "LB";
             string right = ps ? "R1" : ns ? "R" : "RB";
-            string trigger = ps ? "L2" : ns ? "ZL" : "LT";
+            string leftTrigger = ps ? "L2" : ns ? "ZL" : "LT";
+            string rightTrigger = ps ? "R2" : ns ? "ZR" : "RT";
             string south = ps ? "×" : ns ? "B" : "A";
             string east = ps ? "○" : ns ? "A" : "B";
             string west = ps ? "□" : ns ? "Y" : "X";
@@ -137,16 +138,20 @@ namespace Pal3.Game.UI.Options
                 bool battle = _page == GuidePage.Battle;
                 if (!battle)
                 {
-                    Pin(413, 27, -1, trigger, T("上一分类", "上個分類"),
+                    Pin(413, 27, -1, leftTrigger, T("上一分类", "上個分類"),
                         new(323, 56), new(352, 27));
-                    Pin(787, 27, 1, ps ? "R2" : ns ? "ZR" : "RT", T("下一分类", "下個分類"),
+                    Pin(787, 27, 1, rightTrigger, T("下一分类", "下個分類"),
                         new(877, 56), new(848, 27));
                 }
-#if PAL3
                 else
-                    Pin(413, 27, -1, trigger, T("魔剑技", "魔劍技"),
-                        new(323, 56), new(352, 27));
+                {
+#if PAL3
+                    string action = T("魔剑技", "魔劍技");
+#elif PAL3A
+                    string action = T("展开五灵轮", "展開五靈輪");
 #endif
+                    Pin(413, 27, -1, leftTrigger, action, new(323, 56), new(352, 27));
+                }
                 Pin(393, 59, -2, left, battle ? "上一指令" : T("上一页签", "上個頁籤"));
                 Pin(ps ? dx : sx, 175, -3, ps ? pad : stick, battle ? T("选择指令", "選擇指令") : T("移动焦点", "移動焦點"));
                 Pin(ps ? sx : dx, 258, -4, ps ? stick : pad, battle ? T("选择指令", "選擇指令") : T("移动焦点", "移動焦點"));
@@ -166,8 +171,8 @@ namespace Pal3.Game.UI.Options
 
             Mark(left, 436, 61, 16);
             Mark(right, 764, 61, 16);
-            Mark(trigger, 439, 28, 15);
-            Mark(ps ? "R2" : ns ? "ZR" : "RT", 761, 28, 15);
+            Mark(leftTrigger, 439, 28, 15);
+            Mark(rightTrigger, 761, 28, 15);
             Mark(ns ? "−" : ps ? "Ⅰ" : "□", select, 134, 17);
             Mark(ns ? "+" : "≡", 1200 - select, 134, 18);
             Mark(north, 784, 133);

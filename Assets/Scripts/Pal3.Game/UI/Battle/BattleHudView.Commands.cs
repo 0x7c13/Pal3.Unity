@@ -51,7 +51,7 @@ namespace Pal3.BattleEditor
                 actor.MagicSword is { SkillId: > 0 } sword && sword.Energy > 199.9f)
             {
                 SpriteButton("control/mj", new Rect(0, 410, 84, 84), tooltip: "魔剑技", disabledImage: false);
-                if (SwordTriggerLabel is { } label && IsRenderFocusEnabled("sword"))
+                if (LeftTriggerLabel is { } label && IsRenderFocusEnabled("sword"))
                 {
                     Rect hint = new(43, 470, 26, 16);
                     BattleGui.Fill(hint, new Color(.02f, .11f, .16f, .9f));

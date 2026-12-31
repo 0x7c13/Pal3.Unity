@@ -214,11 +214,13 @@ namespace Pal3.BattleEditor
                 }
             }
             if (AcceptGuiPointer && _inputEnabled && !ForeignGuiPointer && _presenter.Controller != null &&
-                (_presenter.Page != BattleHudPage.Commands || _fanSelection != null) &&
+                (_presenter.Page != BattleHudPage.Commands || FanExpanded) &&
                 input.type == EventType.MouseDown && input.button == 1 && _viewport.SafeRect.Contains(input.mousePosition) &&
                 Dispatch(new BattleHudIntent(BattleHudIntentKind.Back)))
             {
                 TakePointerInput(input.mousePosition, isTouch: false);
+                // A right click closes the fan even when pointer takeover copied the last painted selection.
+                _fanSelection = null;
                 TakeGuiKeyboardFocus();
                 input.Use();
             }

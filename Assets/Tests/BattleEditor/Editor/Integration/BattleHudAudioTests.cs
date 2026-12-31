@@ -176,6 +176,20 @@ namespace Pal3.BattleEditor.Tests
             Check("wa001", "wa003");
         }
 
+#if PAL3A
+        [Test]
+        public void ConfirmingEmptySpiritPlaysDenialAndKeepsTheSelection()
+        {
+            _hud.TakeGamepadInput(_session.Battle);
+            _hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.LeftTrigger));
+            _hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.NextSection));
+            _sounds.Clear();
+            _hud.SendGamepadIntent(new BattleEditorGamepadIntent(BattleEditorGamepadIntentKind.Confirm));
+            Assert.That(_hud.Presenter.FocusedId, Is.EqualTo("wheel:264"));
+            Assert.That(_sounds, Is.EqualTo(new[] { "wa004.wav" }));
+        }
+#endif
+
         [Test]
         public void MenusAndCategoriesSoundOnActivationWithoutHoverOrRepaintNoise()
         {
