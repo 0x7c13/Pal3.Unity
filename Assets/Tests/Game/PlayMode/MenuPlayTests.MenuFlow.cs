@@ -28,6 +28,7 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UIElements;
+    using MouseButton = UnityEngine.InputSystem.LowLevel.MouseButton;
 
     public sealed partial class MenuPlayTests : PlayTestBase
     {
@@ -341,6 +342,31 @@ namespace Pal3.Game.Tests
             Assert.That(Browse().UpdateBasket, Is.Null);
 #endif
             menu.HideMenu();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReopeningFromPortraitAfterRightClickAcceptsLeftClicks()
+        {
+            yield return EnterLeaderPickerMaze();
+            var mouse = CreateTestDevice<Mouse>();
+            var menu = Get<MainMenu>();
+            var portrait = ((FieldControlView)Field(Get<TouchControlUIManager>(), "_view")).MenuButton;
+            yield return null;
+            for (int i = 0; i < 2; i++)
+            {
+                yield return ActivatePoint(portrait.Bounds.center, "mouse");
+                yield return new WaitForSecondsRealtime(.28f);
+                var page = Field(menu, "_party");
+                yield return MenuPress(page, "mouse", "Spirits");
+                Assert.That(Field(page, "_spirits"), Is.True, $"Opening {i + 1}");
+                var state = new MouseState { position = mouse.position.ReadValue() };
+                InputSystem.QueueStateEvent(mouse, state.WithButton(MouseButton.Right));
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, state.WithButton(MouseButton.Right, false));
+                yield return null;
+                yield return null;
+                Assert.That(menu.IsOpen, Is.False);
+            }
         }
 
         [UnityTest, Category("LocalGameData")]

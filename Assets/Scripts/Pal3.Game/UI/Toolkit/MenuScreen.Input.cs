@@ -36,6 +36,7 @@ namespace Pal3.Game.UI.Toolkit
         private bool _touchMoved;
         private int _pinchSlot = -1;
         private float _wheelAt;
+        private bool _rightClickPending;
         private Vector2 _origin;
         private VisualElement _pressed;
         private (VisualElement Owner, int Pointer) _sliderCapture;
@@ -78,8 +79,7 @@ namespace Pal3.Game.UI.Toolkit
 
         protected virtual ShortcutBinding Shortcut => ShortcutBinding.F2North;
 
-        private InputAction PressedBackAction => _actions.Cancel.WasPressedThisFrame() ? _actions.Cancel :
-            _actions.RightClick.WasPressedThisFrame() ? _actions.RightClick : null;
+        private bool BackPressed => _actions.Cancel.WasPressedThisFrame() || _actions.RightClick.WasPressedThisFrame();
 
         internal void UpdatePreference(InputPromptStyle preference)
         {
@@ -111,7 +111,7 @@ namespace Pal3.Game.UI.Toolkit
 
         protected bool Ready => Interactive && _inputFrame != Time.frameCount;
 
-        protected bool PointerReady => Ready && PressedBackAction == null;
+        protected bool PointerReady => Ready && !BackPressed && !_rightClickPending;
 
         protected bool TakeWheelStep(WheelEvent e, float interval)
         {
@@ -510,14 +510,20 @@ namespace Pal3.Game.UI.Toolkit
             // Back cancels the captured drag. It must not also leave the page.
             if (_dragging || _sliderCapture.Owner != null)
             {
-                if (PressedBackAction != null ||
+                if (BackPressed ||
                     _sliderCapture.Owner is { } slider && !slider.HasPointerCapture(_sliderCapture.Pointer))
                     ResetInput();
                 return;
             }
-            if (PressedBackAction is { } back)
+            // Closing the panel on right-down can leave the next panel without mouse events.
+            // Only finish a click started on this page and not consumed by drag cancellation.
+            if (_actions.RightClick.WasPressedThisFrame())
+                _rightClickPending = true;
+            bool cancel = _actions.Cancel.WasPressedThisFrame();
+            if (cancel || _rightClickPending && _actions.RightClick.WasReleasedThisFrame())
             {
-                ChangeDevice(back.activeControl?.device ?? _input.GetLastActiveInputDevice());
+                _rightClickPending = false;
+                ChangeDevice(cancel ? _actions.Cancel.activeControl?.device ?? _input.GetLastActiveInputDevice() : Mouse.current);
                 Dispatch(MenuCommand.Back);
                 return;
             }
@@ -600,6 +606,7 @@ namespace Pal3.Game.UI.Toolkit
 
         protected void ResetInput()
         {
+            _rightClickPending = false;
             _inputFrame = Time.frameCount;
             CancelPointer(_pointer);
             _sliderCapture.Owner?.ReleasePointer(_sliderCapture.Pointer);
