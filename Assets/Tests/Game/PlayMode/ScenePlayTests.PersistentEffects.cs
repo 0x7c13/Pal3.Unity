@@ -63,6 +63,40 @@ namespace Pal3.Game.Tests
                 player.Transform.Position = start;
             }
         }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator PoisonAuraFollowsNangongWhenHeCollapsesInChangjisRoom()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q02", "qn07");
+            Get<State.GameStateManager>().TryGoToState(State.GameState.Debug);
+            var player = scene.GetActorGameEntity(0);
+            var action = player.GetComponent<Actor.Controllers.VertexAnimationActorActionController>();
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 11, 13));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 2));
+            Pal3.Instance.Execute(new NanGongHuangEnableTransformEffectCommand());
+            try
+            {
+                var aura = (GameObject)Field(Field(Get<EffectManager>(), "_transformAura"), "Root");
+                yield return null;
+                Vector3 standing = aura.transform.position;
+                action.PerformAction("z13", overwrite: true);
+                yield return null;
+                yield return null;
+                var head = action.SampledModel.GetTagPosition("tag_headpos");
+                Assert.That(head.HasValue, Is.True);
+                Assert.That(Vector3.Distance(aura.transform.position, action.transform.TransformPoint(head.Value)), Is.LessThan(.01f));
+                Assert.That(aura.transform.position.y, Is.LessThan(standing.y - 1f));
+                action.PerformAction("c01", overwrite: true);
+                yield return null;
+                yield return null;
+                Assert.That(Vector3.Distance(aura.transform.position, standing), Is.LessThan(.01f));
+            }
+            finally
+            {
+                Pal3.Instance.Execute(new NanGongHuangDisableTransformEffectCommand());
+            }
+        }
 #endif
 
         [UnityTest, Category("LocalGameData")]

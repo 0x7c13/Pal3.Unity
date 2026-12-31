@@ -93,6 +93,17 @@ namespace Pal3.Game.Scene
         internal (float Yaw, int Option)? EntryCamera(ScnSceneInfo? previous) =>
             previous?.Is("m07", "2") == true && _scene.Is("m07", "3") ? (180f, 0) : null;
 
+        // PAL3A Q02/2029 keeps the aura active as Nangong falls. Only the prone
+        // pose in Changji's room needs its head tag instead of the standing height.
+        internal Vector3? TransformAuraPosition(VertexAnimationActorActionController action)
+        {
+            if (_scene.Is("q02", "qn07") && action.GetCurrentAction() == "z13" &&
+                action.SampledModel.GetTagPosition("tag_headpos") is { } head)
+                return action.transform.TransformPoint(head);
+
+            return null;
+        }
+
         internal float? ActorEffectScale(int effect, int actor) =>
             effect == 322 && actor == 15 && _scene.Is("m14", "4") ? .4f : null;
 

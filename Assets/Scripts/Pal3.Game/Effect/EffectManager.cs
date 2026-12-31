@@ -152,6 +152,7 @@ namespace Pal3.Game.Effect
             int actorId, GameObject root, SparNode aura)
         {
             float time = 0f;
+            var action = actor.GetComponent<VertexAnimationActorActionController>();
             UnityEngine.Camera camera = UnityEngine.Camera.main;
             while (ReferenceEquals(_transformAura, aura) && !actor.IsNullOrDisposed())
             {
@@ -172,7 +173,8 @@ namespace Pal3.Game.Effect
                     time += delta;
                     float height = string.Equals(model.Name, ActorConstants.NanGongHuangWolfModeActorName,
                         StringComparison.OrdinalIgnoreCase) ? 80f : 62f;
-                    root.transform.position = actor.Transform.Position + Vector3.up * height.ToUnityDistance();
+                    root.transform.position = scene.Patch.TransformAuraPosition(action) ??
+                        actor.Transform.Position + Vector3.up * height.ToUnityDistance();
                     aura.Step(time, delta);
                     aura.Render(camera);
                 }
