@@ -9,10 +9,14 @@ namespace Pal3.Game.Script.Patcher
 {
     using System;
     using System.Collections.Generic;
+    using Actor.Controllers;
     using Constants;
     using Core.Command;
     using Core.Command.SceCommands;
     using Core.Contract.Constants;
+    using Core.Contract.Enums;
+    using Engine.Services;
+    using Scene;
     using GameCamera = UnityEngine.Camera;
     using Mathf = UnityEngine.Mathf;
 
@@ -64,6 +68,18 @@ namespace Pal3.Game.Script.Patcher
                 { Variable: ScriptConstants.MainStoryVariableId, Value: 50400 })
             {
                 fixedCommand = new ScriptEvaluateVarIsLessThanCommand(ScriptConstants.MainStoryVariableId, 50600);
+                return true;
+            }
+
+            // Q04/1027 uses story stage 160700 for both dinner and the next morning.
+            // During j04 the entry script would undo 1027's hide and restore dinner dialogue 2013.
+            if (scriptType == PalScriptType.Scene && scriptId == 6004 && scriptDescription == "_q04_wnn09" &&
+                string.Equals(scriptFile, "q04.sce", StringComparison.OrdinalIgnoreCase) &&
+                positionInScript == 464 && command is ScriptRunnerChangeExecutionModeCommand { Mode: 2 } &&
+                ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene()?.GetActorGameEntity((int)PlayerActorId.NanGongHuang)
+                    ?.GetComponent<ActorActionController>().GetCurrentAction() == "j04")
+            {
+                fixedCommand = new ScriptRunnerGotoCommand(568);
                 return true;
             }
 
