@@ -20,6 +20,7 @@ namespace Pal3.Game.Tests
     using State;
     using UnityEngine;
     using UnityEngine.TestTools;
+    using DisplayStyle = UnityEngine.UIElements.DisplayStyle;
 
     public sealed partial class ScenePlayTests : PlayTestBase
     {
@@ -156,14 +157,32 @@ namespace Pal3.Game.Tests
             yield return BootAndEnter();
             var camera = Get<global::Pal3.Game.Camera.CameraManager>();
             var curtain = (UnityEngine.UIElements.VisualElement)Field(camera, "_curtainImage");
+            var scenes = Get<SceneManager>();
+            var scene = scenes.GetCurrentScene();
             foreach (bool white in new[] { false, true })
             {
                 if (white)
                     Pal3.Instance.Execute(new CameraFadeOutWhiteCommand());
                 else
                     Pal3.Instance.Execute(new CameraFadeOutCommand());
-                yield return Wait(() => curtain.style.backgroundColor.value.a > .99f, "fade out");
-                Assert.That(curtain.style.backgroundColor.value.r, Is.EqualTo(white ? 1f : 0f));
+                yield return Wait(() => Mathf.Approximately(curtain.style.backgroundColor.value.a, 1f), "fade out");
+                Color cover = curtain.style.backgroundColor.value;
+                Assert.That(cover.r, Is.EqualTo(white ? 1f : 0f));
+
+                scenes.SuspendOverworldForBattle(scene);
+                try
+                {
+                    yield return null;
+                    Assert.That(curtain.resolvedStyle.display, Is.EqualTo(DisplayStyle.None));
+                }
+                finally
+                {
+                    scenes.ResumeOverworldAfterBattle(scene, restoreScene: true);
+                }
+
+                yield return null;
+                Assert.That(curtain.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(curtain.style.backgroundColor.value, Is.EqualTo(cover));
                 if (white)
                     Pal3.Instance.Execute(new CameraFadeInWhiteCommand());
                 else

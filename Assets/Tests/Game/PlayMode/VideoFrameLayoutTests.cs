@@ -10,6 +10,7 @@ namespace Pal3.Game.Tests
     using UnityEngine;
     using UnityEngine.TestTools;
     using UnityEngine.UIElements;
+    using UnityEngine.Video;
     using Video;
 
     public sealed class VideoFrameLayoutTests
@@ -192,6 +193,50 @@ namespace Pal3.Game.Tests
             finally
             {
                 Object.Destroy(other);
+            }
+        }
+
+        [TestCase(RuntimePlatform.Android, ".WeBm", VideoRenderMode.RenderTexture)]
+        [TestCase(RuntimePlatform.Android, ".mp4", VideoRenderMode.APIOnly)]
+        [TestCase(RuntimePlatform.IPhonePlayer, ".webm", VideoRenderMode.APIOnly)]
+        [TestCase(RuntimePlatform.WindowsPlayer, ".webm", VideoRenderMode.APIOnly)]
+        public void OnlyAndroidWebMUsesARenderTarget(RuntimePlatform platform, string extension, VideoRenderMode expected)
+        {
+            Assert.That(VideoManager.GetRenderMode(platform, extension), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void RenderTargetFeedsTheSameMarginScanAndSubtitleProtection()
+        {
+            var active = RenderTexture.active;
+            var player = new GameObject("WebM target").AddComponent<VideoPlayer>();
+            var target = new RenderTexture(Width, Height, 0, RenderTextureFormat.ARGB32);
+            try
+            {
+                player.playOnAwake = false;
+                player.renderMode = VideoRenderMode.RenderTexture;
+                player.targetTexture = target;
+                Fill(0, 16, 0, 16);
+                _frame.Apply();
+                Graphics.Blit(_frame, target);
+                for (int i = 0; i < 6; i++)
+                    _layout.Present(VideoFrameLayout.FrameTexture(player), i);
+                Assert.That(_layout.Source, Is.SameAs(target));
+                Assert.That(ReadInsets(), Is.EqualTo(new Vector2(0, 16)));
+
+                _frame.SetPixel(69, 3, Color.blue);
+                _frame.Apply();
+                Graphics.Blit(_frame, target);
+                _layout.Present(VideoFrameLayout.FrameTexture(player), 6);
+                Assert.That(ReadInsets(), Is.EqualTo(Vector2.zero));
+            }
+            finally
+            {
+                RenderTexture.active = active;
+                player.targetTexture = null;
+                Object.Destroy(player.gameObject);
+                target.Release();
+                Object.Destroy(target);
             }
         }
 

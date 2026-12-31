@@ -80,6 +80,8 @@ namespace Pal3.Game.Video
             return numerator == 0 || denominator == 0 ? aspect : aspect * numerator / denominator;
         }
 
+        internal static Texture FrameTexture(VideoPlayer player) => player.targetTexture ?? player.texture;
+
         internal void UpdateFrame()
         {
             if (_player == null || _image == null)
@@ -88,7 +90,7 @@ namespace Pal3.Game.Video
             {
                 long frame = _player.frame;
                 if (frame >= 0)
-                    Present(_player.texture, frame);
+                    Present(FrameTexture(_player), frame);
             }
             catch (Exception exception)
             {
