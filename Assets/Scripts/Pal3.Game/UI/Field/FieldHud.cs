@@ -110,11 +110,8 @@ namespace Pal3.Game.UI.Field
         {
             _owner = new GameObject("Field HUD");
             _owner.transform.SetParent(parent, false);
-            _panel = ScriptableObject.CreateInstance<PanelSettings>();
-            _panel.themeStyleSheet = MenuScreen.Load<ThemeStyleSheet>("UI/Toolkit/MenuTheme");
-            _panel.scaleMode = PanelScaleMode.ConstantPixelSize;
             // Save imports can publish feedback while an opaque menu is still open.
-            _panel.sortingOrder = 2;
+            _panel = MenuScreen.CreatePanel(2);
             var document = _owner.AddComponent<UIDocument>();
             document.panelSettings = _panel;
             _root = document.rootVisualElement;

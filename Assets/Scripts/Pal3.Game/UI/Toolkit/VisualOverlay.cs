@@ -28,10 +28,7 @@ namespace Pal3.Game.UI.Toolkit
             var host = new GameObject(name);
             host.transform.SetParent(owner, false);
             var view = host.AddComponent<VisualOverlay>();
-            var panel = view._panel = ScriptableObject.CreateInstance<PanelSettings>();
-            panel.themeStyleSheet = MenuScreen.Load<ThemeStyleSheet>("UI/Toolkit/MenuTheme");
-            panel.scaleMode = PanelScaleMode.ConstantPixelSize;
-            panel.sortingOrder = order;
+            var panel = view._panel = MenuScreen.CreatePanel(order);
             var doc = host.AddComponent<UIDocument>();
             doc.panelSettings = panel;
             var root = view.Root = doc.rootVisualElement;

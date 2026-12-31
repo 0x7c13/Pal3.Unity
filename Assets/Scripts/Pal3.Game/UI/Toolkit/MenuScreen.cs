@@ -46,7 +46,7 @@ namespace Pal3.Game.UI.Toolkit
         {
             var assets = new List<UnityEngine.Object>
             {
-                Load<ThemeStyleSheet>("UI/Toolkit/MenuTheme"),
+                Load<PanelSettings>("UI/Toolkit/GamePanel"),
                 Load<StyleSheet>("UI/Toolkit/Menu"),
                 Load<Font>("Fonts/LXGWWenKai-Regular"),
                 MenuArt.Shushan
@@ -71,6 +71,15 @@ namespace Pal3.Game.UI.Toolkit
 
         protected internal static T Load<T>(string path) where T : UnityEngine.Object =>
             Resources.Load<T>(path) ?? throw new InvalidOperationException($"Missing menu resource {path}.");
+
+        // A serialized panel keeps the UI Toolkit shaders reachable in player builds.
+        // Each document needs its own sorting order, scale and lifetime.
+        internal static PanelSettings CreatePanel(float order)
+        {
+            var panel = Instantiate(Load<PanelSettings>("UI/Toolkit/GamePanel"));
+            panel.sortingOrder = order;
+            return panel;
+        }
 
         protected static T Open<T>(Transform owner, string page, InputManager input, InputPromptStyle prompts,
             Func<bool> canUse, Action<T> initialize) where T : MenuScreen
@@ -101,10 +110,7 @@ namespace Pal3.Game.UI.Toolkit
         private void BuildDocument(string page)
         {
             string path = $"UI/{page}/{page}";
-            _panel = ScriptableObject.CreateInstance<PanelSettings>();
-            _panel.themeStyleSheet = Load<ThemeStyleSheet>("UI/Toolkit/MenuTheme");
-            _panel.scaleMode = PanelScaleMode.ConstantPixelSize;
-            _panel.sortingOrder = 1;
+            _panel = CreatePanel(1);
             var document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = _panel;
             document.visualTreeAsset = Load<VisualTreeAsset>(path);

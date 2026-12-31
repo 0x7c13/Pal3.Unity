@@ -85,9 +85,16 @@ namespace Pal3.Game.MiniGames
 
         // The independent editor renders to its own 800 x 600 target, even
         // before the preview camera is attached. Game View may be a different size.
-        internal Vector2Int ViewportPixels => Hud.Panel.targetTexture is { } target
-            ? new Vector2Int(target.width, target.height)
-            : new Vector2Int(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height));
+        internal Vector2Int ViewportPixels
+        {
+            get
+            {
+                var target = Hud.Panel.targetTexture;
+                return target != null
+                    ? new Vector2Int(target.width, target.height)
+                    : new Vector2Int(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height));
+            }
+        }
 
         internal bool IsInputBlocked => _host.IsInputBlocked?.Invoke() == true;
 
