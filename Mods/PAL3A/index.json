@@ -121,8 +121,8 @@
     ]
   },
   "base-terrain": {
-    "hash": "28705d3c08df307ce3a4fb90c511996127a0f352bf0f420d00f7a76ee1eb71ff",
-    "version": "1.0.0",
+    "hash": "5d83f0ce5e69261e18021f6a05021beb99779cf099cf87c6b36673cccf16f182",
+    "version": "1.0.1",
     "universal": false,
     "title": "地表与建筑材质",
     "description": "细化地表过渡、瓦片、砖墙和木纹。",
