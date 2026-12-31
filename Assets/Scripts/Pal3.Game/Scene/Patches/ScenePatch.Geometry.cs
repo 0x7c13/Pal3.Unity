@@ -6,6 +6,7 @@
 namespace Pal3.Game.Scene
 {
     using System;
+    using System.Collections.Generic;
     using Core.DataReader.Pol;
 
     internal readonly partial struct ScenePatch
@@ -13,6 +14,8 @@ namespace Pal3.Game.Scene
         internal (PolFile Placement, PolFile Render) PrepareGeometry(PolFile model)
         {
 #if PAL3
+            if (_scene.IsCity("q08") && string.Equals(_scene.Model, "qn10", StringComparison.OrdinalIgnoreCase))
+                return (model, SeparateIceRim(model));
             if (_scene.Is("m25", "2"))
                 model = AlignM25CorridorRoof(model);
             // Baked vegetation keys use the digest before timber correction.
@@ -51,6 +54,47 @@ namespace Pal3.Game.Scene
 #endif
 
 #if PAL3
+        private static PolFile SeparateIceRim(PolFile source)
+        {
+            // The ice under the coffin shares a mesh with the translucent outer ice.
+            // DXT3 alpha straddles the depth cutoff along the rim, exposing the dark floor.
+            int index = Array.FindIndex(source.NodeDescriptions, node => node.Name == "Plane03");
+            if ((uint)index >= source.Meshes.Length)
+                return source;
+
+            PolMesh ice = source.Meshes[index];
+            if (ice.Textures.Length != 1 || !Array.Exists(ice.Textures[0].Material.TextureFileNames,
+                name => string.Equals(name, "q08qn10-01.tga", StringComparison.OrdinalIgnoreCase)))
+                return source;
+
+            var vertices = ice.VertexInfo.GameBoxPositions;
+            // The raised rim surrounds the coffin at (3, 15) in GameBox coordinates.
+            bool NearCoffin(int vertex) => MathF.Abs(vertices[vertex].X - 3f) < 70f &&
+                MathF.Abs(vertices[vertex].Z - 15f) < 70f;
+
+            PolTexture outer = ice.Textures[0];
+            PolTexture rim = outer;
+            int[] triangles = outer.GameBoxTriangles;
+            var innerIndices = new List<int>();
+            var outerIndices = new List<int>();
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                var indices = NearCoffin(triangles[i]) || NearCoffin(triangles[i + 1]) || NearCoffin(triangles[i + 2])
+                    ? innerIndices : outerIndices;
+                indices.Add(triangles[i]);
+                indices.Add(triangles[i + 1]);
+                indices.Add(triangles[i + 2]);
+            }
+
+            rim.BlendFlag = Core.Primitives.GameBoxBlendFlag.Opaque;
+            rim.GameBoxTriangles = innerIndices.ToArray();
+            outer.GameBoxTriangles = outerIndices.ToArray();
+            ice.Textures = new[] { rim, outer };
+            var meshes = (PolMesh[])source.Meshes.Clone();
+            meshes[index] = ice;
+            return new PolFile(source.Version, source.NodeDescriptions, meshes, source.TagNodes);
+        }
+
         private static PolFile AlignM25CorridorRoof(PolFile source)
         {
             // These two translucent panels share a cross section but overlap by 67 GameBox units.
