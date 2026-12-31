@@ -8,6 +8,7 @@ namespace Pal3.Game.Scene
     using System;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
+    using Engine.Extensions;
     using UnityEngine;
 
     internal readonly partial struct ScenePatch
@@ -102,6 +103,24 @@ namespace Pal3.Game.Scene
 #elif PAL3A
         // The upper and lower branches share one NAV layer in both rooms.
         internal float? BranchDropLimit => _scene.Is("m16", "1") || _scene.Is("m16", "3") ? 5.5f : null;
+
+        internal bool CanJumpUpBranch(Tilemap map, int layer, Vector2Int from, Vector2Int destination,
+            float startHeight, float extraRise)
+        {
+            // Area 69 slopes down just behind the tip. The upper bank is 76–78
+            // units above these cells, with another walkable cell before the lip.
+            if (_scene.Is("m16", "1") && from.x == 194 && from.y is 258 or 259 && extraRise <= 8f.ToUnityDistance())
+                return true;
+
+            // Elsewhere the wall margin hides the rising edge of the branch.
+            if (extraRise > 6f.ToUnityDistance() || !map.TryGetTile(from, layer, out var origin) || origin.DistanceToNearestObstacle != 2)
+                return false;
+            var edge = from + new Vector2Int(Math.Sign(destination.x - from.x), Math.Sign(destination.y - from.y));
+            if (!map.TryGetTile(edge, layer, out var tile) || !tile.HasGround() || tile.DistanceToNearestObstacle != 1)
+                return false;
+            float rise = tile.GameBoxYPosition.ToUnityYPosition() - startHeight;
+            return rise > .001f && rise <= 12f.ToUnityDistance();
+        }
 
         private static void CloseLvluozhangExitBoundary(Tilemap map)
         {

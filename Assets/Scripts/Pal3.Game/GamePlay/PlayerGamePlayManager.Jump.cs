@@ -420,28 +420,15 @@ namespace Pal3.Game.GamePlay
                 return (FindTargetedJumpLanding(scene, layer, start, target.Value), layer);
 #elif PAL3A
             float? branchDrop = scene.Patch.BranchDropLimit;
-            bool atRim = branchDrop.HasValue && map.TryGetTile(from, layer, out var origin) && origin.DistanceToNearestObstacle == 2;
-
-            bool HasRisingLip(Vector2Int destination)
-            {
-                var edge = from + new Vector2Int(Math.Sign(destination.x - from.x), Math.Sign(destination.y - from.y));
-                if (!map.TryGetTile(edge, layer, out var tile) || !tile.HasGround() || tile.DistanceToNearestObstacle != 1)
-                    return false;
-                float rise = tile.GameBoxYPosition.ToUnityYPosition() - start.y;
-                return rise > .001f && rise <= 12f.ToUnityDistance();
-            }
 #endif
             bool CanLand(int index, Vector2Int tile, float height, bool sameArea)
             {
                 float drop = start.y - height;
                 bool withinHeight = MathF.Abs(drop) <= MAX_JUMP_Y_DIFFERENTIAL;
 #if PAL3A
-                // A narrow branch loses its last few takeoff cells to the
-                // wall margin. Keep the return jump within the same trigger
-                // and allow at most half a tile of additional rise.
                 if (!withinHeight && branchDrop is float limit && sameArea)
                     withinHeight = drop > 0f ? drop <= limit :
-                        atRim && -drop <= MAX_JUMP_Y_DIFFERENTIAL + 6f.ToUnityDistance() && HasRisingLip(tile);
+                        scene.Patch.CanJumpUpBranch(map, layer, from, tile, start.y, -drop - MAX_JUMP_Y_DIFFERENTIAL);
 #endif
                 if (!withinHeight)
                     return false;

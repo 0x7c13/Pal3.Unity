@@ -178,6 +178,8 @@ namespace Pal3.Game.Tests
             Check(first, new Vector2Int(165, 222), new Vector2Int(172, 222), tap: true, uphill: true);
             Check(first, new Vector2Int(130, 270), new Vector2Int(136, 271), tap: false, uphill: true);
             Check(first, new Vector2Int(195, 258), new Vector2Int(197, 251), tap: true, uphill: true);
+            Check(first, new Vector2Int(194, 259), new Vector2Int(197, 251), tap: false, uphill: true);
+            Check(first, new Vector2Int(194, 258), new Vector2Int(199, 255), tap: true, uphill: true);
             Check(SceneStorageLoad("m16", "3"), new Vector2Int(45, 192), new Vector2Int(50, 199), tap: false, uphill: false);
 
             void Check(GameScene scene, Vector2Int from, Vector2Int to, bool tap, bool uphill)
