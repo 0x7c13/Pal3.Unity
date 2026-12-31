@@ -611,6 +611,8 @@ namespace Pal3.Battle.Presentation
                         Level = 0
                     });
                 }
+                // Match the inventory's function order without reordering the bag or the theft pool.
+                itemRows.Sort(static (a, b) => a.Definition.Id.CompareTo(b.Definition.Id));
                 return itemRows.Count == 0 ? Array.Empty<BattleHudAbility>() : Array.AsReadOnly(itemRows.ToArray());
             }
 

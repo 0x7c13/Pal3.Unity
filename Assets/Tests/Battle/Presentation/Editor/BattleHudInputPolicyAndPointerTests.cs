@@ -1218,12 +1218,12 @@ namespace Pal3.BattleEditor.Tests
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(session);
             presenter.Open(BattleHudPage.Items);
-            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6801, 6802, 6201, 6211, 6803 }));
+            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6201, 6211, 6801, 6802, 6803 }));
             presenter.SetCategory(1);
             Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6103, 6901 }));
             presenter.SetCategory(2);
             Assert.That(presenter.FocusItems().Single(row => row.Id == "category:2").Label, Is.EqualTo("状态"));
-            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6231, 6214, 6803 }));
+            Assert.That(presenter.Abilities().Select(row => row.Definition.Id), Is.EqualTo(new[] { 6214, 6231, 6803 }));
             Assert.That(presenter.ChooseAbility(6231), Is.True);
         }
 
