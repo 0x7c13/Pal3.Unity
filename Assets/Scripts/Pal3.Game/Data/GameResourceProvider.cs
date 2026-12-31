@@ -392,15 +392,21 @@ namespace Pal3.Game.Data
                 0.5f, 0.5f);
         }
 
-        // The status screen and dialogue share these five textures across city changes.
+        // Field and battle forms can have different portraits, shared across city changes.
         // Keep their ownership separate from the scene texture cache.
         internal void WarmPartyPortraits()
         {
-            foreach (var actor in ActorConstants.MainActorCombatActorIdMap.Keys)
+            foreach (var actor in ActorConstants.MainActorCombatActorIdMap)
             {
-                string name = ActorConstants.MainActorNameMap[actor];
+                WarmPortrait(ActorConstants.MainActorNameMap[actor.Key]);
+                WarmPortrait(actor.Value.ToString());
+            }
+
+            void WarmPortrait(string name)
+            {
                 if (_partyPortraits.ContainsKey(name))
-                    continue;
+                    return;
+
                 var provider = CreateTextureResourceProvider(FileConstants.GetActorFolderVirtualPath(name),
                     useCache: false, usage: TextureUsage.Sprite);
                 if (provider.GetTexture(name + "a.tga") is { } texture)
