@@ -12,7 +12,7 @@ namespace Pal3.Game.UI.Party
     using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
-    internal abstract class PartyPage : PartyNavigation
+    internal abstract partial class PartyPage : PartyNavigation
     {
         protected static readonly Color[] Vitals = { new Color32(255, 151, 134, 255), new Color32(245, 204, 120, 255), new Color32(130, 215, 244, 255) };
         protected static readonly Color[] Elements = { new Color32(149, 216, 255, 255), Vitals[0], new Color32(210, 177, 255, 255), new Color32(148, 230, 204, 255), Gold };

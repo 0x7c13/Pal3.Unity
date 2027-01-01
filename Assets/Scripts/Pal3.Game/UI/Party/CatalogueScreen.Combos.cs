@@ -6,6 +6,7 @@
 namespace Pal3.Game.UI.Party
 {
     using System;
+    using System.Linq;
     using Core.Contract.Enums;
     using UnityEngine;
     using UnityEngine.UIElements;
@@ -61,7 +62,8 @@ namespace Pal3.Game.UI.Party
                 var tile = _tiles[i] = HitBox(_grid, new Rect(i % columns * width, i / columns * row, width - 6 * u, row - 4 * u), i);
                 tile.AddToClassList("specimen");
                 Diamond(tile, 32 * u, row / 2, 13 * u, entry.Performed ? Gold : new Color(1, 1, 1, .22f));
-                Text(tile, entry.Skill.Name, new Rect(60 * u, 0, width - 68 * u, row - 4 * u), 1.53f * u / U);
+                Text(tile, entry.Performed ? entry.Skill.Name : $"{i + 1:00}    ？？？",
+                    new Rect(60 * u, 0, width - 68 * u, row - 4 * u), 1.53f * u / U, entry.Performed ? null : "muted");
             }
             _column = _portrait ? w : w - listWidth - 20 * u;
             _comboSheet = Box(_body, new Rect(w - _column, top, _column, (_portrait ? 700 : 620) * u), "card");
@@ -95,6 +97,25 @@ namespace Pal3.Game.UI.Party
             float h = (_portrait ? 700 : 620) * u;
             panel.style.backgroundColor = (Color)(_menu.Rose ? new Color32(38, 14, 36, 220) : new Color32(6, 22, 38, 220));
             Corners(panel, w, h, 54 * u);
+            float header = 102 * u;
+            float footer = 76 * u;
+            float footerCenter = h - footer / 2;
+            float y = (header + h - footer) / 2;
+            Box(panel, new Rect(34 * u, header, w - 68 * u, 1), "line");
+            Box(panel, new Rect(34 * u, h - footer, w - 68 * u, 1), "line");
+            if (!entry.Performed)
+            {
+                Text(panel, T("合击技", "合擊技") + $"  {_index + 1:00}", new Rect(40 * u, 15 * u, w * .5f, 80 * u), 1.9f * u / U, "muted");
+                Center(panel, T("未记录", "未記錄"), w - 110 * u, 55 * u, 148 * u, 49 * u, 1.3f * u / U, "muted");
+                Color silver = new Color32(178, 189, 202, 255);
+                StageArt(panel, "Glow", w / 2, y, 416 * u, silver).style.opacity = .36f;
+                StageArt(panel, "Halo", w / 2, y, 300 * u, silver).style.opacity = .62f;
+                Center(panel, "?", w / 2, y, 180 * u, 180 * u, 5.2f * u / U).style.color = silver;
+                Center(panel, T("在战斗中施展后，招式与阵位将收录于此。", "在戰鬥中施展後，招式與陣位將收錄於此。"),
+                    w / 2, footerCenter, w - 44 * u, footer, 1.3f * u / U, "muted");
+                return;
+            }
+
             Text(panel, skill.Name, new Rect(40 * u, 15 * u, w * .5f, 80 * u), 2.1f * u / U, "collection-banner");
             string range = skill.TargetRangeType switch
             {
@@ -103,26 +124,19 @@ namespace Pal3.Game.UI.Party
                 _ => T("敌方单体", "敵方單體")
             };
             Center(panel, range, w * .55f, 55 * u, 180 * u, 60 * u, 1.29f * u / U, "muted");
-            Center(panel, entry.Performed ? "已施展" : T("未记录", "未記錄"), w - 110 * u, 55 * u, 148 * u, 49 * u,
-                1.3f * u / U, entry.Performed ? "chop" : "muted");
-            Box(panel, new Rect(34 * u, 102 * u, w - 68 * u, 1), "line");
-            float split = w * (_portrait ? .43f : .49f);
-            float y = h / 2;
-            DrawComboFormation(entry, new Vector2(split / 2, y - 18 * u), Mathf.Min(split, 440 * u));
-            DrawRequirements(entry, split, y, w - split - 22 * u);
+            Center(panel, "已施展", w - 110 * u, 55 * u, 148 * u, 49 * u, 1.3f * u / U, "chop");
+            var members = skill.MainActorRequirements.Where(id => id != 0).Select(id => _book.ComboMember((int)id)).ToArray();
+            float split = w * (_portrait ? .45f : .49f);
+            DrawComboFormation(entry, members, new Vector2(split / 2, y - 18 * u), Mathf.Min(split, 440 * u));
+            DrawRequirements(entry, members, split, y, w - split - 22 * u);
             string trigger = entry.Trigger ?? T("普通攻击", "普通攻擊");
-            string action = "由 " + entry.Members[0] + " 施展「" + trigger + "」";
-            Box(panel, new Rect(34 * u, h - 96 * u, w - 68 * u, 1), "line");
-            Center(panel, action, w / 2, h - 53 * u, w - 44 * u, 64 * u, 1.6f * u / U, "gold");
+            string action = "由 " + members[0].Name + " 施展「" + trigger + "」";
+            Center(panel, action, w / 2, footerCenter, w - 44 * u, footer, 1.35f * u / U, "gold");
         }
 
-        private void DrawComboFormation(CatalogueCombo entry, Vector2 center, float side)
+        private void DrawComboFormation(CatalogueCombo entry, PartyMember[] members, Vector2 center, float side)
         {
-            var panel = _comboSheet;
-            float k = side / 780;
-            var size = new Vector2(780, 688) * k;
-            Add(panel, new Image { image = Load<Texture2D>("UI/Party/FormationWheel") }, new Rect(center - size / 2, size));
-            var art = Load<Texture2D>("UI/Party/FormationArt");
+            var wheel = new FormationWheel(this, _comboSheet, center, side / 780);
             var slots = entry.Skill.ElementPositionRequirements;
             // Flexible recipes have a center leader and three interchangeable allies.
             var example = slots[1] switch
@@ -131,44 +145,30 @@ namespace Pal3.Game.UI.Party
                 Position.WaterFireEarth or Position.Any => new[] { Position.Middle, Position.Water, Position.Fire, Position.Earth },
                 _ => null
             };
-            for (int i = 0; i < 6; i++)
+            var positions = example ?? slots;
+            for (int i = 0; i < wheel.Points.Length; i++)
+                wheel.DrawSlot(i);
+            for (int i = 0; i < members.Length; i++)
             {
-                var point = center + FormationScreen.SlotOffset(i, 244 * k);
-                Color tint = FormationScreen.ColorOf(i);
-                int member = Array.IndexOf(example ?? slots, (Position)(i + 1));
-                void Symbol(int glyph, float diameter, Color color)
-                {
-                    var extent = Vector2.one * (diameter * k);
-                    Add(panel, new Image { image = art, uv = FormationScreen.Tile(glyph), tintColor = color },
-                        new Rect(point - extent / 2, extent));
-                }
-
-                Symbol(9, 245, tint);
-                if (member >= 0)
-                {
-                    var disc = Box(panel, new Rect(point - Vector2.one * (79 * k), Vector2.one * (158 * k)), "formation-disc");
-                    disc.style.backgroundColor = Color.Lerp(new Color(.02f, .05f, .09f), tint, .16f);
-                }
-                Symbol(member < 0 ? 10 : 11, 195, member == 0 ? Gold : tint);
-                if (member < 0)
-                    Symbol(FormationScreen.Glyph(i), 72, tint);
-                else
-                {
-                    Center(panel, T("水火风雷土中", "水火風雷土中")[i].ToString(), point.x, point.y - 30 * k,
-                        100 * k, 64 * k, 2.5f * k / U).style.color = tint;
-                    Center(panel, entry.Members[member], point.x, point.y + 27 * k, 208 * k, 60 * k, 2.28f * k / U, "gold");
-                }
+                int slot = (int)positions[i] - 1;
+                wheel.DrawMember(slot, members[i]);
             }
-            Center(panel, example != null ? T("阵位示例", "陣位示例") : T("五灵阵位", "五靈陣位"), center.x,
-                center.y + 360 * k, side, 42 * _u, 1.14f * _u / U, "muted");
+            wheel.DrawPlates();
+            for (int i = 0; i < wheel.Points.Length; i++)
+            {
+                int member = Array.IndexOf(positions, (Position)(i + 1));
+                wheel.SetSlot(i, member < 0 ? null : members[member].Name, member == 0);
+            }
+            Center(_comboSheet, example != null ? T("阵位示例", "陣位示例") : T("五灵阵位", "五靈陣位"), center.x,
+                center.y + 360 * wheel.Scale, side, 42 * _u, 1.14f * _u / U, "muted");
         }
 
-        private void DrawRequirements(CatalogueCombo entry, float left, float center, float width)
+        private void DrawRequirements(CatalogueCombo entry, PartyMember[] members, float left, float center, float width)
         {
             float u = _u;
             var skill = entry.Skill;
             float row = 62 * u;
-            float y = center - entry.Members.Length * row / 2 - 22 * u;
+            float y = center - members.Length * row / 2 - 22 * u;
             void Row(string actor, string slot, string weapon, string state, bool header = false)
             {
                 string style = header ? "muted" : null;
@@ -182,7 +182,7 @@ namespace Pal3.Game.UI.Party
             }
 
             Row("角色", T("阵位", "陣位"), "武器", T("状态", "狀態"), true);
-            for (int i = 0; i < entry.Members.Length; i++)
+            for (int i = 0; i < members.Length; i++)
             {
                 Position pos = skill.ElementPositionRequirements[i];
                 string slot = pos switch
@@ -190,9 +190,9 @@ namespace Pal3.Game.UI.Party
                     Position.Any => "不限",
                     Position.WindFireThunder => T("风火雷", "風火雷"),
                     Position.WaterFireEarth => "水火土",
-                    _ => T("水火风雷土中", "水火風雷土中")[(int)pos - 1].ToString()
+                    _ => PositionName((int)pos - 1)
                 };
-                Row(entry.Members[i], slot, ComboWeapon(skill.WeaponTypeRequirements[i]),
+                Row(members[i].Name, slot, ComboWeapon(skill.WeaponTypeRequirements[i]),
                     i == 0 ? "—" : ComboCondition((BattleState)skill.AuxiliaryStateConditions[i - 1]));
             }
             string note = skill.ElementPositionRequirements[1] is Position.WindFireThunder or Position.WaterFireEarth

@@ -17,28 +17,21 @@ namespace Pal3.Game.UI.Party
         // Clockwise from water. The battle data stores wind before thunder.
         private static readonly int[] Clockwise = { 0, 1, 3, 2, 4 };
         private static readonly int[] Glyphs = { 0, 1, 3, 2, 4, 5 };
-        private readonly Vector2[] _points = new Vector2[6];
+        private FormationWheel _formation;
+
+        private Vector2[] _points => _formation.Points;
+        private VisualElement _wheel => _formation.Root;
+
         private readonly VisualElement[] _hits = new VisualElement[6];
-        private readonly VisualElement[] _empty = new VisualElement[6];
-        private readonly Label[] _names = new Label[6];
         private readonly VisualElement[] _markers = new VisualElement[6];
         private VisualElement[] _tokens;
         private VisualElement[] _flags;
         private Vector2[] _from;
         private float _flight = -1;
-        private VisualElement _wheel;
         private VisualElement _route;
         private VisualElement _plates;
-        private Image _ticks;
-        private Texture2D _art;
-        private float _scale;
-
-        private string PositionName(int slot) => T("水火风雷土中", "水火風雷土中")[slot].ToString();
 
         internal static Color ColorOf(int slot) => slot == CenterSlot ? Gold : Elements[Glyphs[slot]];
-
-        private static Rect Centered(Vector2 center, float size) =>
-            new(center.x - size / 2, center.y - size / 2, size, size);
 
         internal static int Glyph(int slot) => Glyphs[slot];
 
@@ -58,36 +51,20 @@ namespace Pal3.Game.UI.Party
             return start + delta * progress + Vector2.Perpendicular(delta) * (.3f * Mathf.Sin(progress * Mathf.PI));
         }
 
-        private Image Symbol(VisualElement parent, int tile, Rect rect, Color color)
-        {
-            var uv = Tile(tile);
-            return Add(parent, new Image { image = _art, uv = uv, tintColor = color, scaleMode = ScaleMode.StretchToFill }, rect);
-        }
+        private Image Symbol(VisualElement parent, int tile, Rect rect, Color color) =>
+            _formation.Symbol(parent, tile, rect, color);
 
         private void DrawWheel(Rect area, bool entering)
         {
-            _art = Load<Texture2D>("UI/Party/FormationArt");
-            _scale = Mathf.Min(area.width / 740, area.height / 660);
-            float u = _scale;
-            var size = new Vector2(780, 688) * u;
-            _wheel = Box(_page, new Rect(area.center - size / 2, size), "formation-wheel");
-            Add(_wheel, new Image { image = Load<Texture2D>("UI/Party/FormationWheel") }, new Rect(Vector2.zero, size));
-            var center = size / 2;
-            _ticks = Symbol(_wheel, 15, Centered(center, 666 * u), new Color(1, .9f, .63f, .56f));
-            for (int i = 0; i < _points.Length; i++)
-                _points[i] = center + SlotOffset(i, 244 * u);
-            _route = Box(_wheel, new Rect(Vector2.zero, size));
+            float u = Mathf.Min(area.width / 740, area.height / 660);
+            _formation = new FormationWheel(this, _page, area.center, u);
+            _route = Box(_wheel, new Rect(0, 0, 780 * u, 688 * u));
             _route.generateVisualContent += DrawRoute;
             for (int i = 0; i < _points.Length; i++)
             {
                 var p = _points[i];
-                Color tint = ColorOf(i);
                 _hits[i] = HitBox(_wheel, Centered(p, 184 * u), i, style: "formation-slot");
-                Symbol(_wheel, 9, Centered(p, 254 * u), tint).style.opacity = .74f;
-                var orb = Box(_wheel, Centered(p, 134 * u), "formation-disc");
-                orb.style.backgroundColor = Color.Lerp(new Color(.03f, .06f, .12f), tint, .14f);
-                _empty[i] = Symbol(_wheel, Glyphs[i], Centered(p, 64 * u), tint);
-                Symbol(_wheel, 10, Centered(p, 183 * u), tint);
+                _formation.DrawSlot(i);
                 _markers[i] = Symbol(_wheel, 11, Centered(p, 186 * u), Gold);
                 _markers[i].AddToClassList("formation-ring");
                 Symbol(_markers[i], 9, new Rect(-44 * u, -44 * u, 274 * u, 274 * u), Gold).style.opacity = .58f;
@@ -101,28 +78,13 @@ namespace Pal3.Game.UI.Party
             for (int i = 0; i < count; i++)
             {
                 int slot = _lineup.Positions[i];
-                var token = _tokens[i] = Box(_wheel, Centered(Vector2.zero, 128 * u), "formation-member");
-                token.style.translate = Offset(_points[slot]);
-                var face = Box(token, new Rect(0, 0, 128 * u, 128 * u), "formation-disc");
-                face.style.backgroundColor = Color.Lerp(new Color(.045f, .095f, .16f), ColorOf(slot), .32f);
-                Face(face, _menu.Members[i], new Rect(0, 0, 128 * u, 128 * u));
+                var token = _tokens[i] = _formation.DrawMember(slot, _menu.Members[i]);
                 var flag = _flags[i] = Symbol(token, 12, new Rect(-17 * u, -9 * u, 45 * u, 53 * u), Color.white);
                 Symbol(flag, 6, new Rect(8 * u, 8 * u, 29 * u, 29 * u), Gold);
                 if (entering)
-                    Enter(face, 35 + 45 * i);
+                    Enter(token[0], 35 + 45 * i);
             }
-            _plates = Box(_wheel, new Rect(Vector2.zero, size));
-            for (int i = 0; i < _points.Length; i++)
-            {
-                Vector2 p = _points[i] + new Vector2(-94, 53) * u;
-                var plate = Symbol(_plates, 14, new Rect(p, new Vector2(188, 41) * u), Color.white);
-                for (int edge = 0; edge <= 1; edge++)
-                    Symbol(plate, 14, new Rect(0, edge * 40 * u, 188 * u, Mathf.Max(1, 1.25f * u)), ColorOf(i));
-                Text(plate, PositionName(i), new Rect(22 * u, 0, 38 * u, 41 * u), 1.15f * u / U,
-                    null, TextAnchor.MiddleCenter).style.color = ColorOf(i);
-                Box(plate, new Rect(65 * u, 10 * u, 1, 21 * u), "line");
-                _names[i] = Text(plate, "", new Rect(71 * u, 0, 93 * u, 41 * u), 1.21f * u / U, null, TextAnchor.MiddleCenter);
-            }
+            _plates = _formation.DrawPlates();
             UpdateFlags();
             FocusSlot();
             if (entering)
@@ -141,12 +103,9 @@ namespace Pal3.Game.UI.Party
             for (int i = 0; i < _points.Length; i++)
             {
                 int member = _lineup.At(i);
-                _empty[i].style.display = member < 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                _formation.SetSlot(i, member < 0 ? null : _menu.Members[member].Name, i == focus, i == Slot);
                 _markers[i].EnableInClassList("lit", i == focus);
                 _markers[i].EnableInClassList("source", Moving && i == Slot && i != focus);
-                ((Image)_names[i].parent).tintColor = i == focus ? new Color32(96, 54, 25, 245) : new Color32(6, 18, 33, 245);
-                _names[i].text = member < 0 ? "空位" : _menu.Members[member].Name;
-                _names[i].style.color = i == focus || i == Slot ? Gold : member < 0 ? Accent : new Color32(255, 247, 230, 255);
             }
             for (int i = 0; i < _tokens.Length; i++)
                 Feedback.Select(_tokens[i], i == Selected, "selected");
@@ -157,7 +116,7 @@ namespace Pal3.Game.UI.Party
         {
             if (!Moving || _target == Slot)
                 return;
-            PaintRoute(context.painter2D, _points[Slot], _points[_target], _points[CenterSlot], _scale, _lineup.At(_target) >= 0);
+            PaintRoute(context.painter2D, _points[Slot], _points[_target], _points[CenterSlot], _formation.Scale, _lineup.At(_target) >= 0);
         }
 
         internal static void PaintRoute(Painter2D painter, Vector2 start, Vector2 end, Vector2 center, float scale, bool swap)
@@ -218,7 +177,7 @@ namespace Pal3.Game.UI.Party
             base.OnFrame();
             if (!Interactive)
                 return;
-            _ticks.style.rotate = new Rotate(new Angle(Time.unscaledTime * 2.8f));
+            _formation.Ticks.style.rotate = new Rotate(new Angle(Time.unscaledTime * 2.8f));
             if (_flight < 0)
                 return;
             float t = Mathf.Clamp01((Time.unscaledTime - _flight) / .32f);

@@ -173,7 +173,6 @@ namespace Pal3.Game.GameSystems.Special
                     _resources.GetComboSkillInfos().Values.OrderBy(skill => skill.Id).Select(skill => new CatalogueCombo
                     {
                         Skill = skill,
-                        Members = skill.MainActorRequirements.Where(id => id != 0).Select(id => actors[(int)id].Name).ToArray(),
                         Trigger = skill.SkillId == 0 ? null : _skills[(int)skill.SkillId].Name,
                         Performed = skill.Id is >= 501 and <= 510 && (performed & (1u << ((int)skill.Id - 501))) != 0
                     }).ToArray(),
