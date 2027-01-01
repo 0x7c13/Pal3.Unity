@@ -22,8 +22,11 @@ namespace Pal3.BattleEditor
         // text lower-left origin so glyphs extend right and up from the pointer.
         internal const int SelectedHealthFontSize = 20;
         internal const float SelectedHealthMinWidth = 20f;
-        internal const float SelectedHealthCharWidth = 12f;
+        internal const float SelectedHealthCharWidth = 9f;
         internal const float SelectedHealthHeight = 24f;
+        private const float SelectedSlotWidth = 24f;
+        private const float HealthMargin = 8f;
+        private const float HealthGap = 4f;
         internal const float SelectedStatusRowGap = 2f;
 
         // Exact check order from PAL3 combat/cbstagerole.cpp:1575-1723 ShowSpecState.
@@ -76,6 +79,10 @@ namespace Pal3.BattleEditor
             {
                 get;
             }
+
+            public Rect NumberBounds => new(HealthBounds.x, HealthBounds.y, HealthBounds.width - SelectedSlotWidth, HealthBounds.height);
+
+            public Rect SlotBounds => new(HealthBounds.xMax - SelectedSlotWidth, HealthBounds.y, SelectedHealthFontSize, HealthBounds.height);
 
             public Rect StatusBounds
             {
@@ -260,10 +267,11 @@ namespace Pal3.BattleEditor
         {
             statusIcons?.Clear();
 
-            float fallbackWidth = Math.Max(SelectedHealthMinWidth, (healthText?.Length ?? 0) * SelectedHealthCharWidth + 4f);
+            float fallbackWidth = Math.Max(SelectedHealthMinWidth, (healthText?.Length ?? 0) * SelectedHealthCharWidth + 12f);
             float healthWidth = measuredHealthSize is { x: > 0f } measuredWidth
                 ? Mathf.Ceil(measuredWidth.x) + 2f
                 : fallbackWidth;
+            healthWidth += SelectedSlotWidth;
             float healthHeight = measuredHealthSize is { y: > 0f } measuredHeight
                 ? Math.Max(SelectedHealthHeight, Mathf.Ceil(measuredHeight.y))
                 : SelectedHealthHeight;
@@ -290,19 +298,20 @@ namespace Pal3.BattleEditor
             }
 
             float totalHeight = healthHeight + (rowHeight > 0f ? SelectedStatusRowGap + rowHeight : 0f);
-            float margin = aboveMarker ? 8f : 0f;
+            float margin = aboveMarker ? HealthMargin : 0f;
             float top = aboveMarker ? canvasPoint.y - totalHeight - 18f : canvasPoint.y - healthHeight;
             float left = aboveMarker ? canvasPoint.x - healthWidth * .5f : canvasPoint.x;
             float healthY = Mathf.Clamp(top, margin, Math.Max(margin, canvasSize.y - totalHeight - margin));
-            float healthX = Mathf.Clamp(left, margin, Math.Max(margin, canvasSize.x - healthWidth - margin));
+            float rightLimit = Math.Max(margin, canvasSize.x - healthWidth - margin);
+            float healthX = Mathf.Clamp(left, margin, rightLimit);
             Rect healthBounds = new(healthX, healthY, healthWidth, healthHeight);
 
+            float rowLeft = aboveMarker ? healthBounds.center.x - rowWidth * .5f : healthBounds.x;
             if (statusCount == 0)
                 return new SelectedTargetLayout(healthBounds, Rect.zero, 0);
 
             // Original ShowSpecState(nX, nY, true) starts below the HP text at nX;
             // clamp the row horizontally so multi-icon rows stay inside the right canvas edge.
-            float rowLeft = aboveMarker ? healthBounds.center.x - rowWidth * .5f : healthBounds.x;
             float statusX = Mathf.Clamp(rowLeft, margin, Math.Max(margin, canvasSize.x - rowWidth - margin));
             float statusY = healthBounds.yMax + SelectedStatusRowGap;
             if (statusIcons != null)
@@ -312,12 +321,77 @@ namespace Pal3.BattleEditor
                     SelectedStatusIcon icon = statusIcons[i];
                     Rect rect = icon.Rect;
                     rect.x += statusX;
-                    rect.y += statusY;
+                    // Arrow tips extend above the lettering. Align the shorter text badges at the bottom.
+                    rect.y += statusY + rowHeight - rect.height;
                     statusIcons[i] = new SelectedStatusIcon(icon.State, rect);
                 }
             }
 
             return new SelectedTargetLayout(healthBounds, new Rect(statusX, statusY, rowWidth, rowHeight), statusCount);
+        }
+
+        // Reserve space from right to left, then place each label as close to its marker
+        // as possible. Move HP, slot and status icons together, including identical enemies.
+        internal static void ArrangeSelectedHealth(
+            List<(SelectedTargetLayout Layout, string Text, BattleSlot Slot, int IconStart)> labels,
+            List<SelectedStatusIcon> icons, float canvasWidth)
+        {
+            if (labels.Count < 2)
+                return;
+
+            labels.Sort(static (a, b) => a.Layout.HealthBounds.center.x.CompareTo(b.Layout.HealthBounds.center.x));
+            Span<float> rightmost = stackalloc float[labels.Count];
+            for (int i = labels.Count - 1; i >= 0; i--)
+            {
+                var layout = labels[i].Layout;
+                float limit = Math.Min(canvasWidth - HealthMargin - HalfWidth(layout), layout.HealthBounds.xMax);
+                for (int j = i + 1; j < labels.Count; j++)
+                {
+                    float gap = Separation(layout, labels[j].Layout);
+                    if (gap > 0)
+                        limit = Math.Min(limit, rightmost[j] - gap);
+                }
+                rightmost[i] = Math.Max(limit, HealthMargin + HalfWidth(layout));
+            }
+
+            for (int i = 0; i < labels.Count; i++)
+            {
+                var (layout, text, slot, start) = labels[i];
+                Rect bounds = layout.HealthBounds;
+                float center = Math.Min(bounds.center.x, rightmost[i]);
+                for (int j = 0; j < i; j++)
+                {
+                    var other = labels[j].Layout;
+                    float gap = Separation(other, layout);
+                    if (gap > 0)
+                        center = Math.Max(center, other.HealthBounds.center.x + gap);
+                }
+                center = Mathf.Clamp(center, HealthMargin + HalfWidth(layout), canvasWidth - HealthMargin - HalfWidth(layout));
+                bounds.x = center - bounds.width * .5f;
+                Rect row = layout.StatusBounds;
+                if (layout.StatusCount > 0)
+                {
+                    float offset = center - row.center.x;
+                    row.x += offset;
+                    for (int j = start; j < start + layout.StatusCount; j++)
+                    {
+                        var icon = icons[j];
+                        Rect rect = icon.Rect;
+                        rect.x += offset;
+                        icons[j] = new SelectedStatusIcon(icon.State, rect);
+                    }
+                }
+                labels[i] = (new SelectedTargetLayout(bounds, row, layout.StatusCount), text, slot, start);
+            }
+
+            static float HalfWidth(SelectedTargetLayout target) => Math.Max(target.HealthBounds.width, target.StatusBounds.width) * .5f;
+
+            // Only rows sharing vertical space need horizontal clearance.
+            static float Separation(SelectedTargetLayout a, SelectedTargetLayout b) => Math.Max(
+                Math.Max(Gap(a.HealthBounds, b.HealthBounds), Gap(a.StatusBounds, b.StatusBounds)),
+                Math.Max(Gap(a.HealthBounds, b.StatusBounds), Gap(a.StatusBounds, b.HealthBounds)));
+
+            static float Gap(Rect a, Rect b) => a.yMin < b.yMax && a.yMax > b.yMin ? (a.width + b.width) * .5f + HealthGap : 0f;
         }
 
         private static bool HasVisibleStatus(IReadOnlyList<BattleStatusSnapshot> states, BattleState target)

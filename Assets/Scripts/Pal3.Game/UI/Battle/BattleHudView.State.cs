@@ -24,6 +24,9 @@ namespace Pal3.BattleEditor
         private static readonly ConditionalWeakTable<Texture2D, StateNameGlyphBounds> StateNameBoundsCache = new();
         private readonly List<BattleHudLayout.SelectedStatusIcon> _selectedEnemyStatusIcons = new(19);
 
+        private readonly List<(BattleHudLayout.SelectedTargetLayout Layout, string Text, BattleSlot Slot, int IconStart)> _healthLabels = new(6);
+        private readonly List<BattleHudLayout.SelectedStatusIcon> _healthIcons = new(12);
+
         private static readonly GUIContent RepeatTooltip = new("", "重复上次行动 (R)");
         private readonly List<BattleHudCanvas.VitalLabel> _vitalLabels = new();
         private int _vitalIndex;
@@ -283,11 +286,13 @@ namespace Pal3.BattleEditor
             return model != null ? _sequenceSprites[model] : null;
         }
 
+        private const float SequencePortraitSize = 64f;
+
         private void DrawSequencePortrait(BattleActorSnapshot actor, float extraWidth, bool isPointerActor)
         {
             Vector2 point = _layout.AttackPortrait(actor);
             point.x += extraWidth;
-            Rect rect = new(point.x, point.y, 64, 64);
+            Rect rect = new(point.x, point.y, SequencePortraitSize, SequencePortraitSize);
             Color previous = GUI.color;
             if (isPointerActor)
             {
@@ -377,7 +382,8 @@ namespace Pal3.BattleEditor
             Rect viewport,
             string id,
             out Vector2 screenPoint,
-            double? fallbackSeconds = null)
+            double? fallbackSeconds = null,
+            bool group = false)
         {
             screenPoint = default;
             if (combat == null || preview?.View?.Root == null || string.IsNullOrEmpty(id))
@@ -386,7 +392,7 @@ namespace Pal3.BattleEditor
             double seconds = TryGetPreparedPointerSeconds(combat, preview, out double preparedSeconds)
                 ? preparedSeconds
                 : fallbackSeconds ?? BattleGui.TimeSeconds;
-            if (!preview.TryHudPointerPose(combat, id, out Vector3 worldPosition, out _, seconds))
+            if (!preview.TryHudPointerPose(combat, id, out Vector3 worldPosition, out _, seconds, atPeak: group))
                 return false;
 
             if (viewport.width >= 1f && viewport.height >= 1f)
@@ -394,36 +400,55 @@ namespace Pal3.BattleEditor
             return preview.View.Project(worldPosition, viewport, out screenPoint);
         }
 
+        private void PrepareSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selected, GUIStyle nativeStyle = null)
+        {
+            _healthLabels.Clear();
+            _healthIcons.Clear();
+            bool group = selected.Count > 1;
+            double? seconds = nativeStyle == null ? null : BattleGui.TimeSeconds;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                string id = selected[i];
+                var actor = FindActor(actors, id);
+                if (actor == null || !TrySelectedHealthAnchor(_battle, _preview, _viewport.Viewport, id, out Vector2 screen, seconds, group))
+                    continue;
+                bool boss = _battle.Definitions?.Actors.TryGetValue(id, out var def) == true && def.Boss;
+                string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
+                Vector2? size = nativeStyle != null ? MeasureSelectedHealthSize(text, nativeStyle) : null;
+                Vector2 point = _viewport.ToCanvas(screen);
+                // The editor draws unbacked text from its lower left. Keep groups below the native timeline.
+                if (group && size is { } measured)
+                {
+                    float top = _layout.AttackPortrait(0, 0, false).y + SequencePortraitSize;
+                    point.y = Math.Max(point.y, top + Math.Max(BattleHudLayout.SelectedHealthHeight, Mathf.Ceil(measured.y)));
+                }
+                var layout = BattleHudLayout.LayoutSelectedTarget(point, _viewport.CanvasSize, text,
+                    actor, _selectedEnemyStatusIcons, size, aboveMarker: nativeStyle == null);
+                _healthLabels.Add((layout, text, actor.Slot, _healthIcons.Count));
+                _healthIcons.AddRange(_selectedEnemyStatusIcons);
+            }
+            BattleHudLayout.ArrangeSelectedHealth(_healthLabels, _healthIcons, _viewport.CanvasSize.x);
+        }
+
         private void DrawSelectedHealth(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selectedIds)
         {
             if (_preview == null || selectedIds.Count == 0 || Event.current.type != EventType.Repaint)
                 return;
 
-            double fallbackSeconds = BattleGui.TimeSeconds;
             GUIStyle style = SelectedHealthStyle();
-            for (int i = 0; i < selectedIds.Count; i++)
+            PrepareSelectedHealth(actors, selectedIds, style);
+            foreach (var (layout, text, slot, _) in _healthLabels)
             {
-                string id = selectedIds[i];
-                BattleActorSnapshot actor = FindActor(actors, id);
-                if (actor == null || !TrySelectedHealthAnchor(_battle, _preview, _viewport.Viewport, id, out Vector2 screen, fallbackSeconds))
-                    continue;
-                bool boss = _battle.Definitions?.Actors.TryGetValue(id, out var definition) == true && definition.Boss;
-                string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
-                Vector2 point = _viewport.ToCanvas(screen);
-                Vector2 measuredSize = MeasureSelectedHealthSize(text, style);
-                BattleHudLayout.SelectedTargetLayout layout = BattleHudLayout.LayoutSelectedTarget(
-                    point, _viewport.CanvasSize, text, actor, _selectedEnemyStatusIcons, measuredSize);
-                GUI.Label(layout.HealthBounds, text, style);
-                for (int iconIndex = 0; iconIndex < _selectedEnemyStatusIcons.Count; iconIndex++)
-                {
-                    BattleHudLayout.SelectedStatusIcon icon = _selectedEnemyStatusIcons[iconIndex];
-                    string spritePath = StateSpritePath(icon.State);
-                    if (spritePath != null)
-                        Sprite(spritePath, icon.Rect);
-                }
+                GUI.Label(layout.NumberBounds, text, style);
+                GUI.Label(layout.SlotBounds, SlotName(slot), BattleHudCanvas.LabelStyle(
+                    BattleHudLayout.SelectedHealthFontSize, HealthSlotColor(slot), tight: true, alignment: TextAnchor.LowerCenter));
             }
-
-            _selectedEnemyStatusIcons.Clear();
+            foreach (var icon in _healthIcons)
+            {
+                string spritePath = StateSpritePath(icon.State);
+                if (spritePath != null)
+                    Sprite(spritePath, icon.Rect);
+            }
         }
 
         private static BattleActorSnapshot FindActor(IReadOnlyList<BattleActorSnapshot> actors, string id)

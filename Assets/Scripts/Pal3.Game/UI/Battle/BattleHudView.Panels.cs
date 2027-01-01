@@ -19,6 +19,17 @@ namespace Pal3.BattleEditor
     {
         private static readonly string[] Elements = { "水", "火", "风", "雷", "土", "中" };
 
+        private string SlotName(BattleSlot slot) => slot == BattleSlot.Wind ? T("风", "風") : Elements[(int)slot];
+
+        private static Color HealthSlotColor(BattleSlot slot) => slot switch
+        {
+            BattleSlot.Thunder => new Color32(173, 164, 255, 255),
+            BattleSlot.Wind => new Color32(137, 232, 162, 255),
+            BattleSlot.Earth => new Color32(232, 181, 128, 255),
+            BattleSlot.Center => new Color32(194, 198, 204, 255),
+            _ => FormationScreen.ColorOf((int)slot)
+        };
+
         private const float AbilityPanelWidth = 368;
 
         private Rect PanelBounds(float width, float height) =>
@@ -522,7 +533,7 @@ namespace Pal3.BattleEditor
                         occupant = actors[j];
                 var tag = new Rect(point.x - 41, point.y + 21, 82, 19);
                 _sheet.FormationSymbol(tag, 14, destination == i ? new Color32(96, 54, 25, 245) : Ink);
-                _sheet.Text(new Rect(tag.x + 8, tag.y, 16, 19), i == 2 ? T("风", "風") : Elements[i], 12, FormationScreen.ColorOf(i));
+                _sheet.Text(new Rect(tag.x + 8, tag.y, 16, 19), SlotName(FormationSlots[i]), 12, FormationScreen.ColorOf(i));
                 _sheet.Text(new Rect(tag.x + 24, tag.y, 49, 19), occupant == null ? "空位" : ActorName(occupant),
                     12, destination == i ? Gold : occupant == null ? Dim : Paper);
             }

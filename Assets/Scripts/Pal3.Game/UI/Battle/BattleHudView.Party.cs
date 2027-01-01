@@ -402,21 +402,15 @@ namespace Pal3.BattleEditor
 
         private void ShowHealth(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selected)
         {
-            for (int i = 0; i < selected.Count; i++)
+            PrepareSelectedHealth(actors, selected);
+            foreach (var (layout, text, slot, _) in _healthLabels)
             {
-                string id = selected[i];
-                var actor = FindActor(actors, id);
-                if (actor == null || !TrySelectedHealthAnchor(_battle, _preview, _viewport.Viewport, id, out Vector2 screen, BattleGui.TimeSeconds))
-                    continue;
-                bool boss = _battle.Definitions.Actors.TryGetValue(id, out var def) && def.Boss;
-                string text = HealthText(actor, boss, _battle.ConcealsHealth(id));
-                var layout = BattleHudLayout.LayoutSelectedTarget(_viewport.ToCanvas(screen), _viewport.CanvasSize, text,
-                    actor, _selectedEnemyStatusIcons, aboveMarker: true);
                 _sheet.Fill(layout.HealthBounds, Ink, Line, 4);
-                _sheet.Text(layout.HealthBounds, text, 16, actor.Side == BattleSide.Enemy ? Danger : Paper);
-                foreach (var icon in _selectedEnemyStatusIcons)
-                    _sheet.Status(icon.Rect, icon.State, Traditional);
+                _sheet.Text(layout.NumberBounds, text, 16, Paper);
+                _sheet.Text(layout.SlotBounds, SlotName(slot), 16, HealthSlotColor(slot));
             }
+            foreach (var icon in _healthIcons)
+                _sheet.Status(icon.Rect, icon.State, Traditional);
         }
     }
 }
