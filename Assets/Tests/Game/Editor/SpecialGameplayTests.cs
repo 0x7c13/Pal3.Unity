@@ -49,14 +49,22 @@ namespace Pal3.Game.Tests
 
 #if PAL3
         [Test]
-        public void ComboRecordsSurviveSlotCopiesAndAreAbsentInEarlierSaves()
+        public void ComboRecordsSurviveSlotCopiesAndRequireANewerSaveLayout()
         {
-            var battle = Newtonsoft.Json.JsonConvert.DeserializeObject<State.SavedBattleProgress>("{}");
+            var battle = JsonConvert.DeserializeObject<State.SavedBattleProgress>("{}");
+            var save = new State.GameSaveSnapshot { City = "m01", Scene = "2", Battle = battle };
             Assert.That(battle.CombinedAttackFlags, Is.Zero);
+            Assert.That(save.Version, Is.EqualTo(State.GameSaveSnapshot.CurrentVersion));
+            Assert.That(JsonConvert.SerializeObject(save), Does.Not.Contain(nameof(battle.CombinedAttackFlags)));
+
+            save.Version = State.GameSaveSnapshot.CatalogueVersion;
             battle.CombinedAttackFlags = 513;
-            var json = Newtonsoft.Json.JsonConvert.SerializeObject(battle.Copy());
+            save.Battle = battle.Copy();
             battle.CombinedAttackFlags = 0;
-            Assert.That(Newtonsoft.Json.JsonConvert.DeserializeObject<State.SavedBattleProgress>(json).CombinedAttackFlags, Is.EqualTo(513u));
+            var json = JsonConvert.SerializeObject(save);
+            var loaded = JsonConvert.DeserializeObject<State.GameSaveSnapshot>(json);
+            Assert.That(loaded.Version, Is.EqualTo(State.GameSaveSnapshot.ComboVersion));
+            Assert.That(loaded.Battle.CombinedAttackFlags, Is.EqualTo(513u));
         }
 #endif
 

@@ -31,7 +31,12 @@ namespace Pal3.Game.State
         internal const int MonsterReturnVersion = 4;
         internal const int WanderCenterVersion = 5;
         internal const int CatalogueVersion = 6;
+#if PAL3
+        internal const int ComboVersion = 7;
+        internal const int LatestSupportedVersion = ComboVersion;
+#elif PAL3A
         internal const int LatestSupportedVersion = CatalogueVersion;
+#endif
 
         internal static bool SupportsVersion(int version) =>
             version >= CurrentVersion && version <= LatestSupportedVersion;
@@ -45,6 +50,10 @@ namespace Pal3.Game.State
         {
             get
             {
+#if PAL3
+                if (_version >= CurrentVersion && _version < ComboVersion && Battle is { CombinedAttackFlags: > 0 })
+                    return ComboVersion;
+#endif
                 if (_version >= CurrentVersion && _version < CatalogueVersion &&
                     (Battle?.HasCatalogueHistory == true || Minimap?.ShouldSerializeMazeHistory() == true ||
                      Minimap?.RevealCurrent == true))
@@ -260,11 +269,7 @@ namespace Pal3.Game.State
 #endif
 
         // An explicitly empty corpse history prevents rebuilding it from the bag.
-        internal bool HasCatalogueHistory =>
-#if PAL3
-            CombinedAttackFlags != 0 ||
-#endif
-            CollectedCorpses != null || ShouldSerializeStolenFrom() ||
+        internal bool HasCatalogueHistory => CollectedCorpses != null || ShouldSerializeStolenFrom() ||
             ShouldSerializeMonsterUpdates() || ShouldSerializeCorpseUpdates() || ShouldSerializeTheftUpdates();
 
         [Preserve]
