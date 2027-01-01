@@ -62,6 +62,8 @@ namespace Pal3.Game.UI.Options
 
         private SettingItem Current => _items[FocusIndex];
 
+        protected override bool UsesRightStick => _overlay == null && _descriptionScroll?.verticalScroller.highValue > 0;
+
         protected override bool HorizontalNavigation => true;
 
         protected override float HorizontalRepeatInterval =>
@@ -102,6 +104,8 @@ namespace Pal3.Game.UI.Options
                 Refresh();
             if (_overlay == null && Interactive)
                 _animatePreview?.Invoke();
+            if (Ready && UsesRightStick)
+                ScrollDetail(_descriptionScroll);
         }
 
         private void Rebuild(List<SettingItem> items = null)
@@ -136,8 +140,11 @@ namespace Pal3.Game.UI.Options
         {
             _refresh = false;
             var items = _build(Tab);
-            if (_items.Count != items.Count || Current.Preview != items[FocusIndex].Preview)
+            if (_items.Count != items.Count || Current.Preview != items[FocusIndex].Preview || Current.PackId != items[FocusIndex].PackId)
             {
+                // Enabling an imported pack missing from the profile can move it ahead of its peers.
+                if (Current.PackId is { } id)
+                    FocusIndex = items.FindIndex(item => item.PackId == id);
                 Rebuild(items);
                 return;
             }

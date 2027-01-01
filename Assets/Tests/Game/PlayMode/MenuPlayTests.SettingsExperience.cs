@@ -20,6 +20,8 @@ namespace Pal3.Game.Tests
     using Settings;
     using State;
     using UnityEngine;
+    using UnityEngine.InputSystem;
+    using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UIElements;
     using UnityEngine.Rendering.Universal;
@@ -776,6 +778,85 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
+        public IEnumerator LongPluginDescriptionScrollsWithoutMovingSelection()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var pad = CreateTestDevice<Gamepad>();
+            var restoreSize = SetRenderSize(new Vector2Int(720, 960));
+            try
+            {
+                yield return null;
+                menu.ShowMenu();
+                Call(menu, "ShowSettings");
+                var screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                yield return MenuPress(screen, "keyboard", null, Key.Q);
+                Assert.That(screen.Tab, Is.EqualTo(UI.Options.SettingsTab.Plugins));
+                var items = (System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items");
+                int previous = items.FindIndex(item => item.BuiltInPack && item.Enabled);
+                Assert.That(previous, Is.Positive);
+                int index = previous + 1;
+                items[index] = new UI.Options.SettingItem("导入测试", "box", UI.Options.SettingPreview.Pack,
+                    new string('剑', 200), "导入")
+                {
+                    Write = _ => Assert.Fail("Scrolling toggled the plugin")
+                };
+                Call(screen, "Focus", previous, true);
+                yield return null;
+                // The same deflection first selects the imported pack, then scrolls its description.
+                InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = Vector2.down });
+                yield return new WaitForSecondsRealtime(.6f);
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(screen.FocusIndex, Is.EqualTo(index));
+                var body = ((VisualElement)Field(screen, "_preview")).Q<ScrollView>();
+                Assert.That(body.scrollOffset.y, Is.Positive);
+                body.scrollOffset = Vector2.zero;
+                yield return MenuPress(screen, "keyboard", null, Key.PageDown);
+                Assert.That(body.scrollOffset.y, Is.Positive);
+                yield return MenuPress(screen, "keyboard", null, Key.PageUp);
+                Assert.That(body.scrollOffset.y, Is.Zero);
+                InputSystem.QueueStateEvent(pad, new GamepadState { rightStick = Vector2.down });
+                yield return null;
+                yield return null;
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(body.scrollOffset.y, Is.Positive);
+                Assert.That(screen.FocusIndex, Is.EqualTo(index));
+                // While navigating with the left stick, moving the right one must not cancel repeat.
+                items[index + 1] = items[index];
+                InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = Vector2.down });
+                yield return null;
+                yield return null;
+                Assert.That(screen.FocusIndex, Is.EqualTo(index + 1));
+                InputSystem.QueueStateEvent(pad, new GamepadState { leftStick = Vector2.down, rightStick = Vector2.right });
+                yield return new WaitForSecondsRealtime(.55f);
+                InputSystem.QueueStateEvent(pad, new GamepadState());
+                yield return null;
+                Assert.That(screen.FocusIndex, Is.GreaterThan(index + 1));
+
+                // The full name on the removal page must stay above the pack ID.
+                items[index + 2] = new UI.Options.SettingItem("卸载插件", "box", UI.Options.SettingPreview.TextOnly,
+                    new string('剑', 80), "custom-pack")
+                {
+                    LinkCaption = "卸载",
+                    Open = () => Assert.Fail("Unexpected uninstall")
+                };
+                Call(screen, "Focus", index + 1, true);
+                yield return MenuPress(screen, "keyboard", null, Key.DownArrow);
+                Assert.That(screen.FocusIndex, Is.EqualTo(index + 2));
+                var name = ((VisualElement)Field(screen, "_preview")).Q<ScrollView>();
+                var note = (Label)Field(screen, "_note");
+                Assert.That(name.worldBound.yMax, Is.LessThanOrEqualTo(note.worldBound.yMin + 1));
+            }
+            finally
+            {
+                menu.HideMenu();
+                restoreSize();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator RepeatedPluginTitleTapsNeverToggleThePlugin()
         {
             yield return BootAndEnter();
@@ -788,7 +869,7 @@ namespace Pal3.Game.Tests
                 yield return MenuPress(screen, "keyboard", null, UnityEngine.InputSystem.Key.Q);
                 Assert.That(screen.Tab, Is.EqualTo(UI.Options.SettingsTab.Plugins));
                 var items = (System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items");
-                int index = items.FindIndex(item => item.PackId != null && item.Enabled);
+                int index = items.FindIndex(item => item.BuiltInPack && item.Enabled);
                 Assert.That(index, Is.Positive);
                 int toggles = 0;
                 items[index].Write = _ => toggles++;

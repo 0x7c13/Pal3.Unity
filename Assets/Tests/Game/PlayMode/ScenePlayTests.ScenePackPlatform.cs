@@ -14,6 +14,8 @@ namespace Pal3.Game.Tests
     using System.Threading;
     using System.Threading.Tasks;
     using UI;
+    using UI.Options;
+    using UnityEngine.UIElements;
     using Engine.Services;
     using Newtonsoft.Json.Linq;
     using Scene.Details;
@@ -74,6 +76,49 @@ namespace Pal3.Game.Tests
                 writer.Write(manifest.ToString());
             }
             return data.ToArray();
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(90000)]
+        public IEnumerator PluginSelectionFollowsEnabledPackWhenProfileIsIncomplete()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var original = ScenePackStore.Current;
+            string root = Path.Combine(UnityEngine.Application.temporaryCachePath, Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new ScenePackStore(root, TestCatalog);
+                string dependency = new string('剑', 75) + "末尾";
+                store.Install(ProbePackage("alpha", title: dependency));
+                store.Install(ProbePackage("beta", requires: "alpha"));
+                var profile = JObject.Parse(File.ReadAllText(store.ProfilePath));
+                profile["packs"] = new JArray();
+                File.WriteAllText(store.ProfilePath, profile.ToString());
+                ScenePackStore.Current = store;
+                menu.ShowMenu();
+                Call(menu, "OpenSettings", SettingsTab.Plugins, 0);
+                var screen = (SettingsScreen)Field(menu, "_options");
+                var items = (System.Collections.Generic.List<SettingItem>)Field(screen, "_items");
+                int beta = items.FindIndex(item => item.PackId == "beta");
+                Call(screen, "Focus", beta, true);
+                yield return null;
+                Call(screen, "Activate");
+                yield return null;
+                var rows = (IList)Field(screen, "_rows");
+                Assert.That(store.Installed()[0].Target.Id, Is.EqualTo("beta"));
+                Assert.That(screen.FocusIndex, Is.LessThan(beta));
+                var row = (VisualElement)rows[screen.FocusIndex];
+                Assert.That(row.Q<Label>(className: "word").text, Is.EqualTo(items[beta].Title));
+                Assert.That(((Label)Field(screen, "_description")).text, Does.Contain(dependency));
+                Call(screen, "Activate");
+                Assert.IsFalse(store.Installed().Any(entry => entry.Enabled));
+            }
+            finally
+            {
+                menu.HideMenu();
+                ScenePackStore.Current = original;
+                Directory.Delete(root, true);
+            }
         }
 
         [Test]

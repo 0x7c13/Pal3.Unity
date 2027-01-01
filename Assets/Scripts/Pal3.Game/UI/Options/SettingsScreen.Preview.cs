@@ -15,6 +15,7 @@ namespace Pal3.Game.UI.Options
         private System.Action<int> _updatePreview;
         private System.Action _animatePreview;
         private Slider _compare;
+        private ScrollView _descriptionScroll;
         private Label _description;
         private VisualElement _noteIcon;
         private Label _note;
@@ -26,6 +27,7 @@ namespace Pal3.Game.UI.Options
             _animatePreview = null;
             _updatePreview = null;
             _compare = null;
+            _descriptionScroll = null;
             float w = _details.width;
             float h = _details.height;
             float u = _unit;
@@ -33,7 +35,7 @@ namespace Pal3.Game.UI.Options
             float image = _portrait ? h * .94f : Mathf.Min(width * 9 / 16, h - (_compact ? 7.7f : 9.5f) * u);
             float pad = _portrait ? 0 : Mathf.Max(0, (h - image - 9.6f * u) / 2);
             var picture = new Rect(0, pad, width, image);
-            bool textOnly = !Picture(picture);
+            bool textOnly = Current.Preview == SettingPreview.TextOnly || !Picture(picture);
 
             float x = _portrait && !textOnly ? .5f * w : 0;
             float y = _portrait || textOnly ? 0 : picture.yMax + (_compact ? .65f : 1.27f) * u;
@@ -48,15 +50,15 @@ namespace Pal3.Game.UI.Options
             if (!textOnly)
                 noteY = Mathf.Min(noteY, y + (_portrait ? 4.3f : 4f) * u);
             float font = _portrait ? .89f : _compact ? .94f : 1.02f;
-            if (textOnly)
+            if (textOnly || Current.Preview == SettingPreview.Pack)
             {
-                // Imported packs have no comparison images. Leave room for their full description.
-                var body = Scroll(_preview, new Rect(x, y, w - x, noteY - y), 3 * u);
+                // Keep wrapped pack details and version information above the status note.
+                _descriptionScroll = Scroll(_preview, new Rect(x, y, w - x, noteY - y), 3 * u);
                 _description = new GameLabel("") { enableRichText = false };
                 _description.AddToClassList("muted");
                 _description.style.fontSize = Mathf.Round(font * u);
                 _description.style.flexShrink = 0;
-                body.Add(_description);
+                _descriptionScroll.Add(_description);
             }
             else
                 _description = Text(_preview, "", new Rect(x, y, w - x, h - y), font, "muted", TextAnchor.UpperLeft);
@@ -77,6 +79,8 @@ namespace Pal3.Game.UI.Options
 
         private void UpdateDetails(bool updatePicture = true)
         {
+            if (_descriptionScroll != null && _description.text != Current.Description)
+                _descriptionScroll.scrollOffset = Vector2.zero;
             _description.text = Current.Description;
             _noteIcon.style.display = string.IsNullOrEmpty(Current.Note) ? DisplayStyle.None : DisplayStyle.Flex;
             _note.text = Current.Note ?? "";
@@ -101,7 +105,7 @@ namespace Pal3.Game.UI.Options
             Texture2D packOn = null;
             if (Current.Preview == SettingPreview.Pack)
             {
-                if (Current.PackId == null)
+                if (!Current.BuiltInPack)
                     return false;
                 string path = "UI/Options/" + Edition + Current.PackId;
                 packOff = Resources.Load<Texture2D>(path + "-off");

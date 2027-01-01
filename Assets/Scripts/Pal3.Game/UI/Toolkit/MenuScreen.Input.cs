@@ -192,20 +192,27 @@ namespace Pal3.Game.UI.Toolkit
             return value;
         }
 
+        private int NavigationStep(Vector2 axis)
+        {
+            bool horizontal = HorizontalNavigation && Mathf.Abs(axis.x) > Mathf.Abs(axis.y);
+            if (Mathf.Abs(horizontal ? axis.x : axis.y) < .55f)
+                return 0;
+            return horizontal ? (axis.x > 0 ? 2 : -2) : (axis.y > 0 ? -1 : 1);
+        }
+
         // Keep a tap even when both edges arrive before LateUpdate. The held direction
         // controls repeats independently, so releasing and pressing again starts a new step.
         private void Navigate(InputAction.CallbackContext context)
         {
             var axis = NavigationAxis(context.control, context.ReadValue<Vector2>());
-            bool horizontal = HorizontalNavigation && Mathf.Abs(axis.x) > Mathf.Abs(axis.y);
-            if (Mathf.Abs(horizontal ? axis.x : axis.y) < .55f)
+            int step = NavigationStep(axis);
+            if (step == 0)
             {
                 _direction = 0;
                 _waitForNeutral = false;
                 return;
             }
 
-            int step = horizontal ? (axis.x > 0 ? 2 : -2) : (axis.y > 0 ? -1 : 1);
             if (_waitForNeutral || _direction == step)
                 return;
             _direction = step;
@@ -570,7 +577,16 @@ namespace Pal3.Game.UI.Toolkit
             {
                 if (_direction == 0 || Time.unscaledTime < _repeat)
                     return;
-                move = (_direction, _actions.Navigate.activeControl?.device);
+                // Moving onto a scrollable description can give the held stick a new role.
+                var control = _actions.Navigate.activeControl;
+                // The composite's last active control can change while the left stick remains held.
+                if (UsesRightStick && control?.device is Gamepad gamepad && control.parent == gamepad.rightStick &&
+                    NavigationStep(gamepad.leftStick.ReadValue()) != _direction)
+                {
+                    _direction = 0;
+                    return;
+                }
+                move = (_direction, control?.device);
                 _repeat = Time.unscaledTime + (_direction is 2 or -2 ? HorizontalRepeatInterval : .13f);
             }
             ChangeDevice(move.Source ?? _input.GetLastActiveInputDevice());

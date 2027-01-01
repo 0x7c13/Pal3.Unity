@@ -51,7 +51,8 @@ namespace Pal3.Game.UI
                     Write = value => ChangePack(() => settings.ToonSceneDetails = value != 0)
                 }
             };
-            if (!settings.EnhancedGraphicsActive && !settings.ToonRendering)
+            // Keep the link in place until the graphics change actually takes effect.
+            if (!settings.EnhancedGraphicsActive)
             {
                 rows.Add(new SettingItem(T("画面风格", "畫面風格"), "mountain", SettingPreview.PackAction,
                     T("场景插件需要增强版画面。", "場景外掛需要增強版畫面。"), hint)
@@ -92,7 +93,8 @@ namespace Pal3.Game.UI
                 }
                 var row = new SettingItem(title, "box", SettingPreview.Pack, description, status)
                 {
-                    PackId = builtIn ? target.Id : null,
+                    PackId = target.Id,
+                    BuiltInPack = builtIn,
                     Value = enabled ? 1 : 0
                 };
                 if (editable && installed && (supported || enabled))
@@ -100,13 +102,16 @@ namespace Pal3.Game.UI
                 if (!installed || !supported)
                     row.ToggleCaption = !installed ? "缺失" : T("无效", "無效");
                 else if (!editable || !settings.ToonSceneDetails || !settings.EnhancedGraphicsActive || !settings.ToonRendering)
+                {
+                    row.Description += $"\n{status}";
                     row.Note = hint;
+                }
                 entries.Add(target.Id, row);
                 rows.Add(row);
                 if (!builtIn && installed)
                 {
                     string uninstall = T("卸载", "解除安裝");
-                    rows.Add(new SettingItem(T("卸载插件", "解除安裝"), "box", SettingPreview.PackAction, title, target.Id)
+                    rows.Add(new SettingItem(T("卸载插件", "解除安裝"), "box", SettingPreview.TextOnly, title, target.Id)
                     {
                         LinkCaption = uninstall,
                         Open = () => LibraryConfirm(uninstall, $"{uninstall}「{title}」？\n{target.Id}",
@@ -125,8 +130,12 @@ namespace Pal3.Game.UI
                     continue;
                 var row = entries[id];
                 row.ToggleCaption = T("暂停", "暫停");
-                row.Note = T("依赖不可用：", "相依項目無法使用：") + string.Join("、",
+                string missing = T("依赖不可用：", "相依項目無法使用：") + string.Join("、",
                     requires.Where(key => !ready.Contains(key)).Select(key => entries.TryGetValue(key, out var item) ? item.Title : key));
+                if (row.BuiltInPack)
+                    row.Note = missing;
+                else
+                    row.Description = missing + "\n\n" + row.Description;
             }
             string count = $"{targets.Count(t => t.Enabled)} / {targets.Count}";
             rows.Add(new SettingItem(PluginImportTitle, "box", SettingPreview.PackAction,
@@ -151,16 +160,16 @@ namespace Pal3.Game.UI
             if (settings.EnhancedGraphicsActive != settings.ToonRendering)
             {
                 if (traditional)
-                    return settings.EnhancedGraphicsActive ? "重新載入後切換至原版，場景外掛將暫停。" : "重新載入切換至增強版後生效。";
+                    return settings.EnhancedGraphicsActive ? "重新載入後切換至原版，場景外掛將暫停。" : "重新載入切換至增強版後，可使用場景外掛。";
                 return settings.EnhancedGraphicsActive
-                    ? "当前为增强版。重新加载后将切换到原版，场景插件将暂停生效。"
-                    : "当前为原版。重新加载后将切换到增强版，已启用的场景插件才会生效。";
+                    ? "当前为增强版。重新加载后将切换到原版，插件将暂停。"
+                    : "当前为原版。重新加载后将切换到增强版，可使用场景插件。";
             }
             if (!settings.EnhancedGraphicsActive)
             {
-                return traditional ? "請在「視覺效果 → 畫面風格」選擇增強版，重新載入後生效。" : "请在「视觉效果 → 画面风格」选择增强版，重新加载后生效。";
+                return traditional ? "在「視覺效果 → 畫面風格」選擇增強版，重載後生效。" : "在「视觉效果 → 画面风格」选择增强版，重载后生效。";
             }
-            return traditional ? "同範圍內後方的外掛優先。停用外掛時，相依的外掛也會暫停。" : "同范围下靠后的插件优先。停用插件时，依赖它的插件也会暂停。";
+            return traditional ? "同範圍內後方的外掛優先。停用時，相依的外掛也會暫停。" : "同范围下靠后的插件优先。停用时，依赖它的插件也会暂停。";
         }
 
         private void ChangePack(Action change)

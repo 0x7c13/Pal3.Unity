@@ -11,7 +11,6 @@ namespace Pal3.Game.UI.Toolkit
     using Settings;
     using UnityEngine;
     using UnityEngine.UIElements;
-    using UnityEngine.InputSystem;
 
     internal enum LibraryPreview
     {
@@ -288,18 +287,7 @@ namespace Pal3.Game.UI.Toolkit
             if (Ready && _data.Draft?.Models != null)
                 UpdateDraftArt();
             if (Ready && ScrollableDetail)
-            {
-                if (Keyboard.current is { enabled: true } keys && (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame))
-                {
-                    ChangeDevice(keys);
-                    _reading.verticalScroller.value += (keys.pageDownKey.wasPressedThisFrame ? 1 : -1) * _reading.contentViewport.layout.height * .85f;
-                }
-                else if (Gamepad.current is { enabled: true } pad && pad.rightStick.ReadValue() is { y: not 0 } stick)
-                {
-                    ChangeDevice(pad);
-                    _reading.verticalScroller.value -= stick.y * _unit * 20 * Time.unscaledDeltaTime;
-                }
-            }
+                ScrollDetail(_reading);
             if (Ready)
                 _data.Tick?.Invoke(this);
         }
