@@ -243,7 +243,7 @@ namespace Pal3.BattleEditor
                 _sheet.Text(back, "‹ 返回", 17, Gold);
                 r.x = back.xMax + 10;
             }
-            _sheet.Gradient(r, Ink, Color.clear);
+            _sheet.Backdrop(r, .24f, rightOnly: true);
             _sheet.Gradient(new Rect(r.x, r.yMax - 1, r.width, 1), Gold, Color.clear);
             if (ability != null)
                 AbilityIcon(Circle(new Vector2(r.x + 23, r.center.y), 21), ability, Color.white);

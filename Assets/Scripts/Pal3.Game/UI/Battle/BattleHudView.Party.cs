@@ -40,7 +40,9 @@ namespace Pal3.BattleEditor
         {
             var canvas = _viewport.CanvasSize;
             var area = _viewport.BottomControls;
-            _sheet.Gradient(new Rect(0, canvas.y - 160, canvas.x, 160), Color.clear, Ink, true);
+            float width = Mathf.Min(canvas.x, canvas.y * 2);
+            _sheet.Backdrop(new Rect((canvas.x - width) / 2, canvas.y - 160, width, 160),
+                sideFade: width < canvas.x ? .1f : 0, topFade: 94);
             int count = _battle.HudAllyCount;
             int index = 0;
             BattleActorSnapshot swordsman = null;

@@ -179,7 +179,10 @@ namespace Pal3.BattleEditor
             float width = Mathf.Min(448, _viewport.CanvasSize.x - 32);
             Rect bounds = new((_viewport.CanvasSize.x - width) / 2, top, width, 44);
             BattlePreview.AvoidMenu(ref bounds, _menuBounds, _viewport.CanvasSize.x);
-            _sheet.Fill(bounds, Ink, Line, 3);
+            if (_battle.Result?.GameOver == true)
+                _sheet.Fill(bounds, Ink, Line, 3);
+            else
+                _sheet.Backdrop(bounds, .12f, edge: Line);
             _sheet.Text(bounds, text, 16, Gold, wrap: true);
         }
 

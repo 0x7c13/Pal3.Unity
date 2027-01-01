@@ -30,6 +30,9 @@ namespace Pal3.BattleEditor
         private Texture2D _formationWheel;
         private readonly VisualElement _root;
         private readonly Image _scene;
+        private RenderTexture _softScene;
+        private BattleHudViewport _viewport;
+        private bool _sceneReduced;
         private readonly VisualElement _canvas;
         private VisualElement _layer;
         private Vector2 _origin;
@@ -57,7 +60,11 @@ namespace Pal3.BattleEditor
             _scene.image = null;
         }
 
-        internal void Release() => _root.RemoveFromHierarchy();
+        internal void Release()
+        {
+            _root.RemoveFromHierarchy();
+            Object.Destroy(_softScene);
+        }
 
         internal void Begin(RenderTexture scene, BattleHudViewport viewport)
         {
@@ -66,6 +73,8 @@ namespace Pal3.BattleEditor
             Rect r = viewport.Viewport;
             Place(_scene, r.x / unit, r.y / unit, r.width / unit, r.height / unit);
             _scene.image = scene;
+            _viewport = viewport;
+            _sceneReduced = false;
             Place(_canvas, viewport.SafeRect.x / unit, viewport.SafeRect.y / unit, viewport.CanvasSize.x, viewport.CanvasSize.y);
             _canvas.style.scale = new Scale(Vector3.one * (viewport.Scale / unit));
             _section = 0;
@@ -743,12 +752,44 @@ namespace Pal3.BattleEditor
             Art(CardFrame(card), _resultCards ??= Load<Texture2D>("UI/BattleResultCards"), Color.white, new Rect(u, 0, .5f, 1));
         }
 
-        // A single layout box keeps every gradient stop in the same coordinate space.
-        // Separate boxes round their widths independently and leave seams during zooms.
+        // All bands sample one small copy of the already rendered battle, never another camera.
+        private RenderTexture SoftScene()
+        {
+            if (_scene.image == null)
+                return null;
+            if (_sceneReduced)
+                return _softScene;
+            if (_softScene == null)
+            {
+                _softScene = new RenderTexture(48, 27, 0)
+                {
+                    name = "Pal3 Battle backdrop",
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp
+                };
+            }
+            var active = RenderTexture.active;
+            var first = RenderTexture.GetTemporary(192, 108);
+            var second = RenderTexture.GetTemporary(96, 54);
+            first.filterMode = second.filterMode = FilterMode.Bilinear;
+            Graphics.Blit(_scene.image, first);
+            Graphics.Blit(first, second);
+            Graphics.Blit(second, _softScene);
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(second);
+            RenderTexture.ReleaseTemporary(first);
+            _sceneReduced = true;
+            return _softScene;
+        }
+
         private sealed class Band : VisualElement
         {
-            internal Color Ink;
+            internal Texture Scene;
+            internal Rect UV;
             internal Color Edge;
+            internal float TopFade;
+            internal float SideFade;
+            internal bool RightOnly;
 
             public Band()
             {
@@ -758,11 +799,9 @@ namespace Pal3.BattleEditor
             private void Draw(MeshGenerationContext c)
             {
                 Rect r = contentRect;
-                float fade = r.width * .27f;
-                float end = r.width - fade;
-                MenuArt.Gradient(c, new Rect(0, 0, fade, r.height), Color.clear, Ink);
-                MenuArt.Gradient(c, new Rect(fade, 0, end - fade, r.height), Ink, Ink);
-                MenuArt.Gradient(c, new Rect(end, 0, fade, r.height), Ink, Color.clear);
+                SceneWash.Draw(c, r, Scene, UV, topFade: TopFade, sideFade: SideFade, rightOnly: RightOnly);
+                if (Edge.a == 0)
+                    return;
                 for (int i = 0; i < 2; i++)
                 {
                     float y = i * r.height;
@@ -773,15 +812,28 @@ namespace Pal3.BattleEditor
             }
         }
 
-        internal void Ribbon(Rect rect, Color ink, Color edge)
+        internal void Backdrop(Rect rect, float sideFade, float topFade = 0, bool rightOnly = false, Color edge = default)
         {
             var band = Next<Band>(rect);
-            if (band.Ink != ink || band.Edge != edge)
-            {
-                band.Ink = ink;
-                band.Edge = edge;
-                band.MarkDirtyRepaint();
-            }
+            var scene = SoftScene();
+            Rect frame = _viewport.Viewport;
+            Rect uv = new((_viewport.ToViewport(rect.position) - frame.position) / frame.size,
+                rect.size * _viewport.Scale / frame.size);
+            if (band.Scene == scene && band.UV == uv && band.Edge == edge &&
+                band.TopFade == topFade && band.SideFade == sideFade && band.RightOnly == rightOnly)
+                return;
+            band.Scene = scene;
+            band.UV = uv;
+            band.Edge = edge;
+            band.TopFade = topFade;
+            band.SideFade = sideFade;
+            band.RightOnly = rightOnly;
+            band.MarkDirtyRepaint();
+        }
+
+        internal void Ribbon(Rect rect, Color edge)
+        {
+            Backdrop(rect, .2f, edge: edge);
             float inset = rect.width * .27f * .74f;
             Spark(new Rect(rect.x + inset - 6, rect.center.y - 8, 12, 16), edge);
             Spark(new Rect(rect.xMax - inset - 6, rect.center.y - 8, 12, 16), edge);

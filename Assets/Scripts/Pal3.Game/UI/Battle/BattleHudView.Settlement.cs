@@ -58,7 +58,7 @@ namespace Pal3.BattleEditor
                 Rect box = new((canvas.x - width) / 2, y, width, 42);
                 Color tint = message.Side == BattleSide.Ally ? Gold : new Color32(255, 169, 149, 255);
                 sheet.BeginZoom(box, box.center, .84f + .16f * enter, enter * fade);
-                sheet.Ribbon(box, Ink, tint);
+                sheet.Ribbon(box, tint);
                 sheet.Stars(new Rect(box.x, box.y - 12, box.width, 66), tint, age * 1.6f, burst: true);
                 sheet.Text(box, text, Mathf.Min(22, box.width * .58f / Mathf.Max(1, text.Length)), tint);
                 sheet.EndLayer();
@@ -68,7 +68,7 @@ namespace Pal3.BattleEditor
             {
                 Rect box = new(canvas.x * .5f - 213, Mathf.Max(canvas.y * .5f - 40, top), 426, 80);
                 AvoidMenu(ref box, menu, canvas.x);
-                sheet.Fill(box, Ink, Gold, 4);
+                sheet.Backdrop(box, .12f, edge: Gold);
                 sheet.Text(box, BattleMessageText(result), 18, Gold, wrap: true);
                 top = box.yMax + 10;
             }
@@ -125,7 +125,7 @@ namespace Pal3.BattleEditor
                 var cards = _preview.ResultCards(result);
                 float seconds = (float)result.StatisticsSeconds + frameOffset;
                 Rect heading = new(canvas.x / 2 - 240, center - 264, 480, 58);
-                _sheet.Ribbon(heading, Ink, Gold);
+                _sheet.Ribbon(heading, Gold);
                 _sheet.Text(heading, _battle.Result.Escaped ? T("脱 离 战 斗", "脫 離 戰 鬥") : T("战 斗 胜 利", "戰 鬥 勝 利"), 32, Gold);
                 for (int i = 0; i < cards.Length; i++)
                 {
@@ -140,7 +140,7 @@ namespace Pal3.BattleEditor
             if (step?.CanSkip == true && (result.StatisticsVisible || step.Kind == BattleResultStepKind.Wait))
             {
                 Rect more = new(canvas.x / 2 - 80, center + 246, 160, 32);
-                _sheet.Ribbon(more, Ink, Accent);
+                _sheet.Ribbon(more, Accent);
                 _sheet.Text(more, T("继续", "繼續"), 16, Paper);
             }
             if (step?.Kind is BattleResultStepKind.WinBanner or BattleResultStepKind.LoseBanner)
@@ -149,7 +149,7 @@ namespace Pal3.BattleEditor
                 float leave = Mathf.SmoothStep(0, 1, (step.Duration - age) / .24f);
                 Rect title = new(canvas.x / 2 - 320, center - 44, 640, 88);
                 _sheet.BeginZoom(title, title.center, .72f + .28f * enter, MenuMotion.EaseOut(age / .22f) * leave);
-                _sheet.Ribbon(title, Ink, tint);
+                _sheet.Ribbon(title, tint);
                 _sheet.Lotus(Circle(title.center, 152), 1848, 222, 192, 192, tint * new Color(1, 1, 1, .35f));
                 _sheet.Lotus(Circle(new Vector2(title.center.x, title.y - 6), 25), 914, 346, 112, 112);
                 _sheet.Stars(new Rect(title.x, center - 130, title.width, 260), tint, age * .8f, burst: true);
@@ -293,7 +293,7 @@ namespace Pal3.BattleEditor
             Rect box = new((canvas.x - width) / 2, canvas.y / 2 + 176 + lift, width, 58);
             float impact = level ? Pulse(age - .1f, .13f, .44f) : 0;
             _sheet.BeginZoom(box, box.center, 1 - (1 - enter) * (level ? .22f : .08f) + .052f * impact, MenuMotion.EaseOut(age / .2f));
-            _sheet.Ribbon(box, Ink, tint);
+            _sheet.Ribbon(box, tint);
             if (level)
             {
                 float spread = width * .44f * MenuMotion.Sweep(age / .48f);
