@@ -479,6 +479,59 @@ namespace Pal3.BattleEditor
 
         internal void Spark(Rect rect, Color tint) => Art(rect, _lotus, tint, SparkUv);
 
+        internal void ExperienceFill(Rect rect, Color tint, float seconds)
+        {
+            var fill = Next<ExperienceFlow>(rect);
+            fill.Tint = tint;
+            fill.Seconds = seconds;
+            fill.MarkDirtyRepaint();
+        }
+
+        // The element spans only the earned portion. When a level rolls over the light
+        // and its trail contract with the bar, without a separate animation clock.
+        private sealed class ExperienceFlow : VisualElement
+        {
+            internal Color Tint;
+            internal float Seconds;
+
+            public ExperienceFlow()
+            {
+                generateVisualContent += Draw;
+            }
+
+            private void Draw(MeshGenerationContext context)
+            {
+                Rect bar = contentRect;
+                MenuArt.Gradient(context, bar, Color.Lerp(Tint, Color.white, .45f),
+                    Tint * new Color(1, .76f, .48f), true);
+                if (bar.width < 8)
+                    return;
+
+                float phase = Mathf.Repeat(Seconds * .67f, 1);
+                float strength = Mathf.Clamp01((bar.width - 8) / 36);
+                float pulse = Mathf.Sin(phase * Mathf.PI) * strength;
+                Vector2 head = new(bar.width * phase, bar.center.y);
+                float room = Mathf.Min(head.x, bar.width - head.x);
+                int count = Mathf.CeilToInt(bar.width / 15);
+                var lights = new MenuArt.Lights(context, 5 + 2 * count);
+                lights.Add(head, Mathf.Min(42, room), 11, .72f * pulse, true);
+                lights.Add(head, Mathf.Min(31, room), 3, pulse);
+                lights.Star(head, Mathf.Min(7, room * .6f), pulse);
+
+                // Stagger the motes so a growing bar reveals them gradually at a steady density.
+                for (int i = 0; i < count; i++)
+                {
+                    float seed = Mathf.Repeat(i * .618034f + .13f, 1);
+                    float lift = Mathf.Repeat(i * .41421f + Seconds * (1 + seed * .48f), 1);
+                    float alpha = Mathf.Sin(lift * Mathf.PI) * Mathf.Clamp01(bar.width / 15 - i) * strength;
+                    float u = .78f * seed + .22f * lift;
+                    Vector2 point = new(4 + (bar.width - 8) * u, bar.center.y - lift * (6 + 7 * seed));
+                    lights.Add(point, 4, 4, .58f * alpha, true);
+                    lights.Add(point, 1 + 1.3f * seed, 1.6f, alpha, tilt: -.8f);
+                }
+            }
+        }
+
         internal void LevelUpFrame(Rect rect, float age)
         {
             // Trace the middle of the gold bevel, excluding the shadow and the lower lip.
