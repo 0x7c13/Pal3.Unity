@@ -131,8 +131,8 @@ namespace Pal3.BattleEditor
                 {
                     Rect card = PartyCard(i, cards.Length);
                     float enter = (seconds - i * .065f) / .42f;
-                    card.y = center - 181 + (1 - MenuMotion.Settle(enter)) * 30;
-                    card.height = 334;
+                    card.y = center - 192 + (1 - MenuMotion.Settle(enter)) * 30;
+                    card.height = 352;
                     ShowResultCard(cards, i, card, result, enter, tint, age, seconds);
                 }
             }
@@ -178,12 +178,15 @@ namespace Pal3.BattleEditor
             var actor = data.Actor;
             bool lit = step?.Actor == actor.Id;
             bool level = lit && step.Kind == BattleResultStepKind.LevelUp;
-            float impact = level ? Pulse(age, .12f, .68f) : 0;
+            float t = counting ? Mathf.Clamp01((seconds - .35f) / 1.52f) : 1;
+            var bar = BattleResultStatistics.ExperienceBar(data.Thresholds, data.InitialLevel, actor.Level,
+                data.InitialExperience, data.Experience, t);
+            float impact = level ? Pulse(age, .12f, .68f) : bar.Flash;
             float scale = .96f + .04f * MenuMotion.Settle(enter);
             float opacity = MenuMotion.EaseOut(enter * 1.5f);
             _sheet.BeginZoom(card, card.center, scale, opacity);
             // Leave the battle visible between columns. Only the readout needs dense ink.
-            _sheet.CardBackground(new Rect(x, y, w, 360), Ink);
+            _sheet.CardBackground(new Rect(x, y, w, 386), Ink);
             Color edge = lit ? tint : Accent;
             float pulse = lit ? .78f + .16f * Mathf.Cos(age * 4) : .36f;
             _sheet.Lotus(Circle(new Vector2(mid, y + 91), 94), 1848, 222, 192, 192, edge * new Color(1, 1, 1, pulse));
@@ -212,10 +215,15 @@ namespace Pal3.BattleEditor
             _sheet.Face(new Rect(mid - 56 * face, y + 143 - 128 * face, 112 * face, 128 * face),
                 Portrait(actor), tint: BattleHudLayout.FaceTint(actor, darkDead: false));
             _sheet.Stars(new Rect(x + 6, y + 7, w - 12, 144), lit ? tint : Color.clear, age);
-            bool pending = result.Index < data.LevelStep || result.Index == data.LevelStep && !result.HasExecuted;
-            _sheet.Text(new Rect(x, y + 141, w, 30), pending ? data.PreviousTitle : data.Title,
-                18 + 4 * impact, lit ? Color.Lerp(tint, Color.white, impact) : Paper);
-            var vitals = pending ? data.PreviousVitals : data.Vitals;
+            if (data.ShownLevel != bar.Level || data.LevelLabel == null)
+            {
+                data.ShownLevel = bar.Level;
+                data.RemainingLabel = null;
+                data.LevelLabel = bar.Level == actor.Level ? data.Title : $"{data.Name} {bar.Level} {T("级", "級")}";
+            }
+            _sheet.Text(new Rect(x, y + 141, w, 30), data.LevelLabel,
+                18 + 4 * impact, lit ? Color.Lerp(tint, Color.white, impact) : Color.Lerp(Paper, Gold, bar.Flash));
+            var vitals = bar.Level < actor.Level ? data.PreviousVitals : data.Vitals;
             float third = w / 3;
             for (int i = 0; i < 3; i++)
                 _sheet.Text(new Rect(x + i * third, y + 173, third, 24), vitals[i],
@@ -233,32 +241,35 @@ namespace Pal3.BattleEditor
                 _sheet.Text(new Rect(left + 24, row, w * .39f - 24, 24), data.MagicUses[j], 13,
                     data.MagicUses[j] == "0" ? Dim : Paper, TextAnchor.MiddleRight);
             }
-            // The count settles before the first award. Skipping goes straight to the committed total.
-            float t = counting ? Mathf.Clamp01((seconds - .17f) / 1.38f) : 1;
-            float progress = MenuMotion.Sweep(t);
-            int xp = t >= 1 ? data.Experience : BattleResultStatistics.Experience(data.Experience, progress * 2);
-
-            if (data.ExperienceLabel == null || data.ShownExperience != xp)
+            if (data.ExperienceLabel == null || data.ShownExperience != bar.Gained)
             {
-                data.ShownExperience = xp;
-                data.ExperienceLabel = index > 0 && cards[index - 1].ShownExperience == xp
-                    ? cards[index - 1].ExperienceLabel : $"{T("经验", "經驗")} {xp:+0;-0;0}";
+                data.ShownExperience = bar.Gained;
+                data.ExperienceLabel = index > 0 && cards[index - 1].ShownExperience == bar.Gained
+                    ? cards[index - 1].ExperienceLabel : $"{T("经验", "經驗")} {bar.Gained:+0;-0;0}";
             }
-            float hit = data.Experience > 0 && counting ? Pulse(seconds - 1.55f, .075f, .39f) : 0;
+            if (data.RemainingLabel == null || data.Remaining != bar.Remaining)
+            {
+                data.Remaining = bar.Remaining;
+                data.RemainingLabel = bar.Remaining < 0 ? "" : bar.Level >= 99 ? T("已满级", "已滿級") :
+                    bar.Remaining == 0 ? T("升级", "升級") + " ↑" : $"{T("距升级", "距升級")} {bar.Remaining}";
+            }
+
             float motion = data.Experience > 0 ? 6.75f * t * (1 - t) * (1 - t) : 0;
-            float sweep = data.Experience == 0 ? 0 : (w - 24) * progress;
-            var tip = new Vector2(x + 12 + sweep, y + 287);
-            _sheet.HorizontalRule(x + 12, tip.y, w - 24, Line);
-            _sheet.HorizontalRule(x + 12, tip.y, sweep, Gold);
+            float sweep = (w - 24) * bar.Fill;
+            var tip = new Vector2(x + 12 + sweep, y + 288);
+            Color shine = Color.Lerp(Gold, Color.white, bar.Flash);
+            _sheet.Fill(new Rect(x + 12, tip.y - 2, w - 24, 4), Line);
+            _sheet.Fill(new Rect(x + 12, tip.y - 2 - bar.Flash, sweep, 4 + 2 * bar.Flash), shine);
             if (data.Experience > 0)
             {
-                _sheet.Lotus(Circle(tip, 10 + 17 * motion), 1848, 222, 192, 192, Gold * new Color(1, 1, 1, .78f));
+                _sheet.Lotus(Circle(tip, 10 + 17 * motion + 18 * bar.Flash), 1848, 222, 192, 192, shine * new Color(1, 1, 1, .78f));
                 _sheet.Spark(Circle(tip, 5 + 4 * motion), Paper);
                 _sheet.Stars(new Rect(tip.x - 24, tip.y - 40, 48, 40), Gold * new Color(1, 1, 1, motion), seconds * 2, spray: true);
-                _sheet.Stars(new Rect(x + 10, y + 277, w - 20, 50), Gold, counting && seconds >= 1.55f ? (seconds - 1.55f) * 2.5f : 1, burst: true);
+                _sheet.Stars(new Rect(x + 10, y + 268, w - 20, 58), Gold, 1 - bar.Flash, burst: true);
             }
-            float size = Mathf.Min(18, w / Mathf.Max(9, data.ExperienceLabel.Length)) * (1 + .17f * hit);
-            _sheet.Text(new Rect(x, y + 290 - hit * 4, w, 34), data.ExperienceLabel, size, Color.Lerp(Gold, Color.white, hit));
+            float size = Mathf.Min(18, w / Mathf.Max(9, data.ExperienceLabel.Length));
+            _sheet.Text(new Rect(x, y + 293, w, 26), data.ExperienceLabel, size, shine);
+            _sheet.Text(new Rect(x, y + 319, w, 25), data.RemainingLabel, 15 + 3 * bar.Flash, bar.Flash > 0 ? Gold : Paper);
             if (level)
                 _sheet.LevelUpFrame(card, age);
             _sheet.EndLayer();
