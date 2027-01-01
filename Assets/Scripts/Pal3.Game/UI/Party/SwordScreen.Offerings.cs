@@ -155,7 +155,7 @@ namespace Pal3.Game.UI.Party
                     return;
                 }
                 var label = Stat(_rightPanel, y, name, after);
-                label.style.color = delta < 0 ? Vitals[0] : delta > 0 ? Mint : before == after ? Accent : Gold;
+                label.style.color = delta < 0 ? Coral : delta > 0 ? Mint : before == after ? Accent : Gold;
                 float size = Mathf.Min(1.25f * u, .27f * w / (20 * Math.Max(before.Length, after.Length))) / U;
                 label.style.fontSize = Mathf.Round(size * _unit);
                 Text(_rightPanel, before, new Rect(.29f * w, y * u, .28f * w, 72 * u), size, "muted", TextAnchor.MiddleRight);

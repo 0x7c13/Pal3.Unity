@@ -93,12 +93,13 @@ namespace Pal3.Game.UI
         private ItemDetail InventoryDetail(int id, IReadOnlyList<PlayerActorId> team)
         {
             _inventory.TryGetItemInfo(id, out var item);
-            var (description, effect) = DescribeItem(id, item);
+            var (description, effect, vitalTextLength) = DescribeItem(id, item);
             var detail = new ItemDetail
             {
                 Price = item.Price,
                 Description = description,
                 Effect = effect,
+                VitalTextLength = vitalTextLength,
                 Scope = item.TargetRangeType switch
                 {
                     TargetRangeType.EnemyPartySingle => T("敌方单人", "敵方單人"),

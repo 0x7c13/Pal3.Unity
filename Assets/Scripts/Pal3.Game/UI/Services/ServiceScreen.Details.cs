@@ -46,7 +46,7 @@ namespace Pal3.Game.UI.Services
             Box(_sheet, new Rect(24 * u, 509 * u, w - 48 * u, 1), "line");
             Text(_sheet, T("恢复全队的精与神", "恢復全隊的精與神"), new Rect(30 * u, 522 * u, w - 60 * u, 45 * u), 1.02f, "muted");
             Text(_sheet, Balance, new Rect(30 * u, 565 * u, w - 60 * u, 57 * u), 1.23f, "gold", TextAnchor.MiddleRight)
-                .style.color = _menu.Money < _data.Price ? Vitals[0] : Gold;
+                .style.color = _menu.Money < _data.Price ? Coral : Gold;
         }
 
         private void Ring(float y, float diameter)
@@ -117,7 +117,7 @@ namespace Pal3.Game.UI.Services
                 float space = stride - side - 34 * u;
                 Text(cell, material.Name, new Rect(side + 17 * u, 0, space, 44 * u), Mathf.Min(1.1f, space / ((material.Name.Length + .3f) * _unit)));
                 Text(cell, $"{material.Owned} / {material.Required}", new Rect(side + 17 * u, 39 * u, space, 42 * u), 1.02f)
-                    .style.color = material.Owned >= material.Required ? Mint : Vitals[0];
+                    .style.color = material.Owned >= material.Required ? Mint : Coral;
             }
 #if PAL3A
             float inset = 30 * u;

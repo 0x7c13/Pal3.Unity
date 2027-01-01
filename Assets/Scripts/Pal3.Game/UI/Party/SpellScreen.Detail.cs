@@ -133,7 +133,7 @@ namespace Pal3.Game.UI.Party
             if (!spell.Field)
                 Art(_effects, 56, w - 106 * u, y + bar / 2, 18 * u, Accent);
             Text(_effects, spell.Status, new Rect(.49f * w, y, .51f * w, bar), u / U, "muted", TextAnchor.MiddleRight)
-                .style.color = spell.Field && !spell.Usable ? Vitals[0] : Accent;
+                .style.color = spell.Field && !spell.Usable ? Coral : Accent;
 
             y += bar;
             if (!spell.Field)

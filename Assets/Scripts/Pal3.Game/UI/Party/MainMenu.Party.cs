@@ -338,7 +338,7 @@ namespace Pal3.Game.UI
                     Id = pair.Key,
                     Quantity = pair.Value,
                     Name = item.Name,
-                    Effect = effects.Count == 0 ? "解毒" : string.Join("  ", effects),
+                    Effect = effects.Count == 0 ? "解毒" : string.Join("\n", effects),
                     After = after
                 });
             }

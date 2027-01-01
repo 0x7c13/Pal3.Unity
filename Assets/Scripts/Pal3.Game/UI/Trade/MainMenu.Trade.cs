@@ -62,7 +62,7 @@ namespace Pal3.Game.UI
             var slot = ItemDetails.ResolveEquipmentSlot(item.Type);
             if (!slot.HasValue)
             {
-                var (text, effect) = DescribeItem(offer.ItemId, item);
+                var (text, effect, _) = DescribeItem(offer.ItemId, item);
                 return new TradeDetail
                 {
                     Description = ItemDetails.CleanServiceText(text),
