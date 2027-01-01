@@ -12,8 +12,7 @@ namespace Pal3.Game.Scene.Details
     using Engine.Extensions;
     using UnityEngine;
 
-    // Keep the footprints in world space. Only the visible part of this history
-    // needs rasterizing. The same field is sampled by every snowy material.
+    // Snowy materials share a world-space texture covering the most recent trail.
     internal sealed class SnowTracks
     {
         private const int Resolution = 256;
@@ -49,7 +48,6 @@ namespace Pal3.Game.Scene.Details
         private float _nextScan;
         private float _uploaded;
         private bool _dirty;
-        private Vector2 _center;
 
         internal struct Walker
         {
@@ -126,7 +124,7 @@ namespace Pal3.Game.Scene.Details
             if (!actors.TryGetValue(leader, out var player) || player.IsNullOrDisposed())
             {
                 Array.Clear(_party, 0, _party.Length);
-                Refresh(_center);
+                Refresh();
                 return;
             }
             var focus = player.Transform.Position;
@@ -154,7 +152,7 @@ namespace Pal3.Game.Scene.Details
                 }
                 Sample(ref walker, focus, id == leader, dt);
             }
-            Refresh(new Vector2(focus.x, focus.z));
+            Refresh();
         }
 
         internal void Clear()
@@ -395,7 +393,30 @@ namespace Pal3.Game.Scene.Details
             }
         }
 
-        internal void Refresh(Vector2 focus)
+        // Fit whole soles, newest first. A discarded print must never come back
+        // when the player turns around and the texture moves over it again.
+        private void FitTrail(out Vector2 min, out Vector2 max)
+        {
+            const float maxSpan = Span * (1 - 2 * PrintPadding);
+            var newest = _prints[_count - 1].Position;
+            min = max = new Vector2(newest.x, newest.z);
+            for (int i = _count - 2; i >= 0; i--)
+            {
+                var position = _prints[i].Position;
+                var point = new Vector2(position.x, position.z);
+                var lower = Vector2.Min(min, point);
+                var upper = Vector2.Max(max, point);
+                if (upper.x - lower.x > maxSpan || upper.y - lower.y > maxSpan)
+                {
+                    Recycle(i);
+                    continue;
+                }
+                min = lower;
+                max = upper;
+            }
+        }
+
+        internal void Refresh()
         {
             if (_count == 0)
             {
@@ -413,7 +434,7 @@ namespace Pal3.Game.Scene.Details
             }
             // Only the active scene advances this shared clock. Per-pixel
             // lifetimes are relative to the last upload and freeze on pause.
-            if (!_dirty && (focus - _center).sqrMagnitude <= 4)
+            if (!_dirty)
             {
                 if (_window.w > 0)
                 {
@@ -422,30 +443,18 @@ namespace Pal3.Game.Scene.Details
                 return;
             }
             _dirty = false;
-            // A nearby NPC can be outside the old window after a short player move.
-            // Recenter on an upload we already need, keeping old prints texel-aligned.
-            var centerPixels = Vector2Int.RoundToInt(focus * PixelsPerUnit);
-            _center = (Vector2)centerPixels / PixelsPerUnit;
+            FitTrail(out var min, out var max);
+            var centerPixels = Vector2Int.RoundToInt((min + max) * (.5f * PixelsPerUnit));
+            var center = (Vector2)centerPixels / PixelsPerUnit;
             var pixels = _texture.GetRawTextureData<uint>();
             for (int i = 0; i < _written; i++)
             {
                 pixels[_touched[i]] = 0;
             }
             _written = 0;
-            var min = Vector2.one * .5f;
-            var max = -min;
             for (int i = 0; i < _count; i++)
             {
-                var print = _prints[i];
-                var uv = (new Vector2(print.Position.x, print.Position.z) - _center) / Span;
-                // Retain distant prints for backtracking without expanding the sampled region.
-                if (Mathf.Abs(uv.x) > .5f + PrintPadding || Mathf.Abs(uv.y) > .5f + PrintPadding)
-                {
-                    continue;
-                }
-                min = Vector2.Min(min, uv);
-                max = Vector2.Max(max, uv);
-                Draw(pixels, print, centerPixels);
+                Draw(pixels, _prints[i], centerPixels);
             }
             if (_written == 0)
             {
@@ -455,7 +464,9 @@ namespace Pal3.Game.Scene.Details
             _uploaded = _clock;
             Shader.SetGlobalFloat(AgeId, 0);
             _texture.Apply(false, false);
-            var window = new Vector4(_center.x, _center.y, 1 / Span, 1);
+            var window = new Vector4(center.x, center.y, 1 / Span, 1);
+            min = (min - center) / Span;
+            max = (max - center) / Span;
             var region = new Vector4(Mathf.Max(-.5f, min.x - PrintPadding), Mathf.Max(-.5f, min.y - PrintPadding),
                 Mathf.Min(.5f, max.x + PrintPadding), Mathf.Min(.5f, max.y + PrintPadding));
             if (!_window.Equals(window))

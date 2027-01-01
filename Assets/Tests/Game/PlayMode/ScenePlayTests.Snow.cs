@@ -44,25 +44,52 @@ namespace Pal3.Game.Tests
                 var tracks = new SnowTracks(layer, map, SnowCatalog.Read(map.File, map.Width * map.Height * 2));
                 var clip = SnowCatalog.Contacts[model]["z3"];
                 tracks.Stamp(start + clip.Left.Sole, Quaternion.identity, Vector3.one, clip.Left, -1, true);
-                var focus = new Vector2(start.x, start.z);
-                tracks.Refresh(focus);
-                var initial = (Vector4)Field(tracks, "_window");
-                Assert.That(initial.w, Is.Positive);
+                tracks.Refresh();
 
-                // Moving less than two world units alone should not force an upload.
-                focus.x += movement;
-                tracks.Refresh(focus);
-                Assert.That(Field(tracks, "_window"), Is.EqualTo(initial));
-
-                // An outward step extends the toe beyond the tracking radius.
+                // Even an outward step at the tracking radius must fit both soles.
                 var npc = start + Vector3.right * (movement + distance);
                 var facing = Quaternion.Euler(0, yaw, 0);
                 tracks.Stamp(npc + facing * clip.Left.Sole, facing, Vector3.one, clip.Left, -1, false);
                 tracks.Stamp(npc + facing * clip.Right.Sole, facing, Vector3.one, clip.Right, 1, false);
-                tracks.Refresh(focus);
+                tracks.Refresh();
                 Assert.That(Field(tracks, "_count"), Is.EqualTo(3));
                 var prints = (SnowTracks.Footprint[])Field(tracks, "_prints");
                 Assert.That(Field(tracks, "_written"), Is.EqualTo(prints.Take(3).Sum(print => print.Count)));
+            }
+            finally
+            {
+                Shader.SetGlobalFloat("_Pal3TrackAge", age);
+                UnityEngine.Object.Destroy(root);
+            }
+        }
+
+        [Test]
+        public void SnowWalkTurningBackCannotRestoreAnEvictedPrint()
+        {
+            var root = new GameObject("Snow trail");
+            float age = Shader.GetGlobalFloat("_Pal3TrackAge");
+            try
+            {
+                var map = new SnowSurface { Width = 40, Height = 1 };
+                var snow = Enumerable.Range(0, map.Width).SelectMany(_ => new byte[] { 255, 40 }).ToArray();
+                var tracks = new SnowTracks(root.AddComponent<SceneDetailLayer>(), map, snow);
+                var contact = SnowCatalog.Contacts["201"]["z3"].Left;
+                void Step(float distance)
+                {
+                    tracks.Stamp(new Vector3(-distance, 0, 0), Quaternion.identity, Vector3.one, contact, -1, true);
+                    tracks.Refresh();
+                }
+
+                Step(0);
+                Step(12);
+                Step(8);
+                var prints = (SnowTracks.Footprint[])Field(tracks, "_prints");
+                Assert.That((int)Field(tracks, "_written"), Is.EqualTo(prints.Take(3).Sum(print => print.Count)));
+
+                Step(20);
+                Step(6);
+                Assert.That((int)Field(tracks, "_count"), Is.EqualTo(4));
+                Assert.That(prints.Take(4).Select(print => print.Position.x), Is.EqualTo(new[] { -12f, -8f, -20f, -6f }));
             }
             finally
             {
@@ -188,14 +215,17 @@ namespace Pal3.Game.Tests
                 tracks.Advance(scene, 0, .016f);
                 Assert.That((int)Field(tracks, "_count"), Is.EqualTo(1));
                 action.PerformAction(ActorActionType.Stand);
+                // Moving away and back without landing must not hide and redraw the trail.
                 float initialUpload = (float)Field(tracks, "_uploaded");
+                var initialWindow = (Vector4)Field(tracks, "_window");
+                Assert.That(initialWindow.w, Is.Positive);
                 actor.Transform.Position = origin + Vector3.right * 20;
                 tracks.Advance(scene, 0, .1f);
-                Assert.That((int)Field(tracks, "_written"), Is.Zero);
+                Assert.That(Field(tracks, "_window"), Is.EqualTo(initialWindow));
                 Assert.That((float)Field(tracks, "_uploaded"), Is.EqualTo(initialUpload));
                 actor.Transform.Position = origin;
                 tracks.Advance(scene, 0, .1f);
-                Assert.That((int)Field(tracks, "_written"), Is.Positive);
+                Assert.That(Field(tracks, "_window"), Is.EqualTo(initialWindow));
                 scene.SuspendDetails(true);
                 scene.SuspendDetails(false);
                 Assert.That((int)Field(tracks, "_count"), Is.EqualTo(1));
