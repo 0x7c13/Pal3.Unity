@@ -481,7 +481,11 @@ namespace Pal3.BattleEditor
 
         internal void LevelUpFrame(Rect rect, float age)
         {
-            var frame = Next<LevelFrame>(rect);
+            // Trace the middle of the gold bevel, excluding the shadow and the lower lip.
+            Rect panel = CardFrame(rect);
+            float inset = panel.width * (12.5f / 256);
+            Rect outline = new(panel.x + inset, rect.y + 1.5f, panel.width - 2 * inset, rect.height - 1);
+            var frame = Next<LevelFrame>(outline);
             frame.Age = age;
             frame.MarkDirtyRepaint();
         }
@@ -500,9 +504,9 @@ namespace Pal3.BattleEditor
             private void Draw(MeshGenerationContext context)
             {
                 float mid = contentRect.width * .5f;
-                const float bevel = 6;
-                float half = mid - 8;
-                float height = contentRect.height - 3;
+                const float bevel = 7;
+                float half = mid - bevel;
+                float height = contentRect.height;
                 float length = half * 2 + height;
                 float travel = Mathf.Clamp01(Age / .78f);
                 // An initial rush up the sides, then a second push into the crest.
@@ -650,12 +654,14 @@ namespace Pal3.BattleEditor
             stars.MarkDirtyRepaint();
         }
 
+        // Each 256 x 376 atlas panel includes the shadow and lower lip. Narrow party columns
+        // compress the whole panel horizontally, including the inset of the illuminated edge.
+        private static Rect CardFrame(Rect card) => new(card.x - 7, card.y - 8, card.width + 14, card.height + 24);
+
         internal void CardBackground(Rect card)
         {
-            // The atlas includes the outer shadow and the raised lower edge.
-            Rect frame = new(card.x - 3, card.y - 3, card.width + 6, card.height + 16);
             float u = FieldHud.Palette == MenuPalette.Rose ? .5f : 0;
-            Art(frame, _resultCards ??= Load<Texture2D>("UI/BattleResultCards"), Color.white, new Rect(u, 0, .5f, 1));
+            Art(CardFrame(card), _resultCards ??= Load<Texture2D>("UI/BattleResultCards"), Color.white, new Rect(u, 0, .5f, 1));
         }
 
         // A single layout box keeps every gradient stop in the same coordinate space.

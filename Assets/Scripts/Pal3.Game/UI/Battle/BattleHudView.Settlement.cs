@@ -208,8 +208,7 @@ namespace Pal3.BattleEditor
             // Keep the portrait and labels at stable child indices as the rings come and go.
             _sheet.EndLayer();
             _sheet.BeginZoom(card, card.center, scale, opacity);
-            _sheet.HorizontalRule(x + 8, y, w - 16, edge);
-            _sheet.Spark(new Rect(mid - 8, y - 9, 16, 18), edge);
+            _sheet.Spark(new Rect(mid - 8, y - 7.5f, 16, 18), edge);
             float face = 1 + .065f * impact;
             _sheet.Face(new Rect(mid - 56 * face, y + 143 - 128 * face, 112 * face, 128 * face),
                 Portrait(actor), tint: BattleHudLayout.FaceTint(actor, darkDead: false));
