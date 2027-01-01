@@ -783,15 +783,23 @@ namespace Pal3.Game.Tests
             menu.ShowMenu();
             try
             {
-                Call(menu, "ShowScenePacks");
-                var screen = (UI.Toolkit.LibraryScreen)Field(menu, "_library");
-                var entry = screen.CurrentPage.Rows[0];
+                Call(menu, "ShowSettings");
+                var screen = (UI.Options.SettingsScreen)Field(menu, "_options");
+                yield return MenuPress(screen, "keyboard", null, UnityEngine.InputSystem.Key.Q);
+                Assert.That(screen.Tab, Is.EqualTo(UI.Options.SettingsTab.Plugins));
+                var items = (System.Collections.Generic.List<UI.Options.SettingItem>)Field(screen, "_items");
+                int index = items.FindIndex(item => item.PackId != null && item.Enabled);
+                Assert.That(index, Is.Positive);
                 int toggles = 0;
-                entry.Open = () => toggles++;
-                var row = ((IList)Field(screen, "_buttons")).Cast<VisualElement>().First(v => v.userData == entry);
+                items[index].Write = _ => toggles++;
+                var row = (VisualElement)((IList)Field(screen, "_rows"))[index];
                 yield return Wait(() => row.worldBound.width > 0, "plugin list layout");
+                ((ScrollView)Field(screen, "_list")).ScrollTo(row);
+                yield return null;
                 yield return TapSetting(row.Q(className: "word"));
-                yield return TapSetting(row.Q(className: "word"));
+                yield return TapSetting(row.Q(className: "word"), "mouse");
+                Assert.That(screen.FocusIndex, Is.EqualTo(index));
+                Assert.That(Field(screen, "_compare"), Is.Not.Null);
                 Assert.That(toggles, Is.Zero);
                 yield return TapSetting(row.Q("value"));
                 Assert.That(toggles, Is.EqualTo(1));

@@ -66,19 +66,19 @@ namespace Pal3.Game.UI
             ShowLibrary(page);
         }
 
-        private void LibraryConfirm(string title, string text, Action confirm, Action back, bool destructive = false, string cancel = "取消", bool preferConfirm = false, Action dismiss = null)
+        private void LibraryConfirm(string title, string text, Action confirm, Action back, string destructiveCaption = null, string cancel = "取消", bool preferConfirm = false, Action dismiss = null)
         {
             var page = new LibraryPage(title, dismiss ?? back) { Dialog = true, Description = text };
             page.Index = preferConfirm ? 1 : 0;
             page.Add(cancel, null, back);
-            page.Add(destructive ? title is "卸载" or "替换" ? "确认" + title : T("确认删除", "確認刪除") : title, null, confirm).Danger = destructive;
+            page.Add(destructiveCaption ?? title, null, confirm).Danger = destructiveCaption != null;
             ShowLibrary(page);
         }
 
         internal void ConfirmAction(string summary, string action, Action back, Action confirm,
             string cancelText = "取消", bool preferConfirm = false)
         {
-            LibraryConfirm(action, summary, confirm, back, action.StartsWith("删除") || action == "卸载" || action == "替换", cancelText, preferConfirm);
+            LibraryConfirm(action, summary, confirm, back, cancel: cancelText, preferConfirm: preferConfirm);
         }
     }
 }

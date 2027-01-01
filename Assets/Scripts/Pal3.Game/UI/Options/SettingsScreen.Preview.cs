@@ -33,10 +33,10 @@ namespace Pal3.Game.UI.Options
             float image = _portrait ? h * .94f : Mathf.Min(width * 9 / 16, h - (_compact ? 7.7f : 9.5f) * u);
             float pad = _portrait ? 0 : Mathf.Max(0, (h - image - 9.6f * u) / 2);
             var picture = new Rect(0, pad, width, image);
-            Picture(picture);
+            bool textOnly = !Picture(picture);
 
-            float x = _portrait ? .5f * w : 0;
-            float y = _portrait ? 0 : picture.yMax + (_compact ? .65f : 1.27f) * u;
+            float x = _portrait && !textOnly ? .5f * w : 0;
+            float y = _portrait || textOnly ? 0 : picture.yMax + (_compact ? .65f : 1.27f) * u;
             float title = _compact || _portrait ? 1.2f : 1.47f;
             float start = x + (Current.Title.Length * title + .8f) * u;
             if (w > start)
@@ -44,10 +44,23 @@ namespace Pal3.Game.UI.Options
             Text(_preview, Current.Title, new Rect(x, y, w - x, 1.8f * u), title);
             y += (_compact || _portrait ? 1.95f : 2.42f) * u;
             float noteHeight = _portrait ? 1.95f : 2.24f;
-            _description = Text(_preview, "", new Rect(x, y, w - x, h - y),
-                _portrait ? .89f : _compact ? .94f : 1.02f, "muted", TextAnchor.UpperLeft);
+            float noteY = h - noteHeight * u;
+            if (!textOnly)
+                noteY = Mathf.Min(noteY, y + (_portrait ? 4.3f : 4f) * u);
+            float font = _portrait ? .89f : _compact ? .94f : 1.02f;
+            if (textOnly)
+            {
+                // Imported packs have no comparison images. Leave room for their full description.
+                var body = Scroll(_preview, new Rect(x, y, w - x, noteY - y), 3 * u);
+                _description = new GameLabel("") { enableRichText = false };
+                _description.AddToClassList("muted");
+                _description.style.fontSize = Mathf.Round(font * u);
+                _description.style.flexShrink = 0;
+                body.Add(_description);
+            }
+            else
+                _description = Text(_preview, "", new Rect(x, y, w - x, h - y), font, "muted", TextAnchor.UpperLeft);
             _description.style.whiteSpace = WhiteSpace.Normal;
-            float noteY = Mathf.Min(h - noteHeight * u, y + (_portrait ? 4.3f : 4f) * u);
             _noteIcon = Box(_preview, new Rect(x, noteY + .13f * u, .96f * u, .96f * u), "icon");
             _noteIcon.style.backgroundImage = Art("info");
             _note = Text(_preview, "", new Rect(x + 1.36f * u, noteY, w - x - 1.36f * u, noteHeight * u),
@@ -57,7 +70,10 @@ namespace Pal3.Game.UI.Options
         }
 
         private static Image Photo(VisualElement parent, Rect r, string art) =>
-            Add(parent, new Image { image = art == null ? null : Art(art), scaleMode = ScaleMode.ScaleAndCrop }, r);
+            Photo(parent, r, Art(art));
+
+        private static Image Photo(VisualElement parent, Rect r, Texture2D texture) =>
+            Add(parent, new Image { image = texture, scaleMode = ScaleMode.ScaleAndCrop }, r);
 
         private void UpdateDetails(bool updatePicture = true)
         {
@@ -70,7 +86,7 @@ namespace Pal3.Game.UI.Options
 
         private string Edition => _rose ? "PAL3A/" : "PAL3/";
 
-        private void Picture(Rect picture)
+        private bool Picture(Rect picture)
         {
             if (Current.Preview is SettingPreview.Music or SettingPreview.Sound)
             {
@@ -78,7 +94,20 @@ namespace Pal3.Game.UI.Options
                 var waves = Box(_preview, picture);
                 waves.generateVisualContent += DrawWaves;
                 _updatePreview = _ => waves.MarkDirtyRepaint();
-                return;
+                return true;
+            }
+
+            Texture2D packOff = null;
+            Texture2D packOn = null;
+            if (Current.Preview == SettingPreview.Pack)
+            {
+                if (Current.PackId == null)
+                    return false;
+                string path = "UI/Options/" + Edition + Current.PackId;
+                packOff = Resources.Load<Texture2D>(path + "-off");
+                packOn = Resources.Load<Texture2D>(path);
+                if (packOff == null || packOn == null)
+                    return false;
             }
 
             var frame = Box(_preview, picture, "frame");
@@ -115,6 +144,12 @@ namespace Pal3.Game.UI.Options
                 case SettingPreview.Quality:
                     Comparison(frame, rect, Edition + "Low", null);
                     break;
+                case SettingPreview.Pack:
+                    Comparison(frame, rect, packOff, packOn);
+                    break;
+                case SettingPreview.PackAction:
+                    Photo(frame, rect, _rose ? "Boardwalk" : "Bridge");
+                    break;
                 case SettingPreview.Plugins:
                     Comparison(frame, rect, Edition + "Plugins-off", Edition + "Plugins");
                     break;
@@ -122,6 +157,7 @@ namespace Pal3.Game.UI.Options
                     Illustration(frame, rect);
                     break;
             }
+            return true;
         }
 
         private float PreviewUnit(Rect r) => Mathf.Min(_unit, r.width / 17, r.height / 8);
@@ -136,7 +172,10 @@ namespace Pal3.Game.UI.Options
             return Badge(frame, text, new Rect(rect.width - width - .5f * u, rect.height - 2.2f * u, width, 1.65f * u), u);
         }
 
-        private void Comparison(VisualElement frame, Rect rect, string before, string after)
+        private void Comparison(VisualElement frame, Rect rect, string before, string after) =>
+            Comparison(frame, rect, Art(before), after == null ? null : Art(after));
+
+        private void Comparison(VisualElement frame, Rect rect, Texture2D before, Texture2D after)
         {
             float u = PreviewUnit(rect);
             float w = rect.width;
@@ -161,7 +200,7 @@ namespace Pal3.Game.UI.Options
                 area.position -= new Vector2(w * .08f, tear);
                 Photo(band, area, before);
             }
-            float badge = (resolution || Current.Preview is SettingPreview.Style or SettingPreview.Plugins or SettingPreview.Water ? 5 : 3.5f) * u;
+            float badge = (resolution || Current.Preview is SettingPreview.Style or SettingPreview.Water ? 5 : 3.5f) * u;
             var leftLabel = Badge(frame, T("关闭", "關閉"), new Rect(.45f * u, .45f * u, badge, 1.65f * u), u);
             var rightLabel = Badge(frame, T("开启", "開啟"), new Rect(w - badge - .45f * u, .45f * u, badge, 1.65f * u), u);
             if (Current.Preview == SettingPreview.Upscaling)
@@ -174,11 +213,6 @@ namespace Pal3.Game.UI.Options
             {
                 leftLabel.text = T("性能", "效能");
                 Caption(frame, rect, T("预设对比", "預設對比"));
-            }
-            if (Current.Preview == SettingPreview.Plugins)
-            {
-                leftLabel.text = T("关闭植被", "關閉植被");
-                rightLabel.text = T("植被增强", "植被增強");
             }
             _updatePreview = value =>
             {
@@ -208,7 +242,6 @@ namespace Pal3.Game.UI.Options
                         second = balanced || value == (int)Settings.UpscalingQuality.Quality;
                         break;
                     case SettingPreview.Upscaling:
-                    case SettingPreview.Plugins:
                         first = second = false;
                         break;
                 }

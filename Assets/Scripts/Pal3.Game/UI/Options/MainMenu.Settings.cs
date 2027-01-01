@@ -23,6 +23,7 @@ namespace Pal3.Game.UI
         private SettingsScreen _options;
         private SettingsTab _returnTab;
         private int _returnRow;
+        private (int Index, float Offset) _pluginSelection;
 
         private bool UseTraditionalChinese => _settingsInitialLanguage == Language.TraditionalChinese;
 
@@ -38,13 +39,14 @@ namespace Pal3.Game.UI
             BeginPage();
             _options = SettingsScreen.Create(_menuHost, _inputManager, _gameSettings.InputPrompts,
                 CanUseMenu, Expansion, UseTraditionalChinese,
-                tab, row, SettingsRows, ExitSettings);
+                tab, row, SettingsRows, ExitSettings, ScenePackStore.Current.HasCapabilities, _pluginSelection);
         }
 
         private void CloseSettings()
         {
             if (_options == null)
                 return;
+            _pluginSelection = _options.PluginSelection;
             _returnTab = _options.Tab;
             _returnRow = _options.FocusIndex;
             _options.Close();
@@ -230,15 +232,14 @@ namespace Pal3.Game.UI
                         T("查看按键", "查看按鍵"), () => _options.OpenButtonMap());
                     Vibration();
                     break;
+                case SettingsTab.Plugins:
+                    return ScenePackRows();
                 case SettingsTab.Advanced:
                     Choice(T("资源文字", "資源文字"), "box", SettingPreview.Language, T("请选择与原版游戏资源一致的文字版本。", "請選擇與原版遊戲資源一致的文字版本。"),
                         reload, new[] { "简体中文", "繁體中文" }, (int)s.Language, i => s.Language = (Language)i);
                     if (!_isInInitView)
                         Link(T("角色脱困", "角色脫困"), "game", SettingPreview.Recovery, T("检查当前位置，尝试移至附近可通行的地方。", "檢查目前位置，嘗試移至附近可通行的地方。"),
                             T("检查位置", "檢查位置"), RecoverStuckPlayer);
-                    if (ScenePackStore.Current.HasCapabilities)
-                        Link(T("插件管理", "外掛管理"), "box", SettingPreview.Plugins, T("查看插件详情，启用、停用或导入插件。", "查看外掛詳情，啟用、停用或匯入外掛。"),
-                            T("查看插件", "查看外掛"), ShowScenePacks);
                     bool reloadBeforeLoad = _isInInitView && NeedsSettingsReload;
                     string management = Expansion && _isInInitView ? T("导入原版存档或通关档，管理手动存档。", "匯入原版存檔或通關檔，管理手動存檔。")
                         : T("导入原版存档，或删除手动存档。", "匯入原版存檔，或刪除手動存檔。");

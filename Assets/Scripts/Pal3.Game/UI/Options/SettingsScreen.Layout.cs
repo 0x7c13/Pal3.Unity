@@ -49,9 +49,46 @@ namespace Pal3.Game.UI.Options
             float visible = Mathf.Min(row * _items.Count, height);
             var bounds = new Rect(x, start, width, visible);
             Box(_page, new Rect(x, bounds.y - 1, width, 1), "line");
+            if (Pinned(0))
+            {
+                bounds.yMin += row;
+                bounds.yMax -= row;
+            }
             _list = Scroll(_page, bounds, row);
+            if (Pinned(0))
+                PluginScroll(bounds, row);
             for (int i = 0; i < _items.Count; i++)
+            {
                 AddRow(i, width, row);
+                if (Pinned(i))
+                {
+                    _rows[i].style.position = Position.Absolute;
+                    Place(_rows[i], x, i == 0 ? start : start + visible - row, width, row);
+                }
+            }
+        }
+
+        // Keep the master switch and import action reachable while browsing long plugin lists.
+        private bool Pinned(int index) => Tab == SettingsTab.Plugins && _items.Count > 2 &&
+            (index == 0 || index == _items.Count - 1);
+
+        private void PluginScroll(Rect bounds, float row)
+        {
+            float content = (_items.Count - 2) * row;
+            if (content <= bounds.height)
+                return;
+            float width = Mathf.Max(2, _unit * .14f);
+            float scale = bounds.height / content;
+            var track = Box(_page, new Rect(bounds.xMax + width, bounds.y, width, bounds.height), "line");
+            var thumb = Box(track, new Rect(0, 0, width, bounds.height * scale), "underline");
+            var list = _list;
+            list.verticalScroller.valueChanged += offset =>
+            {
+                thumb.style.top = offset * scale;
+                _pluginOffset = offset / row;
+            };
+            if (_pluginOffset > 0)
+                list.schedule.Execute(() => list.verticalScroller.value = _pluginOffset * row);
         }
 
         private static ScrollView Scroll(VisualElement parent, Rect area, float step)
@@ -83,9 +120,9 @@ namespace Pal3.Game.UI.Options
             _left = Text(_page, "", new Rect(r.x, r.center.y - .7f * u, key, 1.4f * u), .84f, "key", TextAnchor.MiddleCenter);
             _right = Text(_page, "", new Rect(r.xMax - key, r.center.y - .7f * u, key, 1.4f * u), .84f, "key", TextAnchor.MiddleCenter);
             float inset = key * 1.36f;
-            float step = (r.width - 2 * inset) / (Tabs.Length + .6f);
+            float step = (r.width - 2 * inset) / (_tabCount + .6f);
             float x = r.x + inset;
-            for (int i = 0; i < Tabs.Length; i++)
+            for (int i = 0; i < _tabCount; i++)
             {
                 bool active = i == (int)Tab;
                 string name = (_traditional ? TraditionalTabs : Tabs)[i];
@@ -135,9 +172,19 @@ namespace Pal3.Game.UI.Options
             float font = u * 1.15f;
             var row = new MenuRow<int>(index, item.Title, Art(item.Icon));
             _rows.Add(row);
-            _list.Add(row);
+            if (Pinned(index))
+                _page.Add(row);
+            else
+                _list.Add(row);
             row.style.width = width;
             row.Layout(height, font, width);
+            if (item.Preview == SettingPreview.Pack)
+            {
+                var word = row.Q<Label>(className: "word");
+                word.style.maxWidth = width - 12 * u;
+                word.style.overflow = Overflow.Hidden;
+                word.style.textOverflow = TextOverflow.Ellipsis;
+            }
             Box(row, new Rect(0, height - 1, width, 1), "line").AddToClassList("divider");
             float arrow = Mathf.Min(width * .115f, Mathf.Max(32, 2.1f * u));
             VisualElement activationTarget = row;
@@ -169,7 +216,8 @@ namespace Pal3.Game.UI.Options
             label.name = "value";
             row.RegisterCallback<PointerMoveEvent>(e =>
             {
-                if (MouseMoved(e) && Ready && index != FocusIndex && _overlay == null)
+                // Crossing the list on the way to the comparison handle must keep the selected plugin.
+                if (Tab != SettingsTab.Plugins && MouseMoved(e) && Ready && index != FocusIndex && _overlay == null)
                     Focus(index, false);
             });
             row.RegisterCallback<ClickEvent>(e =>
@@ -197,11 +245,13 @@ namespace Pal3.Game.UI.Options
             var item = _items[index];
             var row = _rows[index];
             row.EnableInClassList("disabled", !item.Enabled);
+            if (item.Preview == SettingPreview.Pack)
+                row.style.opacity = item.Enabled && _items[0].Value == 0 ? .68f : StyleKeyword.Null;
             string caption = item.Display;
             if (item.Toggle)
             {
                 row.EnableInClassList("on", item.Value != 0);
-                caption = item.Value != 0 ? T("开启", "開啟") : T("关闭", "關閉");
+                caption = item.ToggleCaption ?? (item.Value != 0 ? T("开启", "開啟") : T("关闭", "關閉"));
             }
             var value = row.Q<Label>("value");
             value.text = caption;
