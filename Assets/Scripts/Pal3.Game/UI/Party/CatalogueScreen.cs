@@ -17,6 +17,8 @@ namespace Pal3.Game.UI.Party
     internal sealed partial class CatalogueScreen : PartyPage
     {
         private const int PerPage = 12;
+        private const int ComboHall = 3;
+        private const int HallCount = 4;
 
         private enum RaceTab
         {
@@ -38,13 +40,14 @@ namespace Pal3.Game.UI.Party
         private bool _full;
         private bool _details;
         private VisualElement _body;
-        private readonly VisualElement[] _cards = new VisualElement[3];
-        private readonly int[] _counts = new int[3];
-        private readonly int[] _totals = new int[3];
+        private readonly VisualElement[] _cards = new VisualElement[HallCount];
+        private readonly int[] _counts = new int[HallCount];
+        private readonly int[] _totals = new int[HallCount];
 
         private int FirstHall => _book.BookAccess == JusticeBookAccess.Locked ? 1 : 0;
 
         private bool Lobby => _entries == null;
+        private bool Combos => !Lobby && _hall == ComboHall;
         private bool Monster => _hall == 0;
 
         private bool Recent => _race == (int)RaceTab.Recent;
@@ -59,7 +62,9 @@ namespace Pal3.Game.UI.Party
         {
             0 => T("降妖谱", "降妖譜"),
             1 => T("尸块", "屍塊"),
-            _ => T("飞龙探云手", "飛龍探雲手")
+            2 => T("飞龙探云手", "飛龍探雲手"),
+            ComboHall => T("合击技", "合擊技"),
+            _ => throw new ArgumentOutOfRangeException(nameof(hall))
         };
 
         protected override MenuSection Page => MenuSection.Catalogue;
@@ -67,7 +72,7 @@ namespace Pal3.Game.UI.Party
         protected override bool TabNavigation => !BlockTabs || !Lobby && !_details && !Presenting;
         protected override bool CanBrowseList => !Lobby && !_details && !_full && !Presenting;
         protected override bool ThumbnailsVisible => !_full && !_details;
-        protected override bool UsesRightStick => !Lobby;
+        protected override bool UsesRightStick => !Lobby && !Combos;
         protected override bool HasShortcut => !Lobby && !_details && Current?.Collected == true;
 
         protected override bool AcceptsPointer(VisualElement element) => element.enabledInHierarchy && element.userData != null;
@@ -84,6 +89,8 @@ namespace Pal3.Game.UI.Party
                 screen.Count(0, book.Races.SelectMany(r => r).ToArray());
                 screen.Count(1, book.Corpses);
                 screen.Count(2, book.Thefts);
+                screen._counts[ComboHall] = book.Combos.Count(c => c.Performed);
+                screen._totals[ComboHall] = book.Combos.Length;
                 screen.Root.Q("veil").style.display = DisplayStyle.None;
                 screen.Root.AddToClassList("collection");
                 screen.EnableListInput(screen.Wheel);
@@ -119,13 +126,15 @@ namespace Pal3.Game.UI.Party
             ReleaseBatch();
             StopFlight();
             // The gallery drives the header fade in sync with the model.
-            _header.EnableInClassList("bar", Lobby);
+            _header.EnableInClassList("bar", Lobby || Combos);
             _body.Clear();
             if (Lobby)
             {
                 ClearThumbnails();
                 BuildLobby();
             }
+            else if (Combos)
+                BuildCombos();
             else
                 BuildGallery();
         }
@@ -135,14 +144,15 @@ namespace Pal3.Game.UI.Party
             float w = _bounds.width;
             float h = _bounds.height;
             float u = Mathf.Min(U, w / (_portrait ? 660 : 1240));
-            float gap = 34 * u;
-            float cw = _portrait ? w * .92f : Mathf.Min(410 * u, (w - 2 * gap) / 3);
-            float ch = _portrait ? Mathf.Min(320 * u, (h - 310 * u) / 3) : 534 * u;
+            float gap = 24 * u;
+            int columns = _portrait ? 2 : HallCount;
+            float cw = (w - (columns - 1) * gap) / columns;
+            float ch = Mathf.Min(1.44f * cw, (_portrait ? 470 : 534) * u);
             float side = Mathf.Min(.76f * ch, .8f * cw);
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < HallCount; i++)
             {
-                float x = (w - cw) / 2 + (_portrait ? 0 : (i - 1) * (cw + gap));
-                float y = (h - ch) / 2 + (_portrait ? (i - 1) * (ch + gap) : 0);
+                float x = i % columns * (cw + gap);
+                float y = (h - ch) / 2 + (_portrait ? (i / columns - .5f) * (ch + gap) : 0);
                 var card = _cards[i] = HitBox(_body, new Rect(x, y, cw, ch), i);
                 bool locked = i < FirstHall;
                 card.SetEnabled(!locked);
@@ -150,17 +160,19 @@ namespace Pal3.Game.UI.Party
                 card.AddToClassList("hall");
                 Corners(card, cw, ch, 64 * u);
                 Box(card, new Rect(7 * u, 7 * u, cw - 14 * u, ch - 14 * u), "border");
-                float cx = _portrait ? cw * .25f : cw / 2;
-                float cy = ch * (_portrait ? .5f : .37f);
+                float cx = cw / 2;
+                float cy = ch * .36f;
                 var tint = locked ? Accent : Gold;
                 if (!locked)
                     StageArt(card, "Glow", cx, cy, side * 1.26f, Accent).style.opacity = .54f;
                 StageArt(card, "Halo", cx, cy, side, tint).style.opacity = locked ? .35f : .65f;
-                var icon = StageArt(card, "Icons", cx, cy, side * .56f, tint);
-                icon.uv = new Rect(i / 3f, 0, 1 / 3f, 1);
+                var icon = i == ComboHall ? ComboEmblem(card, cx, cy, side * .58f) :
+                    StageArt(card, "Icons", cx, cy, side * .56f, tint);
+                if (i != ComboHall)
+                    icon.uv = new Rect(i / 3f, 0, 1 / 3f, 1);
                 icon.AddToClassList("emblem");
-                float tx = _portrait ? cw * .67f : cx;
-                float ty = ch * (_portrait ? .34f : .705f);
+                float tx = cx;
+                float ty = ch * .68f;
                 Enter(card, 60 * i);
                 Center(card, Title(i), tx, ty, 280 * u, 58 * u, 1.95f * u / U, locked ? "muted" : "gold");
                 if (locked)
@@ -174,7 +186,7 @@ namespace Pal3.Game.UI.Party
                     Center(card, hint, tx, ty + 66 * u, 248 * u, 40 * u, 1.15f * u / U, "muted");
                     continue;
                 }
-                int unread = HallEntries(i).Count(e => e.Fresh);
+                int unread = i == ComboHall ? 0 : HallEntries(i).Count(e => e.Fresh);
                 if (unread > 0)
                 {
                     Diamond(card, cw - 78 * u, 40 * u, 11 * u, Gold);
@@ -189,7 +201,7 @@ namespace Pal3.Game.UI.Party
         private void FocusHall(int index)
         {
             _hall = index < FirstHall ? _cards.Length - 1 : index >= _cards.Length ? FirstHall : index;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < HallCount; i++)
                 Feedback.Select(_cards[i], i == _hall, "selected");
         }
 
@@ -219,6 +231,13 @@ namespace Pal3.Game.UI.Party
         private void SelectHall(int hall)
         {
             _hall = hall;
+            if (hall == ComboHall)
+            {
+                ResetNavigation();
+                _entries = _recent = Array.Empty<CatalogueEntry>();
+                _index = 0;
+                return;
+            }
             // Keep the list stable while reading. Viewed entries leave it on the next visit.
             _recent = HallEntries(hall).Where(e => e.Fresh).OrderByDescending(e => e.UnreadOrder).ToArray();
             int pending = _recent.Count(e => e.Pending);
@@ -318,7 +337,9 @@ namespace Pal3.Game.UI.Party
                 int step = command == MenuCommand.NextTab ? 1 : -1;
                 if (!_details)
                 {
-                    if (_full)
+                    if (Combos)
+                        MoveCombo(step);
+                    else if (_full)
                         StepModel(step);
                     else if (Monster || _recent.Length > 0)
                         OpenSection(_race + step);
@@ -336,8 +357,21 @@ namespace Pal3.Game.UI.Party
             {
                 if (command == MenuCommand.Confirm)
                     OpenHall(hit is int hall ? hall : _hall);
+                else if (_portrait && command is MenuCommand.Previous or MenuCommand.Next)
+                    FocusHall(Math.Max(FirstHall, _hall ^ 2));
                 else
                     FocusHall(_hall + (command is MenuCommand.Left or MenuCommand.Previous ? -1 : 1));
+                return;
+            }
+            if (Combos)
+            {
+                if (command == MenuCommand.Confirm && hit is int index)
+                    SelectCombo(index);
+                else if (command is MenuCommand.Left or MenuCommand.Right or MenuCommand.Previous or MenuCommand.Next)
+                {
+                    int stride = _portrait && command is MenuCommand.Previous or MenuCommand.Next ? 2 : 1;
+                    MoveCombo(command is MenuCommand.Left or MenuCommand.Previous ? -stride : stride);
+                }
                 return;
             }
             if (_details)
@@ -429,7 +463,9 @@ namespace Pal3.Game.UI.Party
 
         protected override void Swipe(Vector2 start, Vector2 delta)
         {
-            if (_grid.worldBound.Contains(start))
+            if (Combos)
+                MoveCombo(ConsumePageSwipe(delta));
+            else if (_grid.worldBound.Contains(start))
                 TurnPage(ConsumePageSwipe(delta));
         }
 
@@ -437,7 +473,12 @@ namespace Pal3.Game.UI.Party
         {
             if (!Interactive || Lobby || _details || Presenting || e.delta.y == 0)
                 return;
-            if (!_full && _grid.worldBound.Contains(e.mousePosition))
+            if (Combos)
+            {
+                if (ReadWheel(e, _body))
+                    MoveCombo(e.delta.y > 0 ? 1 : -1);
+            }
+            else if (!_full && _grid.worldBound.Contains(e.mousePosition))
             {
                 if (ReadWheel(e, _grid))
                     TurnPage(e.delta.y > 0 ? 1 : -1);

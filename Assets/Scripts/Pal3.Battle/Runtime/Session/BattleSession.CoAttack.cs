@@ -11,6 +11,11 @@ namespace Pal3.Battle
 
     public sealed partial class BattleSession
     {
+        public uint ResolvedComboFlags
+        {
+            get; private set;
+        }
+
         private sealed class CoAttackSubtask
         {
             internal BattleCoAttackStepStatus Status;
@@ -417,7 +422,11 @@ namespace Pal3.Battle
                 // Native applies/records a combo per target. Id is its GDB key,
                 // not the skill which caused the command substitution.
                 if (stage.Combo.Id is >= 501 and <= 510)
-                    EmitProgress(BattleProgressSignalKind.CombinedAttack, stage.Combo.Id - 501);
+                {
+                    int index = stage.Combo.Id - 501;
+                    ResolvedComboFlags |= 1u << index;
+                    EmitProgress(BattleProgressSignalKind.CombinedAttack, index);
+                }
                 Actor target = _byId[id];
                 int returned = 0;
                 bool hpRecovered = false, mpRecovered = false;

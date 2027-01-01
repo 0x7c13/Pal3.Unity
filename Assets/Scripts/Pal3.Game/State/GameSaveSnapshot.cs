@@ -251,6 +251,8 @@ namespace Pal3.Game.State
         public List<int> CollectedCorpses;
         public List<int> StolenFrom = new();
 #if PAL3
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public uint CombinedAttackFlags;
         public BattleModel.BattleMagicSword MagicSword = new();
 #elif PAL3A
         public int[] SpiritCharges = new int[5];
@@ -258,7 +260,11 @@ namespace Pal3.Game.State
 #endif
 
         // An explicitly empty corpse history prevents rebuilding it from the bag.
-        internal bool HasCatalogueHistory => CollectedCorpses != null || ShouldSerializeStolenFrom() ||
+        internal bool HasCatalogueHistory =>
+#if PAL3
+            CombinedAttackFlags != 0 ||
+#endif
+            CollectedCorpses != null || ShouldSerializeStolenFrom() ||
             ShouldSerializeMonsterUpdates() || ShouldSerializeCorpseUpdates() || ShouldSerializeTheftUpdates();
 
         [Preserve]
@@ -340,6 +346,7 @@ namespace Pal3.Game.State
             CollectedCorpses = CollectedCorpses?.ToList(),
             StolenFrom = new List<int>(StolenFrom),
 #if PAL3
+            CombinedAttackFlags = CombinedAttackFlags,
             MagicSword = MagicSword.Copy(),
 #elif PAL3A
             SpiritCharges = (int[])SpiritCharges.Clone(),

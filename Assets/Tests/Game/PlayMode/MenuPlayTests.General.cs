@@ -57,7 +57,18 @@ namespace Pal3.Game.Tests
                 Assert.That(cards[0].enabledInHierarchy, Is.False);
                 Assert.That(Field(screen, "_hall"), Is.EqualTo(1));
                 Call(screen, "StepSection", -1);
-                Assert.That(Field(screen, "_hall"), Is.EqualTo(2));
+                Assert.That(Field(screen, "_hall"), Is.EqualTo(3));
+                Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, null);
+                var book = (UI.Party.CollectionMenu)Field(screen, "_book");
+                Assert.That(book.Combos.Select(entry => entry.Skill.Id), Is.EqualTo(Enumerable.Range(501, 10)));
+                for (int i = 0; i < book.Combos.Length; i++)
+                {
+                    Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, i);
+                    Assert.That(Field(screen, "_index"), Is.EqualTo(i));
+                }
+                Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Right, null);
+                Assert.That(Field(screen, "_index"), Is.Zero);
+                Call(screen, "Back");
                 Call(screen, "StepSection", 1);
                 Assert.That(Field(screen, "_hall"), Is.EqualTo(1));
                 Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, 0);

@@ -47,6 +47,19 @@ namespace Pal3.Game.Tests
             Assert.That(saved.IsValid(), Is.False);
         }
 
+#if PAL3
+        [Test]
+        public void ComboRecordsSurviveSlotCopiesAndAreAbsentInEarlierSaves()
+        {
+            var battle = Newtonsoft.Json.JsonConvert.DeserializeObject<State.SavedBattleProgress>("{}");
+            Assert.That(battle.CombinedAttackFlags, Is.Zero);
+            battle.CombinedAttackFlags = 513;
+            var json = Newtonsoft.Json.JsonConvert.SerializeObject(battle.Copy());
+            battle.CombinedAttackFlags = 0;
+            Assert.That(Newtonsoft.Json.JsonConvert.DeserializeObject<State.SavedBattleProgress>(json).CombinedAttackFlags, Is.EqualTo(513u));
+        }
+#endif
+
         [Test]
         public void MonsterCatalogueSnapshotsAreIndependentAndOldSnapshotsStartEmpty()
         {

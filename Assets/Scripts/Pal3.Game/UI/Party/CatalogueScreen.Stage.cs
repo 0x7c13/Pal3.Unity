@@ -380,7 +380,7 @@ namespace Pal3.Game.UI.Party
         protected override void OnFrame()
         {
             base.OnFrame();
-            if (Lobby || !Interactive || _details)
+            if (Lobby || Combos || !Interactive || _details)
                 return;
             // Opening the gallery can load a full page of models in one frame.
             // Keep that stall out of the reveal, including its particle trails.

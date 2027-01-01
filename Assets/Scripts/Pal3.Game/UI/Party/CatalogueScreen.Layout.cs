@@ -90,7 +90,7 @@ namespace Pal3.Game.UI.Party
         private void ShowTotal(int count)
         {
             _displayed = count;
-            _totalLabel.text = T("收录", "收錄") + $"    {count} / {_totals[_hall]}";
+            _totalLabel.text = (Combos ? "已施展" : T("收录", "收錄")) + $"    {count} / {_totals[_hall]}";
             _totalTrack.style.width = Length.Percent(100f * count / Math.Max(1, _totals[_hall]));
         }
 
@@ -130,6 +130,11 @@ namespace Pal3.Game.UI.Party
             {
                 BackHint(false);
                 Hint(_prompts.Confirm, T("进入", "進入"), ActionId.Inspect, true);
+                return;
+            }
+            if (Combos)
+            {
+                BackHint(false);
                 return;
             }
             float u = Mathf.Min(U, _bounds.width / 1250);

@@ -93,6 +93,8 @@ namespace Pal3.Game.GameSystems.Battle
         internal uint GetContactEncounterCount(uint authoredCount) => _actors.GetContactEncounterCount(authoredCount);
 
 #if PAL3
+        internal uint CombinedAttackFlags => _state.CombinedAttackFlags;
+
         internal BattleModel.BattleMagicSword CaptureMagicSword() => _state.MagicSword.Copy();
 #endif
 
@@ -364,6 +366,7 @@ namespace Pal3.Game.GameSystems.Battle
                 result.Winner == BattleModel.BattleSide.Ally ? EncounterOutcome.Victory : EncounterOutcome.Defeat;
 
 #if PAL3
+            _state.CombinedAttackFlags |= session.ResolvedComboFlags;
             if (writeActorProgress && result.MagicSwords.TryGetValue("party:0", out BattleModel.BattleMagicSwordSnapshot sword))
                 _state.MagicSword.Energy = sword.Energy;
 #elif PAL3A
