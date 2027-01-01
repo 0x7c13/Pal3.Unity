@@ -36,6 +36,7 @@ namespace Pal3.Game.UI.Party
         internal int Price;
         internal string Description;
         internal string Effect;
+        internal int VitalTextLength;
         internal string Scope;
         internal string ActionLabel;
         internal ItemAction Action;

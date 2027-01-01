@@ -16,8 +16,10 @@ namespace Pal3.BattleEditor
     {
         private const float Unit = 600f / 1080;
         internal const float Inset = 278 * Unit;
+        internal const float RightInset = 254 * Unit;
         internal const float Reach = 256 * Unit;
         internal const float Compact = .735f;
+        internal const float Expanded = .9f;
         internal const float SealRadius = 20;
         internal const float FirstAngle = -82;
         internal const float Step = 20;
@@ -65,7 +67,7 @@ namespace Pal3.BattleEditor
 
         internal float HintProgress => _selected < 0 ? 1 : MenuMotion.EaseOut((_time - _selectedAt) / .117f);
 
-        private float Scale => Compact + (1 - Compact) * _open;
+        private float Scale => Mathf.LerpUnclamped(Compact, Expanded, _open);
 
         public SpiritFan()
         {
@@ -239,7 +241,8 @@ namespace Pal3.BattleEditor
             if (focus || full)
                 Layer(focus ? 6 : 7, 0);
 
-            float zoom = scale * (1 + blade.Focus * .115f);
+            // Keep the element symbols legible as the blades unfold.
+            float zoom = Mathf.LerpUnclamped(Compact, 1, _open) * (1 + blade.Focus * .115f);
             if (focus || full)
                 Glow(center, 45 * zoom, focus ? Gold : light, .55f + .45f * blade.Focus);
             float row = 384 + (index == 4 ? 256 : 0) + (focus || full ? 128 : 0);

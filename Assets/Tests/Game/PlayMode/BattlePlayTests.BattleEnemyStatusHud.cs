@@ -265,10 +265,11 @@ namespace Pal3.Game.Tests
                 Call(overlay, "LateUpdate");
 
                 Assert.That(hud.VisiblePointerActors(session), Is.EquivalentTo(new[] { normalEnemyId, bossEnemyId }));
-                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
+                Rect normalHealth = AssertEnemyStatusVisibleOnRealHud(preview, session, hud, normalEnemyId,
                     new[] { Model.BattleState.AttackIncrease, Model.BattleState.SpeedIncrease, Model.BattleState.Barrier });
-                AssertEnemyStatusVisibleOnRealHud(preview, session, hud, bossEnemyId,
+                Rect bossHealth = AssertEnemyStatusVisibleOnRealHud(preview, session, hud, bossEnemyId,
                     new[] { Model.BattleState.DefenseIncrease, Model.BattleState.Barrier, bossThirdState });
+                Assert.That(normalHealth.Overlaps(bossHealth), Is.False);
                 hud.Presenter.Back();
                 hud.Presenter.Back();
 
@@ -380,12 +381,13 @@ namespace Pal3.Game.Tests
             requestEnd.Invoke(session, new object[] { actor });
         }
 
-        private static void AssertEnemyStatusVisibleOnRealHud(BattlePreview preview, Model.BattleSession session,
+        private static Rect AssertEnemyStatusVisibleOnRealHud(BattlePreview preview, Model.BattleSession session,
             BattleHudView hud, string actorId, Model.BattleState[] requiredStates)
         {
             var viewport = (BattleHudViewport)Field(hud, "_viewport");
             Model.BattleActorSnapshot actor = session.Actors.Single(entry => entry.Id == actorId);
-            Assert.That(hud.TrySelectedHealthAnchor(session, preview, viewport.Viewport, actorId, out Vector2 screenPoint), Is.True,
+            bool group = hud.VisiblePointerActors(session).Count > 1;
+            Assert.That(hud.TrySelectedHealthAnchor(session, preview, viewport.Viewport, actorId, out Vector2 screenPoint, group: group), Is.True,
                 $"Expected actor {actorId} head pointer to project into battle viewport.");
             Assert.That(preview.TryActorSelectionPoint(actorId, viewport.Viewport, out Vector2 centerPoint), Is.True,
                 $"Expected actor {actorId} center to project into battle viewport.");
@@ -398,16 +400,26 @@ namespace Pal3.Game.Tests
             var layout = BattleHudLayout.LayoutSelectedTarget(viewport.ToCanvas(screenPoint), viewport.CanvasSize,
                 healthText, actor, icons, aboveMarker: true);
             var section = HudSectionAfterParty(hud, 3);
-            Assert.That(section.Query<Label>().ToList().Any(label => label.text == healthText &&
-                Vector2.Distance(HudElementRect(label).center, layout.HealthBounds.center) < 1), Is.True, actorId);
+            var labels = section.Query<Label>().ToList();
+            string slot = "水火风雷土中"[(int)actor.Slot].ToString();
+            Rect badge = HudElementRect(labels.Single(label => label.text.Replace('風', '风') == slot));
+            float shift = badge.center.x - layout.SlotBounds.center.x;
+            Assert.That(badge.center.y, Is.EqualTo(layout.SlotBounds.center.y).Within(1), actorId);
+            if (group)
+                Assert.That(Mathf.Abs(shift), Is.LessThanOrEqualTo(layout.HealthBounds.width / 2 + 1), actorId);
+            else
+                Assert.That(shift, Is.EqualTo(0).Within(1), actorId);
+            Rect number = HudElementRect(labels.Single(label => label.text == healthText &&
+                Vector2.Distance(HudElementRect(label).center, layout.NumberBounds.center + Vector2.right * shift) < 1));
             var images = section.Query<Image>().ToList();
             foreach (var state in requiredStates)
             {
                 var icon = icons.Single(entry => entry.State == state);
                 Assert.That(images.Any(image => ShowsStatus(image, state) &&
-                    Vector2.Distance(HudElementRect(image).center, icon.Rect.center) < 1 &&
+                    Vector2.Distance(HudElementRect(image).center, icon.Rect.center + Vector2.right * shift) < 1 &&
                     HudElementRect(image).size == icon.Rect.size), Is.True, $"{actorId} · {state}");
             }
+            return new Rect(number.position, layout.HealthBounds.size);
         }
 
         private static bool ShowsStatus(Image image, Model.BattleState state) =>

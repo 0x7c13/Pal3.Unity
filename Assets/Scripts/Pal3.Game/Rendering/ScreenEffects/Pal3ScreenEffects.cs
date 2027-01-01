@@ -8,6 +8,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
     using System;
     using Settings;
     using UnityEngine;
+    using UnityEngine.Rendering;
 
     [DisallowMultipleComponent]
     internal sealed class Pal3ScreenEffects : MonoBehaviour
@@ -18,6 +19,21 @@ namespace Pal3.Game.Rendering.ScreenEffects
         }
 
         internal float StoryBlur
+        {
+            get; set;
+        }
+
+        internal (RTHandle Target, Rect Region) DialogueBackdrop
+        {
+            get; set;
+        }
+
+        internal Color Curtain
+        {
+            get; set;
+        }
+
+        internal RTHandle NoticeBackdrop
         {
             get; set;
         }

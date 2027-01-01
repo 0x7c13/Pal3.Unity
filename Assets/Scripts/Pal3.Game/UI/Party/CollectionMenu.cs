@@ -19,10 +19,19 @@ namespace Pal3.Game.UI.Party
         internal CatalogueEntry[][] Races;
         internal CatalogueEntry[] Corpses;
         internal CatalogueEntry[] Thefts;
+        internal CatalogueCombo[] Combos;
+        internal Func<int, PartyMember> ComboMember;
         internal Action<int> MarkPresented;
         internal Action<int, int> MarkViewed;
         internal ItemThumbnailCache Models;
         internal Func<CatalogueEntry, (string Path, string Skin)> ModelPath;
+    }
+
+    internal sealed class CatalogueCombo
+    {
+        internal ComboSkillInfo Skill;
+        internal string Trigger;
+        internal bool Performed;
     }
 
     internal sealed class CatalogueEntry

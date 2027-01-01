@@ -34,8 +34,14 @@ namespace Pal3.BattleEditor
             public BattleActorSnapshot Actor;
             public string Face;
             public string Title;
-            public string PreviousTitle;
-            public int LevelStep = -1;
+            public string Name;
+            public int InitialLevel;
+            public int InitialExperience;
+            public IReadOnlyList<int> Thresholds;
+            public int ShownLevel;
+            public string LevelLabel;
+            public int Remaining;
+            public string RemainingLabel;
             public int Experience;
             public string[] MagicUses;
             public string[] Vitals;
@@ -269,7 +275,10 @@ namespace Pal3.BattleEditor
                 Vitals = Vitals(actor),
                 PreviousVitals = before.Level < actor.Level ? Vitals(before) : null,
                 Title = $"{name} {actor.Level} {ResultLabel("级", "級")}",
-                PreviousTitle = before.Level < actor.Level ? $"{name} {before.Level} {ResultLabel("级", "級")}" : null,
+                Name = name,
+                InitialLevel = before.Level,
+                InitialExperience = before.Experience,
+                Thresholds = definitions?.Actors.GetValueOrDefault(actor.Id)?.ExperienceThresholds,
                 Experience = result.Rewards.FirstOrDefault(reward => reward.Actor == actor.Id)?.ExperienceGained ?? 0,
                 MagicUses = counts
             };
@@ -282,21 +291,6 @@ namespace Pal3.BattleEditor
                 return;
             _resultCards = presentation.Actors.Where(actor => actor.Side == BattleSide.Ally)
                 .OrderBy(actor => actor.NativeIndex).Select(CaptureResultCard).ToArray();
-            // Use the sequence index so skipping an award cannot leave its old level on screen.
-            foreach (var card in _resultCards)
-            {
-                if (card.PreviousTitle == null)
-                    continue;
-                for (int i = 0; i < presentation.Sequence.Count; i++)
-                {
-                    var step = presentation.Sequence[i];
-                    if (step.Kind == BattleResultStepKind.LevelUp && step.Actor == card.Actor.Id)
-                    {
-                        card.LevelStep = i;
-                        break;
-                    }
-                }
-            }
         }
 
         // Use the music fade and victory banner to load one image per game

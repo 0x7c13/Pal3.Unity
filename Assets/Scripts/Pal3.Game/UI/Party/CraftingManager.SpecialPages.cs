@@ -158,12 +158,24 @@ namespace Pal3.Game.GameSystems.Special
             Bind(0, races.SelectMany(r => r));
             Bind(1, corpses);
             Bind(2, thefts);
+#if PAL3
+            uint performed = progress.CombinedAttackFlags;
+#elif PAL3A
+            uint performed = ServiceLocator.Instance.Get<TitleAchievementManager>().Capture().CombinedAttackFlags;
+#endif
             return new CollectionMenu
             {
                 BookAccess = access,
                 Races = races,
                 Corpses = corpses,
                 Thefts = thefts,
+                Combos = access == JusticeBookAccess.Direct ? Array.Empty<CatalogueCombo>() :
+                    _resources.GetComboSkillInfos().Values.OrderBy(skill => skill.Id).Select(skill => new CatalogueCombo
+                    {
+                        Skill = skill,
+                        Trigger = skill.SkillId == 0 ? null : _skills[(int)skill.SkillId].Name,
+                        Performed = skill.Id is >= 501 and <= 510 && (performed & (1u << ((int)skill.Id - 501))) != 0
+                    }).ToArray(),
                 MarkPresented = hall => updates[hall].Presented = updates[hall].Unread.Count,
                 MarkViewed = (hall, id) => updates[hall].View(id)
             };

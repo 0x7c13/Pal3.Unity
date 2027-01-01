@@ -25,10 +25,14 @@ namespace Pal3.BattleEditor
         private readonly Texture2D _statuses = Load<Texture2D>("UI/BattleStatus");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
         private readonly Game.UI.Party.SpellArt _spells = new();
+        private Texture2D _resultCards;
         private Texture2D _formationArt;
         private Texture2D _formationWheel;
         private readonly VisualElement _root;
         private readonly Image _scene;
+        private RenderTexture _softScene;
+        private BattleHudViewport _viewport;
+        private bool _sceneReduced;
         private readonly VisualElement _canvas;
         private VisualElement _layer;
         private Vector2 _origin;
@@ -56,7 +60,11 @@ namespace Pal3.BattleEditor
             _scene.image = null;
         }
 
-        internal void Release() => _root.RemoveFromHierarchy();
+        internal void Release()
+        {
+            _root.RemoveFromHierarchy();
+            Object.Destroy(_softScene);
+        }
 
         internal void Begin(RenderTexture scene, BattleHudViewport viewport)
         {
@@ -65,6 +73,8 @@ namespace Pal3.BattleEditor
             Rect r = viewport.Viewport;
             Place(_scene, r.x / unit, r.y / unit, r.width / unit, r.height / unit);
             _scene.image = scene;
+            _viewport = viewport;
+            _sceneReduced = false;
             Place(_canvas, viewport.SafeRect.x / unit, viewport.SafeRect.y / unit, viewport.CanvasSize.x, viewport.CanvasSize.y);
             _canvas.style.scale = new Scale(Vector3.one * (viewport.Scale / unit));
             _section = 0;
@@ -74,7 +84,7 @@ namespace Pal3.BattleEditor
 
         // Keep stable drawing order within each HUD region. Adding a health label
         // or a status badge must not invalidate the command and timeline trees.
-        internal void NextSection(bool visible = true)
+        internal void NextSection(bool visible = true, float scale = 1)
         {
             if (_section != 0)
                 Trim();
@@ -82,8 +92,10 @@ namespace Pal3.BattleEditor
             {
                 var section = Box(_canvas, default);
                 section.style.width = section.style.height = Length.Percent(100);
+                section.style.transformOrigin = new TransformOrigin(Length.Percent(100), 0);
             }
             _layer = _canvas[_section++];
+            _layer.style.scale = new Scale(Vector2.one * scale);
             _layer.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             // Keep a hidden section's children for reuse when it returns.
             _index = visible ? 0 : _layer.childCount;
@@ -198,13 +210,9 @@ namespace Pal3.BattleEditor
         internal void RepeatPetal(Rect backing, Rect leaf, Color tint)
         {
             float y = FieldHud.Palette == MenuPalette.Rose ? 0 : .5f;
-            Art(backing, _commands, Color.white, new Rect(0, y, 1f / 3, .5f));
-            Art(leaf, _commands, tint, new Rect(1f / 3, y, 1f / 3, .5f));
+            Art(backing, _commands, Color.white, new Rect(0, y, .5f, .5f));
+            Art(leaf, _commands, tint, new Rect(.5f, y, .5f, .5f));
         }
-
-        // The sword column contains normal and focused states.
-        internal void SwordCommand(Rect rect, bool focused) =>
-            Art(rect, _commands, Color.white, new Rect(2f / 3, focused ? 0 : .5f, 1f / 3, .5f));
 
         internal SpiritFan Fan(Vector2 pivot) => Next<SpiritFan>(new Rect(pivot - SpiritFan.Origin, SpiritFan.Size));
 
@@ -340,49 +348,28 @@ namespace Pal3.BattleEditor
                 new Rect(x / 2048, 1 - (y + height) / 2048, width / 2048, height / 2048));
         }
 
-        // Static corner inlays are drawn once for each panel size.
-        private sealed class Inlay : VisualElement
+        private sealed class CloudFrame : VisualElement
         {
-            public Inlay()
+            // The artwork extends past the panel. Only stretch the straight parts between the clouds.
+            internal const float Margin = 14;
+
+            public CloudFrame()
             {
-                generateVisualContent += Draw;
-            }
-
-            private void Draw(MeshGenerationContext context)
-            {
-                var pen = context.painter2D;
-                pen.lineWidth = 1;
-                pen.strokeColor = new Color32(255, 224, 171, 205);
-                pen.fillColor = new Color32(255, 224, 171, 226);
-                for (int i = 0; i < 4; i++)
-                {
-                    Vector2 P(float x, float y) => new(i % 2 == 0 ? x : contentRect.width - x,
-                        i < 2 ? y : contentRect.height - y);
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(1, 34));
-                    pen.LineTo(P(1, 14));
-                    pen.QuadraticCurveTo(P(12, 12), P(14, 1));
-                    pen.LineTo(P(52, 1));
-                    pen.Stroke();
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(5, 23));
-                    pen.QuadraticCurveTo(P(5, 5), P(32, 5));
-                    pen.QuadraticCurveTo(P(14, 6), P(5, 23));
-                    pen.Fill();
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(1, 1));
-                    pen.QuadraticCurveTo(P(3, 5), P(8, 6));
-                    pen.LineTo(P(6, 8));
-                    pen.QuadraticCurveTo(P(5, 3), P(1, 1));
-                    pen.Fill();
-                }
+                const int density = 3;
+                style.backgroundImage = Load<Texture2D>(FieldHud.Palette == MenuPalette.Rose
+                    ? "UI/BattleCloudRose" : "UI/BattleCloudBlue");
+                style.unitySliceLeft = style.unitySliceRight = 110 * density;
+                style.unitySliceTop = style.unitySliceBottom = 88 * density;
+                style.unitySliceScale = 1f / density;
             }
         }
 
-        internal void InlayBorder(Rect rect) => Next<Inlay>(rect);
+        internal void MenuFrame(Rect panel)
+        {
+            const float margin = CloudFrame.Margin;
+            Next<CloudFrame>(new Rect(panel.x - margin, panel.y - margin,
+                panel.width + 2 * margin, panel.height + 2 * margin));
+        }
 
         // The border repaints only when the plaque changes size or selection.
         private sealed class Filigree : VisualElement
@@ -478,9 +465,92 @@ namespace Pal3.BattleEditor
 
         internal void Spark(Rect rect, Color tint) => Art(rect, _lotus, tint, SparkUv);
 
+        internal void ExperienceFill(Rect rect, Color tint, float seconds, int column)
+        {
+            var fill = Next<ExperienceFlow>(rect);
+            fill.Tint = tint;
+            fill.Seconds = seconds + column * .19f;
+            fill.Column = column;
+            fill.MarkDirtyRepaint();
+        }
+
+        // The element spans only the earned portion. When a level rolls over the light
+        // and its trail contract with the bar, without a separate animation clock.
+        private sealed class ExperienceFlow : VisualElement
+        {
+            private static readonly Vector4[] Seeds = CreateSeeds();
+            internal int Column;
+            internal Color Tint;
+            internal float Seconds;
+
+            public ExperienceFlow()
+            {
+                generateVisualContent += Draw;
+            }
+
+            private void Draw(MeshGenerationContext context)
+            {
+                Rect bar = contentRect;
+                MenuArt.Gradient(context, bar, Color.Lerp(Tint, Color.white, .45f),
+                    Tint * new Color(1, .76f, .48f), true);
+                if (bar.width < 8)
+                    return;
+
+                float phase = Mathf.Repeat(Seconds * .67f, 1);
+                float strength = Mathf.Clamp01((bar.width - 8) / 36);
+                float pulse = Mathf.Sin(phase * Mathf.PI) * strength;
+                Vector2 head = new(bar.width * phase, bar.center.y);
+                float room = Mathf.Min(head.x, bar.width - head.x);
+                const float spacing = 11;
+                // Include sparks drifting in from just beyond the moving tip.
+                int count = Mathf.CeilToInt(bar.width / spacing) + 1;
+                var lights = new MenuArt.Lights(context, 5 + 2 * count);
+                lights.Add(head, Mathf.Min(42, room), 11, .72f * pulse, true);
+                lights.Add(head, Mathf.Min(31, room), 3, pulse);
+                lights.Star(head, Mathf.Min(7, room * .6f), pulse);
+
+                // Anchor each spark to the track, so filling the bar doesn't drag every spark to the right.
+                for (int i = 0; i < count; i++)
+                {
+                    int slot = (i * 7 + Column) % Seeds.Length;
+                    Vector4 timing = Seeds[slot];
+                    float cycle = Seconds * (.78f + .82f * timing.x) + timing.y;
+                    Vector4 path = Seeds[(slot + 31 + (int)cycle) % Seeds.Length];
+                    float age = Mathf.Clamp01((cycle % 1) / (.64f + .36f * path.w));
+                    float arc = Mathf.Sin(age * Mathf.PI);
+                    float drift = (path.z - .5f) * 17;
+                    float x = (i + path.x) * spacing + drift * age + (timing.z - .5f) * 7 * arc;
+                    float rise = Mathf.Lerp(age, MenuMotion.EaseOut(age), timing.w * .72f);
+                    float y = bar.center.y - (7 + 8 * path.y) * rise;
+                    float edge = Mathf.Clamp01((Mathf.Min(x, bar.width - x) - 1) / 4);
+                    float alpha = arc * edge * strength;
+                    float size = (.9f + 1.5f * timing.w) * (1 - .4f * age);
+                    Vector2 point = new(x, y);
+                    lights.Add(point, size * 2.3f, size * 2.3f, .6f * alpha, true);
+                    lights.Add(point, size, size * 1.24f, alpha, tilt: -drift * .13f);
+                }
+            }
+
+            // Stable across repaints and skips, with a different path on each rebirth.
+            private static Vector4[] CreateSeeds()
+            {
+                var random = new System.Random(371);
+                var seeds = new Vector4[127];
+                for (int i = 0; i < seeds.Length; i++)
+                    seeds[i] = new Vector4(Next(), Next(), Next(), Next());
+                return seeds;
+
+                float Next() => (float)random.NextDouble();
+            }
+        }
+
         internal void LevelUpFrame(Rect rect, float age)
         {
-            var frame = Next<LevelFrame>(rect);
+            // Trace the middle of the gold bevel, excluding the shadow and the lower lip.
+            Rect panel = CardFrame(rect);
+            float inset = panel.width * (12.5f / 256);
+            Rect outline = new(panel.x + inset, rect.y + 1.5f, panel.width - 2 * inset, rect.height - 1);
+            var frame = Next<LevelFrame>(outline);
             frame.Age = age;
             frame.MarkDirtyRepaint();
         }
@@ -499,9 +569,9 @@ namespace Pal3.BattleEditor
             private void Draw(MeshGenerationContext context)
             {
                 float mid = contentRect.width * .5f;
-                const float bevel = 6;
-                float half = mid - 8;
-                float height = contentRect.height - 3;
+                const float bevel = 7;
+                float half = mid - bevel;
+                float height = contentRect.height;
                 float length = half * 2 + height;
                 float travel = Mathf.Clamp01(Age / .78f);
                 // An initial rush up the sides, then a second push into the crest.
@@ -649,13 +719,54 @@ namespace Pal3.BattleEditor
             stars.MarkDirtyRepaint();
         }
 
-        // A single layout box keeps every gradient stop in the same coordinate space.
-        // Separate boxes round their widths independently and leave seams during zooms.
+        // Each 256 x 376 atlas panel includes the shadow and lower lip. Narrow party columns
+        // compress the whole panel horizontally, including the inset of the illuminated edge.
+        private static Rect CardFrame(Rect card) => new(card.x - 7, card.y - 8, card.width + 14, card.height + 24);
+
+        internal void CardBackground(Rect card)
+        {
+            float u = FieldHud.Palette == MenuPalette.Rose ? .5f : 0;
+            Art(CardFrame(card), _resultCards ??= Load<Texture2D>("UI/BattleResultCards"), Color.white, new Rect(u, 0, .5f, 1));
+        }
+
+        // All bands sample one small copy of the already rendered battle, never another camera.
+        private RenderTexture SoftScene()
+        {
+            if (_scene.image == null)
+                return null;
+            if (_sceneReduced)
+                return _softScene;
+            if (_softScene == null)
+            {
+                _softScene = new RenderTexture(48, 27, 0)
+                {
+                    name = "Pal3 Battle backdrop",
+                    filterMode = FilterMode.Bilinear,
+                    wrapMode = TextureWrapMode.Clamp
+                };
+            }
+            var active = RenderTexture.active;
+            var first = RenderTexture.GetTemporary(192, 108);
+            var second = RenderTexture.GetTemporary(96, 54);
+            first.filterMode = second.filterMode = FilterMode.Bilinear;
+            Graphics.Blit(_scene.image, first);
+            Graphics.Blit(first, second);
+            Graphics.Blit(second, _softScene);
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(second);
+            RenderTexture.ReleaseTemporary(first);
+            _sceneReduced = true;
+            return _softScene;
+        }
+
         private sealed class Band : VisualElement
         {
-            internal Color Ink;
+            internal Texture Scene;
+            internal Rect UV;
             internal Color Edge;
-            internal bool Vertical;
+            internal float TopFade;
+            internal float SideFade;
+            internal bool RightOnly;
 
             public Band()
             {
@@ -665,21 +776,9 @@ namespace Pal3.BattleEditor
             private void Draw(MeshGenerationContext c)
             {
                 Rect r = contentRect;
-                if (Vertical)
-                {
-                    float top = r.height * (144f / 360);
-                    float bottom = r.height * (302f / 360);
-                    MenuArt.Gradient(c, new Rect(0, 0, r.width, top), Color.clear, Ink, true);
-                    MenuArt.Gradient(c, new Rect(0, top, r.width, bottom - top), Ink, Ink, true);
-                    MenuArt.Gradient(c, new Rect(0, bottom, r.width, r.height - bottom), Ink, Color.clear, true);
+                SceneWash.Draw(c, r, Scene, UV, topFade: TopFade, sideFade: SideFade, rightOnly: RightOnly);
+                if (Edge.a == 0)
                     return;
-                }
-
-                float fade = r.width * .27f;
-                float end = r.width - fade;
-                MenuArt.Gradient(c, new Rect(0, 0, fade, r.height), Color.clear, Ink);
-                MenuArt.Gradient(c, new Rect(fade, 0, end - fade, r.height), Ink, Ink);
-                MenuArt.Gradient(c, new Rect(end, 0, fade, r.height), Ink, Color.clear);
                 for (int i = 0; i < 2; i++)
                 {
                     float y = i * r.height;
@@ -690,25 +789,32 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawBand(Rect rect, Color ink, Color edge, bool vertical)
+        internal void Backdrop(Rect rect, float sideFade, float topFade = 0, bool rightOnly = false, Color edge = default)
         {
             var band = Next<Band>(rect);
-            if (band.Ink == ink && band.Edge == edge && band.Vertical == vertical)
+            var scene = SoftScene();
+            Rect frame = _viewport.Viewport;
+            Rect uv = new((_viewport.ToViewport(rect.position) - frame.position) / frame.size,
+                rect.size * _viewport.Scale / frame.size);
+            if (band.Scene == scene && band.UV == uv && band.Edge == edge &&
+                band.TopFade == topFade && band.SideFade == sideFade && band.RightOnly == rightOnly)
                 return;
-            band.Ink = ink;
+            band.Scene = scene;
+            band.UV = uv;
             band.Edge = edge;
-            band.Vertical = vertical;
+            band.TopFade = topFade;
+            band.SideFade = sideFade;
+            band.RightOnly = rightOnly;
             band.MarkDirtyRepaint();
         }
 
-        internal void CardBackground(Rect rect, Color ink) => DrawBand(rect, ink, default, true);
-
-        internal void Ribbon(Rect rect, Color ink, Color edge)
+        internal void Ribbon(Rect rect, Color edge, float scale = 1)
         {
-            DrawBand(rect, ink, edge, false);
+            Backdrop(rect, .2f, edge: edge);
             float inset = rect.width * .27f * .74f;
-            Spark(new Rect(rect.x + inset - 6, rect.center.y - 8, 12, 16), edge);
-            Spark(new Rect(rect.xMax - inset - 6, rect.center.y - 8, 12, 16), edge);
+            Vector2 size = new Vector2(12, 16) * scale;
+            Spark(new Rect(new Vector2(rect.x + inset, rect.center.y) - size * .5f, size), edge);
+            Spark(new Rect(new Vector2(rect.xMax - inset, rect.center.y) - size * .5f, size), edge);
         }
 
         // One retained mesh per readout, so rolling through 1000/999 never shifts the rest of the HUD.
@@ -756,6 +862,26 @@ namespace Pal3.BattleEditor
         }
 
 #if PAL3
+        internal const float SwordGuard = .77f;
+
+        internal void SwordCharge(Rect fill, float tip, Color color)
+        {
+            // Use the brush centre for the shaft and the fading half for the point.
+            float level = fill.y;
+            float shoulder = tip + fill.width * .65f;
+            if (level < shoulder)
+            {
+                float cap = shoulder - level;
+                Art(new Rect(fill.x, level, fill.width, cap), _brush, color,
+                    new Rect(.875f, .875f, .125f, .125f * cap / (shoulder - tip)));
+                fill.yMin = shoulder;
+            }
+            Art(fill, _brush, color, new Rect(.875f, .865f, .125f, .02f));
+            if (level > tip)
+                Art(new Rect(fill.center.x - 12, level - 1.5f, 24, 3), _brush, Color.white,
+                    new Rect(.875f, .75f, .125f, .25f));
+        }
+
         // One retained element draws the whole charged sword effect using the brush atlas glow.
         private sealed class SwordLight : VisualElement
         {
@@ -765,7 +891,7 @@ namespace Pal3.BattleEditor
             private readonly System.Random _random = new();
             private Texture2D _atlas;
             private float _time;
-            private float _intensity;
+            private bool _focused;
 
             private struct Spark
             {
@@ -787,7 +913,7 @@ namespace Pal3.BattleEditor
             {
                 _atlas = atlas;
                 _time = Time.unscaledTime;
-                _intensity = focused ? 1.25f : 1;
+                _focused = focused;
                 for (int i = 0; i < _sparks.Length; i++)
                 {
                     ref Spark spark = ref _sparks[i];
@@ -811,16 +937,19 @@ namespace Pal3.BattleEditor
 
             private void Paint(MeshGenerationContext context)
             {
-                int quads = 6 + _sparks.Length * 2 + Streams * TrailSteps;
+                int quads = 6 + 2 * 3 + _sparks.Length * 2 + Streams * TrailSteps;
+                if (_focused)
+                    quads += Streams * 2;
                 var mesh = context.Allocate(quads * 4, quads * 6, _atlas);
                 ushort index = 0;
                 Vector2 tip = new(contentRect.center.x, 2);
-                Vector2 guard = new(tip.x, contentRect.height * .77f);
+                Vector2 guard = new(tip.x, contentRect.height * SwordGuard);
                 float flare = 0;
                 for (int i = 0; i < _sparks.Length; i++)
                 {
                     Spark s = _sparks[i];
                     float age = Mathf.Clamp01((_time - s.Born) / s.Life);
+                    float size = s.Size * (_focused ? 1.5f : 1);
                     Vector2 point;
                     float light;
                     if (i < Streams)
@@ -833,10 +962,10 @@ namespace Pal3.BattleEditor
                         for (int j = 0; j < TrailSteps; j++)
                         {
                             float a = (j + 1f) / TrailSteps;
-                            float p = Mathf.Max(0, u - (1 - a) * (.06f + .14f * u));
+                            float p = Mathf.Max(0, u - (1 - a) * (_focused ? .14f + .19f * u : .06f + .14f * u));
                             point = Vector2.Lerp(guard, tip, p);
                             point.x += Mathf.Sin(Mathf.PI * p) * (s.Side + s.Bend * (1 - 2 * p));
-                            float r = s.Size * (.42f + a);
+                            float r = size * (.42f + a);
                             Glow(point, r, r * 1.6f, s.Color, light * a * .76f);
                         }
                     }
@@ -847,11 +976,28 @@ namespace Pal3.BattleEditor
                         point = guard + new Vector2(s.Side * (.4f + .72f * lift) + s.Bend * Mathf.Sin(age * 5), -s.Lift * lift);
                         light = Mathf.Sin(age * Mathf.PI) * (.75f + .25f * Mathf.Cos(age * 15 + i));
                     }
-                    Glow(point, s.Size * 3, s.Size * 3, s.Color, .52f * light);
-                    Glow(point, s.Size, s.Size * 1.55f, Color.white, light);
+                    Glow(point, size * 3, size * 3, s.Color, .52f * light);
+                    Glow(point, size, size * 1.55f, Color.white, light);
+                    if (_focused && i < Streams)
+                    {
+                        Glow(point, size * 2.4f, .85f, Color.white, light);
+                        Glow(point, .85f, size * 3.2f, Color.white, light);
+                    }
                 }
 
                 float breath = .72f + .21f * Mathf.Sin(_time * 3.7f) + .07f * Mathf.Sin(_time * 8.3f);
+                // Two glints climb the blade edges together and meet at the point.
+                float travel = Mathf.Repeat(_time * .72f, 1);
+                float shine = Mathf.Sin(Mathf.PI * travel);
+                Vector2 edge = Vector2.Lerp(guard, tip, travel);
+                float offset = contentRect.width * .14f * Mathf.Clamp01((1 - travel) * 7);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector2 point = edge + Vector2.right * (offset * side);
+                    Glow(point, 4, 32, new Color(.38f, .72f, 1), shine);
+                    Glow(point, 1.3f, 18, Color.white, shine);
+                    Glow(point, 3, 1.5f, Color.white, shine);
+                }
                 Glow(guard, 11, 10, new Color(.74f, .36f, 1), breath);
                 Glow(guard, 7, 1.3f, Color.white, breath);
                 Glow(guard, 2.5f, 3.5f, Color.white, breath);
@@ -861,7 +1007,7 @@ namespace Pal3.BattleEditor
 
                 void Glow(Vector2 center, float x, float y, Color color, float alpha)
                 {
-                    color.a = Mathf.Clamp01(alpha * _intensity);
+                    color.a = Mathf.Clamp01(_focused ? alpha * 1.35f : alpha);
                     AddQuad(mesh, index, new Rect(center.x - x, center.y - y, x * 2, y * 2),
                         new Rect(.875f, .75f, .125f, .25f), color);
                     index += 4;

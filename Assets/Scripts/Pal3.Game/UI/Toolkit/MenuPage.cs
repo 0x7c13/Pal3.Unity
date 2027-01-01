@@ -6,6 +6,7 @@
 namespace Pal3.Game.UI.Toolkit
 {
     using UnityEngine;
+    using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
     // The title owns its landscape. Interior pages share the veil, navigation and drawing units.
@@ -24,6 +25,20 @@ namespace Pal3.Game.UI.Toolkit
             view.touchScrollBehavior = ScrollView.TouchScrollBehavior.Clamped;
             view.contentContainer.usageHints |= UsageHints.DynamicTransform;
             return view;
+        }
+
+        protected void ScrollDetail(ScrollView detail)
+        {
+            if (Keyboard.current is { enabled: true } keys && (keys.pageUpKey.wasPressedThisFrame || keys.pageDownKey.wasPressedThisFrame))
+            {
+                ChangeDevice(keys);
+                detail.verticalScroller.value += (keys.pageDownKey.wasPressedThisFrame ? 1 : -1) * detail.contentViewport.layout.height * .85f;
+            }
+            else if (Gamepad.current is { enabled: true } pad && pad.rightStick.ReadValue() is { y: not 0 } stick)
+            {
+                ChangeDevice(pad);
+                detail.verticalScroller.value -= stick.y * _unit * 20 * Time.unscaledDeltaTime;
+            }
         }
 
         protected void InitPage(bool rose)

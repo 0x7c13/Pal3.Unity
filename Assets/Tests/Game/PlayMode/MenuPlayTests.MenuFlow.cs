@@ -90,6 +90,56 @@ namespace Pal3.Game.Tests
         }
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReturningToTheEntranceWhileTheTitleOpensKeepsTheLandscape()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            Pal3.Instance.ReturnToTitle();
+            var title = menu.ActiveTitle;
+            Call(title, "OnCommand", MenuCommand.Back, null);
+
+            yield return Wait(() => menu.ActiveTitle != title || Field(menu, "_titleBackdrop") != null,
+                "title landscape behind the entrance prompt");
+            Assert.That(title != null && menu.ActiveTitle == title && title.ReturnViewReady, Is.True);
+            Assert.That(title.ChoicesReady, Is.False);
+            yield return NaturalOpeningKey(Key.Enter);
+            yield return Wait(() => title.ChoicesReady, "title choices after re-entering");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ReturnToTitleOpensChoicesBeforeCreatingTheLandscape()
+        {
+            foreach (bool savingPoint in new[] { false, true })
+            {
+                yield return BootAndEnter();
+                var menu = Get<MainMenu>();
+                if (savingPoint)
+                    Assert.That(menu.TryOpenSavingPointMenu(), Is.True);
+                else
+                {
+                    menu.ShowMenu();
+                    Call(menu, "Navigate", MenuSection.System);
+                }
+
+                var saves = Field(menu, "_saves");
+                yield return MenuPress(saves, "touch", SaveAction.ReturnTitle);
+                Call(saves, "Activate", SaveAction.ConfirmLeave);
+
+                var title = menu.ActiveTitle;
+                Assert.That(title != null && menu.IsInInitView && !menu.IsServiceMenuOpen, Is.True);
+                Assert.That(Field(menu, "_titleBackdrop"), Is.Null);
+                yield return Wait(() => Field(menu, "_titleBackdrop") != null, "title landscape");
+                Assert.That(title.ChoicesReady, Is.True);
+                Assert.That(Get<Scene.SceneManager>().CollectionPending, Is.False);
+                var root = title.GetComponent<UIDocument>().rootVisualElement;
+                var point = root.Q(nameof(UI.Title.TitleAction.Load)).worldBound.center;
+                yield return ActivatePoint(new Vector2(point.x, Screen.height - point.y), "touch");
+                Assert.That(menu.ActiveTitle == null && Field(menu, "_saves") != null, Is.True);
+                Assert.That(Field(menu, "_titleBackdrop"), Is.Null);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SpellListShowsNumericRanksAndCoversEachPortraitMask()
         {
             yield return BootAndEnter();

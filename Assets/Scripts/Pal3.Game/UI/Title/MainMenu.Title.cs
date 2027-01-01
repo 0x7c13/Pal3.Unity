@@ -29,6 +29,25 @@ namespace Pal3.Game.UI
         private SaveManager.SaveSlotCardData _continueCard;
         private bool _introShown = Pal3.IsReloading;
 
+        internal bool ReturningToTitle
+        {
+            get; set;
+        }
+
+        internal bool ReloadOnReturn => NeedsSettingsReload;
+
+        internal TitleScreen ActiveTitle => _titleScreen;
+
+        internal void AbortTitleReturn()
+        {
+            IsOpen = false;
+            _menuInteractive = false;
+            _isInInitView = false;
+            _title = null;
+            if (CloseServiceMenu(resume: false) == null)
+                ClosePages();
+        }
+
         internal void ShowTitle()
         {
             _settingsReturn = null;
@@ -39,10 +58,13 @@ namespace Pal3.Game.UI
                 UseTraditionalChinese, _inputManager,
                 _gameSettings.InputPrompts, CanUseMenu, RunTitleAction);
             _ = ReadContinueAsync(_titleScreen, _titleScreen.destroyCancellationToken);
-            _titleScreen.ShowLandscape(ResizeTitleBackdrop);
+            if (ReturningToTitle || (!_title.Intro && _sceneManager.CollectionPending))
+                Pal3.Instance.ShowStaticTitle(_titleScreen);
+            else
+                _titleScreen.ShowLandscape(ResizeTitleBackdrop);
         }
 
-        private RenderTexture ResizeTitleBackdrop(int width, int height)
+        internal RenderTexture ResizeTitleBackdrop(int width, int height)
         {
             try
             {

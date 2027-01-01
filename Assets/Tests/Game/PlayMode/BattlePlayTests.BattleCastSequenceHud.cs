@@ -362,7 +362,7 @@ namespace Pal3.Game.Tests
             var bounds = HudElementRect(face.parent);
             Assert.That(bounds.yMin, Is.GreaterThanOrEqualTo(0));
             Assert.That(bounds.yMax, Is.LessThan(rail.center.y - 2));
-            Assert.That(bounds.width, Is.EqualTo(30));
+            Assert.That(bounds.width * face.parent.parent.style.scale.value.value.x, Is.EqualTo(27).Within(.01f));
             Assert.That(face.tintColor.a, Is.GreaterThan(0));
             float anchor = expectSecondSlot
                 ? Mathf.Lerp(split, rail.x + 986 * (rail.width / 1096), actor.CastGauge / (float)Model.BattleSession.FullCastGauge)

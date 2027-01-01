@@ -120,7 +120,7 @@ namespace Pal3.Game.UI
             var revision = card.Revision.ForSelection(card.RecoveredBackup);
             PlayUiFeedbackSfx(SfxPopup);
             LibraryConfirm(T("删除存档", "刪除存檔"), FormatSlotConfirmSummary(card, UseTraditionalChinese),
-                () => DeleteSlot(card.Slot, revision), ShowDeleteSlots, destructive: true);
+                () => DeleteSlot(card.Slot, revision), ShowDeleteSlots, destructiveCaption: T("确认删除", "確認刪除"));
         }
 
 #if PAL3A

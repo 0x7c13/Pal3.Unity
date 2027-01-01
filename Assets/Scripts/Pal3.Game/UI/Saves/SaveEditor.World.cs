@@ -367,10 +367,12 @@ namespace Pal3.Game.UI.Saves
             EditorSection("合击记录", "称号统计", () =>
             {
                 _editHint = "集齐十种合击会获得对应称号和物品。取消其中一项会同步移除。";
+                var combos = _resources.GetComboSkillInfos();
                 for (int i = 0; i < 10; i++)
                 {
                     int index = i;
-                    EditorToggle($"合击 {i + 1}", ((Editing.Titles?.CombinedAttackFlags ?? 0) & (1U << i)) != 0,
+                    string name = combos.TryGetValue(501 + i, out var combo) ? combo.Name : $"合击 {i + 1}";
+                    EditorToggle(name, ((Editing.Titles?.CombinedAttackFlags ?? 0) & (1U << i)) != 0,
                         v => _editDraft.SetCombinedAttack(index, v));
                 }
             });

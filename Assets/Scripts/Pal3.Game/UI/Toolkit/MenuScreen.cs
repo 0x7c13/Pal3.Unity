@@ -37,7 +37,9 @@ namespace Pal3.Game.UI.Toolkit
 
         protected bool ResizePending => _backdropRefreshAt > 0;
 
-        protected bool Interactive => !_closed && _focused && !_paused && isActiveAndEnabled &&
+        internal bool InputSuspended => !_focused || _paused;
+
+        protected bool Interactive => !_closed && !InputSuspended && isActiveAndEnabled &&
             _canUse != null && _canUse() && _actions.enabled;
 
         // Holding these references keeps Unity's Resources cache warm through scene unloads.

@@ -21,10 +21,11 @@ namespace Pal3.Game.UI.Options
             Back, Dismiss, PreviousDevice, NextDevice
         }
 
-        private static readonly string[] Tabs = { "常用", "显示", "视觉效果", "操作", "高级" };
-        private static readonly string[] TraditionalTabs = { "常用", "顯示", "視覺效果", "操作", "進階" };
-        private static readonly string[] Icons = { "common", "display", "spark", "pad", "box" };
+        private static readonly string[] Tabs = { "常用", "显示", "视觉效果", "操作", "高级", "插件" };
+        private static readonly string[] TraditionalTabs = { "常用", "顯示", "視覺效果", "操作", "進階", "外掛" };
+        private static readonly string[] Icons = { "common", "display", "spark", "pad", "box", "mountain" };
 
+        private int _tabCount;
         private readonly int[] _selection = new int[Tabs.Length];
         private readonly List<MenuRow<int>> _rows = new();
         private Func<SettingsTab, List<SettingItem>> _build;
@@ -55,7 +56,13 @@ namespace Pal3.Game.UI.Options
             private set => _selection[(int)Tab] = value;
         }
 
+        private float _pluginOffset;
+
+        internal (int Index, float Offset) PluginSelection => (_selection[(int)SettingsTab.Plugins], _pluginOffset);
+
         private SettingItem Current => _items[FocusIndex];
+
+        protected override bool UsesRightStick => _overlay == null && _descriptionScroll?.verticalScroller.highValue > 0;
 
         protected override bool HorizontalNavigation => true;
 
@@ -70,9 +77,11 @@ namespace Pal3.Game.UI.Options
 
         internal static SettingsScreen Create(Transform owner, InputManager input, InputPromptStyle prompts,
             Func<bool> canUse, bool rose, bool traditional, SettingsTab tab, int index,
-            Func<SettingsTab, List<SettingItem>> build, Action exit) =>
+            Func<SettingsTab, List<SettingItem>> build, Action exit, bool plugins, (int Index, float Offset) pluginSelection) =>
             Open<SettingsScreen>(owner, "Options", input, prompts, canUse, screen =>
             {
+                screen._tabCount = plugins ? Tabs.Length : Tabs.Length - 1;
+                (screen._selection[(int)SettingsTab.Plugins], screen._pluginOffset) = pluginSelection;
                 screen.Tab = tab;
                 screen.FocusIndex = index;
                 screen._traditional = traditional;
@@ -95,6 +104,8 @@ namespace Pal3.Game.UI.Options
                 Refresh();
             if (_overlay == null && Interactive)
                 _animatePreview?.Invoke();
+            if (Ready && UsesRightStick)
+                ScrollDetail(_descriptionScroll);
         }
 
         private void Rebuild(List<SettingItem> items = null)
@@ -129,8 +140,11 @@ namespace Pal3.Game.UI.Options
         {
             _refresh = false;
             var items = _build(Tab);
-            if (_items.Count != items.Count || Current.Preview != items[FocusIndex].Preview)
+            if (_items.Count != items.Count || Current.Preview != items[FocusIndex].Preview || Current.PackId != items[FocusIndex].PackId)
             {
+                // Enabling an imported pack missing from the profile can move it ahead of its peers.
+                if (Current.PackId is { } id)
+                    FocusIndex = items.FindIndex(item => item.PackId == id);
                 Rebuild(items);
                 return;
             }
@@ -141,7 +155,7 @@ namespace Pal3.Game.UI.Options
                 Dismiss();
             for (int i = 0; i < items.Count; i++)
             {
-                if (previous[i].Value != items[i].Value || previous[i].Enabled != items[i].Enabled ||
+                if (Tab == SettingsTab.Plugins || previous[i].Value != items[i].Value || previous[i].Enabled != items[i].Enabled ||
                     previous[i].ChoiceLabel != items[i].ChoiceLabel)
                     UpdateRow(i);
             }
@@ -152,7 +166,7 @@ namespace Pal3.Game.UI.Options
 
         private void SwitchTab(int index)
         {
-            var tab = (SettingsTab)((index + Tabs.Length) % Tabs.Length);
+            var tab = (SettingsTab)((index + _tabCount) % _tabCount);
             if (tab == Tab)
                 return;
             Tab = tab;
@@ -162,7 +176,7 @@ namespace Pal3.Game.UI.Options
         private void Focus(int index, bool scroll = true)
         {
             index = Mathf.Clamp(index, 0, _items.Count - 1);
-            if (scroll)
+            if (scroll && !Pinned(index))
                 Reveal(_list, _rows[index]);
             if (FocusIndex == index && _rows[index].ClassListContains("selected"))
                 return;
@@ -201,6 +215,8 @@ namespace Pal3.Game.UI.Options
             if (!item.Enabled || item.Write == null || (value == item.Value && !item.IsFallback))
                 return;
             item.Write(value);
+            if (!isActiveAndEnabled)
+                return;
             if (item.Slider)
             {
                 item.Value = value;
@@ -300,7 +316,7 @@ namespace Pal3.Game.UI.Options
                 return;
             }
             if (command is MenuCommand.Left or MenuCommand.Right or MenuCommand.Confirm &&
-                !SelectionVisible(_list, _rows[FocusIndex]))
+                !Pinned(FocusIndex) && !SelectionVisible(_list, _rows[FocusIndex]))
             {
                 SuppressDefaultSound();
                 return;
@@ -318,7 +334,7 @@ namespace Pal3.Game.UI.Options
                     // Generic joysticks have no standard shoulder bindings.
                     if (UsingJoystick && (next < 0 || next >= _items.Count))
                     {
-                        Tab = (SettingsTab)(((int)Tab + step + Tabs.Length) % Tabs.Length);
+                        Tab = (SettingsTab)(((int)Tab + step + _tabCount) % _tabCount);
                         var items = _build(Tab);
                         FocusIndex = step > 0 ? 0 : items.Count - 1;
                         Rebuild(items);

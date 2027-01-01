@@ -35,7 +35,7 @@ namespace Pal3.Game.UI.Party
             int diff = delta[stat];
             string change = Attribute(stat) + (diff > 0 ? "↑" : "↓") + Math.Abs(diff);
             Text(row, change, new Rect(.74f * w, .11f * h, .23f * w, .43f * h), .96f * u / U,
-                null, TextAnchor.MiddleRight).style.color = diff > 0 ? Mint : Vitals[0];
+                null, TextAnchor.MiddleRight).style.color = diff > 0 ? Mint : Coral;
         }
 
         private void DrawPreview()
@@ -131,7 +131,7 @@ namespace Pal3.Game.UI.Party
                 int diff = delta[i];
                 Cell("→", .53f, y, .1f, "muted");
                 Cell((value + diff).ToString(), .70f, y, .22f);
-                Cell(diff.ToString("+0;-0"), .91f, y, .18f).style.color = diff > 0 ? Mint : Vitals[0];
+                Cell(diff.ToString("+0;-0"), .91f, y, .18f).style.color = diff > 0 ? Mint : Coral;
             }
             if (effectRows == 0)
                 return;

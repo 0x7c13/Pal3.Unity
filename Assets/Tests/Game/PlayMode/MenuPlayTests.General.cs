@@ -25,9 +25,46 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.InputSystem.UI;
     using UnityEngine.TestTools;
+    using UnityEngine.UIElements;
 
     public sealed partial class MenuPlayTests : PlayTestBase
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ComboCatalogueRevealsOnlyPerformedFormations()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var progress = Get<GameSystems.Battle.BattleManager>().Progress;
+#elif PAL3A
+            var progress = Get<GameSystems.Special.TitleAchievementManager>();
+#endif
+            var slot = progress.Capture();
+            slot.CombinedAttackFlags = 1;
+            progress.Restore(slot);
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            Call(menu, "ShowSpecialPage", MenuSection.Catalogue);
+            yield return null;
+            var screen = Field(menu, "_party");
+            var book = (UI.Party.CollectionMenu)Field(screen, "_book");
+            Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, 3);
+            var sheet = (VisualElement)Field(screen, "_comboSheet");
+            var wheel = sheet.Q(className: "formation-wheel");
+            Assert.That(wheel, Is.Not.Null);
+            Assert.That(wheel.Query(className: "formation-member").ToList().Count,
+                Is.EqualTo(book.Combos[0].Skill.MainActorRequirements.Count(id => id != 0)));
+            Assert.That(wheel.Query().ToList().All(node => node.pickingMode == PickingMode.Ignore), Is.True);
+
+            Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Right, null);
+            Assert.That(sheet.Q(className: "formation-wheel"), Is.Null);
+            Assert.That(sheet.Query<Label>().ToList().Select(label => label.text), Does.Contain("?"));
+            var labels = sheet.parent.Query<Label>().ToList().Select(label => label.text).ToArray();
+            Assert.That(labels, Does.Contain(book.Combos[0].Skill.Name));
+            Assert.That(labels, Does.Not.Contain(book.Combos[1].Skill.Name));
+            Assert.That(labels.Any(text => text.Contains(book.Combos[1].Trigger)), Is.False);
+            menu.HideMenu();
+        }
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator CollectionOpensBeforeAcquiringTheJusticeBook()
         {
@@ -57,7 +94,18 @@ namespace Pal3.Game.Tests
                 Assert.That(cards[0].enabledInHierarchy, Is.False);
                 Assert.That(Field(screen, "_hall"), Is.EqualTo(1));
                 Call(screen, "StepSection", -1);
-                Assert.That(Field(screen, "_hall"), Is.EqualTo(2));
+                Assert.That(Field(screen, "_hall"), Is.EqualTo(3));
+                Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, null);
+                var book = (UI.Party.CollectionMenu)Field(screen, "_book");
+                Assert.That(book.Combos.Select(entry => entry.Skill.Id), Is.EqualTo(Enumerable.Range(501, 10)));
+                for (int i = 0; i < book.Combos.Length; i++)
+                {
+                    Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, i);
+                    Assert.That(Field(screen, "_index"), Is.EqualTo(i));
+                }
+                Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Right, null);
+                Assert.That(Field(screen, "_index"), Is.Zero);
+                Call(screen, "Back");
                 Call(screen, "StepSection", 1);
                 Assert.That(Field(screen, "_hall"), Is.EqualTo(1));
                 Call(screen, "HandleCommand", UI.Toolkit.MenuCommand.Confirm, 0);

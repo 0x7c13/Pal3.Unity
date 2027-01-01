@@ -24,6 +24,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private const int Foreground = 6;
         private const int Enhanced = 7;
         private const int Frost = 8;
+        internal const int Hud = 9;
 
         private static readonly int NearId = Shader.PropertyToID("_PalLensNear");
         private static readonly int BlurId = Shader.PropertyToID("_PalLensBlur");

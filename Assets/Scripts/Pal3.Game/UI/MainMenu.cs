@@ -334,6 +334,9 @@ namespace Pal3.Game.UI
             _gallery?.Cancel();
             if (_titleView)
                 CloseServiceMenu(resume: false);
+            // The system menu opens the title only after every reset and leave handler has returned.
+            if (ReturningToTitle)
+                return;
             if (NeedsSettingsReload)
                 Pal3.Instance.Reload();
             else

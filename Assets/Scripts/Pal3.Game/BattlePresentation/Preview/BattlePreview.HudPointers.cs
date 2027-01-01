@@ -12,7 +12,7 @@ namespace Pal3.BattleEditor
 
     public sealed partial class BattlePreview
     {
-        public bool TryHudPointerPose(BattleSession combat, string id, out Vector3 position, out float scale, double? presentationSeconds = null)
+        public bool TryHudPointerPose(BattleSession combat, string id, out Vector3 position, out float scale, double? presentationSeconds = null, bool atPeak = false)
         {
             position = default;
             scale = 1;
@@ -23,7 +23,8 @@ namespace Pal3.BattleEditor
             Bounds bounds = actor.ActionBounds;
             if (!combat.TryGetHudActor(id, out BattleHudActorInfo state))
                 return false;
-            float wave = MathF.Sin((float)(presentationSeconds ?? combat.SimulationTick * BattleSession.StepSeconds) * 10 + state.NativeIndex);
+            // Group labels reserve the top of the pointer's travel so bobbing cannot reshuffle them.
+            float wave = atPeak ? 1f : MathF.Sin((float)(presentationSeconds ?? combat.SimulationTick * BattleSession.StepSeconds) * 10 + state.NativeIndex);
             float nativeOffset = 10 + wave * 5 + 6;
             if (combat.Definitions.Variant == "PAL3" && state.ActorId == 707)
                 nativeOffset -= 80;

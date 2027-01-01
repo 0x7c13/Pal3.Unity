@@ -20,11 +20,11 @@ namespace Pal3.Game.GameSystems.Dialogue
             return name.Length > 1 && name[^1] is '：' or ':' ? end : -1;
         }
 
-        public static IEnumerable<string> GetSubDialoguesAsync(string text)
+        public static IEnumerable<string> GetSubDialoguesAsync(string text, int pageLines = 3)
         {
             text = text.TrimEnd('\n');
             int body = SpeakerEnd(text) + 1;
-            int linesPerPage = body == 0 ? 3 : 2;
+            int linesPerPage = body == 0 ? pageLines : pageLines - 1;
             int start = body;
             for (int i = body, lines = 1; i < text.Length; i++)
             {

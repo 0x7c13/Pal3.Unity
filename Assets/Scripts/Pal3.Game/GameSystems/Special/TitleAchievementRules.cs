@@ -109,12 +109,12 @@ namespace Pal3.Game.GameSystems.Special
         {
             if (index is < 0 or >= 10)
                 throw new ArgumentOutOfRangeException(nameof(index));
-            if (HasTitle(progress, 29) || (progress.CombinedAttackFlags & (1U << index)) != 0)
+            if ((progress.CombinedAttackFlags & (1U << index)) != 0)
                 return 0;
             progress.CombinedAttackFlags |= 1U << index;
             // Native bitset::count includes retained padding bits. Do not
             // normalize an imported record into a different achievement state.
-            return CountBits(progress.CombinedAttackFlags) == 10 ? Award(progress, 29) : 0;
+            return !HasTitle(progress, 29) && CountBits(progress.CombinedAttackFlags) == 10 ? Award(progress, 29) : 0;
         }
 
         internal IReadOnlyList<int> Evaluate(TitleAchievementProgress progress, TitleAchievementFacts facts)

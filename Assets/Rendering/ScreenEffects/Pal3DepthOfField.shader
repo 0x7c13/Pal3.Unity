@@ -14,6 +14,7 @@ Shader "Hidden/Pal3/DepthOfField"
     TEXTURE2D_X(_PalLensFine);
     TEXTURE2D_X(_PalLensNear);
     float4 _PalLens;
+    half4 _PalCurtain;
 
     // Filter scale at the reference resolution used by DepthOfFieldPass.
     static const float RadiusScale = .805;
@@ -54,6 +55,12 @@ Shader "Hidden/Pal3/DepthOfField"
     half4 Low(Varyings i) : SV_Target
     {
         return CrossFilter(i.texcoord, 1.0);
+    }
+
+    half4 Hud(Varyings i) : SV_Target
+    {
+        // Match the curtain already drawn under the HUD. Ignore partial scene alpha from water and particles.
+        return half4(lerp(Low(i).rgb, _PalCurtain.rgb, _PalCurtain.a), 1.0h);
     }
 
     half4 Reduce(Varyings i) : SV_Target
@@ -276,6 +283,15 @@ Shader "Hidden/Pal3/DepthOfField"
             #pragma target 3.5
             #pragma vertex Vert
             #pragma fragment Frost
+            ENDHLSL
+        }
+
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Hud
             ENDHLSL
         }
     }

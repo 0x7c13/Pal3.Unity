@@ -8,7 +8,6 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Engine.Services;
     using State;
     using UI.Field;
-    using UnityEngine;
 
     public sealed partial class DialogueManager
     {
@@ -31,9 +30,8 @@ namespace Pal3.Game.GameSystems.Dialogue
                 return;
             if (_pageText != null)
             {
-                Vector2 shift = Vector2.Scale(_dialoguePosition, new Vector2(Screen.width, Screen.height));
                 float remaining = LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS - (float)_reactionElapsed;
-                _view.Present(_visibleCharacterCount, Opacity, shift, _trackingReactionTime,
+                _view.Present(_visibleCharacterCount, Opacity, _dialoguePosition, _trackingReactionTime,
                     remaining, LIMIT_TIME_DIALOGUE_PLAYER_MAX_REACTION_TIME_IN_SECONDS, ReactionExpired(_reactionElapsed), !HasChoices &&
                     _visibleCharacterCount == int.MaxValue && !_isDialogueRenderingAnimationInProgress,
                     _inputManager.GetLastActiveInputDevice());

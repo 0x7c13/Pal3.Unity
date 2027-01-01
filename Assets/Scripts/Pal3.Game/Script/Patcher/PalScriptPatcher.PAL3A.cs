@@ -58,6 +58,16 @@ namespace Pal3.Game.Script.Patcher
         public bool TryPatchCommandInScript(PalScriptType scriptType, uint scriptId, string scriptDescription,
             long positionInScript, int codepage, ICommand command, out ICommand fixedCommand, string scriptFile = null)
         {
+            // PAL3A Q02/2033 has a typo in Nangong's line about the poison.
+            // Leave other editions and already corrected dialogue intact.
+            if (scriptType == PalScriptType.Scene && scriptId == 2033 && positionInScript == 534 && codepage == 936 &&
+                string.Equals(scriptFile, "q02.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is DialogueRenderTextCommand line && line.DialogueText.Contains("没什幺大碍"))
+            {
+                fixedCommand = new DialogueRenderTextCommand(line.DialogueText.Replace("没什幺大碍", "没什么大碍"));
+                return true;
+            }
+
             // M05/2001 advances the story to 50500 after teaching 摄灵法阵. M05/1 still lets
             // the party walk back to 里蜀山, but the original < 50400 check leaves them stranded.
             // Keep thunder portal 46 open until arrival in 胜州 (Q05/2001 sets 50600).

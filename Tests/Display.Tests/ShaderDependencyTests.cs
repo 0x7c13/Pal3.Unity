@@ -20,6 +20,19 @@ namespace Pal3.Display.Tests
             Path.GetFullPath("../..", Path.GetDirectoryName(source));
 
         [Test]
+        public void GraphicsSettingsAlwaysIncludeCoreFallbackError()
+        {
+            // URP's fallback and HDR debug shaders reference Hidden/Core/FallbackError by name.
+            const string coreFallback = "36e335017ad71d54fbb10842863188ae";
+            var shaders = File.ReadLines(Path.Combine(Project, "ProjectSettings/GraphicsSettings.asset"))
+                .SkipWhile(line => line.Trim() != "m_AlwaysIncludedShaders:")
+                .Skip(1)
+                .Select(line => line.Trim())
+                .TakeWhile(line => line.StartsWith("- ", StringComparison.Ordinal));
+            Assert.That(shaders, Does.Contain($"- {{fileID: 4800000, guid: {coreFallback}, type: 3}}"));
+        }
+
+        [Test]
         public void RuntimePanelReferencesUiToolkitShaders()
         {
             string path = Path.Combine(Project, "Assets/Resources/UI/Toolkit/GamePanel.asset");

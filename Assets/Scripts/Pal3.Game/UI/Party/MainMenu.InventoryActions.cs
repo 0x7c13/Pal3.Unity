@@ -213,17 +213,19 @@ namespace Pal3.Game.UI
             LibraryMessage(item.Name, "此物品无法在战斗外直接使用。", back);
         }
 
-        private (string Description, string Effect) DescribeItem(int itemId, GameItemInfo item)
+        private (string Description, string Effect, int VitalTextLength) DescribeItem(int itemId, GameItemInfo item)
         {
             string text = item.Description ?? string.Empty;
             int split = text.IndexOf('$');
             string description = split < 0 ? text : text[..split];
             string effect = split < 0 ? null : text[(split + 1)..].Trim();
-            return (description.Trim(), BuildItemEffectSummary(itemId, item, effect));
+            string summary = BuildItemEffectSummary(itemId, item, effect, out int vitalTextLength);
+            return (description.Trim(), summary, vitalTextLength);
         }
 
-        private string BuildItemEffectSummary(int itemId, GameItemInfo item, string shortEffect)
+        private string BuildItemEffectSummary(int itemId, GameItemInfo item, string shortEffect, out int vitalTextLength)
         {
+            vitalTextLength = 0;
             var sb = new StringBuilder();
             if (itemId == NavigationBeeItemId)
             {
@@ -261,7 +263,12 @@ namespace Pal3.Game.UI
                     }
 
                     if (ItemDetails.FormatImpact(attrNames[idx].ToString(), pair.Value, UseTraditionalChinese) is { } effect)
-                        sb.Append(effect).Append(' ');
+                    {
+                        sb.Append(effect);
+                        if (pair.Key is >= ActorAttributeType.Hp and <= ActorAttributeType.Mp)
+                            vitalTextLength = sb.Length;
+                        sb.Append(' ');
+                    }
                 }
             }
 

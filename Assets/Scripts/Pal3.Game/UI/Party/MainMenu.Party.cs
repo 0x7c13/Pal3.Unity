@@ -90,6 +90,12 @@ namespace Pal3.Game.UI
                 if (_inventory.TryGetItemInfo(entry.ItemId, out var item) && ItemDetails.ResolveEquipmentSlot(item.Type).HasValue)
                     entry.Description = ItemDetails.EquipmentDescription(item, menu.Traditional);
             }
+            // Recipes include former party members. Use the party portraits even when they are away.
+            collection.ComboMember = combatId =>
+            {
+                var actor = ActorConstants.MainActorCombatActorIdMap.First(pair => pair.Value == combatId).Key;
+                return new PartyMember { Name = _progress.GetName((int)actor), Artwork = PortraitIndex(actor), Portrait = PartyPortrait(actor) };
+            };
             collection.Models = MenuAssets.ItemThumbnails;
             collection.ModelPath = entry =>
             {
@@ -332,7 +338,7 @@ namespace Pal3.Game.UI
                     Id = pair.Key,
                     Quantity = pair.Value,
                     Name = item.Name,
-                    Effect = effects.Count == 0 ? "解毒" : string.Join("  ", effects),
+                    Effect = effects.Count == 0 ? "解毒" : string.Join("\n", effects),
                     After = after
                 });
             }

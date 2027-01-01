@@ -166,7 +166,7 @@ namespace Pal3.Game.UI
                     break;
                 case SaveAction.ReturnTitle:
                     SaveSettingsOnClose();
-                    Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
+                    Pal3.Instance.ReturnToTitle();
                     break;
                 case SaveAction.Quit:
                     QuitGame();

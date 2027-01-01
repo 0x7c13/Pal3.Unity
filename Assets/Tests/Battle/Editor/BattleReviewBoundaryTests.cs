@@ -15,6 +15,77 @@ namespace Pal3.BattleEditor.Tests
 
     public sealed class BattleReviewBoundaryTests
     {
+        [Test]
+        public void ExperienceBarStartsAtEarnedProgressAndKeepsItWithoutRewards()
+        {
+            int[] levels = { 0, 0, 100, 300 };
+            var before = BattleResultStatistics.ExperienceBar(levels, 2, 2, 150, 50, 0);
+            Assert.That(before.Fill, Is.EqualTo(.25f));
+            Assert.That(before.Remaining, Is.EqualTo(150));
+            Assert.That(BattleResultStatistics.ExperienceBar(levels, 2, 2, 150, 0, 1), Is.EqualTo(before));
+            var after = BattleResultStatistics.ExperienceBar(levels, 2, 2, 150, 50, 1);
+            Assert.That(after.Fill, Is.EqualTo(.5f));
+            Assert.That(after.Remaining, Is.EqualTo(100));
+            Assert.That(after.Gained, Is.EqualTo(50));
+            var single = BattleResultStatistics.ExperienceBar(levels, 1, 2, 99, 1, .19f);
+            Assert.That(single.Fill, Is.EqualTo(.995f).Within(.0001f));
+            Assert.That(single.Remaining, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ExperienceBarFillsAndRestartsAtEveryThresholdBeforeShowingTheRemainder()
+        {
+            int[] levels = { 0, 0, 19, 47, 89, 197 };
+            var last = BattleResultStatistics.ExperienceBar(levels, 1, 4, 7, 125, 0);
+            int flashes = 0;
+            for (int frame = 1; frame <= 90; frame++)
+            {
+                var now = BattleResultStatistics.ExperienceBar(levels, 1, 4, 7, 125, frame / 90f);
+                if (now.Flash > 0 && last.Flash == 0)
+                {
+                    flashes++;
+                    Assert.That(now.Fill, Is.EqualTo(1));
+                    Assert.That(now.Remaining, Is.Zero);
+                }
+                if (now.Level > last.Level)
+                {
+                    Assert.That(last.Flash, Is.Positive);
+                    Assert.That(now.Fill, Is.LessThan(.05f));
+                }
+                Assert.That(now.Gained, Is.GreaterThanOrEqualTo(last.Gained));
+                Assert.That(now.Remaining + now.Gained + 7, Is.EqualTo(levels[now.Level + 1]));
+                last = now;
+            }
+            Assert.That(flashes, Is.EqualTo(3));
+            Assert.That(last.Level, Is.EqualTo(4));
+            Assert.That(last.Fill, Is.EqualTo(43f / 108).Within(.0001));
+            Assert.That(last.Remaining, Is.EqualTo(65));
+            Assert.That(last.Gained, Is.EqualTo(125));
+        }
+
+        [Test]
+        public void ExperienceBarKeepsFieldExperienceWhenBattleAppliesAPendingLevel()
+        {
+            // The chest awarded 55 EXP at level 4 (180 -> 235), without applying level 5.
+            int[] levels = { 0, 0, 19, 47, 89, 197, 404 };
+            var start = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, 0);
+            Assert.That(start, Is.EqualTo((4, 0, 0, 1f, 0f)));
+            var next = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, .5f);
+            Assert.That(next, Is.EqualTo((5, 0, 169, 38f / 207, 0f)));
+            var end = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, 1);
+            Assert.That(end, Is.EqualTo((5, 20, 149, 58f / 207, 0f)));
+        }
+
+        [Test]
+        public void SkippingToAnExactLevelBoundaryOrTheCapDoesNotShowAnotherFill()
+        {
+            int[] levels = Enumerable.Range(0, 101).Select(i => i * 100).ToArray();
+            var exact = BattleResultStatistics.ExperienceBar(levels, 6, 7, 688, 12, 1);
+            Assert.That(exact, Is.EqualTo((7, 12, 100, 0f, 0f)));
+            var capped = BattleResultStatistics.ExperienceBar(levels, 98, 99, 9880, 40, 1);
+            Assert.That(capped, Is.EqualTo((99, 40, 0, 1f, 0f)));
+        }
+
         private sealed class Catalog : IBattleCatalog, IBattlePal3AFormCatalog
         {
             public AttackTiming Attack(string source, string target) => new(0, 3, new[] { 1 });

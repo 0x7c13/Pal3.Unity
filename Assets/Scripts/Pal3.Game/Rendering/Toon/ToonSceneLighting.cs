@@ -131,6 +131,8 @@ namespace Pal3.Game.Rendering.Toon
             { ("q01", "xa"), (36f, -121f, 0xBFC5FF, 1.17f) }, // 渝州西南
             { ("q01", "y"), (42f, 132f, 0xFFE5BD, 1.19f) }, // 永安当
             { ("q01", "ya"), (37f, 34f, 0xACBEFF, 1.11f) }, // 永安当
+            // The pawnshop hall has baked candlelight but no fire objects to light the counters at night.
+            { ("q01", "yn01a"), (78f, 45f, 0xFFC586, 1.45f) }, // 永安当当铺大厅·夜
             { ("q01", "yn11"), (63f, 66f, 0xB5D0F8, 0.83f) }, // 永安当大仓库壹层
             { ("q01", "yn12"), (64f, 108f, 0xB9D4FF, 0.89f) }, // 永安当大仓库贰层
             { ("q01", "yn13"), (45f, -89f, 0xDACCFF, 0.94f) }, // 永安当大仓库叁层

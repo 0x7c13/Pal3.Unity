@@ -103,7 +103,7 @@ namespace Pal3.Game.GameSystems.Dialogue
             _view = new UI.Field.DialogueView(hud, _dialogueSkin, ServiceLocator.Instance.Get<Settings.GameSettings>(), CommitChoice);
 
             ResetUI();
-            DebugLogConsole.AddCommand<int>("Dialogue.Tint", "对白配色：0作品主题，1头像取色（默认），2融合取色，3备用配色", SetTintPreset);
+            DebugLogConsole.AddCommand<int>("Dialogue.Tint", "对白姓名配色（柔焦背景不变） 0 作品主题，1 头像取色（默认），2 融合取色，3 备用配色", SetTintPreset);
 
             _inputActions = inputManager.GetPlayerInputActions();
             _inputActions.Cutscene.Continue.performed += SkipDialoguePerformed;
@@ -249,7 +249,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 #elif PAL3A
             bool immediateResponse = false;
 #endif
-            string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
+            string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text, _view.PageLineLimit(text)).ToArray();
             SetDialoguePage(pages[0]);
 
             Opacity = 0f;

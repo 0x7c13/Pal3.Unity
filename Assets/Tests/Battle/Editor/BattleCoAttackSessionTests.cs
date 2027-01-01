@@ -443,8 +443,11 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(session.Submit("A", BattleAction.Attack, "E"), Is.True);
             Step(session);
             Assert.That(session.CoAttacks.Single().ComboId, Is.EqualTo(502));
+            Assert.That(session.ResolvedComboFlags, Is.Zero);
             Assert.That(Actor(session, "A").AbilityId, Is.EqualTo(502));
             Assert.That(Actor(session, "A").Pose, Is.EqualTo(BattlePose.Idle));
+            Until(session, () => session.CoAttacks.Single().Worked);
+            Assert.That(session.ResolvedComboFlags, Is.EqualTo(2u));
         }
 
         [TestCase("PAL3", false)]

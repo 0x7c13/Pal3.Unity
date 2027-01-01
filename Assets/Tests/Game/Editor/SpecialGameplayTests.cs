@@ -47,6 +47,28 @@ namespace Pal3.Game.Tests
             Assert.That(saved.IsValid(), Is.False);
         }
 
+#if PAL3
+        [Test]
+        public void ComboRecordsSurviveSlotCopiesAndRequireANewerSaveLayout()
+        {
+            var battle = JsonConvert.DeserializeObject<State.SavedBattleProgress>("{}");
+            var save = new State.GameSaveSnapshot { City = "m01", Scene = "2", Battle = battle };
+            Assert.That(battle.CombinedAttackFlags, Is.Zero);
+            Assert.That(save.Version, Is.EqualTo(State.GameSaveSnapshot.CurrentVersion));
+            Assert.That(JsonConvert.SerializeObject(save), Does.Not.Contain(nameof(battle.CombinedAttackFlags)));
+
+            save.Version = State.GameSaveSnapshot.CatalogueVersion;
+            battle.CombinedAttackFlags = 513;
+            save.Battle = battle.Copy();
+            battle.CombinedAttackFlags = 0;
+            var json = JsonConvert.SerializeObject(save);
+            Assert.That((int)Newtonsoft.Json.Linq.JObject.Parse(json)[nameof(save.Version)], Is.EqualTo(State.GameSaveSnapshot.ComboVersion));
+            var loaded = JsonConvert.DeserializeObject<State.GameSaveSnapshot>(json);
+            Assert.That(loaded.Version, Is.EqualTo(State.GameSaveSnapshot.ComboVersion));
+            Assert.That(loaded.Battle.CombinedAttackFlags, Is.EqualTo(513u));
+        }
+#endif
+
         [Test]
         public void MonsterCatalogueSnapshotsAreIndependentAndOldSnapshotsStartEmpty()
         {

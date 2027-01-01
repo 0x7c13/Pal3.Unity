@@ -16,6 +16,7 @@ namespace Pal3.Game.Tests
         [TestCase("M01", "1", 52f, -106f, 0xE4FBFF, 1.04f)]
         [TestCase("q01", "B", 32f, 47f, 0xFFCB94, 1.21f)]
         [TestCase("q01", "ba", 33f, 56f, 0xCAC8FF, 1.14f)]
+        [TestCase("Q01", "YN01A", 78f, 45f, 0xFFC586, 1.45f)]
         [TestCase("q07", "q07a", 35f, 67f, 0xE58972, 0.95f)]
 #elif PAL3A
         [TestCase("M01", "1", 32f, 12f, 0xFFF3DA, 1.03f)]

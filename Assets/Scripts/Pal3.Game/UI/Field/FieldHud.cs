@@ -448,6 +448,7 @@ namespace Pal3.Game.UI.Field
 
         public void Dispose()
         {
+            Messages.Release();
             _owner.SetActive(false);
             Object.Destroy(_owner);
             Object.Destroy(_panel);

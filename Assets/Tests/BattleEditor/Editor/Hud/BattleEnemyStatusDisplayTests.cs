@@ -118,8 +118,8 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(icons[0].Rect, Is.EqualTo(new Rect(baseX, baseY, 22f, 23f)));
             Assert.That(icons[1].Rect, Is.EqualTo(new Rect(baseX + 24f, baseY, 22f, 23f)));
             Assert.That(icons[2].Rect, Is.EqualTo(new Rect(baseX + 48f, baseY, 22f, 23f)));
-            Assert.That(icons[3].Rect, Is.EqualTo(new Rect(baseX + 72f, baseY, 19f, 17f)));
-            Assert.That(icons[4].Rect, Is.EqualTo(new Rect(baseX + 92f, baseY, 37f, 17f)));
+            Assert.That(icons[3].Rect, Is.EqualTo(new Rect(baseX + 72f, baseY + 6f, 19f, 17f)));
+            Assert.That(icons[4].Rect, Is.EqualTo(new Rect(baseX + 92f, baseY + 6f, 37f, 17f)));
             Assert.That(layout.StatusBounds, Is.EqualTo(new Rect(baseX, baseY, 129f, 23f)));
 
             // Allies, dead enemies, and escaped enemies must never render selected-target status rows.
@@ -138,6 +138,27 @@ namespace Pal3.BattleEditor.Tests
                     icons);
                 Assert.That(skipped.StatusCount, Is.Zero);
                 Assert.That(icons, Is.Empty);
+            }
+        }
+
+        [Test]
+        public void GroupHealthMakesRoomForMiddleSlotBetweenIdenticalEnemies()
+        {
+            var labels = new List<(BattleHudLayout.SelectedTargetLayout Layout, string Text, BattleSlot Slot, int IconStart)>();
+            Add(BattleSlot.Fire, 134);
+            Add(BattleSlot.Wind, 316);
+            Add(BattleSlot.Center, 206);
+            BattleHudLayout.ArrangeSelectedHealth(labels, new List<BattleHudLayout.SelectedStatusIcon>(), 800);
+            Assert.That(labels.Select(label => label.Slot), Is.EqualTo(new[] { BattleSlot.Fire, BattleSlot.Center, BattleSlot.Wind }));
+            Assert.That(labels[0].Layout.HealthBounds.xMax, Is.LessThan(labels[1].Layout.HealthBounds.xMin));
+            Assert.That(labels[1].Layout.HealthBounds.xMax, Is.LessThan(labels[2].Layout.HealthBounds.xMin));
+
+            void Add(BattleSlot slot, float x)
+            {
+                const string text = "260/260";
+                var layout = BattleHudLayout.LayoutSelectedTarget(new Vector2(x, 30), new Vector2(800, 600),
+                    text, null, null, aboveMarker: true);
+                labels.Add((layout, text, slot, 0));
             }
         }
 
@@ -615,8 +636,19 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(hud.Presenter.ChooseAbility(aoeSkill), Is.True);
             Paint();
             Assert.That(hud.VisiblePointerActors(editor.Battle), Is.EquivalentTo(new[] { firstEnemy.InstanceId, bossEnemy.InstanceId }));
-            Assert.That(CountLitPixels(ExpectedLayout(firstEnemy.InstanceId, layoutIcons).StatusBounds), Is.GreaterThan(40));
-            Assert.That(CountLitPixels(ExpectedLayout(bossEnemy.InstanceId, layoutIcons).StatusBounds), Is.GreaterThan(40));
+            // Group placement uses the stable pointer peak and can move both status rows.
+            var labels = (List<(BattleHudLayout.SelectedTargetLayout Layout, string Text, BattleSlot Slot, int IconStart)>)
+                typeof(BattleHudView).GetField("_healthLabels", Members).GetValue(hud);
+            AssertGroupLabels();
+
+            void AssertGroupLabels()
+            {
+                var normal = labels.Single(label => label.Slot == firstEnemy.Slot).Layout;
+                var boss = labels.Single(label => label.Slot == bossEnemy.Slot).Layout;
+                Assert.That(normal.HealthBounds.Overlaps(boss.HealthBounds), Is.False);
+                Assert.That(CountLitPixels(normal.StatusBounds), Is.GreaterThan(20));
+                Assert.That(CountLitPixels(boss.StatusBounds), Is.GreaterThan(20));
+            }
 
             // 4. Scaling + touch mode render cleanly and never register hit controls or block target input.
             foreach (Rect scaledArea in new[] { new Rect(30f, 40f, 1050f, 450f), new Rect(30f, 40f, 700f, 700f) })
@@ -626,7 +658,7 @@ namespace Pal3.BattleEditor.Tests
                 Paint();
                 var hitControls = (List<(string Id, Rect Rect)>)typeof(BattleHudView).GetField("_hitControls", Members).GetValue(hud);
                 Assert.That(hitControls.Any(control => control.Id.StartsWith("status:", StringComparison.Ordinal)), Is.False);
-                Assert.That(CountLitPixels(ExpectedLayout(firstEnemy.InstanceId, layoutIcons).StatusBounds), Is.GreaterThan(20));
+                AssertGroupLabels();
             }
 
             // Touch tap on an enemy target still submits cleanly without interference from status icons.

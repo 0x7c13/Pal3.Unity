@@ -175,22 +175,9 @@ namespace Pal3.BattleEditor
             if (repeatKey != null)
                 CommandKey(_repeatKeyBounds, repeatKey);
             _menuBounds = Rect.MinMaxRect(wheel.x, wheel.y - 30, wheel.xMax, wheel.yMax);
-            if (IsRenderFocusEnabled("sword"))
-            {
-                // The gauge and the command both open the existing sword confirmation page.
-                Vector2 sword = origin + new Vector2(715, 458) * scale;
-                Rect button = Circle(sword, 30);
-                _hitControls.Add(("sword", button));
-                _menuBounds.xMax = button.xMax;
-                bool focus = selected == "sword";
-                if (focus && hint == null && _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var skill))
-                    hint = skill.Name;
-                float radius = _presenter.PressedControlId == "sword" ? 25 : focus ? 30 : 28;
-                _sheet.SwordCommand(Circle(sword, radius), focus);
-                _sheet.Text(button, "魔", 21, focus ? Gold : Paper);
-                if (LeftTriggerLabel is { } trigger)
-                    CommandKey(new Rect(sword.x + 9, sword.y + 8, 24, 20), trigger);
-            }
+            if (hint == null && selected == "sword" && IsRenderFocusEnabled("sword") &&
+                _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var skill))
+                hint = skill.Name;
             if (hint == null && _renderFocusedId != "attack" && AttackButtonLabel is { } key && IsRenderFocusEnabled("attack"))
                 hint = key + T("  回到「击」", "  回到「擊」");
             if (hint != null)
@@ -243,7 +230,7 @@ namespace Pal3.BattleEditor
                 _sheet.Text(back, "‹ 返回", 17, Gold);
                 r.x = back.xMax + 10;
             }
-            _sheet.Gradient(r, Ink, Color.clear);
+            _sheet.Backdrop(r, .24f, rightOnly: true);
             _sheet.Gradient(new Rect(r.x, r.yMax - 1, r.width, 1), Gold, Color.clear);
             if (ability != null)
                 AbilityIcon(Circle(new Vector2(r.x + 23, r.center.y), 21), ability, Color.white);
@@ -278,10 +265,10 @@ namespace Pal3.BattleEditor
         private SpiritFan _fan;
 
         // Keep the pivot and the angular touch sectors fixed throughout the unfolding motion.
-        private Vector2 FanPivot => new(_viewport.CanvasSize.x - SpiritFan.Inset, SpiritFan.Inset);
+        private Vector2 FanPivot => new(_viewport.CanvasSize.x - SpiritFan.RightInset, SpiritFan.Inset);
 
         internal Vector2 SpiritTarget(int element) =>
-            _viewport.ToViewport(FanPivot + _fan.GemOffset(SpiritIndex(element)));
+            _viewport.ToViewport(CornerPoint(FanPivot + _fan.GemOffset(SpiritIndex(element))));
 
         internal static int SpiritIndex(int index) => index switch
         {
@@ -292,11 +279,11 @@ namespace Pal3.BattleEditor
 
         private string FanHit(Vector2 point)
         {
-            Vector2 offset = point - FanPivot;
+            Vector2 offset = (point - CornerPoint(FanPivot)) / CornerScale;
             if (offset.sqrMagnitude <= SpiritFan.SealRadius * SpiritFan.SealRadius)
                 return "transform";
 
-            float radius = SpiritFan.Reach * (FanExpanded ? 1 : SpiritFan.Compact);
+            float radius = SpiritFan.Reach * (FanExpanded ? SpiritFan.Expanded : SpiritFan.Compact);
             int index = Mathf.FloorToInt((Mathf.Atan2(offset.y, offset.x) * Mathf.Rad2Deg - SpiritFan.FirstAngle) / SpiritFan.Step + .5f);
             return index >= 0 && index < SpiritControls.Length && offset.sqrMagnitude <= radius * radius
                 ? SpiritControls[index] : null;
@@ -340,7 +327,7 @@ namespace Pal3.BattleEditor
             if (_battle.HasSpiritWheel)
             {
                 // A dedicated section keeps the fan alive when enemy health labels change.
-                _sheet.NextSection();
+                _sheet.NextSection(scale: CornerScale);
                 _fan = _sheet.Fan(pivot);
                 string hover = open ? FanHit(_pointer) : null;
                 bool expanded = open && FanExpanded;
@@ -351,8 +338,8 @@ namespace Pal3.BattleEditor
                 if (open)
                 {
                     for (int i = 0; i < SpiritControls.Length; i++)
-                        _hitControls.Add((SpiritControls[i], Circle(pivot + _fan.GemOffset(i), 17)));
-                    _hitControls.Add(("transform", Circle(pivot, SpiritFan.SealRadius)));
+                        _hitControls.Add((SpiritControls[i], Circle(CornerPoint(pivot + _fan.GemOffset(i)), 17 * CornerScale)));
+                    _hitControls.Add(("transform", Circle(CornerPoint(pivot), SpiritFan.SealRadius * CornerScale)));
 
                     string hint = selected switch
                     {
@@ -360,17 +347,15 @@ namespace Pal3.BattleEditor
                         >= 0 => SpiritHint(SpiritNames[selected], _battle.SpiritCharge(SpiritIndex(selected))),
                         _ => hover != null ? T("展开五灵轮", "展開五靈輪") : null
                     };
+                    Rect caption = new(pivot.x - 34, pivot.y + 39, 166, 32);
                     if (hint != null)
-                    {
-                        Rect caption = new(pivot.x - 25, pivot.y + 39, 166, 32);
                         FanHint(caption, hint);
-                    }
                     if (LeftTriggerLabel is { } trigger)
                     {
                         if (_spiritShortcut)
                         {
-                            CommandKey(new Rect(pivot.x - 16, pivot.y + 45, 27, 20), HintPad?.leftShoulder.shortDisplayName ?? "LB");
-                            CommandKey(new Rect(pivot.x + 105, pivot.y + 45, 27, 20), HintPad?.rightShoulder.shortDisplayName ?? "RB");
+                            CommandKey(new Rect(caption.x + 9, caption.y + 6, 27, 20), HintPad?.leftShoulder.shortDisplayName ?? "LB");
+                            CommandKey(new Rect(caption.xMax - 36, caption.y + 6, 27, 20), HintPad?.rightShoulder.shortDisplayName ?? "RB");
                         }
                         else
                             CommandKey(new Rect(pivot.x - 28, pivot.y + 13, 26, 20), trigger);

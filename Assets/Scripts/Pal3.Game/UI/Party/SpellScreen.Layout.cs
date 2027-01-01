@@ -330,7 +330,7 @@ namespace Pal3.Game.UI.Party
                 }
                 var cost = Text(hit, spell.Cost, new Rect(.81f * w, 0, w * .15f, row),
                     1.09f * u / U, "muted", TextAnchor.MiddleRight);
-                cost.style.color = spell.Affordable ? Accent : Vitals[0];
+                cost.style.color = spell.Affordable ? Accent : Coral;
             }
             Highlight();
         }

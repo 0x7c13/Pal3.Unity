@@ -19,19 +19,36 @@ namespace Pal3.BattleEditor
     {
         private static readonly string[] Elements = { "水", "火", "风", "雷", "土", "中" };
 
+        private string SlotName(BattleSlot slot) => slot == BattleSlot.Wind ? T("风", "風") : Elements[(int)slot];
+
+        private static Color HealthSlotColor(BattleSlot slot) => slot switch
+        {
+            BattleSlot.Thunder => new Color32(173, 164, 255, 255),
+            BattleSlot.Wind => new Color32(137, 232, 162, 255),
+            BattleSlot.Earth => new Color32(232, 181, 128, 255),
+            BattleSlot.Center => new Color32(194, 198, 204, 255),
+            _ => FormationScreen.ColorOf((int)slot)
+        };
+
         private const float AbilityPanelWidth = 368;
 
         private Rect PanelBounds(float width, float height) =>
             new(_viewport.BottomControls.x + 18, _viewport.CanvasSize.y - 132 - height, width, height);
 
-        private Rect Panel(string title, float width, float height)
+        private Rect Panel(string title, float width, float height, float lift = 0)
         {
-            _menuBounds = PanelBounds(width, height);
-            var panel = _menuBounds;
-            _sheet.Fill(panel, Ink, Color.Lerp(Line, Gold, Entrance * .62f), 3);
-            _sheet.Gradient(new Rect(panel.x, panel.y, width, 44), Warm, Color.clear);
-            _sheet.Text(new Rect(panel.x + 16, panel.y, width - 28, 44), title, 19, Gold, TextAnchor.MiddleLeft);
-            _sheet.HorizontalRule(panel.x + 10, panel.y + 44, (width - 20) * Entrance, Line);
+            var panel = PanelBounds(width, height);
+            panel.y -= lift;
+            _menuBounds = panel;
+            float x = panel.x;
+            float y = panel.y;
+            Rect heading = new(x + 10, y, 26 + 20 * title.Length, 46);
+            _sheet.Fill(panel, Ink, radius: 8);
+            _sheet.Lotus(new Rect(x - 38, y - 23, 192, 94), 1848, 222, 192, 192, Accent * new Color(1, 1, 1, .21f));
+            _sheet.MenuFrame(panel);
+            _sheet.Text(heading, title, 20, Paper);
+            _sheet.Lotus(new Rect(heading.center.x - 34, y + 33, 76, 13), 1040, 330, 570, 96);
+            _sheet.HorizontalRule(x + 13, y + 48, width - 26, Line);
             return panel;
         }
 
@@ -154,18 +171,11 @@ namespace Pal3.BattleEditor
             _ => label
         };
 
-        private void AbilityHeader(Rect panel, int rowCount, bool items, bool magic)
+        private void AbilityTabs(Rect panel, int rowCount, bool magic)
         {
             float x = panel.x;
             float y = panel.y;
             float w = panel.width;
-            _sheet.Fill(panel, Ink, Color.Lerp(Line, Gold, .25f), 12);
-            _sheet.Lotus(new Rect(x - 38, y - 23, 192, 94), 1848, 222, 192, 192, Accent * new Color(1, 1, 1, .21f));
-            _sheet.InlayBorder(panel);
-            _sheet.Text(new Rect(x + 10, y, 66, 46), items ? "物品" : magic ? T("仙术", "仙術") : "特技", 20, Paper);
-            _sheet.Lotus(new Rect(x + 9, y + 33, 76, 13), 1040, 330, 570, 96);
-            _sheet.HorizontalRule(x + 13, y + 48, w - 26, Line);
-
             int tabs = _renderFocus.Count - rowCount;
             if (tabs == 0 && _battle.TryGetHudVitals(_presenter.Controller, out var vitals))
             {
@@ -321,10 +331,9 @@ namespace Pal3.BattleEditor
             _rowHeight = _interaction.Touch ? 46 : 40;
             int visible = magic ? 5 : Mathf.Clamp(rows.Count, 1, 5);
             float height = 133 + _rowHeight * visible;
-            Rect panel = PanelBounds(AbilityPanelWidth, height);
-            panel.y -= 10;
-            _menuBounds = panel;
-            AbilityHeader(panel, rows.Count, items, magic);
+            string title = items ? "物品" : magic ? T("仙术", "仙術") : "特技";
+            Rect panel = Panel(title, AbilityPanelWidth, height, lift: 10);
+            AbilityTabs(panel, rows.Count, magic);
             Rect list = new(panel.x + 10, panel.y + 59, panel.width - 20, visible * _rowHeight);
             int focus = FindAbilityIndex(rows, _renderFocusedId);
             if (_scrollFocus != _renderFocusedId && focus >= 0)
@@ -524,7 +533,7 @@ namespace Pal3.BattleEditor
                         occupant = actors[j];
                 var tag = new Rect(point.x - 41, point.y + 21, 82, 19);
                 _sheet.FormationSymbol(tag, 14, destination == i ? new Color32(96, 54, 25, 245) : Ink);
-                _sheet.Text(new Rect(tag.x + 8, tag.y, 16, 19), i == 2 ? T("风", "風") : Elements[i], 12, FormationScreen.ColorOf(i));
+                _sheet.Text(new Rect(tag.x + 8, tag.y, 16, 19), SlotName(FormationSlots[i]), 12, FormationScreen.ColorOf(i));
                 _sheet.Text(new Rect(tag.x + 24, tag.y, 49, 19), occupant == null ? "空位" : ActorName(occupant),
                     12, destination == i ? Gold : occupant == null ? Dim : Paper);
             }

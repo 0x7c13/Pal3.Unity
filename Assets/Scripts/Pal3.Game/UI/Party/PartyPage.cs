@@ -6,22 +6,53 @@
 namespace Pal3.Game.UI.Party
 {
     using System.Collections.Generic;
+    using Field;
     using State;
     using Toolkit;
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.UIElements;
 
-    internal abstract class PartyPage : PartyNavigation
+    internal abstract partial class PartyPage : PartyNavigation
     {
-        protected static readonly Color[] Vitals = { new Color32(255, 151, 134, 255), new Color32(245, 204, 120, 255), new Color32(130, 215, 244, 255) };
-        protected static readonly Color[] Elements = { new Color32(149, 216, 255, 255), Vitals[0], new Color32(210, 177, 255, 255), new Color32(148, 230, 204, 255), Gold };
+        protected static readonly Color Coral = new Color32(255, 151, 134, 255);
+        protected static readonly Color[] Vitals = { FieldHud.HealthColor, FieldHud.SpiritColor, FieldHud.ManaColor };
+        protected static readonly Color[] Elements = { new Color32(149, 216, 255, 255), Coral, new Color32(210, 177, 255, 255), new Color32(148, 230, 204, 255), Gold };
         protected static readonly float[] WheelRims = { 1f, .95f, .72f };
         protected static readonly int[] ElementOrder = { 7, 8, 10, 9, 11 };
 
         protected static readonly Color Mint = new Color32(148, 255, 215, 255);
 
         protected string VitalNames => T("精气神", "精氣神");
+
+        // Inventory separates effects with spaces, quick recovery uses one line per effect.
+        protected void TintVitalEffects(Label label, char separator, Color fallback, int vitalTextLength)
+        {
+            label.style.color = fallback;
+            // Only generated attribute entries are vitals. Free-form effects can start with 精进 or 神眼.
+            if (vitalTextLength == 0)
+                return;
+
+            string text = label.text;
+            string names = VitalNames;
+            if (vitalTextLength == text.Length && !text.Contains(separator))
+            {
+                int index = names.IndexOf(text[0]);
+                if (index >= 0)
+                    label.style.color = Vitals[index];
+                return;
+            }
+
+            string[] effects = text[..vitalTextLength].Split(separator);
+            for (int i = 0; i < effects.Length; i++)
+            {
+                int index = names.IndexOf(effects[i][0]);
+                if (index >= 0)
+                    effects[i] = $"<color=#{ColorUtility.ToHtmlStringRGB(Vitals[index])}>{effects[i]}</color>";
+            }
+            label.enableRichText = true;
+            label.text = string.Join(separator, effects) + text[vitalTextLength..];
+        }
 
         protected Rect _safe;
         protected Rect _bounds;

@@ -39,8 +39,8 @@
     ]
   },
   "base-flowers": {
-    "hash": "1bc4e3f1e37c71b8b19b86ba7841b9009d0208536480cfab413f9a185a6b90b4",
-    "version": "1.0.1",
+    "hash": "bddfcec41e60f0c7991dd55a5ce4fc7f3ca69a05f12e400b1c4cffce7b51cd92",
+    "version": "1.0.2",
     "universal": false,
     "title": "山野繁花",
     "description": "将原场景的平面花草和蕨叶换成立体植株，并在草地间点缀随风摇曳的野花。",
@@ -121,8 +121,8 @@
     ]
   },
   "base-terrain": {
-    "hash": "28705d3c08df307ce3a4fb90c511996127a0f352bf0f420d00f7a76ee1eb71ff",
-    "version": "1.0.0",
+    "hash": "5d83f0ce5e69261e18021f6a05021beb99779cf099cf87c6b36673cccf16f182",
+    "version": "1.0.1",
     "universal": false,
     "title": "地表与建筑材质",
     "description": "细化地表过渡、瓦片、砖墙和木纹。",

@@ -11,7 +11,7 @@ namespace Pal3.Game.UI.Options
 
     internal enum SettingsTab
     {
-        Common, Display, Effects, Controls, Advanced
+        Common, Display, Effects, Controls, Advanced, Plugins
     }
 
     internal enum SettingPreview
@@ -19,7 +19,7 @@ namespace Pal3.Game.UI.Options
         Music, Sound, Camera, FrameRate, Vibration,
         Upscaling, Quality, Scale, Sync, Information,
         Style, Spell, Ambient, Water, Snow, Fire, Depth,
-        Prompts, Bindings, Language, Recovery, Plugins, Saves, Data
+        Prompts, Bindings, Language, Recovery, Plugins, Pack, PackAction, Saves, Data, TextOnly
     }
 
     // A snapshot of one control. The owner supplies only the choices available in this session.
@@ -28,8 +28,11 @@ namespace Pal3.Game.UI.Options
         internal readonly string Title;
         internal readonly string Icon;
         internal readonly SettingPreview Preview;
-        internal readonly string Description;
+        internal string Description;
         internal string Note;
+        internal string PackId;
+        internal bool BuiltInPack;
+        internal string ToggleCaption;
         internal string[] Choices;
         internal int Value;
         internal int SampleRate;

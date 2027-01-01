@@ -417,6 +417,20 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [Test]
+        public void ShushanPoisonDialogueCorrectsOnlyTheOriginalSimplifiedTypo()
+        {
+            var patcher = new PalScriptPatcher();
+            var line = new DialogueRenderTextCommand("南宫煌：\\n不用担心，我的毒没什幺大碍的，哼！");
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 2033, "", 534, 936,
+                line, out var patched, "Q02.sce"), Is.True);
+            Assert.That(((DialogueRenderTextCommand)patched).DialogueText, Is.EqualTo("南宫煌：\\n不用担心，我的毒没什么大碍的，哼！"));
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 2033, "", 534, 936,
+                line, out _, "q04.sce"), Is.False);
+            Assert.That(patcher.TryPatchCommandInScript(PalScriptType.Scene, 2033, "", 534, 936,
+                patched, out _, "q02.sce"), Is.False);
+        }
+
         [TestCase(1, true, false)]
         [TestCase(2, false, false)]
         [TestCase(2, true, true)]

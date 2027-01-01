@@ -31,6 +31,8 @@ namespace Pal3.Game.UI.Title
         private Rect _dock;
         private float _previousProgress = -1;
         private bool _choicesVisible;
+        private bool _silhouette;
+        private bool _choicesPainted;
 
         private void InitArt()
         {
@@ -52,11 +54,40 @@ namespace Pal3.Game.UI.Title
             _logo = new TitleLogo(_brand, _expansion);
         }
 
+        internal bool PanelAttached => Root.panel != null && _choices.panel == Root.panel;
+
+        internal bool ChoicesReady => _choicesPainted && PanelAttached && Interactive && _choicesVisible && _choices.childCount > 0 &&
+            _choices.worldBound.width > 0 && _choices.worldBound.height > 0 && _choices.resolvedStyle.opacity > 0;
+
+        // Back returns to the entrance prompt on the same screen, deliberately hiding the choices.
+        internal bool ReturnViewReady => _model.Intro
+            ? PanelAttached && Interactive && _enter.worldBound.width > 0 && _enter.resolvedStyle.opacity > 0
+            : ChoicesReady;
+
+        internal void ShowStaticTitle()
+        {
+            _choices.generateVisualContent += _ => _choicesPainted = true;
+            ShowSilhouette();
+        }
+
+        private void ShowSilhouette()
+        {
+            if (_silhouette)
+                return;
+            _silhouette = true;
+            _landscape.image = null;
+            _landscape.userData = _expansion ? MenuPalette.Rose : MenuPalette.Blue;
+            _landscape.generateVisualContent += ShushanSilhouette.Draw;
+            _landscape.MarkDirtyRepaint();
+        }
+
         internal void ShowLandscape(Func<int, int, RenderTexture> resize)
         {
+            bool alreadyVisible = _silhouette;
             _resize = resize;
             RefreshBackdrop();
-            _started = Time.unscaledTime;
+            if (!alreadyVisible)
+                _started = Time.unscaledTime;
         }
 
         protected override void RefreshBackdrop()
@@ -64,12 +95,14 @@ namespace Pal3.Game.UI.Title
             var image = _resize?.Invoke(_width, _height);
             if (image == null)
             {
-                // Keep the menu usable if optional scene assets are missing.
                 _resize = null;
-                _landscape.image = null;
-                _landscape.userData = _expansion ? MenuPalette.Rose : MenuPalette.Blue;
-                _landscape.generateVisualContent += ShushanSilhouette.Draw;
+                ShowSilhouette();
                 return;
+            }
+            if (_silhouette)
+            {
+                _landscape.generateVisualContent -= ShushanSilhouette.Draw;
+                _silhouette = false;
             }
             _landscape.image = image;
         }

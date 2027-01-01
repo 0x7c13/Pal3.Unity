@@ -60,8 +60,7 @@ namespace Pal3.Game.UI.Party
                 float effectSize = Mathf.Clamp(width / effect.Length, 17 * u, 23.2f * u);
                 float divider = effect.Length * effectSize + 12 * u;
                 var text = Text(_rightPane, effect, new Rect(x, y + offset, width, 35 * u), effectSize / _unit);
-                int vital = VitalNames.IndexOf(effect[0]);
-                text.style.color = vital >= 0 ? Vitals[vital] : Accent;
+                TintVitalEffects(text, ' ', Accent, _detail.VitalTextLength);
                 if (_detail.Action == ItemAction.Single && divider + 109 * u <= width)
                 {
                     Box(_rightPane, new Rect(x + divider, y + offset + 9 * u, 1, 17 * u), "line");

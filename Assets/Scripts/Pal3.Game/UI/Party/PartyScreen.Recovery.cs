@@ -216,9 +216,8 @@ namespace Pal3.Game.UI.Party
                 glow.generateVisualContent += MenuArt.DrawFocus;
                 ItemIcon(row, item.Id, new Rect(-6 * u, 0, 90 * u, 90 * u));
                 Text(row, item.Name, new Rect(83 * u, 0, 164 * u, 90 * u), 1.23f);
-                var effect = Text(row, item.Effect.Replace("  ", "\n"), new Rect(244 * u, 0, 119 * u, 90 * u), 1, "number", TextAnchor.MiddleRight);
-                int attribute = VitalNames.IndexOf(item.Effect[0]);
-                effect.style.color = attribute >= 0 ? Vitals[attribute] : Mint;
+                var effect = Text(row, item.Effect, new Rect(244 * u, 0, 119 * u, 90 * u), 1, "number", TextAnchor.MiddleRight);
+                TintVitalEffects(effect, '\n', Mint, item.Effect.Length);
                 Text(row, "× " + item.Quantity, new Rect(363 * u, 0, 77 * u, 90 * u), 1, "muted", TextAnchor.MiddleRight);
                 Box(row, new Rect(0, 89 * u, 444 * u, 1), "line");
             }

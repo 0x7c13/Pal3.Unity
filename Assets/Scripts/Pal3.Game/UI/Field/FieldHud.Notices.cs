@@ -6,7 +6,10 @@
 namespace Pal3.Game.UI.Field
 {
     using System.Collections.Generic;
+    using Rendering.ScreenEffects;
     using Toolkit;
+    using UnityEngine.Experimental.Rendering;
+    using UnityEngine.Rendering;
     using UnityEngine;
     using UnityEngine.UIElements;
     using static Toolkit.MenuPage;
@@ -19,6 +22,9 @@ namespace Pal3.Game.UI.Field
             private readonly VisualElement _stack;
             private readonly List<(VisualElement Band, float Age, bool Note, bool Field)> _items = new();
             private bool _fieldPaused;
+            private RTHandle _backdrop;
+            private Pal3ScreenEffects _effects;
+            private bool _showScene;
 #if PAL3
             private readonly Label _challenge;
 #endif
@@ -137,16 +143,43 @@ namespace Pal3.Game.UI.Field
                 item.style.marginBottom = BandSpacing;
                 item.style.opacity = 0;
                 item.generateVisualContent += DrawBand;
+                item.RegisterCallback<GeometryChangedEvent>(evt => ((VisualElement)evt.target).MarkDirtyRepaint());
                 _items.Add((item, 0, note, !_fieldPaused));
             }
 
-            private static void DrawBand(MeshGenerationContext c)
+            internal void Release()
+            {
+                if (_effects != null)
+                    _effects.NoticeBackdrop = null;
+                _backdrop?.Release();
+            }
+
+            // A whole stack of floating notices shares one reduced world image.
+            internal void UpdateBackdrop(bool worldVisible)
+            {
+                bool active = worldVisible && !_fieldPaused && _items.Count > 0;
+                if (active && _backdrop == null && Pal3.WorldCamera != null && Pal3.WorldCamera.TryGetComponent(out _effects))
+                {
+                    _backdrop = RTHandles.Alloc(48, 27, GraphicsFormat.R8G8B8A8_UNorm,
+                        filterMode: FilterMode.Bilinear, wrapMode: TextureWrapMode.Clamp, name: "Pal3 Notice backdrop");
+                }
+                bool showScene = active && _effects != null && _effects.Curtain.a < 1;
+                if (showScene == _showScene)
+                    return;
+                _showScene = showScene;
+                _effects.NoticeBackdrop = showScene ? _backdrop : null;
+                foreach (var entry in _items)
+                    entry.Band.MarkDirtyRepaint();
+            }
+
+            private void DrawBand(MeshGenerationContext c)
             {
                 Rect r = new(Vector2.zero, c.visualElement.layout.size);
-                float end = r.width - 48;
-                MenuArt.Gradient(c, new Rect(0, 0, 48, r.height), Color.clear, Ink);
-                MenuArt.Gradient(c, new Rect(48, 0, end - 48, r.height), Ink, Ink);
-                MenuArt.Gradient(c, new Rect(end, 0, 48, r.height), Ink, Color.clear);
+                // Ignore the brief entrance scale when mapping the final band to the scene.
+                Rect bounds = _stack.LocalToWorld(c.visualElement.layout);
+                Vector2 screen = c.visualElement.panel.visualTree.layout.size;
+                Rect uv = new(bounds.position / screen, bounds.size / screen);
+                SceneWash.Draw(c, r, _showScene ? _backdrop.rt : null, uv, sideFade: 48 / r.width);
                 var p = c.painter2D;
                 for (int i = 0; i < 2; i++)
                 {
