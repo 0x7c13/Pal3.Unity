@@ -723,13 +723,15 @@ namespace Pal3.Game
         {
             EngineLogger.Log("Game started");
 
-            _menuAssets = _mainMenu.PreloadMenuAssets();
-            _mainMenu.ShowInitView();
             if (IsReloading)
             {
+                OpenReturnedTitle(afterReload: true);
                 ResetReloadState();
                 return;
             }
+
+            _menuAssets = _mainMenu.PreloadMenuAssets();
+            _mainMenu.ShowInitView();
 
 #if !UNITY_EDITOR
             // Check latest version and notify if a newer version is found.
@@ -762,6 +764,12 @@ namespace Pal3.Game
         /// </summary>
         private void Update()
         {
+            if (_titleRecovery != null)
+            {
+                UpdateTitleRecovery();
+                return;
+            }
+
             var deltaTime = Time.deltaTime;
             _gameTimeProvider.Tick(deltaTime, Time.unscaledDeltaTime);
             // Unity has processed the previous frame's Destroy calls. Collect before
@@ -860,6 +868,9 @@ namespace Pal3.Game
         /// </summary>
         private void LateUpdate()
         {
+            if (_titleRecovery != null)
+                return;
+
             bool worldCovered = _mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture;
             _sceneManager.SetMenuCameraSuspended(worldCovered);
             _postProcessManager?.SetStoryEffects(_cameraManager.CurtainColor, !_gameTimeProvider.IsPaused &&

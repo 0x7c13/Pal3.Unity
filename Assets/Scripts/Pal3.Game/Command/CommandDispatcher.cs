@@ -21,6 +21,11 @@ namespace Pal3.Game.Command
 
         private readonly Dictionary<Type, MethodInfo> _commandExecutorExecuteMethodInfoCache = new();
 
+        internal Action<TCommand, object> OnExecutorFailure
+        {
+            get; set;
+        }
+
         private CommandDispatcher() { }
 
         public CommandDispatcher(ICommandExecutorRegistry<TCommand> commandExecutorRegistry)
@@ -62,7 +67,15 @@ namespace Pal3.Game.Command
             {
                 if (GetCommandExecutorExecuteMethod(commandExecutorType) is { } method)
                 {
-                    method.Invoke(executor, new object[] {command});
+                    try
+                    {
+                        method.Invoke(executor, new object[] { command });
+                    }
+                    catch (TargetInvocationException) when (OnExecutorFailure != null)
+                    {
+                        OnExecutorFailure(command, executor);
+                        throw;
+                    }
                 }
             }
 
