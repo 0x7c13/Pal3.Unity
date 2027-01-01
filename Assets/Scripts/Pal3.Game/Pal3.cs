@@ -863,10 +863,11 @@ namespace Pal3.Game
             _sceneManager.SetMenuCameraSuspended(_mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture);
             _postProcessManager?.SetStoryEffects(_cameraManager.CurtainColor, !_gameTimeProvider.IsPaused &&
                 (_dialogueManager?.HasChoices == true || _captionRenderer?.ShowingPoem == true));
+            var fieldHud = _touchControlUIManager?.Hud;
+            fieldHud?.Messages.UpdateBackdrop();
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3
             _sceneChallenges?.LateUpdate();
-            var fieldHud = _touchControlUIManager?.Hud;
             fieldHud?.BeginCounts();
             _sailingMiniGame?.LateUpdate();
 #endif
