@@ -84,7 +84,7 @@ namespace Pal3.BattleEditor
 
         // Keep stable drawing order within each HUD region. Adding a health label
         // or a status badge must not invalidate the command and timeline trees.
-        internal void NextSection(bool visible = true)
+        internal void NextSection(bool visible = true, float scale = 1)
         {
             if (_section != 0)
                 Trim();
@@ -92,8 +92,10 @@ namespace Pal3.BattleEditor
             {
                 var section = Box(_canvas, default);
                 section.style.width = section.style.height = Length.Percent(100);
+                section.style.transformOrigin = new TransformOrigin(Length.Percent(100), 0);
             }
             _layer = _canvas[_section++];
+            _layer.style.scale = new Scale(Vector2.one * scale);
             _layer.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
             // Keep a hidden section's children for reuse when it returns.
             _index = visible ? 0 : _layer.childCount;
@@ -827,12 +829,13 @@ namespace Pal3.BattleEditor
             band.MarkDirtyRepaint();
         }
 
-        internal void Ribbon(Rect rect, Color edge)
+        internal void Ribbon(Rect rect, Color edge, float scale = 1)
         {
             Backdrop(rect, .2f, edge: edge);
             float inset = rect.width * .27f * .74f;
-            Spark(new Rect(rect.x + inset - 6, rect.center.y - 8, 12, 16), edge);
-            Spark(new Rect(rect.xMax - inset - 6, rect.center.y - 8, 12, 16), edge);
+            Vector2 size = new Vector2(12, 16) * scale;
+            Spark(new Rect(new Vector2(rect.x + inset, rect.center.y) - size * .5f, size), edge);
+            Spark(new Rect(new Vector2(rect.xMax - inset, rect.center.y) - size * .5f, size), edge);
         }
 
         // One retained mesh per readout, so rolling through 1000/999 never shifts the rest of the HUD.

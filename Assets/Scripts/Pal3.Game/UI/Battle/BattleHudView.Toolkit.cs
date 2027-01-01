@@ -120,7 +120,7 @@ namespace Pal3.BattleEditor
                 _pointer = _inputEnabled && !_navigationInput && !_touchPointer && _lastPointer.HasValue ?
                     _viewport.ToCanvas(_lastPointer.Value) : Vector2.negativeInfinity;
                 ShowParty(actors, selected);
-                _sheet.NextSection();
+                _sheet.NextSection(scale: CornerScale);
                 float timelineBottom = ShowTimeline(actors, selected);
                 _sheet.NextSection();
                 ShowHealth(actors, selected);
@@ -173,6 +173,12 @@ namespace Pal3.BattleEditor
                 ShowGameOver(gameOver, result.Completed, result.Completed ? 1 : result.ScreenOpacity);
             _sheet.End();
         }
+
+        // The timeline and five-spirit wheel share the top-right origin of their HUD sections.
+        private const float CornerScale = .9f;
+
+        private Vector2 CornerPoint(Vector2 point) =>
+            Vector2.Lerp(new Vector2(_viewport.CanvasSize.x, 0), point, CornerScale);
 
         private void Notice(string text, float top)
         {

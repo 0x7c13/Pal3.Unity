@@ -53,16 +53,17 @@ namespace Pal3.BattleEditor
                 float age = (float)(now - banner.Start);
                 float enter = MenuMotion.EaseOut(age / .18f);
                 float fade = banner.End.HasValue ? Mathf.SmoothStep(0, 1, (float)(banner.End.Value - now) / .16f) : 1;
-                float width = Mathf.Clamp(118 + text.Length * 33, 246, canvas.x * .78f);
-                float y = bannerTop + (1 - enter) * 7 - (1 - fade) * 5;
-                Rect box = new((canvas.x - width) / 2, y, width, 42);
+                float scale = message.LanguageKey == null ? .8f : 1;
+                float width = Mathf.Clamp(118 + text.Length * 33, 246, canvas.x * .78f) * scale;
+                float y = bannerTop + ((1 - enter) * 7 - (1 - fade) * 5) * scale;
+                Rect box = new((canvas.x - width) / 2, y, width, 42 * scale);
                 Color tint = message.Side == BattleSide.Ally ? Gold : new Color32(255, 169, 149, 255);
                 sheet.BeginZoom(box, box.center, .84f + .16f * enter, enter * fade);
-                sheet.Ribbon(box, tint);
-                sheet.Stars(new Rect(box.x, box.y - 12, box.width, 66), tint, age * 1.6f, burst: true);
-                sheet.Text(box, text, Mathf.Min(22, box.width * .58f / Mathf.Max(1, text.Length)), tint);
+                sheet.Ribbon(box, tint, scale);
+                sheet.Stars(new Rect(box.x, box.y - 12 * scale, box.width, 66 * scale), tint, age * 1.6f, burst: true);
+                sheet.Text(box, text, Mathf.Min(22 * scale, box.width * .58f / Mathf.Max(1, text.Length)), tint);
                 sheet.EndLayer();
-                bannerTop += 52;
+                bannerTop += 52 * scale;
             }
             if (_messageProjection.ResultMessage is { } result)
             {

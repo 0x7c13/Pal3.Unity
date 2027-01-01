@@ -314,7 +314,7 @@ namespace Pal3.BattleEditor
             _sheet.Stars(new Rect(_readyPin.x - 54, _readyPin.y - 47, 108, 47),
                 _readyActor == null ? Color.clear : Gold, age, burst: true, spray: true);
 
-            return rail.center.y + 38 + TimelineRadius;
+            return (rail.center.y + 38 + TimelineRadius) * CornerScale;
         }
 
         private void DrawTimelineRow(IReadOnlyList<BattleActorSnapshot> actors, IReadOnlyList<string> selected, BattleSide side, Rect rail)
@@ -375,7 +375,7 @@ namespace Pal3.BattleEditor
             }
 
             // The number of glows changes when targeting. Keep the portraits in stable slots.
-            _sheet.NextSection();
+            _sheet.NextSection(scale: CornerScale);
             foreach (var entry in _timeline)
             {
                 var actor = entry.Actor;
