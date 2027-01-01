@@ -64,6 +64,19 @@ namespace Pal3.BattleEditor.Tests
         }
 
         [Test]
+        public void ExperienceBarKeepsFieldExperienceWhenBattleAppliesAPendingLevel()
+        {
+            // The chest awarded 55 EXP at level 4 (180 -> 235), without applying level 5.
+            int[] levels = { 0, 0, 19, 47, 89, 197, 404 };
+            var start = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, 0);
+            Assert.That(start, Is.EqualTo((4, 0, 0, 1f, 0f)));
+            var next = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, .5f);
+            Assert.That(next, Is.EqualTo((5, 0, 169, 38f / 207, 0f)));
+            var end = BattleResultStatistics.ExperienceBar(levels, 4, 5, 235, 20, 1);
+            Assert.That(end, Is.EqualTo((5, 20, 149, 58f / 207, 0f)));
+        }
+
+        [Test]
         public void SkippingToAnExactLevelBoundaryOrTheCapDoesNotShowAnotherFill()
         {
             int[] levels = Enumerable.Range(0, 101).Select(i => i * 100).ToArray();

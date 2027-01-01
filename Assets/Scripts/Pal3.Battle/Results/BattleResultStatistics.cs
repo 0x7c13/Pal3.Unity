@@ -52,10 +52,16 @@ namespace Pal3.Battle
                 return (level, t >= 1 ? gain : Experience(gain, 2 * t), -1, 0, 0);
 
             int floor = thresholds[level];
-            int from = segment == 0 ? initial : floor;
+            int from = segment == 0 ? initial : Math.Max(initial, floor);
             // As on the party screen, 99 is the last level with a real table entry.
             bool capped = level >= cap || level + 1 == thresholds.Count;
             int next = capped ? floor : thresholds[level + 1];
+            float flash = crossing && local >= fillTime ? (1 - local) / (1 - fillTime) : 0;
+            // Field rewards can fill a level before battle applies the level-up.
+            // Show that full bar without counting previously earned EXP as a loss.
+            if (crossing && initial >= next)
+                return (level, 0, 0, 1, flash);
+
             int target = crossing ? next : initial + gain;
             int current = fraction >= 1 ? target : from + Experience(target - from, 2 * eased);
             if (capped)
@@ -66,7 +72,6 @@ namespace Pal3.Battle
             float fill = next > floor ? Math.Clamp(earned / (next - floor), 0, 1) : 1;
             if (crossing && fraction < 1)
                 current = Math.Min(current, next - 1);
-            float flash = crossing && local >= fillTime ? (1 - local) / (1 - fillTime) : 0;
             return (level, current - initial, Math.Max(0, next - current), fill, flash);
         }
 

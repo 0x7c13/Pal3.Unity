@@ -249,7 +249,7 @@ namespace Pal3.BattleEditor
             {
                 data.Remaining = bar.Remaining;
                 data.RemainingLabel = bar.Remaining < 0 ? "" : bar.Level >= 99 ? T("已满级", "已滿級") :
-                    bar.Remaining == 0 ? T("升级", "升級") + " ↑" : $"{T("距升级", "距升級")} {bar.Remaining}";
+                    bar.Remaining == 0 && bar.Level < actor.Level ? T("升级", "升級") + " ↑" : $"{T("距升级", "距升級")} {bar.Remaining}";
             }
 
             float motion = data.Experience > 0 ? 6.75f * t * (1 - t) * (1 - t) : 0;
