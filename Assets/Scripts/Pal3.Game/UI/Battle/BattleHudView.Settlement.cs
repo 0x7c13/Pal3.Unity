@@ -260,7 +260,7 @@ namespace Pal3.BattleEditor
             Rect fill = new(x + 12, tip.y - 2 - bar.Flash, sweep, 4 + 2 * bar.Flash);
             if (data.Experience > 0)
             {
-                _sheet.ExperienceFill(fill, shine, seconds + index * .19f);
+                _sheet.ExperienceFill(fill, shine, seconds, index);
                 _sheet.Lotus(Circle(tip, 10 + 17 * motion + 18 * bar.Flash), 1848, 222, 192, 192, shine * new Color(1, 1, 1, .78f));
                 _sheet.Spark(Circle(tip, 5 + 4 * motion), Paper);
                 _sheet.Stars(new Rect(tip.x - 24, tip.y - 40, 48, 40), Gold * new Color(1, 1, 1, motion), seconds * 2, spray: true);

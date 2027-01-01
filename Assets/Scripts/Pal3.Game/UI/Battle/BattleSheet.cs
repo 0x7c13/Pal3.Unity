@@ -479,11 +479,12 @@ namespace Pal3.BattleEditor
 
         internal void Spark(Rect rect, Color tint) => Art(rect, _lotus, tint, SparkUv);
 
-        internal void ExperienceFill(Rect rect, Color tint, float seconds)
+        internal void ExperienceFill(Rect rect, Color tint, float seconds, int column)
         {
             var fill = Next<ExperienceFlow>(rect);
             fill.Tint = tint;
-            fill.Seconds = seconds;
+            fill.Seconds = seconds + column * .19f;
+            fill.Column = column;
             fill.MarkDirtyRepaint();
         }
 
@@ -491,6 +492,8 @@ namespace Pal3.BattleEditor
         // and its trail contract with the bar, without a separate animation clock.
         private sealed class ExperienceFlow : VisualElement
         {
+            private static readonly Vector4[] Seeds = CreateSeeds();
+            internal int Column;
             internal Color Tint;
             internal float Seconds;
 
@@ -512,23 +515,46 @@ namespace Pal3.BattleEditor
                 float pulse = Mathf.Sin(phase * Mathf.PI) * strength;
                 Vector2 head = new(bar.width * phase, bar.center.y);
                 float room = Mathf.Min(head.x, bar.width - head.x);
-                int count = Mathf.CeilToInt(bar.width / 15);
+                const float spacing = 11;
+                // Include sparks drifting in from just beyond the moving tip.
+                int count = Mathf.CeilToInt(bar.width / spacing) + 1;
                 var lights = new MenuArt.Lights(context, 5 + 2 * count);
                 lights.Add(head, Mathf.Min(42, room), 11, .72f * pulse, true);
                 lights.Add(head, Mathf.Min(31, room), 3, pulse);
                 lights.Star(head, Mathf.Min(7, room * .6f), pulse);
 
-                // Stagger the motes so a growing bar reveals them gradually at a steady density.
+                // Anchor each spark to the track, so filling the bar doesn't drag every spark to the right.
                 for (int i = 0; i < count; i++)
                 {
-                    float seed = Mathf.Repeat(i * .618034f + .13f, 1);
-                    float lift = Mathf.Repeat(i * .41421f + Seconds * (1 + seed * .48f), 1);
-                    float alpha = Mathf.Sin(lift * Mathf.PI) * Mathf.Clamp01(bar.width / 15 - i) * strength;
-                    float u = .78f * seed + .22f * lift;
-                    Vector2 point = new(4 + (bar.width - 8) * u, bar.center.y - lift * (6 + 7 * seed));
-                    lights.Add(point, 4, 4, .58f * alpha, true);
-                    lights.Add(point, 1 + 1.3f * seed, 1.6f, alpha, tilt: -.8f);
+                    int slot = (i * 7 + Column) % Seeds.Length;
+                    Vector4 timing = Seeds[slot];
+                    float cycle = Seconds * (.78f + .82f * timing.x) + timing.y;
+                    Vector4 path = Seeds[(slot + 31 + (int)cycle) % Seeds.Length];
+                    float age = Mathf.Clamp01((cycle % 1) / (.64f + .36f * path.w));
+                    float arc = Mathf.Sin(age * Mathf.PI);
+                    float drift = (path.z - .5f) * 17;
+                    float x = (i + path.x) * spacing + drift * age + (timing.z - .5f) * 7 * arc;
+                    float rise = Mathf.Lerp(age, MenuMotion.EaseOut(age), timing.w * .72f);
+                    float y = bar.center.y - (7 + 8 * path.y) * rise;
+                    float edge = Mathf.Clamp01((Mathf.Min(x, bar.width - x) - 1) / 4);
+                    float alpha = arc * edge * strength;
+                    float size = (.9f + 1.5f * timing.w) * (1 - .4f * age);
+                    Vector2 point = new(x, y);
+                    lights.Add(point, size * 2.3f, size * 2.3f, .6f * alpha, true);
+                    lights.Add(point, size, size * 1.24f, alpha, tilt: -drift * .13f);
                 }
+            }
+
+            // Stable across repaints and skips, with a different path on each rebirth.
+            private static Vector4[] CreateSeeds()
+            {
+                var random = new System.Random(371);
+                var seeds = new Vector4[127];
+                for (int i = 0; i < seeds.Length; i++)
+                    seeds[i] = new Vector4(Next(), Next(), Next(), Next());
+                return seeds;
+
+                float Next() => (float)random.NextDouble();
             }
         }
 
