@@ -112,7 +112,9 @@ namespace Pal3.Game.Camera
         internal bool IsScreenFadedOut => _isScreenFadedOut;
 
         // The fade command changes its logical flag before the animation runs.
-        internal bool IsCurtainOpaque => _curtainImage.style.backgroundColor.value.a >= 1f;
+        internal Color CurtainColor => _curtainImage.style.backgroundColor.value;
+
+        internal bool IsCurtainOpaque => CurtainColor.a >= 1f;
 
         private readonly Stack<ScriptCameraState> _scriptStates = new();
         private int _sceneVersion;

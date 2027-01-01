@@ -50,7 +50,7 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 requiresIntermediateTexture = true,
             };
 #endif
-            _pass = new ScreenEffectsPass(_distortion)
+            _pass = new ScreenEffectsPass()
             {
                 renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing,
                 requiresIntermediateTexture = true,
@@ -62,35 +62,45 @@ namespace Pal3.Game.Rendering.ScreenEffects
             var cameraData = renderingData.cameraData;
             if (!WorldSnapshotRenderer.SceneCamera(cameraData.camera).TryGetComponent(out Pal3ScreenEffects effects) || !effects.isActiveAndEnabled)
                 return;
+            Material hudMaterial = null;
             if (depthOfFieldShader != null && depthOfFieldShader.isSupported)
             {
                 float blur = effects.StoryBlur;
                 var (mode, focus) = blur >= 1 || cameraData.camera.orthographic ? default : effects.DepthOfField?.Invoke() ?? default;
-                if (blur > 0 || mode != DepthOfFieldQuality.Off)
+                // Save previews borrow world effects but must never replace the live HUD backdrop.
+                bool live = cameraData.camera.gameObject == effects.gameObject && effects.Curtain.a < 1;
+                bool capture = live && (effects.DialogueBackdrop.Target != null || effects.NoticeBackdrop != null);
+                bool lens = blur > 0 || mode != DepthOfFieldQuality.Off;
+                if ((lens || capture) && _depthOfFieldPass == null)
                 {
-                    if (_depthOfFieldPass == null)
-                    {
-                        _depthOfFieldMaterial = CoreUtils.CreateEngineMaterial(depthOfFieldShader);
-                        _depthOfFieldPass = new DepthOfFieldPass(_depthOfFieldMaterial);
-                    }
+                    _depthOfFieldMaterial = CoreUtils.CreateEngineMaterial(depthOfFieldShader);
+                    _depthOfFieldPass = new DepthOfFieldPass(_depthOfFieldMaterial);
+                }
+                if (lens)
+                {
                     _depthOfFieldPass.Setup(mode, focus, Mathf.SmoothStep(0, 1, blur));
                     renderer.EnqueuePass(_depthOfFieldPass);
                 }
+                if (capture)
+                    hudMaterial = _depthOfFieldMaterial;
             }
             if (effects.Snow && effects.ParticleSnow != null)
                 renderer.EnqueuePass(_nativeSnowPass);
             if (effects.BattleHitFlash.Mesh != null)
                 renderer.EnqueuePass(_battleHitFlashPass);
+            bool distort = effects.Distortion;
 #if PAL3
-            if (effects.Distortion && effects.NativeUnderwater != null)
+            if (distort && effects.NativeUnderwater != null)
+            {
                 renderer.EnqueuePass(_nativeUnderwaterPass);
+                distort = false;
+            }
 #endif
-            if (effects.Distortion
-#if PAL3
-                && effects.NativeUnderwater == null
-#endif
-                )
+            if (distort || hudMaterial != null)
+            {
+                _pass.Setup(effects, distort ? _distortion : null, hudMaterial);
                 renderer.EnqueuePass(_pass);
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -221,11 +231,16 @@ namespace Pal3.Game.Rendering.ScreenEffects
         private sealed class ScreenEffectsPass : ScriptableRenderPass
         {
             private static readonly int GameTimeId = Shader.PropertyToID("_Pal3GameTime");
-            private readonly Material _distortion;
+            private static readonly int CurtainId = Shader.PropertyToID("_PalCurtain");
+            private Pal3ScreenEffects _effects;
+            private Material _distortion;
+            private Material _hudMaterial;
 
-            public ScreenEffectsPass(Material distortion)
+            internal void Setup(Pal3ScreenEffects effects, Material distortion, Material hudMaterial)
             {
+                _effects = effects;
                 _distortion = distortion;
+                _hudMaterial = hudMaterial;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -234,20 +249,42 @@ namespace Pal3.Game.Rendering.ScreenEffects
                 if (resources.isActiveTargetBackBuffer)
                     return;
 
-                var cameraData = frameData.Get<UniversalCameraData>();
-                Pal3ScreenEffects effects = WorldSnapshotRenderer.SceneCamera(cameraData.camera).GetComponent<Pal3ScreenEffects>();
-                GameTimeProvider clock = GameTimeProvider.Instance;
-                float time = clock.PauseRequested == null ? Time.time : (float)clock.TimeSinceStartup;
-                if (effects.Distortion
-#if PAL3
-                    && effects.NativeUnderwater == null
-#endif
-                    )
+                if (_distortion != null)
                 {
+                    GameTimeProvider clock = GameTimeProvider.Instance;
+                    float time = clock.PauseRequested == null ? Time.time : (float)clock.TimeSinceStartup;
                     _distortion.SetFloat(GameTimeId, time);
                     resources.cameraColor = Apply(graph, resources.cameraColor, _distortion, "Pal3 Distortion");
                 }
 
+                // Sample the displayed scene, including story grading and underwater effects.
+                if (_hudMaterial == null)
+                    return;
+                _hudMaterial.SetColor(CurtainId, _effects.Curtain);
+                var (target, region) = _effects.DialogueBackdrop;
+                if (target != null)
+                    CaptureBackdrop(graph, resources.cameraColor, target, region, 8);
+                if (_effects.NoticeBackdrop != null)
+                    CaptureBackdrop(graph, resources.cameraColor, _effects.NoticeBackdrop, new Rect(0, 0, 1, 1), 4);
+            }
+
+            private void CaptureBackdrop(RenderGraph graph, TextureHandle image, RTHandle target, Rect region, int scale)
+            {
+                // Downsample the requested scene region. The final four-tap filter also discards scene alpha.
+                for (; scale >= 2; scale /= 2)
+                {
+                    var next = graph.CreateTexture(new TextureDesc(target.rt.width * scale, target.rt.height * scale)
+                    {
+                        name = "Pal3 HUD reduce",
+                        format = target.rt.graphicsFormat,
+                        filterMode = FilterMode.Bilinear,
+                    });
+                    graph.AddBlitPass(image, next, region.size, region.position, passName: "Pal3 HUD reduce");
+                    image = next;
+                    region = new Rect(0, 0, 1, 1);
+                }
+                graph.AddBlitPass(new RenderGraphUtils.BlitMaterialParameters(image, graph.ImportTexture(target), _hudMaterial, DepthOfFieldPass.Hud),
+                    "Pal3 HUD backdrop");
             }
 
             private static TextureHandle Apply(RenderGraph graph, TextureHandle source, Material material, string name)

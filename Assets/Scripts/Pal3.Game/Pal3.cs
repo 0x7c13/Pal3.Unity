@@ -861,7 +861,7 @@ namespace Pal3.Game
         private void LateUpdate()
         {
             _sceneManager.SetMenuCameraSuspended(_mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture);
-            _postProcessManager?.SetStoryBlur(!_gameTimeProvider.IsPaused &&
+            _postProcessManager?.SetStoryEffects(_cameraManager.CurtainColor, !_gameTimeProvider.IsPaused &&
                 (_dialogueManager?.HasChoices == true || _captionRenderer?.ShowingPoem == true));
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3

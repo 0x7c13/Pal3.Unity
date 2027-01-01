@@ -158,8 +158,9 @@ namespace Pal3.Game.Effect.PostProcessing
         }
 #endif
 
-        internal void SetStoryBlur(bool visible)
+        internal void SetStoryEffects(Color curtain, bool visible)
         {
+            _screenEffects.Curtain = curtain;
             _screenEffects.StoryBlur = Mathf.MoveTowards(_screenEffects.StoryBlur, visible ? 1f : 0f, Time.unscaledDeltaTime / .24f);
         }
 
