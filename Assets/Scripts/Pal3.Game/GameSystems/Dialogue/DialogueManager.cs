@@ -249,7 +249,7 @@ namespace Pal3.Game.GameSystems.Dialogue
 #elif PAL3A
             bool immediateResponse = false;
 #endif
-            string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text).ToArray();
+            string[] pages = immediateResponse ? new[] { text } : DialogueTextProcessor.GetSubDialoguesAsync(text, _view.PageLineLimit(text)).ToArray();
             SetDialoguePage(pages[0]);
 
             Opacity = 0f;

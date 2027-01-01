@@ -695,6 +695,20 @@ namespace Pal3.Game.Tests
 
         [UnityTest, Category("LocalGameData")]
         public IEnumerator MultiPageDialogueHoldsScriptThroughLastConfirmation()
+            => CheckDialoguePages(1280, new[] { "A\nB\nC", "D\nE" });
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TabletDialogueHoldsScriptThroughLastConfirmation()
+            => CheckDialoguePages(960, new[] { "A\nB", "C\nD", "E" });
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator WrappedDialogueKeepsParagraphBreaksOnWideScreens()
+        {
+            string paragraph = new string('W', 64);
+            return CheckDialoguePages(1280, new[] { paragraph + "\nB", "C" });
+        }
+
+        private IEnumerator CheckDialoguePages(int width, string[] pages)
         {
             yield return BootAndEnter();
             var scripts = Get<ScriptManager>();
@@ -703,13 +717,16 @@ namespace Pal3.Game.Tests
             var file = (SceFile)Field(scripts, "_currentSceFile");
             const uint id = 60977;
             var block = DialogueCommandBlock(id, 62);
-            var bytes = System.Text.Encoding.ASCII.GetBytes(@"Hero:\nA\nB\nC\nD\nE" + "\0");
+            string text = string.Join("\n", pages).Replace("\n", @"\n");
+            var bytes = System.Text.Encoding.ASCII.GetBytes(@"Hero:\n" + text + "\0");
             block.ScriptData = new byte[] { 62, 0, 0, 0, (byte)bytes.Length, 0 }.Concat(bytes).ToArray();
             file.ScriptBlocks.Add(id, block);
+            var restore = SetRenderSize(new Vector2Int(width, 720));
             try
             {
+                yield return null;
                 Assert.That(scripts.TryAddScript(id, false, out var runner), Is.True);
-                foreach (string body in new[] { "A\nB", "C\nD", "E" })
+                foreach (string body in pages)
                 {
                     string page = "Hero:\n" + body;
                     yield return Wait(() => (string)Field(dialogue, "_pageText") == page &&
@@ -725,6 +742,7 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                restore();
                 file.ScriptBlocks.Remove(id);
                 Call(scripts, "ClearScripts");
                 dialogue.Execute(new ResetGameStateCommand());
