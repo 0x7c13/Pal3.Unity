@@ -25,6 +25,7 @@ namespace Pal3.BattleEditor
         private readonly Texture2D _statuses = Load<Texture2D>("UI/BattleStatus");
         private readonly Texture2D _digits = Load<Texture2D>("UI/BattleVitals");
         private readonly Game.UI.Party.SpellArt _spells = new();
+        private Texture2D _resultCards;
         private Texture2D _formationArt;
         private Texture2D _formationWheel;
         private readonly VisualElement _root;
@@ -649,13 +650,20 @@ namespace Pal3.BattleEditor
             stars.MarkDirtyRepaint();
         }
 
+        internal void CardBackground(Rect card)
+        {
+            // The atlas includes the outer shadow and the raised lower edge.
+            Rect frame = new(card.x - 3, card.y - 3, card.width + 6, card.height + 16);
+            float u = FieldHud.Palette == MenuPalette.Rose ? .5f : 0;
+            Art(frame, _resultCards ??= Load<Texture2D>("UI/BattleResultCards"), Color.white, new Rect(u, 0, .5f, 1));
+        }
+
         // A single layout box keeps every gradient stop in the same coordinate space.
         // Separate boxes round their widths independently and leave seams during zooms.
         private sealed class Band : VisualElement
         {
             internal Color Ink;
             internal Color Edge;
-            internal bool Vertical;
 
             public Band()
             {
@@ -665,16 +673,6 @@ namespace Pal3.BattleEditor
             private void Draw(MeshGenerationContext c)
             {
                 Rect r = contentRect;
-                if (Vertical)
-                {
-                    float top = r.height * (144f / 360);
-                    float bottom = r.height * (302f / 360);
-                    MenuArt.Gradient(c, new Rect(0, 0, r.width, top), Color.clear, Ink, true);
-                    MenuArt.Gradient(c, new Rect(0, top, r.width, bottom - top), Ink, Ink, true);
-                    MenuArt.Gradient(c, new Rect(0, bottom, r.width, r.height - bottom), Ink, Color.clear, true);
-                    return;
-                }
-
                 float fade = r.width * .27f;
                 float end = r.width - fade;
                 MenuArt.Gradient(c, new Rect(0, 0, fade, r.height), Color.clear, Ink);
@@ -690,22 +688,15 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private void DrawBand(Rect rect, Color ink, Color edge, bool vertical)
-        {
-            var band = Next<Band>(rect);
-            if (band.Ink == ink && band.Edge == edge && band.Vertical == vertical)
-                return;
-            band.Ink = ink;
-            band.Edge = edge;
-            band.Vertical = vertical;
-            band.MarkDirtyRepaint();
-        }
-
-        internal void CardBackground(Rect rect, Color ink) => DrawBand(rect, ink, default, true);
-
         internal void Ribbon(Rect rect, Color ink, Color edge)
         {
-            DrawBand(rect, ink, edge, false);
+            var band = Next<Band>(rect);
+            if (band.Ink != ink || band.Edge != edge)
+            {
+                band.Ink = ink;
+                band.Edge = edge;
+                band.MarkDirtyRepaint();
+            }
             float inset = rect.width * .27f * .74f;
             Spark(new Rect(rect.x + inset - 6, rect.center.y - 8, 12, 16), edge);
             Spark(new Rect(rect.xMax - inset - 6, rect.center.y - 8, 12, 16), edge);

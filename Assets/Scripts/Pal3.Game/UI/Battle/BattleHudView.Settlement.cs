@@ -185,8 +185,7 @@ namespace Pal3.BattleEditor
             float scale = .96f + .04f * MenuMotion.Settle(enter);
             float opacity = MenuMotion.EaseOut(enter * 1.5f);
             _sheet.BeginZoom(card, card.center, scale, opacity);
-            // Leave the battle visible between columns. Only the readout needs dense ink.
-            _sheet.CardBackground(new Rect(x, y, w, 386), Ink);
+            _sheet.CardBackground(card);
             Color edge = lit ? tint : Accent;
             float pulse = lit ? .78f + .16f * Mathf.Cos(age * 4) : .36f;
             _sheet.Lotus(Circle(new Vector2(mid, y + 91), 94), 1848, 222, 192, 192, edge * new Color(1, 1, 1, pulse));
