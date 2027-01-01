@@ -289,7 +289,8 @@ namespace Pal3.BattleEditor
             float enter = MenuMotion.Settle(age / .34f);
             float lift = (1 - enter) * (level ? 18 : 8);
             float width = Mathf.Clamp(200 + text.Length * 30, 440, canvas.x - 48);
-            Rect box = new((canvas.x - width) / 2, canvas.y / 2 + 170 + lift, width, 58);
+            // Center the ribbon, including its bottom rule, between the card lip (+165) and Continue (+246).
+            Rect box = new((canvas.x - width) / 2, canvas.y / 2 + 176 + lift, width, 58);
             float impact = level ? Pulse(age - .1f, .13f, .44f) : 0;
             _sheet.BeginZoom(box, box.center, 1 - (1 - enter) * (level ? .22f : .08f) + .052f * impact, MenuMotion.EaseOut(age / .2f));
             _sheet.Ribbon(box, Ink, tint);
