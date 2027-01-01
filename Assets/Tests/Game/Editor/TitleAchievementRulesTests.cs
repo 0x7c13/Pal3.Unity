@@ -121,6 +121,14 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void CatalogueRecordsNewMovesEvenWhenTheTitleIsAlreadyOwned()
+        {
+            var state = new TitleAchievementProgress { MainFlags = 1UL << 29, CombinedAttackFlags = 0x1FF };
+            Assert.That(TitleAchievementRules.RecordCombinedAttack(state, 9), Is.Zero);
+            Assert.That(state.CombinedAttackFlags, Is.EqualTo(0x3FF));
+        }
+
+        [Test]
         public void CombinedAttackRequiresDistinctBitsAndRetainsNativePaddingCountBehavior()
         {
             var state = new TitleAchievementProgress();

@@ -62,6 +62,7 @@ namespace Pal3.Game.Tests
             save.Battle = battle.Copy();
             battle.CombinedAttackFlags = 0;
             var json = JsonConvert.SerializeObject(save);
+            Assert.That((int)Newtonsoft.Json.Linq.JObject.Parse(json)[nameof(save.Version)], Is.EqualTo(State.GameSaveSnapshot.ComboVersion));
             var loaded = JsonConvert.DeserializeObject<State.GameSaveSnapshot>(json);
             Assert.That(loaded.Version, Is.EqualTo(State.GameSaveSnapshot.ComboVersion));
             Assert.That(loaded.Battle.CombinedAttackFlags, Is.EqualTo(513u));
