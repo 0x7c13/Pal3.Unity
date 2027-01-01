@@ -186,7 +186,7 @@ namespace Pal3.BattleEditor
 #if PAL3
         private RenderTexture _swordIcon;
 
-        private void DrawSword(Rect bar, float fraction, float brightness)
+        private void DrawSword(Rect bar, float fraction, bool focused, bool pressed)
         {
             if (_swordIcon == null)
             {
@@ -224,34 +224,62 @@ namespace Pal3.BattleEditor
             if (fraction <= 0)
                 return;
 
-            // Charge from the pommel up to the point without stretching the blade.
-            bar.yMin = bar.yMax - bar.height * fraction;
-            _sheet.Art(bar, _swordIcon, new Color(1, 1, 1, brightness), new Rect(0, 0, 1, fraction));
-            var spark = new Rect(bar.center.x - 7, bar.y - 6, 14, 14);
-            _sheet.Lotus(spark, 1848, 222, 192, 192, new Color(.75f, .96f, 1, brightness));
+            // Measure charge on the blade, leaving the grip below the guard lit.
+            float guard = bar.y + bar.height * BattleSheet.SwordGuard;
+            float level = Mathf.Lerp(guard, bar.y, fraction);
+            Rect lit = Rect.MinMaxRect(bar.x, level, bar.xMax, bar.yMax);
+            _sheet.Art(lit, _swordIcon, Color.white, new Rect(0, 0, 1, lit.height / bar.height));
+            Color core = pressed ? new Color(.94f, .8f, 1) : focused ? new Color(.56f, .78f, 1) : new Color(.55f, .37f, 1);
+            float width = bar.width * .45f;
+            _sheet.SwordCharge(new Rect(bar.center.x - width / 2, level, width, guard - level), bar.y, core);
         }
 #endif
 
         private void ShowSword(BattleActorSnapshot actor, Rect bar)
         {
+#if PAL3
             float fraction = Mathf.Clamp01((actor.MagicSword?.Energy ?? 0) / BattleMagicSwordRules.MaximumEnergy);
-            bool ready = actor.Id == _presenter.Controller && _presenter.Page == BattleHudPage.Commands &&
-                actor.MagicSword is { SkillId: > 0, Energy: > BattleMagicSwordRules.ReadyThreshold };
-            bool enabled = ready && IsRenderFocusEnabled("sword");
+            bool current = actor.Id == _presenter.Controller;
+            bool enabled = current && _presenter.Page == BattleHudPage.Commands && IsRenderFocusEnabled("sword");
+            bool pressed = enabled && _presenter.PressedControlId == "sword";
+            bool focused = enabled && _renderFocusedId == "sword";
+            bool selected = current && _presenter.Page == BattleHudPage.Sword;
+            // Keep the original touch target and anchor the shorter sword at its pommel.
             Rect hit = new(bar.center.x - 23, bar.y - 6, 46, bar.height + 12);
-            bool focus = enabled && (_renderFocusedId == "sword" || hit.Contains(_pointer));
-            float pulse = .5f + .35f * Mathf.Sin(Time.unscaledTime * 3.7f) + .15f * Mathf.Sin(Time.unscaledTime * 8.3f);
-            if (ready)
-                _hitControls.Add(("sword", hit));
+            bar.yMin += 10;
+            Vector2 key = new(bar.center.x + 9, bar.y + 5);
             if (enabled)
             {
+                _hitControls.Add(("sword", hit));
+                if (pressed)
+                {
+                    Vector2 center = bar.center;
+                    bar.size *= .9f;
+                    bar.center = center + Vector2.up * 4;
+                }
+                float pulse = .78f + .22f * Mathf.Sin(Time.unscaledTime * 3.7f);
                 Rect aura = new(bar.center.x - 33, bar.y - 22, 66, bar.height + 44);
-                _sheet.Lotus(aura, 1848, 222, 192, 192, new Color(.72f, .45f, 1, (focus ? .94f : .66f) * (.72f + .28f * pulse)));
+                _sheet.Lotus(aura, 1848, 222, 192, 192, pressed ? new Color(.59f, .18f, 1, .98f) :
+                    new Color(.66f, .4f, 1, .64f * pulse));
+                if (pressed)
+                {
+                    // Wisps climb behind the blade on alternating sides.
+                    for (int i = 0; i < 2; i++)
+                    {
+                        float phase = Time.unscaledTime * 5 + i * Mathf.PI;
+                        float x = bar.center.x + (i == 0 ? -1 : 1) * (10 + 4 * Mathf.Cos(phase));
+                        float y = bar.center.y + 16 * Mathf.Sin(phase);
+                        _sheet.Lotus(new Rect(x - 14, y - 43, 28, 86), 1848, 222, 192, 192, new Color(.79f, .36f, 1, .8f));
+                    }
+                }
             }
-#if PAL3
-            DrawSword(bar, fraction, enabled ? .82f + .18f * pulse : .85f);
+            DrawSword(bar, fraction, focused || selected, pressed);
             if (enabled)
-                _sheet.SwordGlow(bar, focus);
+            {
+                _sheet.SwordGlow(bar, focused && !pressed);
+                if (LeftTriggerLabel is { } trigger)
+                    CommandKey(new Rect(key, new Vector2(23, 17)), trigger);
+            }
 #endif
         }
 

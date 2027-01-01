@@ -208,13 +208,9 @@ namespace Pal3.BattleEditor
         internal void RepeatPetal(Rect backing, Rect leaf, Color tint)
         {
             float y = FieldHud.Palette == MenuPalette.Rose ? 0 : .5f;
-            Art(backing, _commands, Color.white, new Rect(0, y, 1f / 3, .5f));
-            Art(leaf, _commands, tint, new Rect(1f / 3, y, 1f / 3, .5f));
+            Art(backing, _commands, Color.white, new Rect(0, y, .5f, .5f));
+            Art(leaf, _commands, tint, new Rect(.5f, y, .5f, .5f));
         }
-
-        // The sword column contains normal and focused states.
-        internal void SwordCommand(Rect rect, bool focused) =>
-            Art(rect, _commands, Color.white, new Rect(2f / 3, focused ? 0 : .5f, 1f / 3, .5f));
 
         internal SpiritFan Fan(Vector2 pivot) => Next<SpiritFan>(new Rect(pivot - SpiritFan.Origin, SpiritFan.Size));
 
@@ -884,6 +880,26 @@ namespace Pal3.BattleEditor
         }
 
 #if PAL3
+        internal const float SwordGuard = .77f;
+
+        internal void SwordCharge(Rect fill, float tip, Color color)
+        {
+            // Use the brush centre for the shaft and the fading half for the point.
+            float level = fill.y;
+            float shoulder = tip + fill.width * .65f;
+            if (level < shoulder)
+            {
+                float cap = shoulder - level;
+                Art(new Rect(fill.x, level, fill.width, cap), _brush, color,
+                    new Rect(.875f, .875f, .125f, .125f * cap / (shoulder - tip)));
+                fill.yMin = shoulder;
+            }
+            Art(fill, _brush, color, new Rect(.875f, .865f, .125f, .02f));
+            if (level > tip)
+                Art(new Rect(fill.center.x - 12, level - 1.5f, 24, 3), _brush, Color.white,
+                    new Rect(.875f, .75f, .125f, .25f));
+        }
+
         // One retained element draws the whole charged sword effect using the brush atlas glow.
         private sealed class SwordLight : VisualElement
         {
@@ -893,7 +909,7 @@ namespace Pal3.BattleEditor
             private readonly System.Random _random = new();
             private Texture2D _atlas;
             private float _time;
-            private float _intensity;
+            private bool _focused;
 
             private struct Spark
             {
@@ -915,7 +931,7 @@ namespace Pal3.BattleEditor
             {
                 _atlas = atlas;
                 _time = Time.unscaledTime;
-                _intensity = focused ? 1.25f : 1;
+                _focused = focused;
                 for (int i = 0; i < _sparks.Length; i++)
                 {
                     ref Spark spark = ref _sparks[i];
@@ -939,16 +955,19 @@ namespace Pal3.BattleEditor
 
             private void Paint(MeshGenerationContext context)
             {
-                int quads = 6 + _sparks.Length * 2 + Streams * TrailSteps;
+                int quads = 6 + 2 * 3 + _sparks.Length * 2 + Streams * TrailSteps;
+                if (_focused)
+                    quads += Streams * 2;
                 var mesh = context.Allocate(quads * 4, quads * 6, _atlas);
                 ushort index = 0;
                 Vector2 tip = new(contentRect.center.x, 2);
-                Vector2 guard = new(tip.x, contentRect.height * .77f);
+                Vector2 guard = new(tip.x, contentRect.height * SwordGuard);
                 float flare = 0;
                 for (int i = 0; i < _sparks.Length; i++)
                 {
                     Spark s = _sparks[i];
                     float age = Mathf.Clamp01((_time - s.Born) / s.Life);
+                    float size = s.Size * (_focused ? 1.5f : 1);
                     Vector2 point;
                     float light;
                     if (i < Streams)
@@ -961,10 +980,10 @@ namespace Pal3.BattleEditor
                         for (int j = 0; j < TrailSteps; j++)
                         {
                             float a = (j + 1f) / TrailSteps;
-                            float p = Mathf.Max(0, u - (1 - a) * (.06f + .14f * u));
+                            float p = Mathf.Max(0, u - (1 - a) * (_focused ? .14f + .19f * u : .06f + .14f * u));
                             point = Vector2.Lerp(guard, tip, p);
                             point.x += Mathf.Sin(Mathf.PI * p) * (s.Side + s.Bend * (1 - 2 * p));
-                            float r = s.Size * (.42f + a);
+                            float r = size * (.42f + a);
                             Glow(point, r, r * 1.6f, s.Color, light * a * .76f);
                         }
                     }
@@ -975,11 +994,28 @@ namespace Pal3.BattleEditor
                         point = guard + new Vector2(s.Side * (.4f + .72f * lift) + s.Bend * Mathf.Sin(age * 5), -s.Lift * lift);
                         light = Mathf.Sin(age * Mathf.PI) * (.75f + .25f * Mathf.Cos(age * 15 + i));
                     }
-                    Glow(point, s.Size * 3, s.Size * 3, s.Color, .52f * light);
-                    Glow(point, s.Size, s.Size * 1.55f, Color.white, light);
+                    Glow(point, size * 3, size * 3, s.Color, .52f * light);
+                    Glow(point, size, size * 1.55f, Color.white, light);
+                    if (_focused && i < Streams)
+                    {
+                        Glow(point, size * 2.4f, .85f, Color.white, light);
+                        Glow(point, .85f, size * 3.2f, Color.white, light);
+                    }
                 }
 
                 float breath = .72f + .21f * Mathf.Sin(_time * 3.7f) + .07f * Mathf.Sin(_time * 8.3f);
+                // Two glints climb the blade edges together and meet at the point.
+                float travel = Mathf.Repeat(_time * .72f, 1);
+                float shine = Mathf.Sin(Mathf.PI * travel);
+                Vector2 edge = Vector2.Lerp(guard, tip, travel);
+                float offset = contentRect.width * .14f * Mathf.Clamp01((1 - travel) * 7);
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    Vector2 point = edge + Vector2.right * (offset * side);
+                    Glow(point, 4, 32, new Color(.38f, .72f, 1), shine);
+                    Glow(point, 1.3f, 18, Color.white, shine);
+                    Glow(point, 3, 1.5f, Color.white, shine);
+                }
                 Glow(guard, 11, 10, new Color(.74f, .36f, 1), breath);
                 Glow(guard, 7, 1.3f, Color.white, breath);
                 Glow(guard, 2.5f, 3.5f, Color.white, breath);
@@ -989,7 +1025,7 @@ namespace Pal3.BattleEditor
 
                 void Glow(Vector2 center, float x, float y, Color color, float alpha)
                 {
-                    color.a = Mathf.Clamp01(alpha * _intensity);
+                    color.a = Mathf.Clamp01(_focused ? alpha * 1.35f : alpha);
                     AddQuad(mesh, index, new Rect(center.x - x, center.y - y, x * 2, y * 2),
                         new Rect(.875f, .75f, .125f, .25f), color);
                     index += 4;

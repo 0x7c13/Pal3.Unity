@@ -175,22 +175,9 @@ namespace Pal3.BattleEditor
             if (repeatKey != null)
                 CommandKey(_repeatKeyBounds, repeatKey);
             _menuBounds = Rect.MinMaxRect(wheel.x, wheel.y - 30, wheel.xMax, wheel.yMax);
-            if (IsRenderFocusEnabled("sword"))
-            {
-                // The gauge and the command both open the existing sword confirmation page.
-                Vector2 sword = origin + new Vector2(715, 458) * scale;
-                Rect button = Circle(sword, 30);
-                _hitControls.Add(("sword", button));
-                _menuBounds.xMax = button.xMax;
-                bool focus = selected == "sword";
-                if (focus && hint == null && _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var skill))
-                    hint = skill.Name;
-                float radius = _presenter.PressedControlId == "sword" ? 25 : focus ? 30 : 28;
-                _sheet.SwordCommand(Circle(sword, radius), focus);
-                _sheet.Text(button, "魔", 21, focus ? Gold : Paper);
-                if (LeftTriggerLabel is { } trigger)
-                    CommandKey(new Rect(sword.x + 9, sword.y + 8, 24, 20), trigger);
-            }
+            if (hint == null && selected == "sword" && IsRenderFocusEnabled("sword") &&
+                _battle.Definitions.Skills.TryGetValue(_battle.MagicSwordAbilityId(_presenter.Controller), out var skill))
+                hint = skill.Name;
             if (hint == null && _renderFocusedId != "attack" && AttackButtonLabel is { } key && IsRenderFocusEnabled("attack"))
                 hint = key + T("  回到「击」", "  回到「擊」");
             if (hint != null)
