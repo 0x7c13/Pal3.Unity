@@ -348,49 +348,28 @@ namespace Pal3.BattleEditor
                 new Rect(x / 2048, 1 - (y + height) / 2048, width / 2048, height / 2048));
         }
 
-        // Static corner inlays are drawn once for each panel size.
-        private sealed class Inlay : VisualElement
+        private sealed class CloudFrame : VisualElement
         {
-            public Inlay()
+            // The artwork extends past the panel. Only stretch the straight parts between the clouds.
+            internal const float Margin = 14;
+
+            public CloudFrame()
             {
-                generateVisualContent += Draw;
-            }
-
-            private void Draw(MeshGenerationContext context)
-            {
-                var pen = context.painter2D;
-                pen.lineWidth = 1;
-                pen.strokeColor = new Color32(255, 224, 171, 205);
-                pen.fillColor = new Color32(255, 224, 171, 226);
-                for (int i = 0; i < 4; i++)
-                {
-                    Vector2 P(float x, float y) => new(i % 2 == 0 ? x : contentRect.width - x,
-                        i < 2 ? y : contentRect.height - y);
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(1, 34));
-                    pen.LineTo(P(1, 14));
-                    pen.QuadraticCurveTo(P(12, 12), P(14, 1));
-                    pen.LineTo(P(52, 1));
-                    pen.Stroke();
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(5, 23));
-                    pen.QuadraticCurveTo(P(5, 5), P(32, 5));
-                    pen.QuadraticCurveTo(P(14, 6), P(5, 23));
-                    pen.Fill();
-
-                    pen.BeginPath();
-                    pen.MoveTo(P(1, 1));
-                    pen.QuadraticCurveTo(P(3, 5), P(8, 6));
-                    pen.LineTo(P(6, 8));
-                    pen.QuadraticCurveTo(P(5, 3), P(1, 1));
-                    pen.Fill();
-                }
+                const int density = 3;
+                style.backgroundImage = Load<Texture2D>(FieldHud.Palette == MenuPalette.Rose
+                    ? "UI/BattleCloudRose" : "UI/BattleCloudBlue");
+                style.unitySliceLeft = style.unitySliceRight = 110 * density;
+                style.unitySliceTop = style.unitySliceBottom = 88 * density;
+                style.unitySliceScale = 1f / density;
             }
         }
 
-        internal void InlayBorder(Rect rect) => Next<Inlay>(rect);
+        internal void MenuFrame(Rect panel)
+        {
+            const float margin = CloudFrame.Margin;
+            Next<CloudFrame>(new Rect(panel.x - margin, panel.y - margin,
+                panel.width + 2 * margin, panel.height + 2 * margin));
+        }
 
         // The border repaints only when the plaque changes size or selection.
         private sealed class Filigree : VisualElement

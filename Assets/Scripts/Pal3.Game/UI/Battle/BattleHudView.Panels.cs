@@ -24,14 +24,20 @@ namespace Pal3.BattleEditor
         private Rect PanelBounds(float width, float height) =>
             new(_viewport.BottomControls.x + 18, _viewport.CanvasSize.y - 132 - height, width, height);
 
-        private Rect Panel(string title, float width, float height)
+        private Rect Panel(string title, float width, float height, float lift = 0)
         {
-            _menuBounds = PanelBounds(width, height);
-            var panel = _menuBounds;
-            _sheet.Fill(panel, Ink, Color.Lerp(Line, Gold, Entrance * .62f), 3);
-            _sheet.Gradient(new Rect(panel.x, panel.y, width, 44), Warm, Color.clear);
-            _sheet.Text(new Rect(panel.x + 16, panel.y, width - 28, 44), title, 19, Gold, TextAnchor.MiddleLeft);
-            _sheet.HorizontalRule(panel.x + 10, panel.y + 44, (width - 20) * Entrance, Line);
+            var panel = PanelBounds(width, height);
+            panel.y -= lift;
+            _menuBounds = panel;
+            float x = panel.x;
+            float y = panel.y;
+            Rect heading = new(x + 10, y, 26 + 20 * title.Length, 46);
+            _sheet.Fill(panel, Ink, radius: 8);
+            _sheet.Lotus(new Rect(x - 38, y - 23, 192, 94), 1848, 222, 192, 192, Accent * new Color(1, 1, 1, .21f));
+            _sheet.MenuFrame(panel);
+            _sheet.Text(heading, title, 20, Paper);
+            _sheet.Lotus(new Rect(heading.center.x - 34, y + 33, 76, 13), 1040, 330, 570, 96);
+            _sheet.HorizontalRule(x + 13, y + 48, width - 26, Line);
             return panel;
         }
 
@@ -154,18 +160,11 @@ namespace Pal3.BattleEditor
             _ => label
         };
 
-        private void AbilityHeader(Rect panel, int rowCount, bool items, bool magic)
+        private void AbilityTabs(Rect panel, int rowCount, bool magic)
         {
             float x = panel.x;
             float y = panel.y;
             float w = panel.width;
-            _sheet.Fill(panel, Ink, Color.Lerp(Line, Gold, .25f), 12);
-            _sheet.Lotus(new Rect(x - 38, y - 23, 192, 94), 1848, 222, 192, 192, Accent * new Color(1, 1, 1, .21f));
-            _sheet.InlayBorder(panel);
-            _sheet.Text(new Rect(x + 10, y, 66, 46), items ? "物品" : magic ? T("仙术", "仙術") : "特技", 20, Paper);
-            _sheet.Lotus(new Rect(x + 9, y + 33, 76, 13), 1040, 330, 570, 96);
-            _sheet.HorizontalRule(x + 13, y + 48, w - 26, Line);
-
             int tabs = _renderFocus.Count - rowCount;
             if (tabs == 0 && _battle.TryGetHudVitals(_presenter.Controller, out var vitals))
             {
@@ -321,10 +320,9 @@ namespace Pal3.BattleEditor
             _rowHeight = _interaction.Touch ? 46 : 40;
             int visible = magic ? 5 : Mathf.Clamp(rows.Count, 1, 5);
             float height = 133 + _rowHeight * visible;
-            Rect panel = PanelBounds(AbilityPanelWidth, height);
-            panel.y -= 10;
-            _menuBounds = panel;
-            AbilityHeader(panel, rows.Count, items, magic);
+            string title = items ? "物品" : magic ? T("仙术", "仙術") : "特技";
+            Rect panel = Panel(title, AbilityPanelWidth, height, lift: 10);
+            AbilityTabs(panel, rows.Count, magic);
             Rect list = new(panel.x + 10, panel.y + 59, panel.width - 20, visible * _rowHeight);
             int focus = FindAbilityIndex(rows, _renderFocusedId);
             if (_scrollFocus != _renderFocusedId && focus >= 0)
