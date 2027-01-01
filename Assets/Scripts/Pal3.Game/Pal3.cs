@@ -860,11 +860,12 @@ namespace Pal3.Game
         /// </summary>
         private void LateUpdate()
         {
-            _sceneManager.SetMenuCameraSuspended(_mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture);
+            bool worldCovered = _mainMenu.CoversWorld || _worldMapManager.IsVisible() || _videoManager.HasPicture;
+            _sceneManager.SetMenuCameraSuspended(worldCovered);
             _postProcessManager?.SetStoryEffects(_cameraManager.CurtainColor, !_gameTimeProvider.IsPaused &&
                 (_dialogueManager?.HasChoices == true || _captionRenderer?.ShowingPoem == true));
             var fieldHud = _touchControlUIManager?.Hud;
-            fieldHud?.Messages.UpdateBackdrop();
+            fieldHud?.Messages.UpdateBackdrop(!worldCovered && _sceneManager.GetCurrentScene() != null);
             _minimapManager?.RefreshObjectOwnership();
 #if PAL3
             _sceneChallenges?.LateUpdate();

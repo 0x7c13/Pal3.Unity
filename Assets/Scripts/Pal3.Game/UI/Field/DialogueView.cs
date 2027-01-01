@@ -270,7 +270,7 @@ namespace Pal3.Game.UI.Field
             Place(_seconds, w - 94, 0, 94, 38);
         }
 
-        internal void Present(int count, float opacity, Vector2 shift,
+        internal void Present(int count, float opacity, Vector2 offset,
             bool timed, float remaining, float duration, bool expired, bool ready, InputDevice device)
         {
             // A cropped sprite can outlive its source during scene changes.
@@ -293,7 +293,9 @@ namespace Pal3.Game.UI.Field
                     _showScene = showScene;
                     _shade.MarkDirtyRepaint();
                 }
-                _effects.DialogueBackdrop = showScene ? (_backdrop, _region) : default;
+                var region = _region;
+                region.position += offset;
+                _effects.DialogueBackdrop = showScene ? (_backdrop, region) : default;
             }
             if (_visible != count)
             {
@@ -307,6 +309,7 @@ namespace Pal3.Game.UI.Field
                     _body.text = _text[_bodyIndex..end];
             }
             _page.style.opacity = opacity;
+            Vector2 shift = Vector2.Scale(offset, new Vector2(Screen.width, Screen.height));
             _page.style.translate = new Translate(shift.x / Unit, -shift.y / Unit + 20 * (1 - opacity));
             _face.style.translate = new Translate((_right ? 1 : -1) * 32 * (1 - opacity), 0);
             _next.style.display = ready && !timed ? DisplayStyle.Flex : DisplayStyle.None;

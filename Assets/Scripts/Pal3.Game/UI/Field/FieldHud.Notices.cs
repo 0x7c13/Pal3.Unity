@@ -155,9 +155,9 @@ namespace Pal3.Game.UI.Field
             }
 
             // A whole stack of floating notices shares one reduced world image.
-            internal void UpdateBackdrop()
+            internal void UpdateBackdrop(bool worldVisible)
             {
-                bool active = !_fieldPaused && _items.Count > 0;
+                bool active = worldVisible && !_fieldPaused && _items.Count > 0;
                 if (active && _backdrop == null && Pal3.WorldCamera != null && Pal3.WorldCamera.TryGetComponent(out _effects))
                 {
                     _backdrop = RTHandles.Alloc(48, 27, GraphicsFormat.R8G8B8A8_UNorm,
